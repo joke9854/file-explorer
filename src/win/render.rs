@@ -19,6 +19,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use super::icons::{Icon, Picture, Want, What};
 use super::pane::can_be_pinned;
+use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
 use file_explorer::cache::Cache;
 use file_explorer::favourites;
@@ -59,6 +60,10 @@ const DRIVE: u32 = 0x8A94A6;
 
 /// Pictures of icons kept ready, in bytes. More than one screen of them at any scaling.
 const ICON_LIMIT: usize = 6 << 20;
+/// The same for thumbnails, whatever the folder and the size of the pictures.
+const THUMB_LIMIT: usize = 24 << 20;
+/// Graphics drivers round up, so small pictures take more room than they need.
+const LEAST_THUMB: usize = 16 << 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
@@ -195,8 +200,17 @@ struct Prepared {
     size: Option<IDWriteTextLayout>,
 }
 
+/// A thumbnail that is ready.
+struct Ready {
+    stamp: Stamp,
+    /// With its size in real pixels, or `None` when Windows could not make it.
+    picture: Option<(ID2D1Bitmap1, u32, u32)>,
+}
+
 pub struct Renderer {
     context: ID2D1DeviceContext,
+    device: ID2D1Device,
+    adapter: Option<IDXGIAdapter3>,
     swap: IDXGISwapChain1,
     brush: ID2D1SolidColorBrush,
     star: ID2D1PathGeometry1,
@@ -212,6 +226,9 @@ pub struct Renderer {
     clusters: Vec<DWRITE_CLUSTER_METRICS>,
     /// `None` for icons that Windows could not give.
     icons: Cache<Icon, Option<ID2D1Bitmap1>>,
+    thumbs: Cache<Thumb, Ready>,
+    /// How many thumbnails were missing on screen in the last frame, and near it as well.
+    pub missing: (usize, usize),
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
     edit_scroll: f32,
@@ -271,10 +288,10 @@ impl Renderer {
             let _ = dxgi.SetMaximumFrameLatency(1);
             let factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let context = factory
-                .CreateDevice(&dxgi)?
-                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
-            let output: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
+            let device: ID2D1Device = factory.CreateDevice(&dxgi)?;
+            let context = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            let adapter = dxgi.GetAdapter()?;
+            let output: IDXGIFactory2 = adapter.GetParent()?;
             let size = (size.0.max(1), size.1.max(1));
             let swap = output.CreateSwapChainForHwnd(
                 &dxgi,
@@ -347,6 +364,8 @@ impl Renderer {
 
             let renderer = Renderer {
                 context,
+                device,
+                adapter: adapter.cast().ok(),
                 swap,
                 brush,
                 star,
@@ -360,6 +379,8 @@ impl Renderer {
                 texts: Default::default(),
                 clusters: Vec::new(),
                 icons: Cache::new(ICON_LIMIT),
+                thumbs: Cache::new(THUMB_LIMIT),
+                missing: (0, 0),
                 wants: Vec::new(),
                 edit_scroll: 0.0,
             };
@@ -426,13 +447,54 @@ impl Renderer {
         changed
     }
 
-    /// Icons of items in folders left behind are of no more use.
+    /// Icons and thumbnails of items in folders left behind are of no more use.
     pub fn forget_icons(&mut self, shown: &[u64]) {
         self.icons
             .retain(|i| !matches!(&i.what, What::Own(v, _) if !shown.contains(v)));
+        let before = self.thumbs.len();
+        self.thumbs.retain(|t| shown.contains(&t.folder));
+        if self.thumbs.len() < before {
+            // Direct2D and the graphics driver keep what they may need again, unless told.
+            unsafe { self.device.ClearResources(0) };
+        }
+    }
+
+    /// Memory of the graphics card, or the part of ordinary memory it uses, in bytes.
+    pub fn graphics_memory(&self) -> u64 {
+        let used = |group| {
+            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+            let adapter = self.adapter.as_ref()?;
+            unsafe { adapter.QueryVideoMemoryInfo(0, group, &mut info) }.ok()?;
+            Some(info.CurrentUsage)
+        };
+        let groups = [
+            DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+            DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+        ];
+        groups.into_iter().filter_map(used).sum()
+    }
+
+    /// How many thumbnails are kept, and how many bytes they count for.
+    pub fn thumbs_kept(&self) -> (usize, usize) {
+        (self.thumbs.len(), self.thumbs.bytes())
+    }
+
+    pub fn add_thumb(&mut self, thumb: Thumb, stamp: Stamp, new: Option<&Picture>) -> Result<()> {
+        let bitmap = self.bitmap(new)?;
+        let bytes = new.map_or(0, |p| p.pixels.len().max(LEAST_THUMB));
+        let picture = bitmap.zip(new).map(|(b, p)| (b, p.width, p.height));
+        self.thumbs.insert(thumb, Ready { stamp, picture }, bytes);
+        Ok(())
     }
 
     pub fn add_icon(&mut self, icon: Icon, picture: Option<&Picture>) -> Result<()> {
+        let bitmap = self.bitmap(picture)?;
+        let bytes = picture.map_or(0, |p| p.pixels.len());
+        self.icons.insert(icon, bitmap, bytes);
+        Ok(())
+    }
+
+    fn bitmap(&self, picture: Option<&Picture>) -> Result<Option<ID2D1Bitmap1>> {
         let bitmap = picture.map(|p| unsafe {
             self.context.CreateBitmap(
                 D2D_SIZE_U {
@@ -452,9 +514,7 @@ impl Renderer {
                 },
             )
         });
-        let bytes = picture.map_or(0, |p| p.pixels.len());
-        self.icons.insert(icon, bitmap.transpose()?, bytes);
-        Ok(())
+        bitmap.transpose()
     }
 
     /// The characters of a text and how wide they are.
@@ -747,6 +807,8 @@ impl Renderer {
             self.context.Clear(Some(&color(BACKGROUND)));
             self.wants.clear();
             self.icons.next_frame();
+            self.thumbs.next_frame();
+            self.missing = (0, 0);
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
                 items = items.and(self.pane(scene, p));
@@ -865,6 +927,97 @@ impl Renderer {
         }
     }
 
+    /// Asks for the thumbnail of an item, unless it is there already or cannot be.
+    fn find_thumb(&mut self, pane: &PaneScene, i: usize) -> Option<Thumb> {
+        let items = &pane.view.items;
+        let facts = items.facts(i);
+        let name = items.name(i);
+        // Programs and shortcuts have icons of their own instead.
+        let ext = match facts.kind {
+            Kind::File if !facts.own_icon => folded_extension(name),
+            Kind::PinnedFile if !listing::carries_icon(name) => {
+                folded_extension(listing::last_part(name))
+            }
+            _ => return None,
+        };
+        if ext.is_empty() {
+            return None;
+        }
+        match thumbs::known_type(&ext) {
+            Some(true) => {}
+            Some(false) => return None,
+            None => {
+                let want = Want::HasThumbs(ext);
+                if !self.wants.contains(&want) {
+                    self.wants.push(want);
+                }
+                return None;
+            }
+        }
+        let thumb = Thumb {
+            folder: pane.shown.0,
+            name: name.to_vec(),
+        };
+        let stamp = Stamp {
+            modified: facts.modified,
+            size: facts.size,
+            pixels: (pane.view.grid.icon() * self.dpi / 96.0).round() as u32,
+        };
+        // An older one stays until the new one is there.
+        if self.thumbs.get(&thumb).is_none_or(|t| t.stamp != stamp) {
+            let name = PathBuf::from(listing::os_string(name));
+            let path = match &pane.shown.1 {
+                Location::Folder(folder) => folder.join(name),
+                _ => name,
+            };
+            self.missing.1 += 1;
+            self.wants.push(Want::Thumb(thumb.clone(), stamp, path));
+        }
+        Some(thumb)
+    }
+
+    /// Draws the thumbnail of an item in place of its icon. Returns false if there is none.
+    fn thumb(&mut self, pane: &PaneScene, i: usize, x: f32, y: f32, size: f32) -> bool {
+        let Some(thumb) = self.find_thumb(pane, i) else {
+            return false;
+        };
+        let Some(ready) = self.thumbs.get(&thumb) else {
+            return false;
+        };
+        let (stamp, picture) = (ready.stamp, ready.picture.clone());
+        let Some((bitmap, w, h)) = &picture else {
+            return false;
+        };
+        let scale = self.dpi / 96.0;
+        // One made for another size of tiles fills the new size, unless the picture is small.
+        let full = (*w).max(*h) == stamp.pixels;
+        let wanted = (size * scale).round();
+        let factor = if full {
+            wanted / stamp.pixels as f32
+        } else {
+            1f32.min(wanted / (*w).max(*h) as f32)
+        };
+        let exact = factor == 1.0;
+        let (w, h) = (*w as f32 * factor / scale, *h as f32 * factor / scale);
+        // At the bottom, next to its name.
+        let r = Rect {
+            x: self.snap(x + (size - w) / 2.0),
+            y: self.snap(y + size - h),
+            w,
+            h,
+        };
+        let how = if exact {
+            D2D1_INTERPOLATION_MODE_LINEAR
+        } else {
+            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
+        };
+        unsafe {
+            self.context
+                .DrawBitmap(bitmap, Some(&d2d(r)), 1.0, how, None, None);
+        }
+        true
+    }
+
     /// For when Windows has no icon to give.
     fn plain_icon(&self, what: &What, r: Rect) {
         let part = |x: f32, y: f32, w: f32, h: f32| Rect {
@@ -903,7 +1056,9 @@ impl Renderer {
         {
             what = own;
         }
-        self.icon(Some(&pane.shown.1), &what, x, y, size);
+        if list || !self.thumb(pane, i, x, y, size) {
+            self.icon(Some(&pane.shown.1), &what, x, y, size);
+        }
         if is_shortcut(pane.view.items.name(i)) {
             self.shortcut_mark(x, y, size);
         }
@@ -1097,6 +1252,8 @@ impl Renderer {
         };
         let mark = if pane.active { SELECTED } else { SELECTED_DIM };
         let mut on_top = None;
+        let seen = visible.clone();
+        let missing = self.missing.1;
         for i in visible {
             if !self.texts[p].items.contains_key(&i) {
                 let prepared = self.prepare(scene, p, i)?;
@@ -1120,6 +1277,16 @@ impl Renderer {
             let (x, y) = self.item(p, pane, i, r);
             self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
             self.star(p, pane, i, r);
+        }
+        // The rows next to the screen get their thumbnails before they come into view, but after
+        // those that can be seen.
+        if !view.grid.list {
+            self.missing.0 += self.missing.1 - missing;
+            let columns = view.grid.columns();
+            let after = seen.end..(seen.end + columns).min(view.items.len());
+            for i in after.chain(seen.start.saturating_sub(columns)..seen.start) {
+                self.find_thumb(pane, i);
+            }
         }
         // Last, because it covers the row below.
         let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
@@ -1153,6 +1320,13 @@ impl Renderer {
         let r = pane.view.grid.star(tile, names);
         if hot {
             self.round(r, 4.0, HOVER_BAR);
+        } else if !pane.view.grid.list && pane.view.grid.level > 1 {
+            // There it may lie on a picture.
+            unsafe {
+                self.brush.SetOpacity(0.6);
+                self.round(r, 4.0, 0x000000);
+                self.brush.SetOpacity(1.0);
+            }
         }
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + 0.5);
         if starred {

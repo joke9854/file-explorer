@@ -38,6 +38,18 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
         Some(&slot.value)
     }
 
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     pub fn insert(&mut self, key: K, value: V, bytes: usize) {
         // Even an empty slot takes some room.
         let bytes = bytes + 64;

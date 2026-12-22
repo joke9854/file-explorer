@@ -1,10 +1,10 @@
-//! Loads icons from Windows in the background.
+//! Loads icons and thumbnails from Windows in the background.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::*;
@@ -16,6 +16,7 @@ use windows::core::{Interface, PCWSTR};
 
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
+use super::thumbs::{self, Source, Stamp, Thumb};
 use super::{News, Post};
 use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
@@ -46,6 +47,9 @@ pub enum Want {
     /// With the path to ask, if it is about one item.
     Icon(Icon, Option<PathBuf>),
     TypeName(Option<Vec<u16>>),
+    /// Whether files with this folded extension have thumbnails.
+    HasThumbs(Vec<u16>),
+    Thumb(Thumb, Stamp, PathBuf),
 }
 
 /// Colours are blue, green, red, alpha, already multiplied by alpha.
@@ -65,19 +69,40 @@ struct Queue {
 
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 
+impl Picture {
+    /// No colour can be stronger than its alpha; some pictures get this wrong and glow.
+    pub fn limit_to_alpha(&mut self) {
+        for p in self.pixels.as_chunks_mut::<4>().0 {
+            let a = p[3];
+            p[..3].iter_mut().for_each(|v| *v = (*v).min(a));
+        }
+    }
+}
+
 /// A few threads working through what is wanted.
-#[derive(Default)]
 struct Lane {
     shared: Shared,
     idle: bool,
+    /// How many threads it may have.
+    most: usize,
 }
 
 /// Icons of types only need the registry. Icons of items need their drive, which may be slow
-/// or gone, so every drive has a lane of its own. The one for types has no name.
+/// or gone, so every drive has a lane of its own, and another one for its thumbnails.
 pub struct Loader {
     post: Post,
-    lanes: HashMap<String, Lane>,
+    lanes: HashMap<Name, Lane>,
+    /// Nothing is read from this drive, because someone wants to take it out since then.
+    held: Option<(String, Instant)>,
 }
+
+/// The drive, which is empty for types, and whether it is the lane for thumbnails.
+type Name = (String, bool);
+
+/// How long at most a drive is left alone when it turns out to stay.
+const HOLD: Duration = Duration::from_secs(10);
+/// Several at a time, so that a huge or damaged picture does not hold up the others.
+const THUMB_WORKERS: usize = 3;
 
 /// Threads without work end after this long, and what Windows loaded for them goes with them.
 const REST: Duration = Duration::from_secs(20);
@@ -87,36 +112,68 @@ impl Loader {
         Loader {
             post,
             lanes: HashMap::new(),
+            held: None,
         }
+    }
+
+    /// Lets go of a drive that is about to be taken out. Waits for a moment until nothing on it
+    /// is being read any more.
+    pub fn let_go(&mut self, volume: String) {
+        let until = Instant::now() + Duration::from_millis(500);
+        for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
+            lane.want(Vec::new(), &self.post);
+            while !lane.shared.0.lock().unwrap().busy.is_empty() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        self.held = Some((volume, Instant::now()));
+    }
+
+    /// The drive stays after all, or the person went somewhere else.
+    pub fn resume(&mut self) {
+        self.held = None;
     }
 
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
     pub fn want(&mut self, wants: Vec<Want>) {
-        let mut sorted: HashMap<String, Vec<Want>> = HashMap::new();
+        self.held.take_if(|held| held.1.elapsed() > HOLD);
+        let mut sorted: HashMap<Name, Vec<Want>> = HashMap::new();
         for want in wants.into_iter().rev() {
-            sorted.entry(want.lane()).or_default().push(want);
+            let name = want.lane();
+            if self.held.as_ref().is_none_or(|held| held.0 != name.0) {
+                sorted.entry(name).or_default().push(want);
+            }
         }
         for (name, lane) in &mut self.lanes {
             lane.want(sorted.remove(name).unwrap_or_default(), &self.post);
         }
         for (name, wants) in sorted {
-            self.lanes.entry(name).or_default().want(wants, &self.post);
+            let most = if name.1 { THUMB_WORKERS } else { 1 };
+            let new = Lane {
+                shared: Default::default(),
+                idle: true,
+                most,
+            };
+            self.lanes
+                .entry(name)
+                .or_insert(new)
+                .want(wants, &self.post);
         }
     }
 }
 
 impl Want {
-    fn lane(&self) -> String {
+    fn lane(&self) -> Name {
         match self {
-            Want::Icon(_, Some(path)) => listing::volume(path),
-            Want::Icon(_, None) | Want::TypeName(_) => String::new(),
+            Want::Icon(_, Some(path)) => (listing::volume(path), false),
+            Want::Thumb(_, _, path) => (listing::volume(path), true),
+            _ => (String::new(), false),
         }
     }
 }
 
 impl Lane {
     fn want(&mut self, wants: Vec<Want>, post: &Post) {
-        const MOST: usize = 1;
         let idle = wants.is_empty();
         if idle && self.idle {
             return;
@@ -128,7 +185,7 @@ impl Lane {
         let Queue { wants, busy, .. } = &mut *q;
         wants.retain(|w| !busy.contains(w));
         more.notify_all();
-        while q.workers < MOST.min(q.wants.len() + q.busy.len()) {
+        while q.workers < self.most.min(q.wants.len() + q.busy.len()) {
             q.workers += 1;
             let (shared, post) = (self.shared.clone(), post.clone());
             std::thread::spawn(move || work(&shared, &post));
@@ -138,6 +195,7 @@ impl Lane {
 
 fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
     let _com = Com::start();
+    let mut thumbs = Source::default();
     loop {
         let want = {
             let mut q = queue.lock().unwrap();
@@ -162,6 +220,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
             Want::TypeName(ext) => {
                 shell::type_name(ext.as_deref());
                 post.send(News::TypeName);
+            }
+            Want::HasThumbs(ext) => {
+                thumbs::find_type(ext);
+                post.send(News::TypeName);
+            }
+            Want::Thumb(thumb, stamp, path) => {
+                let picture = thumbs.load(path, stamp.pixels);
+                post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
         queue.lock().unwrap().busy.retain(|w| *w != want);
@@ -224,11 +290,7 @@ fn image(item: &IShellItem, px: u32) -> Option<Picture> {
         if picture.pixels.iter().skip(3).step_by(4).all(|&a| a == 0) {
             return None;
         }
-        for p in picture.pixels.as_chunks_mut::<4>().0 {
-            // No colour can be stronger than its alpha; some icons get this wrong and glow.
-            let a = p[3];
-            p[..3].iter_mut().for_each(|v| *v = (*v).min(a));
-        }
+        picture.limit_to_alpha();
         Some(picture)
     }
 }
@@ -330,7 +392,7 @@ fn from_icon(icon: HICON) -> Option<Picture> {
     }
 }
 
-fn pixels(bitmap: HBITMAP) -> Option<Picture> {
+pub fn pixels(bitmap: HBITMAP) -> Option<Picture> {
     unsafe {
         let mut shape = BITMAP::default();
         let size = size_of::<BITMAP>() as i32;

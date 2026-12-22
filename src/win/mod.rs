@@ -7,6 +7,7 @@ mod render;
 mod shell;
 mod store;
 mod system;
+mod thumbs;
 mod title;
 
 use std::cell::RefCell;
@@ -46,6 +47,7 @@ use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
 use render::{Bar, Hit, On, PART_GAP, PART_PAD, PaneScene, Renderer, Scene};
 use store::Store;
+use thumbs::{Stamp, Thumb};
 
 const NEWS: u32 = WM_APP + 1;
 const TIMER_LOADING: usize = 1;
@@ -83,7 +85,9 @@ enum News {
         items: Listing,
     },
     Icon(Icon, Option<Picture>),
+    /// Something about a type became known: its name, or whether it has thumbnails.
     TypeName,
+    Thumb(Thumb, Stamp, Option<Picture>),
     Places(Vec<Place>),
     Drives(Vec<Drive>),
     Drive(Drive),
@@ -249,6 +253,25 @@ struct Bench {
     /// How long it took to show each of the other tabs, and when the last one was asked for.
     tabs: Vec<f64>,
     asked: Option<Instant>,
+    /// Only for folders with thumbnails.
+    photos: Option<Photos>,
+}
+
+/// Measures thumbnails: how fast a new screen of them fills, whether slow scrolling is quick
+/// enough for them, and what is left of them after leaving the folder.
+#[derive(Default)]
+struct Photos {
+    /// Before the first picture, and the most at any time, in bytes.
+    memory: (usize, usize),
+    graphics: (u64, u64),
+    since: Option<Instant>,
+    /// How long each screen took, in milliseconds.
+    screens: Vec<f64>,
+    /// Frames of scrolling slowly, and how many of them lacked something on screen.
+    slow: (usize, usize),
+    /// How long drawing those took.
+    frames: Vec<f64>,
+    left: Option<Instant>,
 }
 
 /// What the command line asks for.
@@ -260,6 +283,8 @@ struct Options {
     list: bool,
     /// Only to measure what icons cost.
     no_icons: bool,
+    /// Measure thumbnails as well.
+    photos: bool,
 }
 
 const BENCH_FRAMES: usize = 240;
@@ -286,6 +311,8 @@ pub fn run() {
             options.list = true;
         } else if a == "--no-icons" {
             options.no_icons = true;
+        } else if a == "--photos" {
+            options.photos = true;
         } else {
             start = Some(PathBuf::from(a));
         }
@@ -412,6 +439,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 report: String::new(),
                 tabs: vec![],
                 asked: None,
+                photos: options.photos.then(Photos::default),
             }),
         };
         // Read the folder while the graphics start, so the first picture has content.
@@ -951,8 +979,9 @@ impl App {
             self.selection_changed(opened.map_or(0, |p| 1 - p), false);
         }
         self.active_changed();
-        if let Some(p) = opened {
-            self.load(p);
+        match opened {
+            Some(p) => self.load(p),
+            None => self.forget_icons(),
         }
         self.redraw();
     }
@@ -998,6 +1027,9 @@ impl App {
     /// Starts reading the current folder of a pane. The window stays usable meanwhile.
     fn load(&mut self, p: usize) {
         self.hide_tip();
+        if let Some(loader) = &mut self.loader {
+            loader.resume();
+        }
         self.hover = None;
         if p == self.tabs.now.active {
             self.active_changed();
@@ -1038,6 +1070,16 @@ impl App {
                 self.redraw();
             }
             News::TypeName => self.redraw(),
+            News::Thumb(thumb, stamp, picture) => {
+                // The folder may have been left, or its tab closed, while this was made.
+                let mut panes = self.tabs.now.panes.iter();
+                if panes.any(|p| p.shown.0 == thumb.folder)
+                    && let Some(r) = &mut self.renderer
+                {
+                    let _ = r.add_thumb(thumb, stamp, picture.as_ref());
+                    self.redraw();
+                }
+            }
             News::Places(places) => {
                 self.sidebar.places = places;
                 self.sidebar_changed();
@@ -1078,10 +1120,7 @@ impl App {
                 self.rehover();
             }
             Change::Opened { reveal } => {
-                let shown: Vec<u64> = self.tabs.now.panes.iter().map(|p| p.shown.0).collect();
-                if let Some(r) = &mut self.renderer {
-                    r.forget_icons(&shown);
-                }
+                self.forget_icons();
                 self.items_replaced(p);
                 if reveal {
                     self.selection_changed(p, false);
@@ -1095,6 +1134,14 @@ impl App {
             self.hold = false;
         }
         self.redraw();
+    }
+
+    /// Keeps only the icons and thumbnails of the folders on screen.
+    fn forget_icons(&mut self) {
+        let shown: Vec<u64> = self.tabs.now.panes.iter().map(|p| p.shown.0).collect();
+        if let Some(r) = &mut self.renderer {
+            r.forget_icons(&shown);
+        }
     }
 
     fn items_replaced(&mut self, p: usize) {
@@ -1177,6 +1224,11 @@ impl App {
                 for pane in &mut self.tabs.now.panes {
                     if let Some(folder) = pane.folder.take_if(|f| f.is(handle)) {
                         folder.let_go();
+                        if let (Some(loader), Location::Folder(path)) =
+                            (&mut self.loader, pane.here())
+                        {
+                            loader.let_go(listing::volume(path));
+                        }
                     }
                 }
             }
@@ -1184,6 +1236,9 @@ impl App {
                 self.refresh_where(|p| p.folder.is_none());
             }
             DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE => {
+                if let Some(loader) = &mut self.loader {
+                    loader.resume();
+                }
                 self.drives_asked = None;
                 self.ask_drives();
                 self.refresh_where(|p| *p.here() == Location::Drives || p.folder.is_none());
@@ -2142,6 +2197,10 @@ impl App {
                 problem: e.problem.as_deref(),
             },
         };
+        let graphics = self.renderer.as_ref().filter(|_| self.stats.shown);
+        let graphics = graphics.map_or(Default::default(), |r| {
+            (r.graphics_memory() as f64 / 1_048_576.0, r.thumbs_kept())
+        });
         let stats = self.stats.shown.then(|| {
             let scroll = match self.wheel_step {
                 None => "none yet".into(),
@@ -2151,12 +2210,15 @@ impl App {
                 }
             };
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nLast scroll: {scroll}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
                 self.stats.frame,
-                system::memory() as f64 / 1_048_576.0
+                system::memory() as f64 / 1_048_576.0,
+                graphics.0,
+                graphics.1.0,
+                graphics.1.1 as f64 / 1_048_576.0,
             )
         });
         let frame = self.frame();
@@ -2214,8 +2276,98 @@ impl App {
 
     // Measuring -------------------------------------------------------------
 
+    /// Returns whether there is more to do.
+    fn bench_photos(&mut self) -> bool {
+        const SCREENS: usize = 6;
+        const SLOW: usize = 400;
+        let Some(mut photos) = self.bench.as_mut().and_then(|b| b.photos.take()) else {
+            return false;
+        };
+        let leaving = photos.left.is_some();
+        let filling = photos.screens.len() < SCREENS;
+        if !leaving {
+            let n = photos.screens.len();
+            for pane in &mut self.tabs.now.panes {
+                let view = &mut pane.view;
+                if filling && photos.since.is_none() {
+                    // Not where the earlier scrolling went.
+                    view.jump(view.grid.max_scroll() * (n as f64 + 0.4) / SCREENS as f64);
+                } else if !filling {
+                    view.jump_by(6.0);
+                }
+            }
+        }
+        if filling && photos.since.is_none() {
+            photos.since = Some(Instant::now());
+        }
+        self.paint();
+        let missing = self.renderer.as_ref().map_or((0, 0), |r| r.missing);
+        let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
+        photos.memory.1 = photos.memory.1.max(system::memory());
+        photos.graphics.1 = photos.graphics.1.max(graphics);
+        if let Some(left) = photos.left {
+            if left.elapsed() < Duration::from_secs(3) {
+                self.bench.as_mut().unwrap().photos = Some(photos);
+                return true;
+            }
+            photos.memory.0 = system::memory();
+            photos.graphics.0 = graphics;
+            let mb = |bytes: f64| bytes / 1_048_576.0;
+            photos.screens.sort_by(f64::total_cmp);
+            photos.frames.sort_by(f64::total_cmp);
+            let report = format!(
+                "photos: a new screen filled in {:.0} ms typical, {:.0} ms worst\n\
+                 photos: scrolling slowly, {} of {} frames lacked a thumbnail on screen\n\
+                 photos: drawing a frame then: {:.2} ms typical, {:.2} ms worst\n\
+                 photos: memory: {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: memory for graphics: {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: old graphics objects: {}\nphotos: types: {}\n",
+                photos.screens[SCREENS / 2],
+                photos.screens[SCREENS - 1],
+                photos.slow.1,
+                photos.slow.0,
+                photos.frames[SLOW / 2],
+                photos.frames[SLOW - 1],
+                mb(photos.memory.1 as f64),
+                mb(photos.memory.0 as f64),
+                mb(photos.graphics.1 as f64),
+                mb(photos.graphics.0 as f64),
+                system::graphics_objects(),
+                thumbs::types_with_thumbnails(),
+            );
+            self.bench.as_mut().unwrap().report += &report;
+            return false;
+        }
+        if let (true, Some(since)) = (filling, photos.since) {
+            let waited = since.elapsed();
+            // The first frame does not know yet which types have thumbnails.
+            let known = photos.screens.len() > 1 || waited > Duration::from_millis(100);
+            if (missing.1 == 0 && known) || waited > Duration::from_secs(20) {
+                photos.screens.push(waited.as_secs_f64() * 1000.0);
+                photos.since = None;
+            }
+        } else {
+            photos.slow.0 += 1;
+            photos.slow.1 += (missing.0 > 0) as usize;
+            photos.frames.push(self.stats.frame);
+            if photos.slow.0 == SLOW {
+                photos.left = Some(Instant::now());
+                for p in 0..self.tabs.now.panes.len() {
+                    self.go_in(p, Visit::new(Location::Home));
+                }
+            }
+        }
+        self.bench.as_mut().unwrap().photos = Some(photos);
+        true
+    }
+
     fn bench_step(&mut self) -> bool {
         let started = Instant::now();
+        if let Some(b) = &self.bench
+            && b.frames.len() == BENCH_FRAMES
+        {
+            return self.bench_photos() || self.bench_end();
+        }
         // First every tab once, until the first one is shown again.
         if self.tabs.len() > 1
             && let Some(mut b) = self.bench.take()
@@ -2307,8 +2459,21 @@ impl App {
             }
             return true;
         }
-        let _ = std::fs::write(&b.output, report);
-        self.bench = None;
+        b.report = report;
+        if b.photos.is_some() {
+            for p in 0..self.tabs.now.panes.len() {
+                self.activate(p);
+                self.switch_view();
+            }
+            return true;
+        }
+        self.bench_end()
+    }
+
+    fn bench_end(&mut self) -> bool {
+        if let Some(b) = self.bench.take() {
+            let _ = std::fs::write(&b.output, b.report);
+        }
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         false
     }

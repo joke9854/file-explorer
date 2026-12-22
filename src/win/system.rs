@@ -20,7 +20,9 @@ use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows::Win32::System::Threading::{
+    GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources, GetProcessTimes,
+};
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::PCWSTR;
 
@@ -43,6 +45,11 @@ pub fn memory() -> usize {
         let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut old).cast(), size);
         old.PrivateUsage
     }
+}
+
+/// How many bitmaps and other old graphics objects this program holds.
+pub fn graphics_objects() -> u32 {
+    unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) }
 }
 
 /// What kind of file something is. This does not open it, but its drive may be slow.

@@ -42,6 +42,7 @@ $before = Snapshot
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int w, int h, bool draw);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
@@ -580,6 +581,123 @@ Check ((Favourites).Count -eq 5) 'neither window loses what the other pinned'
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
 
+# Thumbnails. Every picture has a colour of its own, which is looked for on the screen.
+$photos = "$root/photos"
+New-Item -ItemType Directory $photos, "$root/many" -Force | Out-Null
+$jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
+$png = [Drawing.Imaging.ImageFormat]::Png
+function Paint($file, $w, $h, $colour, $format, $alpha = 255, $text = '') {
+    $depth = if ($alpha -lt 255) { [Drawing.Imaging.PixelFormat]::Format32bppArgb } else { [Drawing.Imaging.PixelFormat]::Format24bppRgb }
+    $picture = [Drawing.Bitmap]::new($w, $h, $depth)
+    $g = [Drawing.Graphics]::FromImage($picture)
+    $g.Clear([Drawing.Color]::FromArgb($alpha, $colour[0], $colour[1], $colour[2]))
+    if ($text) { $g.DrawString($text, [Drawing.Font]::new('Arial', $h / 4), [Drawing.Brushes]::White, 20, 20) }
+    $g.Dispose()
+    $picture.Save($file, $format)
+    $picture.Dispose()
+}
+$colours = @{ landscape = 200, 30, 120; portrait = 30, 160, 60; panorama = 220, 150, 20; tiny = 40, 90, 230; online = 30, 200, 200; huge = 150, 60, 220 }
+$pulse.at = [DateTime]::UtcNow; $pulse.step = 'making pictures'
+Paint "$photos/landscape.jpg" 3000 2000 $colours.landscape $jpeg
+Paint "$photos/portrait.jpg" 2000 3000 $colours.portrait $jpeg
+Paint "$photos/panorama with a name that needs several lines.png" 4000 600 $colours.panorama $png
+Paint "$photos/tiny.png" 32 24 $colours.tiny $png
+Paint "$photos/half see-through.png" 400 400 (255, 0, 0) $png 128
+Paint "$photos/huge.jpg" 12000 9000 $colours.huge $jpeg
+Paint "$photos/online only.jpg" 800 600 $colours.online $jpeg
+[IO.File]::SetAttributes("$photos/online only.jpg", 'Offline')
+[IO.File]::WriteAllBytes("$photos/damaged.jpg", [byte[]](1..255))
+[IO.File]::WriteAllBytes("$photos/cut off.jpg", [IO.File]::ReadAllBytes("$photos/portrait.jpg")[0..4000])
+[IO.File]::WriteAllBytes("$photos/empty.png", @())
+'text' | Set-Content "$photos/notes.txt"
+foreach ($n in 'video.mp4', 'document.pdf', 'letter.docx') { [IO.File]::WriteAllBytes("$photos/$n", [byte[]](1..100)) }
+foreach ($n in 0..39) { Paint "$root/base$n.jpg" 1600 1200 ((60 + 4 * $n), (200 - 4 * $n), (($n * 37) % 200)) $jpeg 255 "$n" }
+foreach ($n in 1..4000) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/many/IMG_20261222_$n.jpg") }
+$pulse.at = [DateTime]::UtcNow
+
+# Whether a colour is on the screen, waiting for it a while.
+function Seen($colour, $seconds = 10) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = "colour $colour"
+    $until = [DateTime]::UtcNow.AddSeconds($seconds)
+    do {
+        $picture = [Drawing.Bitmap]::new(1000, 700)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(4, 4, 0, 0, $picture.Size)
+        # Larger than the steps, so that nothing on screen is missed.
+        for ($y = 130; $y -lt 690; $y += 6) {
+            for ($x = 210; $x -lt 980; $x += 6) {
+                $c = $picture.GetPixel($x, $y)
+                if ([Math]::Abs($c.R - $colour[0]) -lt 9 -and [Math]::Abs($c.G - $colour[1]) -lt 9 -and [Math]::Abs($c.B - $colour[2]) -lt 9) { return $true }
+            }
+        }
+        Start-Sleep -Milliseconds 100
+    } while ([DateTime]::UtcNow -lt $until)
+    $false
+}
+function Zoom($x, $y, $by) {
+    Point $x $y
+    [Native.Mouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+    [Native.Mouse]::mouse_event(0x800, 0, 0, $by, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 100
+    [Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
+}
+Remove-Item $settings
+$photosBefore = Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+Start-App "`"$photos`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Send '{ESC}'
+foreach ($n in 'portrait', 'landscape', 'panorama', 'tiny') { Check (Seen $colours[$n]) "a thumbnail of $n" }
+Check (Seen (141, 14, 16)) 'half see-through lets the background through'
+Shot 'photos-small'
+Check (Seen $colours.huge 60) 'a thumbnail of a huge picture'
+Check (-not (Seen $colours.online 1)) 'a file that is only online is not opened for its thumbnail'
+Send '^i'
+Zoom 400 200 120
+Zoom 400 200 120
+Start-Sleep 2
+Shot 'photos-medium'
+Send '^{+}'
+Send '^{+}'
+Start-Sleep 2
+Shot 'photos-large'
+Zoom 400 200 -120
+# Nothing holds on to the pictures.
+foreach ($file in Get-ChildItem $photos -File) { [IO.File]::Open($file.FullName, 'Open', 'Read', 'None').Dispose() }
+'ok: every picture could be opened by one program alone'
+if (Compare-Object $photosBefore (Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" })) { throw 'The pictures were changed' }
+# The same picture with other contents.
+Send '^i'
+Paint "$photos/huge.jpg" 900 600 (250, 250, 90) $jpeg
+Send 'huge'
+Check (Seen (250, 250, 90)) 'a changed picture gets a new thumbnail'
+Send '^d'
+Send '%{HOME}'
+Check (Seen (250, 250, 90)) 'a favourite has a thumbnail on the Home page'
+Shot 'favourite-photo'
+# Leaving while thumbnails are being made: another tab, another size, a second pane, and a drive
+# that disappears.
+GoTo "$root\many" 'many'
+Send '^t'
+Expect 'Home' 'a tab opened while thumbnails are being made'
+Send '^1'
+Expect 'many' 'and back'
+Send '^{-}'
+Send '^p'
+Send '^{+}'
+Send '{END}'
+Start-Sleep 2
+Shot 'photos-two-panes'
+Send '^p'
+subst X: (Get-Item "$root/many").FullName
+GoTo 'X:\' 'X:'
+Send '{PGDN}'
+subst X: /D
+Expect 'This PC' 'a drive that disappears while thumbnails are being made'
+Stop-App 'after thumbnails'
+Get-Content $settings
+Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
+
 function Bench($name, $folder, $options) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
     $where = if ($folder) { "`"$folder`"" }
@@ -600,6 +718,13 @@ $start + ("tab 0.5 0`n$big" * 20) | Set-Content "$root/20.txt"
 Bench 'bench-20-tabs' '' "--settings `"$root/20.txt`""
 "${start}tab 0.5 0`n$big$big" | Set-Content "$root/two.txt"
 Bench 'bench-two-panes' '' "--settings `"$root/two.txt`""
+# Tiles of 128, with every thumbnail made for the first time, and then again from Windows' cache.
+$many = "pane grid name up - - - - $((Get-Item "$root/many").FullName)`nsize 128`n"
+"${start}tab 0.5 0`n$many" | Set-Content "$root/photos.txt"
+Bench 'bench-photos' '' "--photos --settings `"$root/photos.txt`""
+Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
+"${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
+Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
