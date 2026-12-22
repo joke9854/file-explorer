@@ -564,8 +564,7 @@ impl App {
             WM_NCMOUSEMOVE => {
                 self.track(true);
                 self.set_hover(button(wp).map(Hit::Title));
-                // Windows would show little yellow texts on the buttons.
-                button(wp)?;
+                return None;
             }
             WM_NCMOUSELEAVE => {
                 self.tracking_title = false;

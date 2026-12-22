@@ -328,28 +328,9 @@ Drag 700 20 @((710, 30), (730, 50), (740, 60))
 Check ($place -ne (Place)) 'the window can be moved by its title bar'
 $right = Width
 Point ($right - 69) 18
-Start-Sleep 2
-Shot 'snap-menu'
-# CONTROL-BEGIN
-$pad = Start-Process notepad -PassThru
-Start-Sleep 4
-$pad.Refresh()
-$ours = $app; $app = $pad
-[Native.Mouse]::MoveWindow($pad.MainWindowHandle, 4, 4, 900, 600, $true) | Out-Null
 Start-Sleep 1
-$r = (Place).Split(' ')
-foreach ($i in 0..10) { [Native.Mouse]::SetCursorPos([int]$r[2] - 72 + $i % 3, [int]$r[1] + 16) | Out-Null; Start-Sleep -Milliseconds 150 }
-Start-Sleep 2
-Shot 'control-snap'
-$pad.Kill()
-$app = $ours
-Start-Sleep 1
-[Native.Mouse]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
-foreach ($i in 0..10) { Point ($right - 72 + $i % 3) 18; Start-Sleep -Milliseconds 150 }
-Start-Sleep 2
-Shot 'snap-menu-2'
-[Windows.Forms.SendKeys]::SendWait('{ESC}')
-# CONTROL-END
+# These machines show no menu of layouts, not even for Notepad, so that is only seen on a real PC.
+Shot 'maximise-button'
 Click ($right - 69) 18
 Start-Sleep 1
 Check ([Native.Mouse]::IsZoomed($app.MainWindowHandle)) 'the button maximises'
@@ -388,6 +369,8 @@ if (-not $app.WaitForExit(5000)) { $app.Kill(); throw 'It did not close' }
 if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode)" }
 
 # Everything comes back.
+# Resting on a button would bring up Windows' own little text, which counts as a window.
+[Native.Mouse]::SetCursorPos(500, 500) | Out-Null
 Get-Content $settings
 Start-App ''
 Expect 'second' 'started where it ended'
