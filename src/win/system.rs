@@ -2,11 +2,13 @@
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 
 use windows::Win32::Foundation::{FILETIME, GlobalFree, HANDLE, HGLOBAL, HWND, SYSTEMTIME};
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
+use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
@@ -41,6 +43,13 @@ pub fn memory() -> usize {
         let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut old).cast(), size);
         old.PrivateUsage
     }
+}
+
+/// What kind of file something is. This does not open it, but its drive may be slow.
+pub fn attributes(path: &Path) -> Option<u32> {
+    let name = terminated(path.as_os_str());
+    let found = unsafe { GetFileAttributesW(PCWSTR(name.as_ptr())) };
+    (found != INVALID_FILE_ATTRIBUTES).then_some(found)
 }
 
 /// Milliseconds since Windows created this process.

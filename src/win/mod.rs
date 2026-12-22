@@ -28,12 +28,13 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
+use file_explorer::favourites;
 use file_explorer::field::{Field, Go};
 use file_explorer::format;
 use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
-use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
+use file_explorer::listing::{self, Column, Listing, Location, Order};
 use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
@@ -55,6 +56,8 @@ const TIMER_HOLD: usize = 5;
 const TIMER_SAVE: usize = 6;
 /// Changes are written down this long after they were made, in case the app cannot end properly.
 const SAVE_AFTER: u32 = 3000;
+const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
+const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
 /// Folders that open faster than this never show "Loading", which would only flicker.
 const LOADING_DELAY: u32 = 150;
 
@@ -371,6 +374,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             show_hidden: session.show_hidden,
             sidebar: Sidebar {
                 places: session.places,
+                favourites: session.favourites,
                 ..Sidebar::default()
             },
             drives_asked: None,
@@ -666,6 +670,8 @@ impl App {
                     {
                         self.open_selected()
                     }
+                    // Twice in a row would undo it, or take off the favourite that moved here.
+                    Some(Hit::Pane(_, On::Star(_))) => self.pressed = None,
                     // A fast second click on a button is just another click.
                     _ => self.mouse_down(point(lp)),
                 }
@@ -728,6 +734,7 @@ impl App {
             show_hidden: self.show_hidden,
             restore: self.restore,
             places: self.sidebar.places.clone(),
+            favourites: self.sidebar.favourites.clone(),
             shown: self.tabs.at(),
             tabs: self.tabs.iter().map(tab).collect(),
         }
@@ -957,7 +964,7 @@ impl App {
             }
             Hit::Pane(p, On::Item(i)) => {
                 let (kind, path) = self.tabs.now.panes[p].item(i)?;
-                (kind != Kind::File).then_some(Location::Folder(path))
+                (!kind.is_file()).then_some(Location::Folder(path))
             }
             _ => None,
         }
@@ -1238,10 +1245,48 @@ impl App {
         let Some((kind, path)) = pane.view.selected.and_then(|i| pane.item(i)) else {
             return;
         };
-        match kind {
-            Kind::File => shell::open(path, self.post.clone(), pane.generation),
-            _ => self.go(Visit::new(Location::Folder(path))),
+        let place = Location::Folder(path.clone());
+        if kind.pinned()
+            && let Some(letter) = place.drive().filter(|d| !shell::drive_exists(*d))
+        {
+            let text = format!("Drive {letter}: is not connected.");
+            return self.show_near_selection(&text);
         }
+        if kind.is_file() {
+            shell::open(path, self.post.clone(), pane.generation);
+        } else {
+            self.go(Visit::new(place));
+        }
+    }
+
+    /// Shows a text below the selected item until something else happens.
+    fn show_near_selection(&mut self, text: &str) {
+        let items = self.area(self.tabs.now.active).items;
+        let view = &self.tabs.now.pane().view;
+        let Some(i) = view.selected else { return };
+        let r = view.grid.tile(i, view.scroll);
+        let (x, y) = (items.x + r.x, items.y + r.y + r.h - 24.0);
+        self.tip = Some((text.encode_utf16().collect(), x, y));
+        self.redraw();
+    }
+
+    // Favourites ------------------------------------------------------------
+
+    /// Makes an item a favourite, or no longer. Changes nothing about the item itself.
+    fn pin(&mut self, p: usize, i: usize) {
+        let Some((kind, path)) = self.tabs.now.panes[p].item(i) else {
+            return;
+        };
+        if !pane::can_be_pinned(kind) {
+            return;
+        }
+        let path = listing::wide(path.as_os_str());
+        favourites::toggle(&mut self.sidebar.favourites, path, !kind.is_file());
+        for p in 0..self.tabs.now.panes.len() {
+            self.items_replaced(p);
+            self.measure_selection(p);
+        }
+        self.sidebar_changed();
     }
 
     // Input -----------------------------------------------------------------
@@ -1482,7 +1527,7 @@ impl App {
                 pane.view.selected = None;
                 self.selection_changed(p, true);
             }
-            On::Empty | On::Column(_) | On::Title | On::Start(_) => {}
+            On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Start(_) => {}
         }
     }
 
@@ -1510,6 +1555,7 @@ impl App {
                 Some(Hit::Dual) => self.switch_dual(),
                 Some(Hit::Path) => self.edit_path(),
                 Some(Hit::Pane(p, On::Column(c))) => self.sort_by(p, c),
+                Some(Hit::Pane(p, On::Star(i))) => self.pin(p, i),
                 Some(Hit::Pane(_, On::Start(restore))) => {
                     self.restore = restore;
                     self.redraw();
@@ -1581,6 +1627,14 @@ impl App {
                 let on_name = x < self.area(p).items.x + name.1 + name.2;
                 let cut = on_name && self.renderer.as_ref()?.is_cut(p, i);
                 cut.then(|| render::shown_name(&pane.view, &self.sidebar, i).0.into())
+            }
+            Hit::Pane(p, On::Star(i)) => {
+                let text = if self.renderer.as_ref()?.starred(p, i) {
+                    UNPIN
+                } else {
+                    PIN
+                };
+                Some(text.encode_utf16().collect())
             }
             Hit::Pane(p, On::Title) => Some(path::full(self.tabs.now.panes[p].here())),
             Hit::Title(Part::Tab(i)) => {
@@ -1818,6 +1872,12 @@ impl App {
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
                     VK_G if ctrl => self.switch_view(),
+                    VK_D if ctrl => {
+                        let p = self.tabs.now.active;
+                        if let Some(i) = self.tabs.now.pane().view.selected {
+                            self.pin(p, i);
+                        }
+                    }
                     VK_H if ctrl => {
                         self.show_hidden = !self.show_hidden;
                         self.refresh_where(|_| true);
@@ -1872,8 +1932,9 @@ impl App {
         // On the Home page the items are known by their titles.
         let mut titles = Vec::new();
         if *self.tabs.now.panes[p].here() == Location::Home {
-            let places = self.sidebar.places.iter();
-            titles.extend(places.map(|p| p.name.encode_utf16().collect()));
+            let view = &self.tabs.now.panes[p].view;
+            let named = 0..view.grid.groups[1];
+            titles.extend(named.map(|i| render::shown_name(view, &self.sidebar, i).0.into()));
         }
         if self.tabs.now.panes[p].view.type_ahead(&self.typed, &titles) {
             self.selection_changed(p, true);

@@ -4,6 +4,7 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
+use crate::favourites::Favourite;
 use crate::frame::Widths;
 use crate::listing::{Column, Location, Order, os_string, wide};
 use crate::sidebar::Place;
@@ -11,6 +12,7 @@ use crate::sidebar::Place;
 const FIRST_LINE: &str = "file-explorer settings 1";
 const MOST_TABS: usize = 500;
 const MOST_PLACES: usize = 50;
+const MOST_FAVOURITES: usize = 5000;
 /// Stands for the Home page. No path looks like this, because `<` is written as a number.
 const HOME: &str = "<home>";
 
@@ -23,6 +25,7 @@ pub struct Session {
     /// The usual folders as Windows named them the last time. Asking again takes a while, and
     /// the first picture does not wait for it.
     pub places: Vec<Place>,
+    pub favourites: Vec<Favourite>,
     /// The tab that is shown.
     pub shown: usize,
     pub tabs: Vec<Tab>,
@@ -119,6 +122,10 @@ impl Session {
             let path = wide(p.path.as_os_str());
             let _ = writeln!(out, "place {}\t{}", escape(&name), escape(&path));
         }
+        for f in &self.favourites {
+            let kind = if f.folder { "folder" } else { "file" };
+            let _ = writeln!(out, "favourite {kind} {}", escape(&f.path));
+        }
         let _ = writeln!(out, "shown {}", self.shown);
         for tab in &self.tabs {
             let _ = writeln!(out, "tab {} {}", tab.split, tab.active);
@@ -130,10 +137,15 @@ impl Session {
     }
 
     pub fn read(text: &str) -> Session {
+        Session::understand(text).unwrap_or_default()
+    }
+
+    /// `None` if this is no settings file at all.
+    pub fn understand(text: &str) -> Option<Session> {
         let mut out = Session::default();
         let mut lines = text.lines();
         if lines.next() != Some(FIRST_LINE) {
-            return out;
+            return None;
         }
         for line in lines {
             let (what, rest) = line.split_once(' ').unwrap_or((line, ""));
@@ -146,6 +158,14 @@ impl Session {
                         out.places.push(Place {
                             name: String::from_utf16_lossy(&unescape(name)),
                             path: PathBuf::from(os_string(&unescape(path))),
+                        });
+                    }
+                }
+                "favourite" if out.favourites.len() < MOST_FAVOURITES => {
+                    if let Some((kind, path)) = rest.split_once(' ').filter(|p| !p.1.is_empty()) {
+                        out.favourites.push(Favourite {
+                            path: unescape(path),
+                            folder: kind == "folder",
                         });
                     }
                 }
@@ -171,7 +191,7 @@ impl Session {
             tab.active = tab.active.min(tab.panes.len() - 1);
         }
         out.shown = out.shown.min(out.tabs.len().saturating_sub(1));
-        out
+        Some(out)
     }
 }
 
@@ -327,6 +347,16 @@ mod tests {
                 name: "Documenti è".into(),
                 path: r"C:\Users\a b\Documents".into(),
             }],
+            favourites: vec![
+                Favourite {
+                    path: r"D:\foto  è\new".encode_utf16().collect(),
+                    folder: true,
+                },
+                Favourite {
+                    path: vec![0x44, 0x3A, 0x5C, 0xD800, 0x20],
+                    folder: false,
+                },
+            ],
             shown: 1,
             tabs: vec![
                 Tab {

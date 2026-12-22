@@ -45,7 +45,7 @@ impl View {
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
         self.selected = selected.and_then(|n| items.find(n));
         self.grid.count = items.len();
-        self.grid.first = items.places();
+        self.grid.groups = items.groups();
         self.grid.extra = 0.0;
         self.items = items;
         self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
@@ -86,7 +86,7 @@ impl View {
         let before = anchor.map(|(old, _)| self.grid.row_top(old));
         self.selected = selected.map(|(_, new)| new);
         self.grid.count = items.len();
-        self.grid.first = items.places();
+        self.grid.groups = items.groups();
         self.items = items;
         let moved = match (anchor, before) {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,

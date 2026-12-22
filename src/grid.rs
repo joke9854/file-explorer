@@ -32,6 +32,9 @@ pub struct Rect {
     pub h: f32,
 }
 
+/// The star of an item, which makes it a favourite.
+const STAR: f32 = 20.0;
+
 impl Rect {
     pub fn contains(&self, x: f32, y: f32) -> bool {
         x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
@@ -43,8 +46,8 @@ pub struct Grid {
     /// One item per row, over the full width.
     pub list: bool,
     pub count: usize,
-    /// So many items come first, and the others start on a new row.
-    pub first: usize,
+    /// Where the second and the third group of items start. Each group starts on a new row.
+    pub groups: [usize; 2],
     pub width: f32,
     pub height: f32,
     /// Extra room below the last row, for a selected name that needs more lines.
@@ -67,25 +70,35 @@ impl Grid {
         (((self.width - 2.0 * MARGIN) / TILE_WIDTH) as usize).max(1)
     }
 
-    /// The place of an item when places are counted along the rows, also those left empty
-    /// after the first items.
+    /// The first item of each group and its place, when places are counted along the rows, also
+    /// those left empty at the end of a group.
+    fn starts(&self) -> [(usize, usize); 3] {
+        let columns = self.columns();
+        let [second, third] = self.groups;
+        let slot = second.next_multiple_of(columns);
+        let next = slot + (third - second).next_multiple_of(columns);
+        [(0, 0), (second, slot), (third, next)]
+    }
+
+    /// The place of an item.
     pub fn slot(&self, i: usize) -> usize {
-        if i < self.first {
-            i
-        } else {
-            i - self.first + self.first.next_multiple_of(self.columns())
-        }
+        let starts = self.starts();
+        let group = starts.iter().rfind(|s| s.0 <= i);
+        group.map_or(i, |s| s.1 + i - s.0)
+    }
+
+    /// The first item at or after a place, and the last one at or before it.
+    fn around(&self, slot: usize) -> (usize, usize) {
+        let starts = self.starts();
+        let group = starts.iter().rposition(|s| s.1 <= slot).unwrap_or(0);
+        let i = starts[group].0 + slot - starts[group].1;
+        let end = starts.get(group + 1).map_or(self.count, |s| s.0);
+        (i.min(end).min(self.count), i.min(end.max(1) - 1))
     }
 
     /// The item in a place, or the last one before it when it is empty.
     pub fn at_slot(&self, slot: usize) -> usize {
-        let rest = self.first.next_multiple_of(self.columns());
-        let i = if slot < rest {
-            slot.min(self.first - 1)
-        } else {
-            slot - rest + self.first
-        };
-        i.min(self.count.saturating_sub(1))
+        self.around(slot).1
     }
 
     pub fn row(&self, i: usize) -> usize {
@@ -129,20 +142,27 @@ impl Grid {
         }
     }
 
+    /// Where the star of an item can be clicked: in the corner of its tile, or at the end of its
+    /// name in the list, where the column of names ends at `names`.
+    pub fn star(&self, tile: Rect, names: f32) -> Rect {
+        let (x, y) = if self.list {
+            (names - STAR + 1.0, tile.y + (tile.h - STAR) / 2.0)
+        } else {
+            (tile.x + tile.w - STAR - 4.0, tile.y + 4.0)
+        };
+        Rect {
+            x,
+            y,
+            w: STAR,
+            h: STAR,
+        }
+    }
+
     pub fn visible(&self, scroll: f64) -> Range<usize> {
         let row = |y: f64| (y / self.row_height() as f64).max(0.0);
         let first = row(scroll - self.margin() as f64).floor() as usize;
         let last = row(scroll - self.margin() as f64 + self.height as f64).ceil() as usize;
-        let rest = self.first.next_multiple_of(self.columns());
-        let at = |r: usize| {
-            let slot = r * self.columns();
-            let i = if slot < rest {
-                slot.min(self.first)
-            } else {
-                slot - rest + self.first
-            };
-            i.min(self.count)
-        };
+        let at = |r: usize| self.around(r * self.columns()).0;
         at(first)..at(last)
     }
 
@@ -165,7 +185,7 @@ mod tests {
         // Rows of 5 and 2, and then 4.
         let g = Grid {
             count: 11,
-            first: 7,
+            groups: [7, 7],
             width: 660.0,
             height: 1000.0,
             ..Grid::default()
@@ -185,12 +205,34 @@ mod tests {
         let (beside, below) = (g.tile(3, 0.0), g.tile(5, 0.0));
         assert_eq!(g.hit(beside.x + 1.0, below.y + 1.0, 0.0), None);
         assert_eq!((g.at_slot(8), g.at_slot(99)), (6, 10));
+        // Three groups: rows of 5 and 2, then 1, then 3.
+        let three = Grid {
+            groups: [7, 8],
+            ..g
+        };
+        assert_eq!((three.row(6), three.row(7), three.row(8)), (1, 2, 3));
+        assert_eq!(
+            (three.rows(), three.at_slot(13), three.at_slot(16)),
+            (4, 7, 9)
+        );
+        assert_eq!(three.visible(three.row_top(8) + 1.0).start, 8);
+        for i in 0..11 {
+            let r = three.tile(i, 0.0);
+            assert_eq!(three.hit(r.x + 1.0, r.y + 1.0, 0.0), Some(i));
+            assert_eq!(three.at_slot(three.slot(i)), i);
+        }
+        // Nothing before the second group, or before the third.
+        let no_first = Grid {
+            groups: [0, 3],
+            ..g
+        };
+        assert_eq!((no_first.row(2), no_first.row(3)), (0, 1));
         // Only first ones, or none at all.
         assert_eq!(Grid { count: 7, ..g }.rows(), 2);
         assert_eq!(
             Grid {
                 count: 0,
-                first: 0,
+                groups: [0, 0],
                 ..g
             }
             .rows(),
@@ -237,10 +279,9 @@ mod tests {
         let g = Grid {
             list: true,
             count: 50_000,
-            first: 0,
             width: 700.0,
             height: 600.0,
-            extra: 0.0,
+            ..Grid::default()
         };
         assert_eq!(g.rows(), 50_000);
         for scroll in [0.0, 777.0, g.max_scroll()] {

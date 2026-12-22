@@ -1,8 +1,10 @@
-//! The places at the left: usual folders and drives. The Home page shows the same ones.
+//! The places at the left: usual folders and drives. The Home page shows the same ones, and the
+//! favourites between them.
 
 use std::ops::Range;
 use std::path::PathBuf;
 
+use crate::favourites::Favourite;
 use crate::grid::Rect;
 use crate::listing::{Facts, Kind, Listing, wide};
 
@@ -59,6 +61,8 @@ pub struct Place {
 pub struct Sidebar {
     pub places: Vec<Place>,
     pub drives: Vec<Drive>,
+    /// Only on the Home page.
+    pub favourites: Vec<Favourite>,
     pub scroll: f32,
 }
 
@@ -149,6 +153,17 @@ impl Sidebar {
         for place in &self.places {
             list.push(&wide(place.path.as_os_str()), Facts::new(Kind::Place));
         }
+        for f in &self.favourites {
+            // A usual folder is on the page already.
+            if self.place(&f.path).is_none() {
+                let kind = if f.folder {
+                    Kind::PinnedFolder
+                } else {
+                    Kind::PinnedFile
+                };
+                list.push(&f.path, Facts::new(kind));
+            }
+        }
         for drive in &self.drives {
             let root: Vec<u16> = drive.root.encode_utf16().collect();
             list.push(&root, Facts::new(Kind::Drive));
@@ -212,10 +227,17 @@ mod tests {
             path: "docs".into(),
         });
         let home = s.home();
-        assert_eq!((home.len(), home.places()), (2, 1));
+        assert_eq!((home.len(), home.groups()), (2, [1, 1]));
         assert_eq!(home.kind(1), Kind::Drive);
         assert_eq!(s.place(home.name(0)), Some(&s.places[0]));
         assert_eq!(s.drive(home.name(1)), Some(&s.drives[0]));
+        for (path, folder) in [("docs", true), ("a\\b", true), ("c.txt", false)] {
+            let path = path.encode_utf16().collect();
+            s.favourites.push(Favourite { path, folder });
+        }
+        let home = s.home();
+        assert_eq!((home.len(), home.groups()), (4, [1, 3]));
+        assert_eq!(home.kind(2), Kind::PinnedFile);
     }
 
     #[test]

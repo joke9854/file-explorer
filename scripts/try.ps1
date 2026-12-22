@@ -509,6 +509,74 @@ Stop-App 'while waiting for a server'
 Start-App ''
 Expect 'Home' 'a damaged file means the usual start'
 Stop-App 'after a damaged file'
+
+# Favourites, pinned with the key and with the star, and shown on the Home page.
+function Favourites { @((Get-Content $settings) -match '^favourite ') }
+Remove-Item $settings
+Start-App "`"$names`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Send 'quart'
+Send '^d'
+Send 'projects'
+Send '^d'
+Point 270 200
+Start-Sleep -Milliseconds 300
+Shot 'star'
+Click 320 134
+Send '{ESC}'
+Send '%{HOME}'
+Expect 'Home' 'to the favourites'
+[Native.Mouse]::SetCursorPos(900, 600) | Out-Null
+Start-Sleep 1
+Shot 'favourites'
+Send 'proj'
+Send '{ENTER}'
+Expect 'Projects 2026' 'a favourite folder opens'
+Send '%{LEFT}'
+Send 'quart'
+Send '^d'
+Send '^g'
+Start-Sleep 1
+Shot 'favourites-list'
+Send '^g'
+# One on a drive that is taken away, and one that is deleted.
+subst X: (Get-Item "$root/target folder").FullName
+GoTo 'X:\' 'X:'
+Send 'inside'
+Send '^d'
+subst X: /D
+Expect 'This PC' 'the drive of a favourite is gone'
+[IO.File]::WriteAllText("$root/second/soon gone.txt", 'x')
+GoTo "$root\second" 'second'
+Send 'soon'
+Send '^d'
+Remove-Item "$root/second/soon gone.txt"
+Send '%{HOME}'
+Send 'inside'
+Send '{ENTER}'
+Expect 'Home' 'a favourite on a missing drive says so and stays here'
+Shot 'favourite-not-connected'
+Send 'soon'
+Send '^d'
+Stop-App 'after favourites'
+$pinned = Favourites
+$pinned
+Check ($pinned.Count -eq 3 -and $pinned[0] -match '^favourite folder .*Projects 2026$' -and $pinned[1] -match 'own icon$' -and $pinned[2] -match 'X:.inside$') 'the right favourites are written down'
+
+# Two windows that both change them.
+Start-App "`"$names`""
+$other = $app
+Start-App "`"$names`""
+Send 'short'
+Send '^d'
+Stop-App 'the second window'
+$app = $other
+[Native.Mouse]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+Start-Sleep 1
+Send 'invoice'
+Send '^d'
+Stop-App 'the first window'
+Check ((Favourites).Count -eq 5) 'neither window loses what the other pinned'
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
 

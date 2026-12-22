@@ -50,6 +50,11 @@ pub enum Change {
     },
 }
 
+/// The usual folders and the drives are on the Home page anyway.
+pub fn can_be_pinned(kind: Kind) -> bool {
+    !matches!(kind, Kind::Place | Kind::Drive)
+}
+
 /// A number that was never given before.
 fn number() -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
@@ -297,7 +302,15 @@ impl Pane {
                 .view
                 .grid
                 .hit(x - items.x, y - items.y, self.view.scroll);
-            return Some(item.filter(|_| !self.loading).map_or(On::Empty, On::Item));
+            let Some(i) = item.filter(|_| !self.loading) else {
+                return Some(On::Empty);
+            };
+            let grid = &self.view.grid;
+            let tile = grid.tile(i, self.view.scroll);
+            let star = grid.star(tile, frame::names_end(&self.columns()));
+            let on_star =
+                can_be_pinned(self.view.items.kind(i)) && star.contains(x - items.x, y - items.y);
+            return Some(if on_star { On::Star(i) } else { On::Item(i) });
         }
         if let Some(answers) = area.answers() {
             let on = |n: usize| answers[n].contains(x, y);

@@ -15,11 +15,13 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result, w};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 use super::icons::{Icon, Picture, Want, What};
+use super::pane::can_be_pinned;
 use super::{shell, system};
 use file_explorer::cache::Cache;
+use file_explorer::favourites;
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, CIRCLE, Frame, NAME_BESIDES, Shown, Widths};
@@ -53,6 +55,7 @@ const ALMOST_FULL: u32 = 0xD9574A;
 const PROBLEM: u32 = 0xF0A39A;
 const TIP: u32 = 0x303238;
 const FOLDER: u32 = 0xD9A441;
+const STAR: u32 = 0xF2C14E;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
 
@@ -89,6 +92,8 @@ pub enum On {
     /// The line at the right of a column's title.
     Line(Column),
     Item(usize),
+    /// The star of an item, which makes it a favourite.
+    Star(usize),
     /// Beside the items.
     Empty,
     Scrollbar,
@@ -182,6 +187,10 @@ struct Name {
 struct Prepared {
     name: Name,
     icon: What,
+    /// A better icon to show as soon as it is there.
+    own_icon: Option<What>,
+    /// Whether it is a favourite, or `None` if it cannot be one.
+    starred: Option<bool>,
     /// The other columns, in the list only. The type may still be missing.
     date: Option<IDWriteTextLayout>,
     kind: Option<IDWriteTextLayout>,
@@ -192,6 +201,7 @@ pub struct Renderer {
     context: ID2D1DeviceContext,
     swap: IDXGISwapChain1,
     brush: ID2D1SolidColorBrush,
+    star: ID2D1PathGeometry1,
     write: IDWriteFactory,
     name_format: IDWriteTextFormat,
     ui_format: IDWriteTextFormat,
@@ -292,6 +302,14 @@ impl Renderer {
             let _ = output.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
             let brush = context.CreateSolidColorBrush(&color(TEXT), None)?;
 
+            let star = factory.CreatePathGeometry()?;
+            let outline = star.Open()?;
+            let points: Vec<_> = star_points().map(|(x, y)| at(x, y)).collect();
+            outline.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
+            outline.AddLines(&points[1..]);
+            outline.EndFigure(D2D1_FIGURE_END_CLOSED);
+            outline.Close()?;
+
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let format = |size, weight| {
                 write.CreateTextFormat(
@@ -333,6 +351,7 @@ impl Renderer {
                 context,
                 swap,
                 brush,
+                star,
                 write,
                 name_format,
                 ui_format,
@@ -500,6 +519,12 @@ impl Renderer {
         })
     }
 
+    /// Whether an item on screen is a favourite.
+    pub fn starred(&self, p: usize, i: usize) -> bool {
+        let item = self.texts[p].items.get(&i);
+        item.is_some_and(|item| item.starred == Some(true))
+    }
+
     /// Whether the name of an item on screen in the list had to be cut.
     pub fn is_cut(&self, p: usize, i: usize) -> bool {
         let texts = &self.texts[p];
@@ -590,6 +615,8 @@ impl Renderer {
                     .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
             ),
             Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
+            Kind::PinnedFolder => What::Folder,
+            Kind::PinnedFile => What::Type(folded_extension(listing::last_part(name))),
             _ if facts.own_icon => What::Own(pane.shown.0, name.to_vec()),
             Kind::Folder => What::Folder,
             Kind::File => What::Type(folded_extension(name)),
@@ -601,6 +628,21 @@ impl Renderer {
                 self.name_layout(&shown, &below, TEXT_WIDTH, grid::MAX_LINES)?
             },
             icon,
+            own_icon: (facts.kind == Kind::PinnedFolder
+                || facts.kind == Kind::PinnedFile && listing::carries_icon(name))
+            .then(|| What::Pinned(PathBuf::from(listing::os_string(name)))),
+            starred: can_be_pinned(facts.kind).then(|| {
+                let all = &scene.sidebar.favourites;
+                facts.kind.pinned()
+                    || !all.is_empty()
+                        && match &pane.shown.1 {
+                            Location::Folder(folder) => {
+                                let path = folder.join(listing::os_string(name));
+                                favourites::contains(all, &listing::wide(path.as_os_str()))
+                            }
+                            _ => false,
+                        }
+            }),
             date: None,
             kind: None,
             size: None,
@@ -767,24 +809,23 @@ impl Renderer {
         (v * scale).round() / scale
     }
 
-    /// Draws an icon if it is there, and otherwise asks for it.
+    /// The icon if Windows has answered; otherwise asks for it.
     /// `folder` is where items with an icon of their own are.
-    fn icon(&mut self, folder: Option<&Location>, what: &What, x: f32, y: f32, size: f32) {
+    fn find_icon(
+        &mut self,
+        folder: Option<&Location>,
+        what: &What,
+        size: f32,
+    ) -> Option<Option<ID2D1Bitmap1>> {
         let icon = Icon {
             what: what.clone(),
             pixels: (size * self.dpi / 96.0).round() as u32,
         };
-        let r = Rect {
-            x: self.snap(x),
-            y: self.snap(y),
-            w: size,
-            h: size,
-        };
-        let ready = match self.icons.get(&icon) {
-            Some(ready) => ready.clone(),
+        match self.icons.get(&icon) {
+            Some(ready) => Some(ready.clone()),
             None => {
                 let path = match (what, folder) {
-                    (What::Place(p), _) => Some(p.clone()),
+                    (What::Place(p) | What::Pinned(p), _) => Some(p.clone()),
                     (What::Own(_, name), Some(Location::Folder(p))) => {
                         Some(p.join(listing::os_string(name)))
                     }
@@ -794,8 +835,21 @@ impl Renderer {
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
-                return;
+                None
             }
+        }
+    }
+
+    /// Draws an icon if it is there.
+    fn icon(&mut self, folder: Option<&Location>, what: &What, x: f32, y: f32, size: f32) {
+        let Some(ready) = self.find_icon(folder, what, size) else {
+            return;
+        };
+        let r = Rect {
+            x: self.snap(x),
+            y: self.snap(y),
+            w: size,
+            h: size,
         };
         match ready {
             Some(bitmap) => unsafe {
@@ -822,7 +876,7 @@ impl Renderer {
         };
         let radius = r.w * 0.06;
         match what {
-            What::Folder | What::Place(_) => {
+            What::Folder | What::Place(_) | What::Pinned(_) => {
                 self.round(part(0.02, 0.12, 0.45, 0.3), radius, FOLDER);
                 self.round(part(0.02, 0.22, 0.96, 0.64), radius, FOLDER);
             }
@@ -834,7 +888,7 @@ impl Renderer {
     /// Icon and columns of one item; the name goes at the returned place.
     fn item(&mut self, p: usize, pane: &PaneScene, i: usize, r: Rect) -> (f32, f32) {
         let list = pane.view.grid.list;
-        let what = self.texts[p].items[&i].icon.clone();
+        let mut what = self.texts[p].items[&i].icon.clone();
         let (x, y, size) = if list {
             (
                 r.x + ICON_LEFT,
@@ -848,6 +902,11 @@ impl Renderer {
                 grid::ICON,
             )
         };
+        if let Some(own) = self.texts[p].items[&i].own_icon.clone()
+            && let Some(Some(_)) = self.find_icon(None, &own, size)
+        {
+            what = own;
+        }
         self.icon(Some(&pane.shown.1), &what, x, y, size);
         if is_shortcut(pane.view.items.name(i)) {
             self.shortcut_mark(x, y, size);
@@ -1057,11 +1116,12 @@ impl Renderer {
             }
             if selected {
                 self.round(r, 6.0, mark);
-            } else if pane.hover == Some(On::Item(i)) {
+            } else if matches!(pane.hover, Some(On::Item(h) | On::Star(h)) if h == i) {
                 self.round(r, 6.0, HOVER);
             }
             let (x, y) = self.item(p, pane, i, r);
             self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
+            self.star(p, pane, i, r);
         }
         // Last, because it covers the row below.
         let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
@@ -1073,8 +1133,41 @@ impl Renderer {
             if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, TEXT);
             }
+            self.star(p, pane, i, place(i));
         }
         Ok(())
+    }
+
+    /// The star of an item: filled for favourites, and only an outline on others, where it
+    /// appears under the mouse and on the selected item.
+    fn star(&self, p: usize, pane: &PaneScene, i: usize, tile: Rect) {
+        let Some(starred) = self.texts[p].items.get(&i).and_then(|item| item.starred) else {
+            return;
+        };
+        let hot = pane.hover == Some(On::Star(i));
+        let seen = starred || hot || pane.hover == Some(On::Item(i)) || {
+            pane.active && pane.view.selected == Some(i)
+        };
+        if !seen {
+            return;
+        }
+        let names = pane.area.items.x + frame::names_end(&self.texts[p].shape.1);
+        let r = pane.view.grid.star(tile, names);
+        if hot {
+            self.round(r, 4.0, HOVER_BAR);
+        }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + 0.5);
+        if starred {
+            unsafe {
+                self.brush.SetColor(&color(STAR));
+                self.context.SetTransform(&Matrix3x2::translation(x, y));
+                self.context.FillGeometry(&self.star, &self.brush, None);
+                self.context.SetTransform(&Matrix3x2::identity());
+            }
+        } else {
+            let points: Vec<_> = star_points().map(|(a, b)| (x + a, y + b)).collect();
+            self.stroke(&points, if hot { TEXT } else { DIM }, 1.1);
+        }
     }
 
     /// A full name, in a box near the mouse.
@@ -1658,6 +1751,16 @@ impl Renderer {
     }
 }
 
+/// The outline of a star around the point 0, ending where it began.
+fn star_points() -> impl Iterator<Item = (f32, f32)> {
+    const SIZE: f32 = 6.5;
+    (0..=10).map(|n| {
+        let size = if n % 2 == 0 { SIZE } else { SIZE * 0.42 };
+        let angle = n as f32 * std::f32::consts::PI / 5.0;
+        (size * angle.sin(), -size * angle.cos())
+    })
+}
+
 /// How far the line between two titles stands before the next column's text.
 pub const LINE_BEFORE: f32 = 7.0;
 const EDIT_PAD: f32 = 10.0;
@@ -1676,6 +1779,9 @@ pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [
         Kind::Place => {
             let title = sidebar.place(name).map(|p| p.name.encode_utf16().collect());
             return (title.map_or(name.into(), Cow::Owned), String::new());
+        }
+        Kind::PinnedFolder | Kind::PinnedFile => {
+            return (listing::last_part(name).into(), String::new());
         }
         Kind::Drive => sidebar.drive(name),
         _ => None,
@@ -1724,6 +1830,7 @@ fn title(column: Column) -> &'static str {
 fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
     match view.items.kind(i) {
         Kind::File => Some(folded_extension(view.items.name(i))),
+        Kind::PinnedFile => Some(folded_extension(listing::last_part(view.items.name(i)))),
         _ => None,
     }
 }

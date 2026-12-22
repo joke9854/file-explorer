@@ -54,9 +54,23 @@ impl Location {
 pub enum Kind {
     /// One of the usual folders. Its name in the list is its whole path.
     Place,
+    /// Favourites on the Home page. Their names are whole paths too.
+    PinnedFolder,
+    PinnedFile,
     Drive,
     Folder,
     File,
+}
+
+impl Kind {
+    /// Whether it opens in a program instead of in the app.
+    pub fn is_file(self) -> bool {
+        matches!(self, Kind::File | Kind::PinnedFile)
+    }
+
+    pub fn pinned(self) -> bool {
+        matches!(self, Kind::PinnedFolder | Kind::PinnedFile)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,6 +151,22 @@ pub fn extension(name: &[u16]) -> &[u16] {
     }
 }
 
+/// The drive or network share a path is on. What is slow or gone is so as a whole.
+pub fn volume(path: &Path) -> String {
+    if let Some(letter) = Location::Folder(path.to_path_buf()).drive() {
+        return letter.into();
+    }
+    let text = path.to_string_lossy();
+    let parts = text.split('\\').filter(|p| !p.is_empty()).take(2);
+    parts.collect::<Vec<_>>().join("\\").to_lowercase()
+}
+
+/// The last part of a path.
+pub fn last_part(path: &[u16]) -> &[u16] {
+    let slash = path.iter().rposition(|&c| c == b'\\' as u16);
+    slash.map_or(path, |at| &path[at + 1..])
+}
+
 /// Gives the name people see for a type, from a folded extension; `None` means folders.
 pub type TypeNames<'a> = &'a mut dyn FnMut(Option<&[u16]>) -> Vec<u16>;
 
@@ -184,10 +214,14 @@ impl Listing {
         &self.names[e.name_start as usize..][..e.name_len as usize]
     }
 
-    /// How many usual folders there are. They always come first.
-    pub fn places(&self) -> usize {
-        let places = self.entries.iter().take_while(|e| e.kind == Kind::Place);
-        places.count()
+    /// Where the second and the third group of the Home page start: the usual folders come first,
+    /// then the favourites, and then the drives. Elsewhere everything is one group.
+    pub fn groups(&self) -> [usize; 2] {
+        let is = |test: fn(Kind) -> bool| self.entries.iter().take_while(move |e| test(e.kind));
+        [
+            is(|k| k == Kind::Place).count(),
+            is(|k| k == Kind::Place || k.pinned()).count(),
+        ]
     }
 
     pub fn find(&self, name: &[u16]) -> Option<usize> {
@@ -301,7 +335,7 @@ pub fn read_folder(
 }
 
 /// Files that carry their own icon instead of the one of their type.
-fn carries_icon(name: &[u16]) -> bool {
+pub fn carries_icon(name: &[u16]) -> bool {
     let ext = extension(name);
     [
         "exe",
@@ -318,15 +352,19 @@ fn carries_icon(name: &[u16]) -> bool {
     .any(|e| e.len() == ext.len() && e.bytes().zip(ext).all(|(a, &b)| a as u16 == sort::fold(b)))
 }
 
+/// Whether the contents are somewhere else, such as in OneDrive, so that opening them would
+/// download them.
+pub fn only_online(attributes: u32) -> bool {
+    // Offline, recall on open, recall on data access.
+    attributes & (0x1000 | 0x4_0000 | 0x40_0000) != 0
+}
+
 /// Whether to ask Windows for the icon of this very item, which opens it.
-fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
+pub fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
     const READ_ONLY: u32 = 0x1;
     const SYSTEM: u32 = 0x4;
     const DIRECTORY: u32 = 0x10;
-    // Offline, recall on open, recall on data access: the contents are somewhere else, such as
-    // in OneDrive, and opening them would download them.
-    const ONLY_ONLINE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
-    if attributes & ONLY_ONLINE != 0 {
+    if only_online(attributes) {
         false
     } else if attributes & DIRECTORY != 0 {
         // Windows marks folders that have settings of their own with one of these.
@@ -511,6 +549,8 @@ mod tests {
         assert_eq!(of(r"f:\photos"), Some('F'));
         assert_eq!(of(r"\\?\C:\x"), Some('C'));
         assert_eq!(of(r"\\nas\films"), None);
+        assert_eq!(volume(r"f:\photos\a".as_ref()), "F");
+        assert_eq!(volume(r"\\NAS\Films\a".as_ref()), r"nas\films");
         assert_eq!(Location::Drives.drive(), None);
     }
 
@@ -525,6 +565,8 @@ mod tests {
         ] {
             assert_eq!(extension(&w(name)), w(ext));
         }
+        assert_eq!(last_part(&w(r"C:\a.b\c")), w("c"));
+        assert_eq!(last_part(&w("c")), w("c"));
         assert!(carries_icon(&w("Setup.EXE")) && !carries_icon(&w("exe")));
     }
 

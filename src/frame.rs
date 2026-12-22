@@ -324,6 +324,11 @@ pub fn list_name_width(columns: &[Shown]) -> f32 {
     (name - NAME_BESIDES).max(20.0)
 }
 
+/// Where the column of names ends.
+pub fn names_end(columns: &[Shown]) -> f32 {
+    columns.first().map_or(0.0, |c| c.1 + c.2)
+}
+
 /// What a name takes besides its text: the icon and the space around it.
 pub const NAME_BESIDES: f32 = ICON_LEFT + SMALL_ICON + 8.0 + 16.0;
 /// The space kept free at the right of the other columns.

@@ -1,8 +1,10 @@
 //! Loads icons from Windows in the background.
 
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::Graphics::Gdi::*;
@@ -13,8 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, I
 use windows::core::{Interface, PCWSTR};
 
 use super::shell::{self, Com};
-use super::system::terminated;
+use super::system::{attributes, terminated};
 use super::{News, Post};
+use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
 
 /// What an icon belongs to.
@@ -26,6 +29,8 @@ pub enum What {
     /// One item with an icon of its own, in the folder opened with this number.
     Own(u64, Vec<u16>),
     Place(PathBuf),
+    /// A favourite, if it has an icon of its own.
+    Pinned(PathBuf),
     Drive(DriveKind),
 }
 
@@ -54,63 +59,78 @@ pub struct Picture {
 struct Queue {
     /// The next one is at the end.
     wants: Vec<Want>,
-    busy: Option<Want>,
+    busy: Vec<Want>,
+    workers: usize,
 }
 
-/// One thread working through what is wanted.
+type Shared = Arc<(Mutex<Queue>, Condvar)>;
+
+/// A few threads working through what is wanted.
 #[derive(Default)]
 struct Lane {
-    shared: Arc<(Mutex<Queue>, Condvar)>,
-    started: bool,
+    shared: Shared,
     idle: bool,
 }
 
 /// Icons of types only need the registry. Icons of items need their drive, which may be slow
-/// or gone, so they wait in a lane of their own.
+/// or gone, so every drive has a lane of its own. The one for types has no name.
 pub struct Loader {
     post: Post,
-    types: Lane,
-    items: Lane,
+    lanes: HashMap<String, Lane>,
 }
+
+/// Threads without work end after this long, and what Windows loaded for them goes with them.
+const REST: Duration = Duration::from_secs(20);
 
 impl Loader {
     pub fn new(post: Post) -> Self {
         Loader {
             post,
-            types: Default::default(),
-            items: Default::default(),
+            lanes: HashMap::new(),
         }
     }
 
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
     pub fn want(&mut self, wants: Vec<Want>) {
-        let (items, types) = wants
-            .into_iter()
-            .rev()
-            .partition(|w| matches!(w, Want::Icon(_, Some(_))));
-        self.types.want(types, &self.post);
-        self.items.want(items, &self.post);
+        let mut sorted: HashMap<String, Vec<Want>> = HashMap::new();
+        for want in wants.into_iter().rev() {
+            sorted.entry(want.lane()).or_default().push(want);
+        }
+        for (name, lane) in &mut self.lanes {
+            lane.want(sorted.remove(name).unwrap_or_default(), &self.post);
+        }
+        for (name, wants) in sorted {
+            self.lanes.entry(name).or_default().want(wants, &self.post);
+        }
+    }
+}
+
+impl Want {
+    fn lane(&self) -> String {
+        match self {
+            Want::Icon(_, Some(path)) => listing::volume(path),
+            Want::Icon(_, None) | Want::TypeName(_) => String::new(),
+        }
     }
 }
 
 impl Lane {
     fn want(&mut self, wants: Vec<Want>, post: &Post) {
+        const MOST: usize = 1;
         let idle = wants.is_empty();
-        if idle && (self.idle || !self.started) {
+        if idle && self.idle {
             return;
         }
         self.idle = idle;
         let (queue, more) = &*self.shared;
         let mut q = queue.lock().unwrap();
         q.wants = wants;
-        if let Some(busy) = q.busy.clone() {
-            q.wants.retain(|w| *w != busy);
-        }
-        more.notify_one();
-        if !self.started {
-            self.started = true;
-            let shared = self.shared.clone();
-            let post = post.clone();
+        let Queue { wants, busy, .. } = &mut *q;
+        wants.retain(|w| !busy.contains(w));
+        more.notify_all();
+        while q.workers < MOST.min(q.wants.len() + q.busy.len()) {
+            q.workers += 1;
+            let (shared, post) = (self.shared.clone(), post.clone());
             std::thread::spawn(move || work(&shared, &post));
         }
     }
@@ -123,23 +143,28 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
             let mut q = queue.lock().unwrap();
             loop {
                 if let Some(w) = q.wants.pop() {
-                    q.busy = Some(w.clone());
+                    q.busy.push(w.clone());
                     break w;
                 }
-                q = more.wait(q).unwrap();
+                let (back, rest) = more.wait_timeout(q, REST).unwrap();
+                q = back;
+                if rest.timed_out() && q.wants.is_empty() {
+                    q.workers -= 1;
+                    return;
+                }
             }
         };
-        match want {
+        match &want {
             Want::Icon(icon, path) => {
-                let picture = load(&icon, path);
-                post.send(News::Icon(icon, picture));
+                let picture = load(icon, path.clone());
+                post.send(News::Icon(icon.clone(), picture));
             }
             Want::TypeName(ext) => {
                 shell::type_name(ext.as_deref());
                 post.send(News::TypeName);
             }
         }
-        queue.lock().unwrap().busy = None;
+        queue.lock().unwrap().busy.retain(|w| *w != want);
     }
 }
 
@@ -168,6 +193,11 @@ fn load(icon: &Icon, path: Option<PathBuf>) -> Option<Picture> {
         // Any folder without settings of its own will do.
         What::Folder => of_path(PathBuf::from(std::env::var_os("SystemRoot")?), px),
         What::Own(..) | What::Place(_) => of_path(path?, px),
+        What::Pinned(path) => {
+            let name = listing::wide(path.as_os_str());
+            let own = listing::has_own_icon(attributes(path)?, &name);
+            own.then(|| of_path(path.clone(), px)).flatten()
+        }
     }
 }
 

@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use file_explorer::favourites::{self, Favourite};
 use file_explorer::session::Session;
 
 /// Far more than hundreds of tabs need; anything larger is not ours.
@@ -14,8 +15,15 @@ pub struct Store {
     /// What was written last or is being written.
     text: String,
     count: u64,
-    /// The number of the last text that went to disk, so that an older one never replaces it.
-    written: Arc<Mutex<u64>>,
+    written: Arc<Mutex<Written>>,
+}
+
+/// About what went to disk last.
+struct Written {
+    /// Its number, so that an older text never replaces it.
+    count: u64,
+    /// The favourites this window had then.
+    favourites: Vec<Favourite>,
 }
 
 pub fn usual_path() -> Option<PathBuf> {
@@ -26,14 +34,17 @@ pub fn usual_path() -> Option<PathBuf> {
 impl Store {
     /// Reads the file, which happens before there is a window that could be held up.
     pub fn open(path: PathBuf) -> (Store, Session) {
-        let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST);
-        let text = small.then(|| std::fs::read_to_string(&path).ok()).flatten();
+        let text = read(&path);
         let session = text.as_deref().map(Session::read).unwrap_or_default();
+        let written = Written {
+            count: 0,
+            favourites: session.favourites.clone(),
+        };
         let store = Store {
             path: Arc::new(path),
             text: text.unwrap_or_default(),
             count: 0,
-            written: Default::default(),
+            written: Arc::new(Mutex::new(written)),
         };
         (store, session)
     }
@@ -44,28 +55,41 @@ impl Store {
         if text == self.text {
             return;
         }
-        let job = self.job(text);
+        let job = self.job(session.clone(), text);
         std::thread::spawn(job);
     }
 
     /// Writes before returning, at the very end.
     pub fn save_now(&mut self, session: &Session) {
-        self.job(session.write())();
+        self.job(session.clone(), session.write())();
     }
 
-    fn job(&mut self, text: String) -> impl FnOnce() + use<> {
+    fn job(&mut self, mut session: Session, text: String) -> impl FnOnce() + use<> {
         self.count += 1;
-        self.text.clone_from(&text);
+        self.text = text;
         let (path, count, written) = (self.path.clone(), self.count, self.written.clone());
         move || {
             let mut written = written.lock().unwrap();
-            if count > *written {
-                *written = count;
-                // Without a place to write, everything still works; it is just not remembered.
-                let _ = replace(&path, &text);
+            if count <= written.count {
+                return;
             }
+            written.count = count;
+            // Another window may have changed the favourites, and those are more than habits.
+            let before = std::mem::replace(&mut written.favourites, session.favourites.clone());
+            let there = read(&path).as_deref().and_then(Session::understand);
+            if let Some(there) = there {
+                let now = &session.favourites;
+                session.favourites = favourites::merge(&before, now, &there.favourites);
+            }
+            // Without a place to write, everything still works; it is just not remembered.
+            let _ = replace(&path, &session.write());
         }
     }
+}
+
+fn read(path: &Path) -> Option<String> {
+    let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST);
+    small.then(|| std::fs::read_to_string(path).ok()).flatten()
 }
 
 /// The new text is complete on disk before it takes the place of the old one in a single step.
