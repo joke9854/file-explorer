@@ -12,3 +12,4 @@ pub mod path;
 pub mod sidebar;
 pub mod sort;
 pub mod view;
+pub mod wheel;

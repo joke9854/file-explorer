@@ -21,6 +21,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::{
+    GetCurrentInputMessageSource, IMDT_TOUCHPAD, INPUT_MESSAGE_SOURCE,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
@@ -33,6 +36,7 @@ use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::path;
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
 use file_explorer::view::{Move, View};
+use file_explorer::wheel;
 use folder::{Folder, Loaded};
 use icons::{Icon, Loader, Picture};
 use render::{Bar, Hit, PART_GAP, PART_PAD, Renderer, Scene};
@@ -131,6 +135,8 @@ struct App {
     grab: Option<f32>,
     tracking: bool,
     typed: Vec<u16>,
+    /// The last step of the mouse wheel or touchpad.
+    wheel_step: Option<wheel::Step>,
     typed_at: Instant,
 
     last_tick: Instant,
@@ -273,6 +279,7 @@ fn start_window(start: Location, options: Options) -> Result<()> {
             grab: None,
             tracking: false,
             typed: Vec::new(),
+            wheel_step: None,
             typed_at: Instant::now(),
             last_tick: Instant::now(),
             stats: Stats::default(),
@@ -1067,7 +1074,15 @@ impl App {
             u32::MAX => self.view.grid.height as f64 * 0.9,
             n => n as f64 * 36.0,
         };
-        let distance = -(delta as f64) / WHEEL_DELTA as f64 * notch;
+        let mut source = INPUT_MESSAGE_SOURCE::default();
+        let time = unsafe {
+            let _ = GetCurrentInputMessageSource(&mut source);
+            GetMessageTime() as u32
+        };
+        let known_touchpad = source.deviceType == IMDT_TOUCHPAD;
+        let step = wheel::step(self.wheel_step, delta as i32, time, known_touchpad);
+        self.wheel_step = Some(step);
+        let distance = step.distance(notch);
         let mut p = screen;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
@@ -1077,7 +1092,7 @@ impl App {
             self.redraw();
             return;
         }
-        if delta as i32 % WHEEL_DELTA as i32 == 0 {
+        if !step.touchpad {
             self.view.glide_by(distance);
             self.start_moving();
         } else {
@@ -1324,8 +1339,15 @@ impl App {
             },
         };
         let stats = self.stats.shown.then(|| {
+            let scroll = match self.wheel_step {
+                None => "none yet".into(),
+                Some(s) => {
+                    let device = if s.touchpad { "touchpad" } else { "mouse wheel" };
+                    format!("{device}, step {}", s.delta)
+                }
+            };
             format!(
-                "Start to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB",
+                "Start to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nLast scroll: {scroll}",
                 self.stats.startup.unwrap_or(0.0),
                 self.stats.listing,
                 self.stats.frame,
