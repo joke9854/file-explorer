@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.3.1
+## 0.3.1 (0ad4a38)
 
 - The app starts with a Home page, as File Explorer does: the usual folders, and below them the drives with
   their free space. It is also at the top of the sidebar, in every new tab, and under Alt+Home.

@@ -73,14 +73,14 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 1 | **Browse:** grid with multiline names, folder navigation, mouse and keyboard, smooth scrolling, sharp on both screens | Long names are readable with and without spaces; speed and memory measured against File Pilot |
 | 2 | **Everyday view:** list view with columns, sorting, real icons, path bar, sidebar with drives, live updates | You can browse with it all day |
 | 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart, with view, sorting and column widths |
-| 4 | **Thumbnails** | Large photo folders scroll smoothly and memory stays capped |
+| 4 | **Thumbnails**, and favourites on the Home page | Large photo folders scroll smoothly and memory stays capped |
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
-| 8 | **Finish:** settings, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
+| 8 | **Finish:** settings, recent files on the Home page as an option, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 works on the
-test PC (0.3.0); 0.3.1 with the Home page waits for the test there.
+Status: milestones 1 to 3 are done and in `main` (0.3.1). 0.3.0 was tried on the test PC; 0.3.1 with the Home page is with the
+person, and what they find goes into the next version. Milestone 4 is next.
 
 Milestone 3 (0.3.0) on the test PC:
 
@@ -202,6 +202,23 @@ The Home page (0.3.1):
   That code is unchanged, also after compiling; only its place in the program moved. So a difference of that size
   between two versions says little.
 - **More groups can follow:** which items start on a new row is decided in three small functions of `grid.rs`.
+
+### Milestone 4 in detail
+
+Asked about recent and favourite files on the Home page, the person said: "Favorite sure, but recent should be an option."
+
+- **Favourites come first:** files and folders can be pinned, and form a group of their own on the Home page. Pinning needs a key and
+  something visible to click. They are kept in the settings file. One that is gone or on a missing drive never delays Home, and can always
+  be taken off again. Pinning changes nothing about the file itself.
+- **Recent files are not part of this.** They come in milestone 8 as an option, off by default.
+- **Thumbnails** for whatever Windows can make them for: pictures and videos first of all. They take the place of the icon in the grid, keep
+  their proportions, and appear one by one while the type's icon is already there.
+- **Tiles need a larger size**, because a thumbnail as small as an icon shows little. Ctrl and the mouse wheel changes it, as in File Explorer,
+  and it is remembered per pane. File names keep their three lines. The size of the text stays for milestone 8.
+- **Nothing is downloaded:** files that exist only online show their icon, unless Windows already has the thumbnail.
+- **Memory has a fixed limit** for thumbnails, whatever the folder and the size of the pictures. What scrolled away is not loaded.
+- **Nothing holds on to files:** taking out a USB stick must still work while its thumbnails are being made, and damaged pictures or a slow
+  drive must hold up neither the window nor the other thumbnails.
 
 ### Safety rules for milestone 7
 
