@@ -54,6 +54,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Dragging, the snap menu and the window menu depend on the answer to `WM_NCHITTEST`. Mouse messages on
   the three window buttons are `WM_NC...` ones, not the usual ones.
 - Tests must pass `--settings <file>`, or they change the tabs of whoever runs them. `--bench` never writes.
+- While a page glides, `WM_PAINT` must not draw: it shows the same place again and costs a refresh of the
+  screen. The main loop leaves it out and `animate` draws; loops of Windows itself (menus, moving) still do.
 - Release graphics objects in `WM_DESTROY`. Left until process exit, they crash on real Windows.
 - Memory of dropped Direct2D bitmaps comes back 3 to 4 seconds later. Measured sooner, it looks like a leak.
 - Wine does not know `HitTestTextPosition`; caret positions come from cluster widths instead.

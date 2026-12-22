@@ -3,9 +3,11 @@
 /// How far a touchpad scrolls compared to a mouse wheel for the same step.
 pub const TOUCHPAD_SPEED: f64 = 0.6;
 
-/// How far one line scrolls. Windows says how many lines one click of a mouse wheel is, and that is
-/// usually 3.
-pub const LINE: f64 = 36.0;
+/// How far one line scrolls with a mouse wheel. Windows says how many lines one click is, and that
+/// is usually 3.
+pub const LINE: f64 = 30.0;
+/// The same for a touchpad.
+pub const TOUCHPAD_LINE: f64 = 36.0;
 
 /// One click of a mouse wheel, as Windows counts.
 pub const NOTCH: i32 = 120;

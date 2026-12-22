@@ -200,8 +200,8 @@ mod tests {
 
     #[test]
     fn arrives_soon_and_without_creeping() {
-        let s = steps(108.0, FRAME);
-        assert_eq!(s.iter().sum::<f64>(), 135.0);
+        let s = steps(3.0 * crate::wheel::LINE, FRAME);
+        assert_eq!(s.iter().sum::<f64>(), 113.0);
         assert!(s.is_sorted_by(|a, b| a >= b), "{s:?}");
         assert!(s.len() <= 8, "{s:?}");
         assert!(s.iter().filter(|s| **s <= 1.0).count() <= 1, "{s:?}");

@@ -797,9 +797,6 @@ Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 foreach ($folder in 'big', 'many') {
     Bench "bench-glide-$folder" "$root/$folder" '--glide'
-    $env:TRY = 'repaint'
-    Bench "bench-glide-$folder-repainting" "$root/$folder" '--glide'
-    $env:TRY = ''
 }
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.

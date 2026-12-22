@@ -6,7 +6,7 @@ The code in brackets is the commit it was built from.
 ## 0.4.1
 
 - Scrolling with the wheel, the keys and the scrollbar moves like File Pilot: twice as quick to arrive, and without creeping
-  at the end. The distance is the same. The steps follow the refreshes of the screen.
+  at the end. A click of the wheel goes a little less far. The steps follow the refreshes of the screen.
 - The page no longer stands still for a moment at every click of the wheel and whenever a thumbnail arrives while it moves.
 - The highlight and its star no longer travel along with the page. They disappear while it moves, and are on the item under the
   mouse once it stands still.

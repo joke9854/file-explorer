@@ -77,7 +77,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
-| 8 | **Finish:** settings, including icon size and text size, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
+| 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
 Status: milestones 1 to 3 are done and in `main` (0.3.1). Milestone 4 was tried on the test PC as 0.4.0; 0.4.1 answers what was
 found there: scrolling, and what the Home page shows.
@@ -272,10 +272,13 @@ Smooth scrolling (0.4.1), all in `motion.rs`:
 - **The curve is that of File Pilot**, which the person knows and likes. The hub measured both from recordings on the test PC: one
   click there moves 60, 22, 9, 3, 1 and 1 pixels, 26.7 ms apart, so of what is left 0.41 remain each time. In 0.4.0 it was 0.62, and
   then several frames of one pixel. A slow start, as in browsers, was tried in between and dropped for this.
-- One click still moves 108 units (File Pilot: 77). That is `LINE` in `wheel.rs`, times the lines set in Windows.
+- One click moves 90 units instead of 108 (File Pilot: 77): "maybe reduce it a bit, then later we could add options for that."
+  That is `LINE` in `wheel.rs`, times the lines set in Windows. The touchpad keeps its own.
 - **The clock counts refreshes of the screen**, not the moments at which the program happened to run. Their length comes from what
   Windows says about frames really shown, and until then from the settings of the screen the window is on.
-- **While the page moves only the movement draws.** Whatever else changed is in its next frame.
+- **While the page moves only the movement draws.** Whatever else changed is in its next frame. Measured on a GitHub machine with 60
+  clicks of the wheel: 20 of 275 refreshes without movement, and 64 of 259 when every click draws as before; in a folder of
+  photos 12 of 161 and 39 of 148. That machine does not say what was really shown, so these are taken from the time between frames.
 - **No item is highlighted while the page moves**, as in File Pilot. 0.2 s after the last movement, or as soon as the mouse moves, the
   one under the mouse is, however the page was moved.
 - **The touchpad is as before:** its small steps are shown directly, at the same speed.

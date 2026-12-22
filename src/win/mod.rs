@@ -244,7 +244,6 @@ struct App {
     /// For smooth scrolling: its clock, how evenly it was shown, and the screen it is on, with the
     /// time between two refreshes that Windows says it has.
     clock: Clock,
-    extra: u32,
     pace: Pace,
     screen: HMONITOR,
     period: f64,
@@ -461,7 +460,6 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             typed: Vec::new(),
             wheel_step: None,
             clock: Clock::default(),
-            extra: 0,
             pace: Pace::default(),
             screen: HMONITOR::default(),
             period: 1.0 / 60.0,
@@ -515,7 +513,6 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             },
         );
 
-        let repaint = std::env::var("TRY").is_ok_and(|v| v == "repaint");
         let mut message = MSG::default();
         loop {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -526,11 +523,6 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 // would show the same place for another refresh of the screen. Only this loop may
                 // leave it out: Windows has others of its own, for menus and for moving windows.
                 if message.message == WM_PAINT && with_app(|app| app.gliding()) == Some(true) {
-                    if repaint {
-                        with_app(|app| app.extra += 1);
-                        DispatchMessageW(&message);
-                        continue;
-                    }
                     let _ = ValidateRect(Some(hwnd), None);
                     continue;
                 }
@@ -1974,10 +1966,6 @@ impl App {
                 Default::default(),
             );
         }
-        let notch = match lines {
-            u32::MAX => self.area(0).items.h as f64 * 0.9,
-            n => n as f64 * wheel::LINE,
-        };
         let mut source = INPUT_MESSAGE_SOURCE::default();
         let time = unsafe {
             let _ = GetCurrentInputMessageSource(&mut source);
@@ -1986,7 +1974,15 @@ impl App {
         let known_touchpad = source.deviceType == IMDT_TOUCHPAD;
         let step = wheel::step(self.wheel_step, delta as i32, time, known_touchpad);
         self.wheel_step = Some(step);
-        let distance = step.distance(notch);
+        let line = if step.touchpad {
+            wheel::TOUCHPAD_LINE
+        } else {
+            wheel::LINE
+        };
+        let distance = step.distance(match lines {
+            u32::MAX => self.area(0).items.h as f64 * 0.9,
+            n => n as f64 * line,
+        });
         let mut p = screen;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
@@ -2545,16 +2541,13 @@ impl App {
             let text = self.pace_text();
             let hertz = 1.0 / self.pace.period(self.period);
             let b = self.bench.as_mut().unwrap();
-            b.report += &format!(
-                "glide: {hertz:.1} refreshes a second\nglide: {text}\nglide: {} extra\n",
-                self.extra
-            );
+            b.report += &format!("glide: {hertz:.1} refreshes a second\nglide: {text}\n");
             b.clicks = None;
             return false;
         }
         if left > 0 && Instant::now() >= next {
             let down = left % 20 >= 5;
-            self.glide(0, if down { 108.0 } else { -108.0 });
+            self.glide(0, 3.0 * if down { wheel::LINE } else { -wheel::LINE });
             let pause = if left % 10 == 0 { 300 } else { 60 };
             let next = Instant::now() + Duration::from_millis(pause);
             self.bench.as_mut().unwrap().clicks = Some((left - 1, next));
