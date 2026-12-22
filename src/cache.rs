@@ -77,8 +77,8 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
         }
     }
 
-    pub fn retain(&mut self, keep: impl Fn(&K) -> bool) {
-        self.slots.retain(|k, _| keep(k));
+    pub fn retain(&mut self, keep: impl Fn(&K, &V) -> bool) {
+        self.slots.retain(|k, s| keep(k, &s.value));
         self.bytes = self.slots.values().map(|s| s.bytes).sum();
     }
 }
@@ -111,7 +111,7 @@ mod tests {
         }
         c.insert(300, 300, 100);
         assert!(c.bytes <= c.limit);
-        c.retain(|k| *k == 300);
+        c.retain(|k, _| *k == 300);
         assert_eq!((c.slots.len(), c.bytes), (1, 164));
     }
 }

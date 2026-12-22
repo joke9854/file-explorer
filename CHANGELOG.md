@@ -13,6 +13,8 @@ The code in brackets is the commit it was built from.
   its star, or press Ctrl+D; the same again takes it off. Nothing about the file itself changes.
 - Files that exist only online show their icon, unless Windows has the thumbnail already, so nothing is downloaded.
 - Fixed: typing a name right after another key or a click was taken as more of the name typed before.
+- Fixed: when Windows failed once to give the icon of folders or of a type of file, all of them kept a plain stand-in until
+  the app was closed.
 - The information panel (Ctrl+I) also shows the memory for graphics and how many thumbnails are kept.
 
 ## 0.3.1 (0ad4a38)

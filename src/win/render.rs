@@ -452,10 +452,13 @@ impl Renderer {
     /// Icons and thumbnails of items in folders left behind are of no more use. True when
     /// there were thumbnails, so that `give_back` is worth calling.
     pub fn forget_icons(&mut self, shown: &[u64]) -> bool {
-        self.icons
-            .retain(|i| !matches!(&i.what, What::Own(v, _) if !shown.contains(v)));
+        self.icons.retain(|icon, picture| match &icon.what {
+            What::Own(folder, _) => shown.contains(folder),
+            // Windows had none, which can be a passing problem, so it is asked again.
+            what => picture.is_some() || !what.is_shared(),
+        });
         let before = self.thumbs.len();
-        self.thumbs.retain(|t| shown.contains(&t.folder));
+        self.thumbs.retain(|t, _| shown.contains(&t.folder));
         self.thumbs.len() < before
     }
 

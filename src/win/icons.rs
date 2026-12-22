@@ -35,6 +35,13 @@ pub enum What {
     Drive(DriveKind),
 }
 
+impl What {
+    /// Whether many items show it. Windows always has such an icon, without looking at a drive.
+    pub fn is_shared(&self) -> bool {
+        matches!(self, What::Folder | What::Type(_) | What::Drive(_))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Icon {
     pub what: What,
@@ -214,7 +221,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
         };
         match &want {
             Want::Icon(icon, path) => {
-                let picture = load(icon, path.clone());
+                let mut picture = load(icon, path.clone());
+                // Now and then Windows fails for no reason, and every folder would look wrong.
+                for _ in 0..2 {
+                    if picture.is_none() && icon.what.is_shared() {
+                        std::thread::sleep(Duration::from_millis(50));
+                        picture = load(icon, path.clone());
+                    }
+                }
                 post.send(News::Icon(icon.clone(), picture));
             }
             Want::TypeName(ext) => {
