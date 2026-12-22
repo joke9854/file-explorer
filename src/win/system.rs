@@ -14,7 +14,8 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, HeapOptimizeResources,
+    HeapSetInformation,
 };
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
@@ -45,6 +46,20 @@ pub fn memory() -> usize {
         let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut old).cast(), size);
         old.PrivateUsage
     }
+}
+
+/// Gives memory that was freed, but is kept for later, back to Windows.
+pub fn tidy_heap() {
+    // Version 1 of HEAP_OPTIMIZE_RESOURCES_INFORMATION, without flags.
+    let ask = [1u32, 0];
+    let _ = unsafe {
+        HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const ask).cast()),
+            size_of_val(&ask),
+        )
+    };
 }
 
 /// How many bitmaps and other old graphics objects this program holds.

@@ -702,7 +702,7 @@ function Bench($name, $folder, $options) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
     $where = if ($folder) { "`"$folder`"" }
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
-    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
+    if (-not $p.WaitForExit(80000)) { $p.Kill(); throw "Measuring $name did not finish" }
     $report = Get-Content "out/$name.txt" -Raw
     $report
     "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"

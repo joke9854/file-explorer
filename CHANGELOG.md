@@ -3,6 +3,17 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.4.0: milestone 4, thumbnails and favourites
+
+- Pictures, videos and whatever else Windows can make a thumbnail for show it in the grid, in place of the
+  icon. They come from the same store File Explorer uses, so what it knows already appears at once.
+- Larger tiles: hold Ctrl and turn the mouse wheel, pinch on the touchpad, or press Ctrl and + or -. Smaller than
+  the smallest tiles is the list. Every pane remembers its size.
+- Favourites on the Home page, between the usual folders and the drives. Rest the mouse on a file or folder and click
+  its star, or press Ctrl+D; the same again takes it off. Nothing about the file itself changes.
+- Files that exist only online show their icon, unless Windows has the thumbnail already, so nothing is downloaded.
+- The information panel (Ctrl+I) also shows the memory for graphics and how many thumbnails are kept.
+
 ## 0.3.1 (0ad4a38)
 
 - The app starts with a Home page, as File Explorer does: the usual folders, and below them the drives with

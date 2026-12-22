@@ -272,6 +272,7 @@ struct Photos {
     /// How long drawing those took.
     frames: Vec<f64>,
     left: Option<Instant>,
+    ladder: Vec<String>,
 }
 
 /// What the command line asks for.
@@ -2284,6 +2285,9 @@ impl App {
             return false;
         };
         let leaving = photos.left.is_some();
+        if photos.memory.0 == 0 {
+            photos.memory.0 = system::memory();
+        }
         let filling = photos.screens.len() < SCREENS;
         if !leaving {
             let n = photos.screens.len();
@@ -2306,10 +2310,35 @@ impl App {
         photos.memory.1 = photos.memory.1.max(system::memory());
         photos.graphics.1 = photos.graphics.1.max(graphics);
         if let Some(left) = photos.left {
-            if left.elapsed() < Duration::from_secs(3) {
+            // Which step gives memory back.
+            const STEPS: [(u64, &str); 5] = [
+                (3, "waited 3 s"),
+                (5, "flush"),
+                (7, "trim"),
+                (9, "heap"),
+                (27, "workers ended"),
+            ];
+            let n = photos.ladder.len();
+            if n < STEPS.len() {
+                if left.elapsed() >= Duration::from_secs(STEPS[n].0) {
+                    let now = system::memory() as f64 / 1_048_576.0;
+                    photos.ladder.push(format!("{} {now:.1}", STEPS[n].1));
+                    match n {
+                        0 => self.renderer.as_ref().unwrap().give_back(false),
+                        1 => self.renderer.as_ref().unwrap().give_back(true),
+                        2 => system::tidy_heap(),
+                        _ => {}
+                    }
+                }
                 self.bench.as_mut().unwrap().photos = Some(photos);
                 return true;
             }
+            self.bench.as_mut().unwrap().report += &format!(
+                "photos: ladder: before {:.1}; {}; kept {:?}\n",
+                photos.memory.0 as f64 / 1_048_576.0,
+                photos.ladder.join("; "),
+                self.renderer.as_ref().unwrap().thumbs_kept(),
+            );
             photos.memory.0 = system::memory();
             photos.graphics.0 = graphics;
             let mb = |bytes: f64| bytes / 1_048_576.0;

@@ -210,6 +210,7 @@ struct Ready {
 pub struct Renderer {
     context: ID2D1DeviceContext,
     device: ID2D1Device,
+    dxgi: IDXGIDevice1,
     adapter: Option<IDXGIAdapter3>,
     swap: IDXGISwapChain1,
     brush: ID2D1SolidColorBrush,
@@ -366,6 +367,7 @@ impl Renderer {
                 context,
                 device,
                 adapter: adapter.cast().ok(),
+                dxgi: dxgi.clone(),
                 swap,
                 brush,
                 star,
@@ -456,6 +458,22 @@ impl Renderer {
         if self.thumbs.len() < before {
             // Direct2D and the graphics driver keep what they may need again, unless told.
             unsafe { self.device.ClearResources(0) };
+        }
+    }
+
+    /// Asks the graphics driver to let go of what it keeps for later.
+    pub fn give_back(&self, trim: bool) {
+        unsafe {
+            let Ok(device) = self.dxgi.cast::<ID3D11Device>() else {
+                return;
+            };
+            if let Ok(context) = device.GetImmediateContext() {
+                context.ClearState();
+                context.Flush();
+            }
+            if trim && let Ok(dxgi) = self.dxgi.cast::<IDXGIDevice3>() {
+                dxgi.Trim();
+            }
         }
     }
 
