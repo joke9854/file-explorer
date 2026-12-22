@@ -14,19 +14,21 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
 $scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
-# The same program twice shows how far apart two results are by chance alone.
-Copy-Item old/target/release/file-explorer.exe old/target/release/again.exe
-$programs = [ordered]@{
-    before = 'old/target/release/file-explorer.exe'
-    now = 'target/release/file-explorer.exe'
-    'before again' = 'old/target/release/again.exe'
+# Each program twice, which shows how far apart two results are by chance alone. All are fresh
+# copies: one that ran many times before was not treated the same by Windows.
+$programs = [ordered]@{}
+foreach ($name in 'before', 'now', 'before again', 'now again') {
+    $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
+    $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
+    New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
+    Copy-Item "$from/release/file-explorer.exe" $programs[$name]
 }
 $names = @($programs.Keys)
 $found = @{}
 foreach ($turn in 0..12) {
     # Another one goes first each time, since the place in the row matters too.
-    foreach ($place in 0..2) {
-        $name = $names[($turn + $place) % 3]
+    foreach ($place in 0..3) {
+        $name = $names[($turn + $place) % 4]
         foreach ($scene in $scenes.Keys) {
             $file = "$PWD/out/turn.txt"
             $p = Start-Process $programs[$name] "--bench `"$file`" $($scenes[$scene])" -PassThru

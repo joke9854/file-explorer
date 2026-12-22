@@ -196,7 +196,7 @@ The Home page (0.3.1):
 - **The names of the usual folders are in the settings file too.** Windows needs a moment to tell them, and Home
   would otherwise start empty and then jump. Windows is still asked at every start, and its answer goes first.
 - Nothing on Home or This PC can be sorted. The switch can only be used with the mouse; keys come with the settings.
-- File Explorer's Home also shows recent and favourite files; whether to have those is up to the person.
+- **More groups can follow:** which items start on a new row is decided in three small functions of `grid.rs`.
 
 ### Safety rules for milestone 7
 
