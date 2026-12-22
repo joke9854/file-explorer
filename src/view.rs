@@ -1,0 +1,285 @@
+//! What the folder view shows: items, selection and scrolling.
+
+use crate::grid::{Grid, MARGIN, TILE_HEIGHT};
+use crate::listing::Listing;
+use crate::sort;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    Left,
+    Right,
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+}
+
+#[derive(Default)]
+pub struct View {
+    pub items: Listing,
+    pub grid: Grid,
+    pub scroll: f64,
+    target: f64,
+    pub selected: Option<usize>,
+}
+
+impl View {
+    pub fn show(&mut self, items: Listing, scroll: f64, selected: Option<&[u16]>) {
+        self.selected = selected.and_then(|n| items.find(n));
+        self.grid.count = items.len();
+        self.grid.extra = 0.0;
+        self.items = items;
+        self.jump(scroll);
+    }
+
+    pub fn resize(&mut self, width: f32, height: f32) {
+        if (self.grid.width, self.grid.height) == (width, height) {
+            return;
+        }
+        // Keep the row at the top in place when the number of columns changes.
+        let columns = self.grid.columns();
+        let first = self.grid.visible(self.scroll).start;
+        let offset = self.scroll - self.grid.row_top(first);
+        self.grid.width = width;
+        self.grid.height = height;
+        let scroll = if self.grid.columns() == columns {
+            self.scroll
+        } else {
+            self.grid.row_top(first) + offset
+        };
+        self.jump(scroll);
+    }
+
+    fn clamp(&self, y: f64) -> f64 {
+        y.clamp(0.0, self.grid.max_scroll())
+    }
+
+    /// Scrolls at once.
+    pub fn jump(&mut self, y: f64) {
+        self.scroll = self.clamp(y);
+        self.target = self.scroll;
+    }
+
+    pub fn jump_by(&mut self, dy: f64) {
+        self.jump(self.scroll + dy);
+    }
+
+    /// Scrolls smoothly over the next frames.
+    pub fn glide_by(&mut self, dy: f64) {
+        self.target = self.clamp(self.target + dy);
+    }
+
+    pub fn moving(&self) -> bool {
+        self.scroll != self.target
+    }
+
+    pub fn finish(&mut self) {
+        self.scroll = self.target;
+    }
+
+    pub fn tick(&mut self, seconds: f64) {
+        let left = self.target - self.scroll;
+        if left.abs() < 0.5 {
+            self.scroll = self.target;
+        } else {
+            self.scroll += left * (1.0 - (-seconds.min(0.1) * 18.0).exp());
+        }
+    }
+
+    /// Reserves room below the last row for a selected name that needs more than its tile.
+    pub fn set_overflow(&mut self, overflow: f32) {
+        let columns = self.grid.columns();
+        let in_last_row = self
+            .selected
+            .is_some_and(|i| i / columns + 1 == self.grid.rows());
+        self.grid.extra = if in_last_row { overflow } else { 0.0 };
+        self.target = self.clamp(self.target);
+        self.scroll = self.clamp(self.scroll);
+    }
+
+    pub fn reveal(&mut self, overflow: f32, smooth: bool) {
+        let Some(i) = self.selected else { return };
+        let top = self.grid.row_top(i) - MARGIN as f64;
+        let bottom = self.grid.row_top(i) + (TILE_HEIGHT + overflow + MARGIN) as f64;
+        let lowest = bottom - self.grid.height as f64;
+        let y = if self.target > top {
+            top
+        } else if self.target < lowest {
+            lowest.min(top)
+        } else {
+            return;
+        };
+        if smooth {
+            self.target = self.clamp(y);
+        } else {
+            self.jump(y);
+        }
+    }
+
+    pub fn step(&mut self, m: Move) {
+        let count = self.items.len();
+        if count == 0 {
+            return;
+        }
+        let last = count - 1;
+        let Some(i) = self.selected else {
+            self.selected = Some(if m == Move::Last { last } else { 0 });
+            return;
+        };
+        let columns = self.grid.columns();
+        let page = columns * self.grid.page_rows();
+        let down = |by: usize| {
+            // From the second-to-last row, going down past a short last row lands on its end.
+            if i / columns == last / columns {
+                i
+            } else {
+                (i + by).min(last)
+            }
+        };
+        self.selected = Some(match m {
+            Move::Left => i.saturating_sub(1),
+            Move::Right => (i + 1).min(last),
+            Move::Up => i.checked_sub(columns).unwrap_or(i),
+            Move::Down => down(columns),
+            Move::PageUp => i.checked_sub(page).unwrap_or(i % columns),
+            Move::PageDown => down(page),
+            Move::First => 0,
+            Move::Last => last,
+        });
+    }
+
+    /// Selects the next item starting with `typed`. Typing one letter again moves on.
+    pub fn type_ahead(&mut self, typed: &[u16]) -> bool {
+        let count = self.items.len();
+        if typed.is_empty() || count == 0 {
+            return false;
+        }
+        let repeated = typed.iter().all(|c| sort::fold(*c) == sort::fold(typed[0]));
+        let starts_with = |i: usize, t: &[u16]| {
+            let n = self.items.name(i);
+            n.len() >= t.len()
+                && n.iter()
+                    .zip(t)
+                    .all(|(a, b)| sort::fold(*a) == sort::fold(*b))
+        };
+        let from = self.selected.unwrap_or(0);
+        let search = |start: usize, t: &[u16]| {
+            (0..count)
+                .map(|k| (start + k) % count)
+                .find(|&i| starts_with(i, t))
+        };
+        let after = if self.selected.is_some() {
+            from + 1
+        } else {
+            from
+        };
+        let found = if typed.len() == 1 {
+            search(after, typed)
+        } else {
+            search(from, typed).or_else(|| repeated.then(|| search(after, &typed[..1])).flatten())
+        };
+        self.selected = found.or(self.selected);
+        found.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::listing::Kind;
+
+    fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().collect()
+    }
+
+    fn view(count: usize) -> View {
+        let mut items = Listing::default();
+        for i in 0..count {
+            items.push(&w(&format!("file {i}")), Kind::File);
+        }
+        let mut v = View::default();
+        v.resize(660.0, 400.0); // five columns
+        v.show(items, 0.0, None);
+        assert_eq!(v.grid.columns(), 5);
+        v
+    }
+
+    fn walk(v: &mut View, m: Move) -> usize {
+        v.step(m);
+        v.selected.unwrap()
+    }
+
+    #[test]
+    fn arrows_move_through_the_grid() {
+        let mut v = view(12); // rows of 5, 5 and 2
+        assert_eq!(walk(&mut v, Move::Down), 0);
+        assert_eq!(walk(&mut v, Move::Right), 1);
+        assert_eq!(walk(&mut v, Move::Down), 6);
+        assert_eq!(walk(&mut v, Move::Down), 11);
+        assert_eq!(walk(&mut v, Move::Down), 11);
+        assert_eq!(walk(&mut v, Move::Right), 11);
+        assert_eq!(walk(&mut v, Move::First), 0);
+        assert_eq!(walk(&mut v, Move::Up), 0);
+        assert_eq!(walk(&mut v, Move::Last), 11);
+        assert_eq!(walk(&mut v, Move::PageUp), 1);
+        view(0).step(Move::Down);
+    }
+
+    #[test]
+    fn selection_is_scrolled_into_view() {
+        let mut v = view(1000);
+        v.selected = Some(500);
+        v.reveal(0.0, false);
+        let r = v.grid.tile(500, v.scroll);
+        assert!(r.y >= 0.0 && r.y + r.h <= 400.0, "{r:?}");
+        let before = v.scroll;
+        v.reveal(0.0, false);
+        assert_eq!(v.scroll, before);
+        v.selected = Some(999);
+        v.set_overflow(100.0);
+        v.reveal(100.0, false);
+        let r = v.grid.tile(999, v.scroll);
+        assert!(r.y + r.h + 100.0 <= 400.0, "{r:?}");
+    }
+
+    #[test]
+    fn gliding_ends_exactly_on_target() {
+        let mut v = view(1000);
+        v.glide_by(300.0);
+        v.glide_by(300.0);
+        let mut frames = 0;
+        while v.moving() {
+            v.tick(1.0 / 60.0);
+            frames += 1;
+            assert!(frames < 60);
+        }
+        assert_eq!(v.scroll, 600.0);
+        v.glide_by(-1e9);
+        v.finish();
+        assert_eq!(v.scroll, 0.0);
+    }
+
+    #[test]
+    fn resizing_keeps_the_top_item() {
+        let mut v = view(1000);
+        v.jump(v.grid.row_top(500));
+        v.resize(1000.0, 400.0);
+        assert!(v.grid.visible(v.scroll).contains(&500));
+    }
+
+    #[test]
+    fn typing_finds_names() {
+        let mut v = View::default();
+        let mut items = Listing::default();
+        for n in ["Alpha", "beta", "Élan", "ember", "eve"] {
+            items.push(&w(n), Kind::File);
+        }
+        v.show(items, 0.0, None);
+        assert!(v.type_ahead(&w("e")) && v.selected == Some(2));
+        assert!(v.type_ahead(&w("ee")) && v.selected == Some(3));
+        assert!(v.type_ahead(&w("ev")) && v.selected == Some(4));
+        assert!(!v.type_ahead(&w("zz")) && v.selected == Some(4));
+    }
+}

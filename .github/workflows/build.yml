@@ -1,0 +1,35 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Try it on real Windows
+        shell: pwsh
+        run: ./scripts/try.ps1
+      - uses: actions/upload-artifact@v7
+        with:
+          name: file-explorer
+          path: |
+            target/release/file-explorer.exe
+            out/
+      - name: Publish the download
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME target/release/file-explorer.exe out/grid.png --title $env:GITHUB_REF_NAME --notes-file out/bench.txt --prerelease

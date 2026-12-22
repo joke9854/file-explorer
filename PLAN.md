@@ -1,0 +1,118 @@
+# File explorer: development plan
+
+A light, fast Windows file explorer in Rust. Working title only; it needs its own name and look.
+
+**Must-haves:** multiline file names, tabs, dual pane, preview pane, thumbnails, search.
+**Goal:** feel as fast as File Pilot and use a similar amount of memory.
+
+## Decisions
+
+| Topic | Decision |
+|---|---|
+| Test PC | Windows 11, Lenovo IdeaPad 5 14ALC05, 8 GB RAM, external 24-inch Philips monitor |
+| Grid names | Up to 3 lines, full name when selected; adjustable after trying it |
+| Dual pane | Two panes side by side first, free splitting maybe later |
+| Search | Current folder and subfolders first, whole drive maybe later |
+| Previews | Images and text, then PDF and video; Office later |
+
+What the PC changes:
+
+- **Memory comes first.** 8 GB is shared by Windows, every app and the built-in graphics, so images held by the graphics chip count towards our limits too.
+- **Two screens may use different scaling.** Text must stay sharp when the window moves between them, so this is built into milestone 1 rather than added at the end.
+
+## What is already proven
+
+A throwaway test app was built on Linux and run under Wine (a Windows compatibility layer):
+
+| Question | Result |
+|---|---|
+| Can Windows builds be made in the cloud session? | Yes, in about 27 seconds from scratch |
+| Can the window be run and screenshotted there? | Yes |
+| Do names wrap over several lines? | Yes, when they contain spaces |
+| Names with no spaces (`IMG_2026_edited_final.jpg`)? | **No.** They ran over their neighbours, so we need our own line breaking |
+| Program size | About 0.3 MB for the test |
+
+Not proven: real speed and memory use. Wine draws in software, so its numbers mean nothing for a real PC.
+
+## Design
+
+| Part | Choice | Why |
+|---|---|---|
+| Drawing | Direct2D and DirectWrite, no UI framework | Avoids the per-item overhead that makes Files heavy |
+| Windows access | Microsoft's `windows` crate, kept in one module | Confines `unsafe` code to one place |
+| Copy, move, delete | Windows' own engine (`IFileOperation`) | Recycle Bin, progress and conflict dialogs come with it |
+| Right-click menu, other apps' previews | Separate helper process, started on demand | A faulty add-on cannot crash the explorer, and its memory is freed afterwards |
+| Slow work (disk, thumbnails, search) | Background threads, cancelled when you leave the folder | The window never freezes, even on a dead network drive |
+| Other libraries | As few as possible | Smaller, faster, fewer surprises |
+
+### Memory rules
+
+1. Prepare icons, text and thumbnails only for items on or near the screen.
+2. Give the thumbnail cache a fixed limit and drop the oldest first.
+3. Background tabs keep their path and scroll position, not their images.
+4. Load previews only while the preview pane is open.
+
+### Provisional targets
+
+To be replaced after measuring File Pilot on the same PC in milestone 1.
+
+| Measure | Target |
+|---|---|
+| Window visible after launch | under 0.3 s |
+| Folder with 50,000 files usable | under 0.5 s |
+| Scrolling | matches the screen's refresh rate |
+| Memory, one tab, no thumbnails | under 60 MB |
+| Memory, large photo folder | under 200 MB, and does not keep growing |
+
+## Milestones
+
+Each one ends with an `.exe` to try. The next starts only when the current one feels right.
+
+| # | You get | Done when |
+|---|---|---|
+| 1 | **Browse:** grid with multiline names, folder navigation, mouse and keyboard, smooth scrolling, sharp on both screens | Long names are readable with and without spaces; speed and memory measured against File Pilot |
+| 2 | **Everyday view:** list view with columns, sorting, real icons, path bar, sidebar with drives, live updates | You can browse with it all day |
+| 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart |
+| 4 | **Thumbnails** | Large photo folders scroll smoothly and memory stays capped |
+| 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
+| 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
+| 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
+| 8 | **Finish:** settings, themes, installer | It can replace your current explorer |
+
+Status: milestone 1 is built and waiting to be tried and measured on the test PC.
+
+**The app is read-only until milestone 7.** Until then it cannot damage files.
+
+### Safety rules for milestone 7
+
+- Delete goes to the Recycle Bin by default. Permanent delete always asks.
+- Nothing is overwritten without asking.
+- We never write our own copy or delete code.
+- Undo needs our own history: Windows offers no public way to trigger File Explorer's undo.
+- Automated tests run on real Windows, only in temporary folders: name conflicts, locked files, very long paths, full disk, cancelling halfway.
+- You try it on a test folder before using it on real files.
+
+## Testing
+
+| Where | Catches | Cannot tell us |
+|---|---|---|
+| Linux and Wine, every change | Build errors, logic bugs, layout (by screenshot) | Real speed, memory, right-click menu |
+| GitHub's Windows machines, every version | Behaviour on real Windows, file-operation safety | How it feels, your graphics card |
+| Your PC, every milestone | Speed, memory, feel, your installed apps | |
+
+## Main risks
+
+| Risk | Response |
+|---|---|
+| Right-click menu add-ons are unpredictable | Helper process; fall back to a basic menu |
+| A small unsigned `.exe` triggers a SmartScreen or antivirus warning | Expected for new apps; a signing certificate costs money, so decide at milestone 8 |
+| Screen readers cannot see a custom-drawn window | Needs separate work; not in version 1 unless required |
+| Features slowly make it heavy | Re-measure speed and memory at every milestone |
+
+## Not in version 1
+
+Office previews, free pane splitting, cloud sync status, file tags, Git information, FTP, archive browsing, plugins, instant whole-drive search.
+
+## Licences
+
+Files (MIT and MPL-2.0) is a reference for behaviour only; no code is copied. File Pilot is a speed benchmark, not a design to copy.
