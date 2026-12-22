@@ -580,6 +580,11 @@ impl Pane {
         Change::Nothing
     }
 
+    /// Whether it is still picking items.
+    pub fn filtering(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.filter.is_some())
+    }
+
     /// Whether this pane still waits for these picked items.
     pub fn waits_for(&self, ticket: u64) -> bool {
         let filter = self.search.as_ref().and_then(|s| s.filter.as_ref());

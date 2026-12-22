@@ -3,6 +3,20 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.5.0: milestone 5, search
+
+- Ctrl+F, or the new button with a lens at the top right, opens a search box in the active pane. What you type narrows the
+  folder at once. Esc or the cross brings everything back as it was.
+- Enter, or the button "Subfolders" beside the box, looks in all subfolders too. Results appear while it is still busy, with a line that
+  says how far it is. The same button stops it, and so does Esc.
+- It looks for parts of names, in any order, and takes upper and lower case and accents as the same: "perche" finds "perché". `*` stands for any
+  text and `?` for any one character, and then the word is about the whole name. "Quotes" keep words together.
+- Results are a normal page, in the grid or the list, and say which folder each one is in. A click on that folder, or
+  Ctrl+Enter, opens it with the item selected. Going back returns to the results.
+- Typing more words in the results picks from them, and other words search again.
+- Folders that may not be opened are counted. Folders that only lead to another place, and those that are only online, are left out.
+- Nothing is written about searches: there is no index, and the settings file does not tell what was searched for.
+
 ## 0.4.1 (e4a5ad9): smoother scrolling
 
 - Scrolling with the wheel, the keys and the scrollbar moves like File Pilot: twice as quick to arrive, and without creeping

@@ -592,6 +592,204 @@ Check ((Favourites).Count -eq 5) 'neither window loses what the other pinned'
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
 
+# Searching. What is found is opened, because the title of the window tells where that leads.
+$tree = "$root/search"
+$a, $e = [char]0xE0, [char]0xE9
+$long = "\\?\$((Get-Item $root).FullName)\search\long"
+foreach ($i in 1..6) { $long += "\a folder with a rather long name, number $i of six" }
+foreach ($folder in "$tree/Perch$e no", "$tree/Relazione 2025", "$tree/Relazione 2026", "$tree/a/b/c/Citt$a nascosta",
+    "$tree/a/b/c/Citt$a vecchia", "$tree/locked/secret place", "$tree/online/only elsewhere", "$long\deep target",
+    "$tree/a/bad$([char]0xD800)name") {
+    [IO.Directory]::CreateDirectory($folder) | Out-Null
+}
+foreach ($i in 1..30) { [IO.File]::WriteAllText("$tree/a/b/page $i of a long story about the sea and the wind.txt", 'x') }
+[IO.File]::WriteAllText("$tree/perche si.txt", 'x')
+New-Item -ItemType Junction "$tree/a/loop" -Target (Get-Item $tree).FullName | Out-Null
+[IO.File]::SetAttributes("$tree/online", 'Directory, Offline')
+icacls "$tree/locked" /deny "$($env:USERNAME):(RD)" | Out-Null
+if ($LASTEXITCODE) { throw 'The locked folder could not be made' }
+function TreeNow { Get-ChildItem $tree -Recurse -Force -ErrorAction Ignore | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } }
+$treeBefore = TreeNow
+$pulse.at = [DateTime]::UtcNow; $pulse.step = 'making many folders'
+0..199 | ForEach-Object -ThrottleLimit 8 -Parallel {
+    foreach ($year in 0..9) {
+        $folder = "$using:root/deep/area $($_ % 10)/client $_/year $year"
+        [IO.Directory]::CreateDirectory($folder) | Out-Null
+        foreach ($n in 0..49) {
+            $kind = if ($n -eq 7) { 'report' } else { 'document' }
+            [IO.File]::Create("$folder/$kind $n of client $_ in year $year.txt").Dispose()
+        }
+    }
+}
+$pulse.at = [DateTime]::UtcNow
+function Find($words) { Send '^f'; Send $words }
+function FindBelow($words) { Find $words; Send '{ENTER}'; Expect "Results in $($script:in)" "search for $words"; Start-Sleep -Milliseconds 600 }
+$in = 'search'
+Remove-Item $settings
+Start-App "`"$tree`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Find 'perche'
+Shot 'filter'
+Send '{DOWN}'
+Send '{ENTER}'
+Expect "Perch$e no" 'the filter finds letters with accents'
+Send '%{LEFT}'
+Expect 'search' 'back from there'
+foreach ($words in 'rel*26', '2026 RELA', 'relazione?202?') {
+    Find $words
+    Send '{DOWN}'
+    if ($words -match '\?') { Send '{RIGHT}' }
+    Send '{ENTER}'
+    Expect 'Relazione 2026' "the filter finds $words"
+    Send '%{LEFT}'
+    Expect 'search' 'back again'
+}
+Send '{ESC}'
+Send 'relazione 2025'
+Find 'nascosta'
+Shot 'filter-nothing'
+Send '{ESC}'
+Send '{ENTER}'
+Expect 'Relazione 2025' 'Esc brings back the folder with its selection'
+Send '%{LEFT}'
+Expect 'search' 'and back'
+Find 'nuovo'
+[IO.Directory]::CreateDirectory("$tree/nuovo arrivo") | Out-Null
+Start-Sleep -Milliseconds 900
+Send '{DOWN}'
+Send '{ENTER}'
+Expect 'nuovo arrivo' 'live updates while the folder is filtered'
+Send '%{LEFT}'
+Expect 'search' 'back from the new folder'
+[IO.Directory]::Delete("$tree/nuovo arrivo")
+Start-Sleep -Milliseconds 600
+
+FindBelow 'citta'
+Shot 'results'
+Send '{DOWN}'
+Send '{ENTER}'
+Expect "Citt$a nascosta" 'a result opens'
+Send '%{LEFT}'
+Expect 'Results in search' 'back to the results'
+Send '^{ENTER}'
+Expect 'c' 'the folder a result is in'
+Send '{ENTER}'
+Expect "Citt$a nascosta" 'with the result selected'
+Send '%{LEFT}'
+Send '%{LEFT}'
+Expect 'Results in search' 'to the results once more'
+# Changing the words in the results searches again, and more words only pick from them.
+Send '^f'
+Send '{END}'
+Send ' vecchia'
+Start-Sleep -Milliseconds 700
+Send '{DOWN}'
+Send '{ENTER}'
+Expect "Citt$a vecchia" 'more words pick from the results'
+Send '%{LEFT}'
+Expect 'Results in search' 'and back to those'
+Send '^f'
+Send 'relazione'
+Start-Sleep 1
+Send '{DOWN}'
+Send '{ENTER}'
+Expect 'Relazione 2025' 'other words search again'
+Send '%{LEFT}'
+Send '{ESC}'
+Expect 'search' 'Esc leaves the results'
+Send '%{RIGHT}'
+Expect 'Results in search' 'and forward leads to them again'
+Send '{ESC}'
+
+# Names and places that are difficult. Those that must not be opened stay unfound.
+FindBelow 'deep target'
+Shot 'results-long-path'
+Send '{DOWN}'
+Send '{ENTER}'
+Expect 'deep target' 'a path of more than 260 characters'
+Send '%{LEFT}'
+Send '{ESC}'
+FindBelow 'bad?name'
+Send '{DOWN}'
+Send '{ENTER}'
+Start-Sleep -Milliseconds 500
+$app.Refresh()
+Check ($app.MainWindowTitle -like 'bad*name') 'a name that is not valid text'
+Send '%{LEFT}'
+Send '{ESC}'
+foreach ($words in 'secret', 'elsewhere') {
+    FindBelow $words
+    Send '{DOWN}'
+    Send '{ENTER}'
+    Start-Sleep -Milliseconds 300
+    Expect 'Results in search' "nothing is found for $words"
+    if ($words -eq 'secret') { Shot 'results-nothing' }
+    Send '{ESC}'
+}
+FindBelow 'story'
+Start-Sleep 1
+Shot 'results-many'
+Send '^g'
+Send '{ESC}'
+
+# With the mouse: the lens, the button beside the box, the folder of a result, and the cross.
+Click ((Width) - 96) 60
+Send 'citta'
+Click 535 101
+Expect 'Results in search' 'the button for the subfolders'
+Start-Sleep -Milliseconds 600
+Point 570 165
+Start-Sleep -Milliseconds 700
+Shot 'results-list'
+Click 570 165
+Expect 'c' 'a click on the folder of a result'
+Send '%{LEFT}'
+Click 474 101
+Expect 'search' 'the cross ends the search'
+Send '^g'
+
+# Two panes, a tab left during a search, Home, and a drive that is taken away.
+Send '^p'
+FindBelow 'relazione'
+Send '{F6}'
+Expect 'search' 'the other pane is not searched'
+Find 'perche'
+Shot 'search-two-panes'
+Send '{ESC}'
+Send '^p'
+GoTo "$root\deep" 'deep'
+$in = 'deep'
+Find '*'
+Send '{ENTER}'
+Send '^t'
+Expect 'Home' 'a tab opened during a search'
+Send '^1'
+Expect 'Results in deep' 'and back'
+Start-Sleep 2
+Shot 'results-100000'
+Send '{ESC}'
+Expect 'deep' 'left the results'
+Send '%{HOME}'
+Expect 'Home' 'to the Home page'
+Find 'docu'
+Shot 'filter-home'
+Send '{DOWN}'
+Send '{ENTER}'
+Expect 'Documents' 'the filter on the Home page'
+subst X: (Get-Item "$root/deep").FullName
+GoTo 'X:\' 'X:'
+Find 'report'
+Send '{ENTER}'
+subst X: /D
+Expect 'This PC' 'a drive that is taken away during a search'
+Stop-App 'after searching'
+Get-Content $settings
+Check (-not (Select-String -Path $settings -Pattern 'citta|relazione|report|results')) 'the settings do not tell what was searched for'
+if (Compare-Object $treeBefore (TreeNow)) { throw 'Searching changed something' }
+'ok: searching changed nothing'
+icacls "$tree/locked" /remove:d $env:USERNAME | Out-Null
+
 # Thumbnails. Every picture has a colour of its own, which is looked for on the screen.
 $photos = "$root/photos"
 New-Item -ItemType Directory $photos, "$root/many" -Force | Out-Null
@@ -798,7 +996,13 @@ Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 foreach ($folder in 'big', 'many') {
     Bench "bench-glide-$folder" "$root/$folder" '--glide'
 }
+# Typing in the box with 50,000 files, and then a few or all of 100,000 files in 2,211 folders.
+Bench 'bench-find-here' "$root/big" '--find "file 49"'
+Bench 'bench-find-few' "$root/deep" '--find report'
+Bench 'bench-find-all' "$root/deep" '--find *'
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
+# Its long paths need this way, which does not follow the junction either.
+[IO.Directory]::Delete("$root/search", $true)
 Remove-Item $root -Recurse -Force

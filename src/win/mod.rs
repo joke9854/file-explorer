@@ -288,6 +288,8 @@ struct Stats {
     frame: f64,
     /// How long giving memory back took the last time.
     tidy: f64,
+    /// The longest that the window was busy with what workers had to tell.
+    news: f64,
 }
 
 /// `--bench <file>`: scrolls through the folder, writes what it measured, and closes.
@@ -302,6 +304,8 @@ struct Bench {
     asked: Option<Instant>,
     /// Only for folders with thumbnails.
     photos: Option<Photos>,
+    /// Only when searching is what is measured.
+    find: Option<Find>,
     /// How many clicks of a mouse wheel are still to come, and when the next one is.
     clicks: Option<(usize, Instant)>,
 }
@@ -323,6 +327,30 @@ struct Photos {
     left: Option<Instant>,
 }
 
+/// Measures searching: every letter typed in the box, all of them at once, the subfolders, how soon
+/// a search stops, and the memory.
+struct Find {
+    words: Vec<u16>,
+    step: FindStep,
+    since: Instant,
+    /// How long each letter took to have its effect on the screen, in milliseconds.
+    letters: Vec<f64>,
+    first: Option<f64>,
+    most: usize,
+    report: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FindStep {
+    Start,
+    /// So many letters were typed, or taken away again after all of them were there.
+    Letter(usize),
+    AllAtOnce,
+    Below,
+    Stop,
+    Left,
+}
+
 /// What the command line asks for.
 #[derive(Default)]
 struct Options {
@@ -336,6 +364,8 @@ struct Options {
     photos: bool,
     /// Measure smooth scrolling as well.
     glide: bool,
+    /// Measure searching for this instead of everything else.
+    find: Option<String>,
 }
 
 const BENCH_FRAMES: usize = 240;
@@ -364,6 +394,8 @@ pub fn run() {
             options.no_icons = true;
         } else if a == "--photos" {
             options.photos = true;
+        } else if a == "--find" {
+            options.find = args.next().map(|a| a.to_string_lossy().into_owned());
         } else if a == "--glide" {
             options.glide = true;
         } else {
@@ -502,6 +534,15 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 tabs: vec![],
                 asked: None,
                 photos: options.photos.then(Photos::default),
+                find: options.find.map(|words| Find {
+                    words: words.encode_utf16().collect(),
+                    step: FindStep::Start,
+                    since: Instant::now(),
+                    letters: vec![],
+                    first: None,
+                    most: 0,
+                    report: String::new(),
+                }),
                 clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
@@ -649,9 +690,12 @@ impl App {
                 }
             }
             NEWS => {
+                let started = Instant::now();
                 while let Ok(news) = self.receiver.try_recv() {
                     self.news(news);
                 }
+                let took = started.elapsed().as_secs_f64() * 1000.0;
+                self.stats.news = self.stats.news.max(took);
             }
             WM_CLOSE => {
                 self.last_words = Some(self.session());
@@ -2590,7 +2634,8 @@ impl App {
 
     /// Draws one step of any movement. Returns whether there is more to come.
     fn animate(&mut self) -> bool {
-        if self.bench.is_some() && !self.tabs.now.loading() {
+        let find = self.bench.as_ref().is_some_and(|b| b.find.is_some());
+        if self.bench.is_some() && (find || !self.tabs.now.loading()) {
             return self.bench_step();
         }
         self.glide_step()
@@ -2903,7 +2948,119 @@ impl App {
         true
     }
 
+    fn bench_find(&mut self, mut f: Find) -> bool {
+        // Long enough for Windows to take back the memory of what was dropped.
+        const AFTER: Duration = Duration::from_secs(6);
+        let mb = |bytes: usize| bytes as f64 / 1_048_576.0;
+        let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+        let pane = &self.tabs.now.panes[0];
+        let done = !pane.loading && !pane.filtering();
+        let letters = f.words.len();
+        f.most = f.most.max(system::memory());
+        match f.step {
+            FindStep::Start if done => {
+                self.paint();
+                let report = format!(
+                    "find: items: {}\nfind: memory before: {:.1} MB\n",
+                    self.tabs.now.panes[0].view.items.len(),
+                    mb(system::memory())
+                );
+                f.report += &report;
+                self.stats.news = 0.0;
+                self.open_search();
+                (f.step, f.since) = (FindStep::Letter(1), Instant::now());
+                self.type_char(f.words[0]);
+            }
+            FindStep::Letter(n) if done => {
+                self.paint();
+                f.letters.push(ms(f.since));
+                f.since = Instant::now();
+                f.step = FindStep::Letter(n + 1);
+                if n < letters {
+                    self.type_char(f.words[n]);
+                } else if n < 2 * letters {
+                    self.key(VK_BACK);
+                } else {
+                    f.step = FindStep::AllAtOnce;
+                    for &c in &f.words {
+                        self.type_char(c);
+                    }
+                }
+            }
+            FindStep::AllAtOnce if done => {
+                self.paint();
+                let all = ms(f.since);
+                f.letters.sort_by(f64::total_cmp);
+                f.report += &format!(
+                    "find: a letter: {:.1} ms typical, {:.1} ms worst, until it is drawn\n\
+                     find: {letters} letters at once: {all:.1} ms\n\
+                     find: {} items match here\n",
+                    f.letters[letters],
+                    f.letters[2 * letters - 1],
+                    self.tabs.now.panes[0].view.items.len(),
+                );
+                (f.step, f.since) = (FindStep::Below, Instant::now());
+                f.most = 0;
+                self.start_search(0);
+            }
+            FindStep::Below => {
+                let any = done && !pane.view.items.is_empty();
+                if any && f.first.is_none() {
+                    self.paint();
+                    f.first = Some(ms(f.since));
+                } else if !self.searching(0) && done {
+                    let pane = &self.tabs.now.panes[0];
+                    f.report += &format!(
+                        "find: subfolders: first results after {:.0} ms, all {} after {:.0} ms\n\
+                         find: {}\n",
+                        f.first.unwrap_or(0.0),
+                        pane.view.items.len(),
+                        ms(f.since),
+                        pane.status(),
+                    );
+                    (f.step, f.since) = (FindStep::Stop, Instant::now());
+                    self.start_search(0);
+                } else {
+                    self.redraw();
+                }
+            }
+            FindStep::Stop if f.since.elapsed() > Duration::from_millis(30) => {
+                let running = self.searching(0);
+                let since = Instant::now();
+                let folder = self.tabs.now.panes[0].folder.take();
+                let ended = folder.is_some_and(|f| f.ends_within(Duration::from_secs(10)));
+                f.report += &format!(
+                    "find: stopping {}: {:.1} ms{}\n",
+                    if running { "halfway" } else { "(it was done)" },
+                    ms(since),
+                    if ended { "" } else { ", and it did not end" },
+                );
+                self.stop_search(0);
+                self.go_in(0, Visit::new(Location::Home));
+                self.go_in(0, Visit::new(Location::Drives));
+                (f.step, f.since) = (FindStep::Left, Instant::now());
+            }
+            FindStep::Left if f.since.elapsed() > AFTER => {
+                f.report += &format!(
+                    "find: memory: {:.1} MB at most, {:.1} MB after leaving\n\
+                     find: the window was busy with results for {:.1} ms at most\n",
+                    mb(f.most),
+                    mb(system::memory()),
+                    self.stats.news,
+                );
+                self.bench.as_mut().unwrap().report = f.report;
+                return self.bench_end();
+            }
+            _ => std::thread::sleep(Duration::from_millis(1)),
+        }
+        self.bench.as_mut().unwrap().find = Some(f);
+        true
+    }
+
     fn bench_step(&mut self) -> bool {
+        if let Some(find) = self.bench.as_mut().and_then(|b| b.find.take()) {
+            return self.bench_find(find);
+        }
         let started = Instant::now();
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
