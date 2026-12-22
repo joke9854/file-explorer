@@ -619,6 +619,9 @@ impl Pane {
                 self.back_to(items, place, selected)
             }
         };
+        // The hint about favourites is about all of the Home page.
+        let part = self.search.as_ref().is_some_and(|s| s.whole.is_some());
+        self.view.grid.hint &= !part;
         self.message = empty.then(|| NOTHING_MATCHES.into());
         change
     }
