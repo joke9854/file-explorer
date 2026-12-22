@@ -79,7 +79,9 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, themes, installer | It can replace your current explorer |
 
-Status: milestone 1 is built and waiting to be tried and measured on the test PC.
+Status: milestone 1 is built and passes on real Windows. It still has to be tried on the test PC and compared with File Pilot.
+
+First measurements, 50,000 files, on a GitHub Windows machine without a graphics card: first picture after 0.2 s, folder read in 0.1 s, 12 MB of memory, about 1 ms to draw a frame. Memory will differ on a PC with a graphics driver.
 
 **The app is read-only until milestone 7.** Until then it cannot damage files.
 

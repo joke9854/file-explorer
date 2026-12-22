@@ -6,7 +6,8 @@ A light, fast file explorer for Windows, written in Rust. Early work in progress
 
 ## Try it
 
-Download `file-explorer.exe` from [Releases](../../releases) and run it. Nothing needs installing.
+Open the newest green build under [Actions](../../actions), download `file-explorer` at the bottom
+of its page, unzip it and run `file-explorer.exe`. Nothing needs installing.
 Windows may warn that the publisher is unknown, because the program is not signed.
 
 | Key | Does |
