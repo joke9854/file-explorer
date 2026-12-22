@@ -109,6 +109,7 @@ enum News {
     Filtered {
         ticket: u64,
         items: Listing,
+        took: Duration,
     },
     Icon(Icon, Option<Picture>),
     /// Something about a type became known: its name, or whether it has thumbnails.
@@ -288,6 +289,10 @@ struct Stats {
     frame: f64,
     /// How long giving memory back took the last time.
     tidy: f64,
+    /// How long picking the items took, for every text in the search box, while measuring.
+    filters: Vec<f64>,
+    /// When parts of the results were ready, and how many were in each, while measuring.
+    parts: Vec<(f64, usize)>,
     /// The longest that the window was busy with what workers had to tell.
     news: f64,
 }
@@ -1234,7 +1239,14 @@ impl App {
                 }
             }
             News::Results(results) => self.results(results),
-            News::Filtered { ticket, items } => {
+            News::Filtered {
+                ticket,
+                items,
+                took,
+            } => {
+                if self.bench.is_some() {
+                    self.stats.filters.push(took.as_secs_f64() * 1000.0);
+                }
                 let mut panes = self.tabs.now.panes.iter();
                 if let Some(p) = panes.position(|p| p.waits_for(ticket)) {
                     let change = self.tabs.now.panes[p].filtered(items);
@@ -1448,6 +1460,10 @@ impl App {
             || results.end.is_some() && results.counts.unreadable > 0;
         if lost && !results.kept && self.leave_removed_drive(p) {
             return;
+        }
+        if self.bench.is_some() {
+            let after = results.after.as_secs_f64() * 1000.0;
+            self.stats.parts.push((after, results.items.len()));
         }
         let pane = &mut self.tabs.now.panes[p];
         let change = pane.results(results, &self.post, &self.sidebar);
@@ -2996,6 +3012,11 @@ impl App {
                 self.paint();
                 let all = ms(f.since);
                 f.letters.sort_by(f64::total_cmp);
+                let filters = std::mem::take(&mut self.stats.filters);
+                f.report += &format!(
+                    "find: picking the items on the worker: {:.1} ms at most\n",
+                    filters.iter().fold(0.0, |a: f64, b| a.max(*b)),
+                );
                 f.report += &format!(
                     "find: a letter: {:.1} ms typical, {:.1} ms worst, until it is drawn\n\
                      find: {letters} letters at once: {all:.1} ms\n\
@@ -3023,6 +3044,9 @@ impl App {
                         ms(f.since),
                         pane.status(),
                     );
+                    for (after, count) in std::mem::take(&mut self.stats.parts) {
+                        f.report += &format!("find: {count} results ready after {after:.0} ms\n");
+                    }
                     (f.step, f.since) = (FindStep::Stop, Instant::now());
                     self.start_search(0);
                 } else {
@@ -3056,7 +3080,10 @@ impl App {
                 self.bench.as_mut().unwrap().report = f.report;
                 return self.bench_end();
             }
-            _ => std::thread::sleep(Duration::from_millis(1)),
+            // Until something arrives. Just sleeping would take a whole refresh of the screen.
+            _ => unsafe {
+                MsgWaitForMultipleObjectsEx(None, 5, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            },
         }
         self.bench.as_mut().unwrap().find = Some(f);
         true

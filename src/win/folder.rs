@@ -41,6 +41,8 @@ pub struct Results {
     pub counts: Counts,
     pub end: Option<End>,
     pub query: Query,
+    /// How long after the start of the search they were found and sorted.
+    pub after: Duration,
     /// They were found before and kept since.
     pub kept: bool,
 }
@@ -161,6 +163,7 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         return;
     };
     if let Some(query) = &request.query {
+        let started = Instant::now();
         // Not to see changes, but to be told when someone wants to take out the drive.
         let root = Watch::open(path, post.window()).ok();
         if let Some(w) = &root {
@@ -179,6 +182,7 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
                 counts: part.counts,
                 end: part.end,
                 query: query.clone(),
+                after: started.elapsed(),
                 kept: false,
             }));
         });

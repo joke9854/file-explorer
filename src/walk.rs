@@ -14,7 +14,7 @@ use crate::query::{Query, Scratch};
 
 /// More results than this are of no use to anyone, and take too much memory.
 pub const MOST_BYTES: usize = 16 << 20;
-/// Results are shown when this much time has passed, and then every so often.
+/// Results are looked for this often until there are some, and then a little less often.
 const FIRST: Duration = Duration::from_millis(60);
 const AGAIN: Duration = Duration::from_millis(150);
 /// With more folders waiting than this, the deepest go first, so that they do not pile up.
@@ -264,6 +264,7 @@ pub fn run(
         }
         let mut next = Instant::now() + FIRST;
         let mut last = None;
+        let mut any = false;
         let mut s = shared.lock();
         loop {
             while s.ended < threads {
@@ -281,6 +282,7 @@ pub fn run(
             });
             let (items, counts) = (std::mem::take(&mut s.found), s.counts);
             let done = end.is_some();
+            any |= !items.is_empty();
             if done || last != Some(counts) || !items.is_empty() {
                 // Sorting and sending must not hold up the search.
                 drop(s);
@@ -291,7 +293,7 @@ pub fn run(
                 break;
             }
             last = Some(counts);
-            next = Instant::now() + AGAIN;
+            next = Instant::now() + if any { AGAIN } else { FIRST };
         }
     });
 }

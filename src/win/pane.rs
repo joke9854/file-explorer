@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::folder::{self, Folder, Loaded, Results};
 use super::render::{self, LINE_BEFORE, On};
@@ -316,6 +316,7 @@ impl Pane {
                     counts: kept.counts,
                     end: Some(kept.end),
                     query: kept.query,
+                    after: Duration::ZERO,
                     kept: true,
                 });
             }
@@ -572,9 +573,15 @@ impl Pane {
         let (ticket, stopped) = (filter.ticket, filter.stopped.clone());
         s.filter = Some(filter);
         std::thread::spawn(move || {
+            let started = Instant::now();
             let keep = |i| query.matches(whole.name(i), &mut scratch);
             if let Some(items) = whole.filter(keep, || stopped.load(Ordering::Relaxed)) {
-                post.send(News::Filtered { ticket, items });
+                let took = started.elapsed();
+                post.send(News::Filtered {
+                    ticket,
+                    items,
+                    took,
+                });
             }
         });
         Change::Nothing

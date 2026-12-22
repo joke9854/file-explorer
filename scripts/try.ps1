@@ -1006,6 +1006,8 @@ Bench 'bench-find-all' "$root/deep" '--find *'
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
-# Its long paths need this way, which does not follow the junction either.
+# First the junction alone, so that what it leads to is left as it is. Then the long paths, which
+# need this way.
+[IO.Directory]::Delete("$root/search/a/loop")
 [IO.Directory]::Delete("$root/search", $true)
 Remove-Item $root -Recurse -Force
