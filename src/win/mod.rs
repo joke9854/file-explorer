@@ -30,7 +30,7 @@ use windows::core::{HSTRING, Result, w};
 
 use file_explorer::field::{Field, Go};
 use file_explorer::format;
-use file_explorer::frame::{self, Frame, Shown};
+use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
@@ -178,8 +178,8 @@ struct App {
     divider_drag: Option<f32>,
     /// The picture of the last tab stays until the new one has its items.
     hold: bool,
-    /// Where new tabs start.
-    home: Location,
+    /// Whether the next start brings back the tabs instead of the Home page.
+    restore: bool,
     /// `None` while measuring.
     store: Option<Store>,
     /// A look at whether there is something to write is coming.
@@ -283,17 +283,15 @@ pub fn run() {
             start = Some(PathBuf::from(a));
         }
     }
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    let home = home.map_or(Location::Drives, Location::Folder);
     let start = start.and_then(|p| std::path::absolute(p).ok());
     let start = start.map(Location::Folder);
-    if let Err(e) = start_window(start, home, options) {
+    if let Err(e) = start_window(start, options) {
         let text = HSTRING::from(format!("The window could not be opened.\n\n{e}"));
         unsafe { MessageBoxW(None, &text, w!("File explorer"), MB_ICONERROR) };
     }
 }
 
-fn start_window(start: Option<Location>, home: Location, options: Options) -> Result<()> {
+fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     // Measuring always starts the same way and leaves nothing behind.
     let measuring = options.bench.is_some();
     let path = match options.settings {
@@ -360,18 +358,21 @@ fn start_window(start: Option<Location>, home: Location, options: Options) -> Re
         let mut app = App {
             hwnd,
             renderer: None,
-            tabs: restore(&session, start, &home),
+            tabs: restore(&session, start),
             tabs_scroll: 0.0,
             tab_drag: None,
             divider_drag: None,
             hold: false,
-            home,
+            restore: session.restore,
             store: store.filter(|_| !measuring),
             save_soon: false,
             last_words: None,
             focused: true,
             show_hidden: session.show_hidden,
-            sidebar: Sidebar::default(),
+            sidebar: Sidebar {
+                places: session.places,
+                ..Sidebar::default()
+            },
             drives_asked: None,
             loader: (!options.no_icons).then(|| Loader::new(post.clone())),
             parts: Vec::new(),
@@ -415,6 +416,10 @@ fn start_window(start: Option<Location>, home: Location, options: Options) -> Re
         app.renderer = Some(Renderer::new(hwnd, app.client_size(), app.dpi())?);
         app.fit();
         app.show_shown_tab();
+        // The names of the drives, and maybe more, came while the graphics started.
+        while let Ok(news) = app.receiver.try_recv() {
+            app.news(news);
+        }
         let limit = Instant::now() + Duration::from_millis(60);
         while app.tabs.now.loading() {
             let left = limit.saturating_duration_since(Instant::now());
@@ -425,7 +430,7 @@ fn start_window(start: Option<Location>, home: Location, options: Options) -> Re
         }
         app.paint();
         // Waking up the shell takes a while, and the first picture does not wait for it.
-        shell::ask_places(app.post.clone());
+        shell::ask_places(app.post.clone(), !app.sidebar.places.is_empty());
         APP.with(|a| *a.borrow_mut() = Some(app));
         let _ = ShowWindow(
             hwnd,
@@ -694,6 +699,7 @@ impl App {
                 VK_LEFT => self.back(),
                 VK_RIGHT => self.forward(),
                 VK_UP => self.up(),
+                VK_HOME => self.go_to(Some(Location::Home)),
                 VK_D => self.edit_path(),
                 VK_1 => self.sort_by(self.tabs.now.active, Column::Name),
                 VK_2 => self.sort_by(self.tabs.now.active, Column::Date),
@@ -720,6 +726,8 @@ impl App {
         Session {
             window: title::place(self.hwnd),
             show_hidden: self.show_hidden,
+            restore: self.restore,
+            places: self.sidebar.places.clone(),
             shown: self.tabs.at(),
             tabs: self.tabs.iter().map(tab).collect(),
         }
@@ -796,8 +804,10 @@ impl App {
             self.load(p);
         }
         self.show_shown_tab();
-        self.hold = true;
-        unsafe { SetTimer(Some(self.hwnd), TIMER_HOLD, HOLD, None) };
+        self.hold = self.tabs.now.loading();
+        if self.hold {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_HOLD, HOLD, None) };
+        }
     }
 
     fn show_tab(&mut self, i: usize) {
@@ -855,7 +865,7 @@ impl App {
             VK_T if held(VK_SHIFT) => self.reopen_tab(),
             VK_T => {
                 let last = self.tabs.len();
-                self.new_tab(last, self.home.clone());
+                self.new_tab(last, Location::Home);
                 self.show_tab(last);
             }
             VK_W => self.close_tab(self.tabs.at()),
@@ -935,6 +945,7 @@ impl App {
     fn place_of(&self, hit: Hit) -> Option<Location> {
         match hit {
             Hit::Part(i) => self.parts.get(i).map(|p| p.1.clone()),
+            Hit::Side(Spot::Home) => Some(Location::Home),
             Hit::Side(Spot::Drives) => Some(Location::Drives),
             Hit::Side(Spot::Place(i)) => {
                 let place = self.sidebar.places.get(i)?;
@@ -975,6 +986,11 @@ impl App {
         if p == self.tabs.now.active {
             self.active_changed();
         }
+        let pane = &mut self.tabs.now.panes[p];
+        if *pane.here() == Location::Home {
+            let loaded = pane.at_hand(self.sidebar.home(), false);
+            return self.loaded(loaded);
+        }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
         self.tabs.now.panes[p].load(&self.post, self.show_hidden);
         self.redraw();
@@ -1008,18 +1024,18 @@ impl App {
             News::TypeName => self.redraw(),
             News::Places(places) => {
                 self.sidebar.places = places;
-                self.redraw();
+                self.sidebar_changed();
             }
             News::Drives(drives) => {
                 self.sidebar.set_drives(drives);
-                self.drives_changed();
+                self.sidebar_changed();
                 for p in 0..self.tabs.now.panes.len() {
                     self.leave_removed_drive(p);
                 }
             }
             News::Drive(drive) => {
                 if self.sidebar.learn(drive) {
-                    self.drives_changed();
+                    self.sidebar_changed();
                 }
             }
             News::Shortcut(generation, folder) => {
@@ -1113,13 +1129,21 @@ impl App {
         true
     }
 
-    fn drives_changed(&mut self) {
+    /// The Home page shows what the sidebar knows, and This PC the names of the drives.
+    fn sidebar_changed(&mut self) {
         for p in 0..self.tabs.now.panes.len() {
-            if *self.tabs.now.panes[p].here() == Location::Drives {
-                // Drives are shown with their names.
-                self.items_replaced(p);
-                self.measure_selection(p);
+            let pane = &mut self.tabs.now.panes[p];
+            match pane.here() {
+                Location::Folder(_) => continue,
+                Location::Home => {
+                    let loaded = pane.at_hand(self.sidebar.home(), true);
+                    pane.loaded(loaded);
+                }
+                Location::Drives => {}
             }
+            self.items_replaced(p);
+            self.measure_selection(p);
+            self.rehover();
         }
         self.scroll_sidebar(0.0);
         self.redraw();
@@ -1259,7 +1283,7 @@ impl App {
         }
         let mut panes = self.tabs.now.panes.iter().enumerate();
         panes.find_map(|(p, pane)| {
-            let on = pane.hit(&frame.pane(p), x, y)?;
+            let on = pane.hit(&self.area(p), x, y)?;
             Some(Hit::Pane(p, on))
         })
     }
@@ -1319,7 +1343,7 @@ impl App {
             }
         }
         if let Some(d) = &self.drag {
-            let items = self.frame().pane(d.pane).items;
+            let items = self.area(d.pane).items;
             let start = d
                 .began
                 .iter()
@@ -1344,7 +1368,7 @@ impl App {
             return;
         }
         if let Some((p, grab)) = self.grab {
-            let area = self.frame().pane(p);
+            let area = self.area(p);
             let pane = &mut self.tabs.now.panes[p];
             if let Some(thumb) = pane.thumb(&area) {
                 let travel = area.items.h - thumb.h;
@@ -1422,7 +1446,7 @@ impl App {
     }
 
     fn pane_down(&mut self, p: usize, on: On, x: f32, y: f32) {
-        let area = self.frame().pane(p);
+        let area = self.area(p);
         let pane = &mut self.tabs.now.panes[p];
         match on {
             On::Scrollbar => {
@@ -1458,7 +1482,7 @@ impl App {
                 pane.view.selected = None;
                 self.selection_changed(p, true);
             }
-            On::Empty | On::Column(_) | On::Title => {}
+            On::Empty | On::Column(_) | On::Title | On::Start(_) => {}
         }
     }
 
@@ -1486,6 +1510,10 @@ impl App {
                 Some(Hit::Dual) => self.switch_dual(),
                 Some(Hit::Path) => self.edit_path(),
                 Some(Hit::Pane(p, On::Column(c))) => self.sort_by(p, c),
+                Some(Hit::Pane(_, On::Start(restore))) => {
+                    self.restore = restore;
+                    self.redraw();
+                }
                 Some(Hit::Title(Part::New)) => {
                     self.tab_key(VK_T);
                 }
@@ -1550,7 +1578,7 @@ impl App {
             Hit::Pane(p, On::Item(i)) => {
                 let pane = &self.tabs.now.panes[p];
                 let name = *pane.columns().first()?;
-                let on_name = x < self.frame().pane(p).items.x + name.1 + name.2;
+                let on_name = x < self.area(p).items.x + name.1 + name.2;
                 let cut = on_name && self.renderer.as_ref()?.is_cut(p, i);
                 cut.then(|| render::shown_name(&pane.view, &self.sidebar, i).0.into())
             }
@@ -1588,7 +1616,7 @@ impl App {
 
     fn edit_path(&mut self) {
         let text = match self.tabs.now.pane().here() {
-            Location::Drives => Vec::new(),
+            Location::Home | Location::Drives => Vec::new(),
             Location::Folder(p) => listing::wide(p.as_os_str()),
         };
         self.edit = Some(Edit {
@@ -1711,7 +1739,7 @@ impl App {
             );
         }
         let notch = match lines {
-            u32::MAX => self.frame().pane(0).items.h as f64 * 0.9,
+            u32::MAX => self.area(0).items.h as f64 * 0.9,
             n => n as f64 * 36.0,
         };
         let mut source = INPUT_MESSAGE_SOURCE::default();
@@ -1841,7 +1869,13 @@ impl App {
         }
         self.typed.push(c);
         let p = self.tabs.now.active;
-        if self.tabs.now.panes[p].view.type_ahead(&self.typed) {
+        // On the Home page the items are known by their titles.
+        let mut titles = Vec::new();
+        if *self.tabs.now.panes[p].here() == Location::Home {
+            let places = self.sidebar.places.iter();
+            titles.extend(places.map(|p| p.name.encode_utf16().collect()));
+        }
+        if self.tabs.now.panes[p].view.type_ahead(&self.typed, &titles) {
             self.selection_changed(p, true);
         }
     }
@@ -1889,16 +1923,26 @@ impl App {
         }
     }
 
+    /// Where the parts of a pane are.
+    fn area(&self, p: usize) -> Area {
+        let area = self.frame().pane(p);
+        let pane = &self.tabs.now.panes[p];
+        match pane.here() {
+            Location::Home if pane.view.grid.list => area.with_footer(),
+            Location::Home => area.without_header().with_footer(),
+            _ => area,
+        }
+    }
+
     /// Matches the contents to the window's current size.
     fn fit(&mut self) {
-        let frame = self.frame();
         self.scroll_sidebar(0.0);
         let mut strip = self.strip();
         strip.scroll_by(0.0);
         self.tabs_scroll = strip.scroll;
         for p in 0..self.tabs.now.panes.len() {
+            let items = self.area(p).items;
             let pane = &mut self.tabs.now.panes[p];
-            let items = frame.pane(p).items;
             pane.view.resize(items.w, items.h);
             // Names in the list are cut elsewhere when the window gets wider.
             let r = self.renderer.as_mut();
@@ -2017,7 +2061,7 @@ impl App {
         let panes = panes.map(|(p, pane)| PaneScene {
             title: path::label(pane.here()),
             active: p == self.tabs.now.active,
-            area: frame.pane(p),
+            area: self.area(p),
             view: &pane.view,
             shown: &pane.shown,
             order: pane.order(),
@@ -2026,8 +2070,9 @@ impl App {
                 _ => None,
             },
             message: pane.message.as_deref(),
-            thumb: pane.thumb(&frame.pane(p)),
+            thumb: pane.thumb(&self.area(p)),
             widths: &pane.widths,
+            start: (*pane.here() == Location::Home).then_some(self.restore),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });
         let scene = Scene {
@@ -2166,33 +2211,21 @@ impl App {
     }
 }
 
-/// The tabs of the last time, and one more if a folder was asked for that is not among them.
-fn restore(session: &Session, start: Option<Location>, home: &Location) -> Tabs<Tab> {
-    let mut saved = session.tabs.iter().map(|t| Tab {
+fn restore(session: &Session, asked: Option<Location>) -> Tabs<Tab> {
+    let (tabs, shown) = session.first_tabs(asked);
+    let mut tabs = tabs.iter().map(|t| Tab {
         panes: t.panes.iter().map(Pane::restore).collect(),
         active: t.active,
         split: t.split,
         spare: None,
     });
-    let Some(first) = saved.next() else {
-        let start = start.unwrap_or_else(|| home.clone());
-        return Tabs::new(Tab::new(Pane::new(Visit::new(start))));
-    };
-    let mut tabs = Tabs::new(first);
-    for tab in saved {
-        tabs.insert(tabs.len(), tab);
+    let first = tabs.next().expect("there is always a first tab");
+    let mut out = Tabs::new(first);
+    for tab in tabs {
+        out.insert(out.len(), tab);
     }
-    tabs.show(session.shown);
-    if let Some(start) = start {
-        let there = |t: &Tab| t.panes.len() == 1 && *t.pane().here() == start;
-        let i = tabs.iter().position(there).unwrap_or(tabs.len());
-        if i == tabs.len() {
-            let pane = tabs.now.pane().like(Visit::new(start));
-            tabs.insert(i, Tab::new(pane));
-        }
-        tabs.show(i);
-    }
-    tabs
+    out.show(shown);
+    out
 }
 
 /// The button of the title bar that Windows says the mouse is on.

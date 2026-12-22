@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use windows::Win32::Foundation::HWND;
@@ -21,7 +22,7 @@ use super::{shell, system};
 use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
+use file_explorer::frame::{self, Area, CELL_BESIDES, CIRCLE, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{
     self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
@@ -91,6 +92,8 @@ pub enum On {
     /// Beside the items.
     Empty,
     Scrollbar,
+    /// An answer to what the app starts with: the tabs from last time or not.
+    Start(bool),
 }
 
 pub enum Bar<'a> {
@@ -148,6 +151,8 @@ pub struct PaneScene<'a> {
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
+    /// On the Home page: whether the app starts with the tabs from last time.
+    pub start: Option<bool>,
 }
 
 /// The texts of a pane, prepared for the items near the screen only.
@@ -584,6 +589,7 @@ impl Renderer {
                     .drive(name)
                     .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
             ),
+            Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
             _ if facts.own_icon => What::Own(pane.shown.0, name.to_vec()),
             Kind::Folder => What::Folder,
             Kind::File => What::Type(folded_extension(name)),
@@ -922,7 +928,7 @@ impl Renderer {
         let pane = &scene.panes[p];
         let area = pane.area;
         let whole = Rect {
-            h: area.title.h + area.header.h + area.items.h,
+            h: area.title.h + area.header.h + area.items.h + area.footer.h,
             ..area.title
         };
         unsafe {
@@ -932,12 +938,56 @@ impl Renderer {
         let items = self.items(scene, p);
         self.header(pane);
         self.pane_title(pane);
+        self.start_choice(pane);
         if let Some(thumb) = pane.thumb {
             let hot = pane.hover == Some(On::Scrollbar);
             self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
         }
         unsafe { self.context.PopAxisAlignedClip() };
         items
+    }
+
+    /// The question at the bottom of the Home page.
+    fn start_choice(&self, pane: &PaneScene) {
+        let (Some(restore), Some(answers)) = (pane.start, pane.area.answers()) else {
+            return;
+        };
+        let footer = pane.area.footer;
+        self.fill(footer, BACKGROUND);
+        self.fill(Rect { h: 1.0, ..footer }, HOVER);
+        self.text(START, &self.cell_format, pane.area.question(), DIM);
+        for (n, (r, answer)) in answers
+            .into_iter()
+            .zip([START_HOME, START_TABS])
+            .enumerate()
+        {
+            let chosen = restore == (n == 1);
+            let hot = pane.hover == Some(On::Start(n == 1));
+            let (x, y) = (r.x + CIRCLE / 2.0, r.y + r.h / 2.0);
+            let circle = |size: f32, rgb: u32| {
+                let r = Rect {
+                    x: x - size / 2.0,
+                    y: y - size / 2.0,
+                    w: size,
+                    h: size,
+                };
+                self.round(r, size / 2.0, rgb);
+            };
+            if chosen {
+                circle(CIRCLE, ACCENT);
+                circle(CIRCLE * 0.42, BACKGROUND);
+            } else {
+                circle(CIRCLE, if hot { TEXT } else { DIM });
+                circle(CIRCLE - 2.4, BACKGROUND);
+            }
+            let text = Rect {
+                x: r.x + CIRCLE + 8.0,
+                w: (r.w - CIRCLE - 8.0).max(0.0),
+                ..r
+            };
+            let rgb = if chosen || hot { TEXT } else { DIM };
+            self.text(answer, &self.cell_format, text, rgb);
+        }
     }
 
     /// Which folder it shows, and whether it is the active one.
@@ -1067,6 +1117,11 @@ impl Renderer {
         let area = pane.area.header;
         self.fill(area, BACKGROUND);
         let list = pane.view.grid.list;
+        if area.h == 0.0 {
+            return;
+        }
+        // The Home page has nothing to sort.
+        let home = pane.start.is_some();
         for (column, x, w) in frame::columns(list, pane.view.grid.width, pane.widths) {
             let r = Rect {
                 x: area.x + x,
@@ -1091,7 +1146,7 @@ impl Renderer {
                 self.fill(line, if used { ACCENT } else { FAINT });
             }
             let title = title(column);
-            let chosen = pane.order.by == column;
+            let chosen = pane.order.by == column && !home;
             let indent = if column == Column::Name { 8.0 } else { 0.0 };
             // In the list, sizes stand at the right, and so does their title.
             let room = r.w - indent - (CELL_BESIDES - LINE_BEFORE - 2.0).max(0.0);
@@ -1140,7 +1195,7 @@ impl Renderer {
                 continue;
             }
             let here = match (spot, scene.here) {
-                (Spot::Drives, Location::Drives) => true,
+                (Spot::Home, Location::Home) | (Spot::Drives, Location::Drives) => true,
                 (Spot::Place(i), Location::Folder(p)) => scene.sidebar.places[i].path == *p,
                 (Spot::Drive(i), Location::Folder(p)) => {
                     p.as_os_str() == scene.sidebar.drives[i].root.as_str()
@@ -1160,6 +1215,11 @@ impl Renderer {
                 h,
             };
             match spot {
+                Spot::Home => {
+                    self.house(icon_x, r.y + (r.h - SMALL_ICON) / 2.0);
+                    let text = line(r.y, r.h);
+                    self.text(file_explorer::path::HOME, &self.cell_format, text, TEXT);
+                }
                 Spot::Place(i) => {
                     let place = &scene.sidebar.places[i];
                     let y = r.y + (r.h - SMALL_ICON) / 2.0;
@@ -1213,6 +1273,14 @@ impl Renderer {
                 }
             }
         }
+    }
+
+    fn house(&self, x: f32, y: f32) {
+        let p = |px: f32, py: f32| (x + px * SMALL_ICON, y + py * SMALL_ICON);
+        self.line(&[p(0.06, 0.52), p(0.5, 0.12), p(0.94, 0.52)], ACCENT);
+        let walls = [p(0.2, 0.42), p(0.2, 0.9), p(0.8, 0.9), p(0.8, 0.42)];
+        self.line(&walls, ACCENT);
+        self.line(&[p(0.5, 0.9), p(0.5, 0.62)], ACCENT);
     }
 
     /// The title bar with the tabs.
@@ -1596,10 +1664,19 @@ const EDIT_PAD: f32 = 10.0;
 pub const PART_PAD: f32 = 7.0;
 pub const PART_GAP: f32 = 10.0;
 
+const START: &str = "When the app starts, open";
+const START_HOME: &str = "Home";
+const START_TABS: &str = "The tabs from last time";
+
 /// Drives show their own name rather than just the letter, and in the grid their free space.
+/// The usual folders have a name in the user's language.
 pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [u16]>, String) {
     let name = view.items.name(i);
     let drive = match view.items.kind(i) {
+        Kind::Place => {
+            let title = sidebar.place(name).map(|p| p.name.encode_utf16().collect());
+            return (title.map_or(name.into(), Cow::Owned), String::new());
+        }
         Kind::Drive => sidebar.drive(name),
         _ => None,
     };

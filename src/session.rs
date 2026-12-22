@@ -6,14 +6,23 @@ use std::path::PathBuf;
 
 use crate::frame::Widths;
 use crate::listing::{Column, Location, Order, os_string, wide};
+use crate::sidebar::Place;
 
 const FIRST_LINE: &str = "file-explorer settings 1";
 const MOST_TABS: usize = 500;
+const MOST_PLACES: usize = 50;
+/// Stands for the Home page. No path looks like this, because `<` is written as a number.
+const HOME: &str = "<home>";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     pub window: Option<Window>,
     pub show_hidden: bool,
+    /// Whether to start with these tabs instead of the Home page.
+    pub restore: bool,
+    /// The usual folders as Windows named them the last time. Asking again takes a while, and
+    /// the first picture does not wait for it.
+    pub places: Vec<Place>,
     /// The tab that is shown.
     pub shown: usize,
     pub tabs: Vec<Tab>,
@@ -54,7 +63,45 @@ const COLUMNS: [(Column, &str); 4] = [
     (Column::Size, "size"),
 ];
 
+impl Default for Pane {
+    fn default() -> Self {
+        Pane {
+            place: Location::Home,
+            list: false,
+            order: Order::default(),
+            widths: Widths::default(),
+        }
+    }
+}
+
 impl Session {
+    /// The tabs to start with and which one to show. A place that was asked for, on the command
+    /// line, gets a tab of its own if it has none yet.
+    pub fn first_tabs(&self, asked: Option<Location>) -> (Vec<Tab>, usize) {
+        let mut tabs = Vec::new();
+        if self.restore {
+            tabs.clone_from(&self.tabs);
+        }
+        if asked.is_none() && !tabs.is_empty() {
+            return (tabs, self.shown);
+        }
+        let place = asked.unwrap_or(Location::Home);
+        let there = |t: &Tab| t.panes.len() == 1 && t.panes[0].place == place;
+        if let Some(i) = tabs.iter().position(there) {
+            return (tabs, i);
+        }
+        // It looks like the pane that was used last.
+        let last = self.tabs.get(self.shown).map(|t| &t.panes[t.active]);
+        let look = last.cloned().unwrap_or_default();
+        tabs.push(Tab {
+            split: 0.5,
+            active: 0,
+            panes: vec![Pane { place, ..look }],
+        });
+        let shown = tabs.len() - 1;
+        (tabs, shown)
+    }
+
     pub fn write(&self) -> String {
         let mut out = format!("{FIRST_LINE}\n");
         if let Some(w) = self.window {
@@ -65,7 +112,14 @@ impl Session {
             let _ = writeln!(out, "window {x} {y} {w} {h} {dpi} {how}");
         }
         let hidden = if self.show_hidden { "yes" } else { "no" };
-        let _ = writeln!(out, "hidden {hidden}\nshown {}", self.shown);
+        let start = if self.restore { "tabs" } else { "home" };
+        let _ = writeln!(out, "hidden {hidden}\nstart {start}");
+        for p in &self.places {
+            let name: Vec<u16> = p.name.encode_utf16().collect();
+            let path = wide(p.path.as_os_str());
+            let _ = writeln!(out, "place {}\t{}", escape(&name), escape(&path));
+        }
+        let _ = writeln!(out, "shown {}", self.shown);
         for tab in &self.tabs {
             let _ = writeln!(out, "tab {} {}", tab.split, tab.active);
             for pane in &tab.panes {
@@ -86,6 +140,15 @@ impl Session {
             match what {
                 "window" => out.window = Window::read(rest),
                 "hidden" => out.show_hidden = rest == "yes",
+                "start" => out.restore = rest == "tabs",
+                "place" if out.places.len() < MOST_PLACES => {
+                    if let Some((name, path)) = rest.split_once('\t').filter(|p| !p.1.is_empty()) {
+                        out.places.push(Place {
+                            name: String::from_utf16_lossy(&unescape(name)),
+                            path: PathBuf::from(os_string(&unescape(path))),
+                        });
+                    }
+                }
                 "shown" => out.shown = rest.parse().unwrap_or(0),
                 "tab" if out.tabs.len() < MOST_TABS => {
                     let (split, active) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -171,8 +234,10 @@ impl Pane {
         }
         // The path is last, because it may contain spaces. Without one it is the list of drives.
         out.push(' ');
-        if let Location::Folder(path) = &self.place {
-            out.push_str(&escape(&wide(path.as_os_str())));
+        match &self.place {
+            Location::Home => out.push_str(HOME),
+            Location::Drives => {}
+            Location::Folder(path) => out.push_str(&escape(&wide(path.as_os_str()))),
         }
         out.push('\n');
     }
@@ -187,13 +252,13 @@ impl Pane {
         for width in &mut widths.0 {
             *width = number(words.next()?, 20.0, 10_000.0);
         }
-        let path = unescape(words.next()?);
+        let place = match words.next()? {
+            HOME => Location::Home,
+            "" => Location::Drives,
+            path => Location::Folder(PathBuf::from(os_string(&unescape(path)))),
+        };
         Some(Pane {
-            place: if path.is_empty() {
-                Location::Drives
-            } else {
-                Location::Folder(PathBuf::from(os_string(&path)))
-            },
+            place,
             list,
             order: Order { by, descending },
             widths,
@@ -242,9 +307,7 @@ mod tests {
     fn pane(place: &str) -> Pane {
         Pane {
             place: Location::Folder(place.into()),
-            list: false,
-            order: Order::default(),
-            widths: Widths::default(),
+            ..Pane::default()
         }
     }
 
@@ -259,6 +322,11 @@ mod tests {
                 maximized: true,
             }),
             show_hidden: true,
+            restore: true,
+            places: vec![Place {
+                name: "Documenti è".into(),
+                path: r"C:\Users\a b\Documents".into(),
+            }],
             shown: 1,
             tabs: vec![
                 Tab {
@@ -282,6 +350,11 @@ mod tests {
                     active: 0,
                     panes: vec![pane(r"\\nas\films")],
                 },
+                Tab {
+                    split: 0.5,
+                    active: 0,
+                    panes: vec![Pane::default()],
+                },
             ],
         }
     }
@@ -293,6 +366,53 @@ mod tests {
             Session::read(&Session::default().write()),
             Session::default()
         );
+    }
+
+    /// As version 0.3.0 wrote it.
+    const OLD: &str = r"file-explorer settings 1
+window 44 84 1000 660 96 normal
+hidden yes
+shown 1
+tab 0.5 0
+pane grid name up - - - - C:\first
+tab 0.31788933 1
+pane grid name up - 134 100 76 C:\left
+pane list date down - 134 100 76 C:\right
+";
+
+    #[test]
+    fn a_file_of_the_last_version() {
+        let s = Session::read(OLD);
+        assert!(!s.restore && s.show_hidden && s.places.is_empty());
+        assert_eq!((s.window.unwrap().w, s.tabs.len(), s.shown), (1000, 2, 1));
+        // Normally only the look comes back, that of the pane used last.
+        let (tabs, shown) = s.first_tabs(None);
+        assert_eq!((tabs.len(), tabs[0].panes.len(), shown), (1, 1, 0));
+        let pane = &tabs[0].panes[0];
+        assert_eq!(pane.place, Location::Home);
+        assert!(pane.list && pane.order.descending && pane.order.by == Column::Date);
+        assert_eq!(pane.widths.0[2], Some(100.0));
+    }
+
+    #[test]
+    fn what_to_start_with() {
+        let folder = |p: &str| Location::Folder(p.into());
+        let mut s = Session::read(OLD);
+        let (tabs, _) = s.first_tabs(Some(folder("C:\\asked")));
+        assert_eq!(
+            (tabs.len(), &tabs[0].panes[0].place),
+            (1, &folder("C:\\asked"))
+        );
+        s.restore = true;
+        assert_eq!(s.first_tabs(None), (s.tabs.clone(), 1));
+        let (tabs, shown) = s.first_tabs(Some(folder("C:\\asked")));
+        assert_eq!((tabs.len(), shown), (3, 2));
+        // One that is there already is only shown, but not when it shares its tab.
+        assert_eq!(s.first_tabs(Some(folder("C:\\first"))).1, 0);
+        assert_eq!(s.first_tabs(Some(folder("C:\\left"))).1, 2);
+        // Nothing to bring back.
+        s.tabs.clear();
+        assert_eq!(s.first_tabs(None).0[0].panes, [Pane::default()]);
     }
 
     #[test]

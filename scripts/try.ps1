@@ -81,6 +81,7 @@ function MiddleClick($x, $y) { Point $x $y; Button 0x20; Button 0x40; Start-Slee
 function Drag($x, $y, $to) { Point $x $y; Button 2; foreach ($p in $to) { Point $p[0] $p[1] }; Button 4; Start-Sleep -Milliseconds 400 }
 # The third and fourth number are the right and lower edge.
 function Place { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetWindowRect($app.MainWindowHandle, [ref]$r) | Out-Null; "$($r.X) $($r.Y) $($r.Width) $($r.Height)" }
+function Height { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetClientRect($app.MainWindowHandle, [ref]$r) | Out-Null; $r.Height }
 function Width { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetClientRect($app.MainWindowHandle, [ref]$r) | Out-Null; $r.Width }
 function Check($good, $what) {
     if (-not $good) { Shot 'failed'; throw "Wrong: $what" }
@@ -217,10 +218,44 @@ Expect 'This PC' 'click on a part of the path'
 Send '^g'
 Start-Sleep 1
 Shot 'drives'
-Click 60 135
+Click 60 165
 Expect 'Desktop' 'click in the sidebar'
 Send '%{LEFT}'
 Expect 'This PC' 'back'
+
+# The Home page.
+Click 60 105
+Expect 'Home' 'Home in the sidebar'
+Start-Sleep 1
+Shot 'home'
+Send '^g'
+Start-Sleep 1
+Shot 'home-list'
+Send '^g'
+Send 'docu'
+Send '{ENTER}'
+Expect 'Documents' 'a folder on the Home page, by typing its name'
+Send '%{LEFT}'
+Expect 'Home' 'back to Home'
+Send '{END}'
+Send '{ENTER}'
+Expect ([Environment]::GetLogicalDrives()[-1].TrimEnd('\')) 'the last item of Home is a drive'
+Send '%{HOME}'
+Expect 'Home' 'the key for Home'
+Send '^l'
+Send 'this pc'
+Send '{ENTER}'
+Expect 'This PC' 'a typed name'
+Send '^l'
+Send 'home'
+Send '{ENTER}'
+Expect 'Home' 'and that of Home'
+Send '%{LEFT}'
+Expect 'This PC' 'back again'
+Send '^l'
+Send '{%}SystemRoot{%}/System32/drivers/etc'
+Send '{ENTER}'
+Expect 'etc' 'on to a folder'
 
 # A drive that is taken away while it is open. Everything about it is forgotten, so back leads to
 # the folder before it.
@@ -243,7 +278,7 @@ Expect 'etc' 'back does not lead to the drive that is gone'
 GoTo "$root\names" 'names'
 Send 'projects'
 Send '^t'
-Expect (Split-Path $env:USERPROFILE -Leaf) 'new tab'
+Expect 'Home' 'new tab'
 Send '^+{TAB}'
 Expect 'names' 'previous tab'
 Send '{ENTER}'
@@ -274,7 +309,7 @@ Expect 'Folder with its own icon' 'and it can be opened again'
 Click 192 24
 Expect 'names' 'the cross closes a tab'
 Click 430 24
-Expect (Split-Path $env:USERPROFILE -Leaf) 'the button for a new tab'
+Expect 'Home' 'the button for a new tab'
 Send '^w'
 foreach ($i in 1..18) { Send '^t' }
 Shot 'many-tabs'
@@ -355,7 +390,7 @@ Shot 'maximised'
 $right = Width
 # The very top of the screen belongs to the tabs.
 Click 300 0
-Expect (Split-Path $env:USERPROFILE -Leaf) 'tab at the edge of the screen'
+Expect 'Home' 'tab at the edge of the screen'
 Point 700 18
 foreach ($i in 1..2) { Button 2; Button 4 }
 Start-Sleep 1
@@ -385,10 +420,48 @@ Click ($right - 23) 18
 if (-not $app.WaitForExit(5000)) { $app.Kill(); throw 'It did not close' }
 if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode)" }
 
-# Everything comes back.
+# Normally it starts with the Home page, but with the window and the view of the last time.
 # Resting on a button would bring up Windows' own little text, which counts as a window.
 [Native.Mouse]::SetCursorPos(500, 500) | Out-Null
-Get-Content $settings
+$tabs = Get-Content $settings -Raw
+$tabs
+Check ($tabs -match '(?m)^start home$' -and $tabs -match '(?m)^place Documents\t') 'the usual start and the usual folders are written down'
+Start-App ''
+Expect 'Home' 'a normal start'
+Check ((Place) -eq $place) "the window of the last time at $place"
+Shot 'normal-start'
+Stop-App 'after a normal start'
+$now = Get-Content $settings
+Check (@($now -match '^tab ').Count -eq 1 -and @($now -match '^pane list .*<home>$').Count -eq 1) 'one tab, with the view of the last pane'
+
+# A file of version 0.3.0 says nothing about how to start. Then the choice is made on the page.
+$tabs -replace '(?m)^(start|place) .*\n', '' | Set-Content $settings -NoNewline
+Check (-not (Select-String -Path $settings -Pattern '^(start|place) ')) 'a file as version 0.3.0 wrote it'
+Start-App ''
+Expect 'Home' 'the old file means a normal start'
+Check ((Place) -eq $place) 'but it still tells where the window was'
+Point 260 ((Height) - 21)
+Start-Sleep -Milliseconds 300
+Button 2
+Button 4
+Start-Sleep -Milliseconds 300
+Shot 'start-with-tabs'
+GoTo "$root\names" 'names'
+Stop-App 'after choosing the tabs'
+Check (Select-String -Path $settings -Pattern '^start tabs$') 'the choice is remembered'
+Start-App ''
+Expect 'names' 'started with the tab of the last time'
+Send '^t'
+Click 260 ((Height) - 47)
+Stop-App 'after choosing Home again'
+Check (Select-String -Path $settings -Pattern '^start home$') 'and the other choice too'
+Start-App "`"$root\second`""
+Expect 'second' 'a folder on the command line'
+Stop-App 'after a folder on the command line'
+Check (@((Get-Content $settings) -match '^tab ').Count -eq 1) 'opens without Home beside it'
+
+# With that choice everything comes back.
+$tabs -replace '(?m)^start home$', 'start tabs' | Set-Content $settings -NoNewline
 Start-App ''
 Expect 'second' 'started where it ended'
 Check ((Place) -eq $place) "the window is back at $place"
@@ -396,7 +469,7 @@ Send '{F6}'
 Expect 'names' 'both panes are back'
 Shot 'restored'
 Send '^2'
-Expect (Split-Path $env:USERPROFILE -Leaf) 'the other tab too'
+Expect 'Home' 'the other tab too'
 Stop-App 'after a restart'
 $good = Get-Content $settings -Raw
 Check ((Get-ChildItem (Split-Path $settings)).Count -eq 1) 'nothing but the settings file is left'
@@ -413,6 +486,7 @@ Stop-App 'maximised'
 file-explorer settings 1
 window 9000 -4000 1000 700 96 normal
 hidden no
+start tabs
 shown 0
 tab 0.5 0
 pane grid name up - - - - \\10.255.255.1\share\folder
@@ -433,7 +507,7 @@ Stop-App 'while waiting for a server'
 
 [IO.File]::WriteAllBytes($settings, [byte[]](1..200))
 Start-App ''
-Expect (Split-Path $env:USERPROFILE -Leaf) 'a damaged file means the usual start'
+Expect 'Home' 'a damaged file means the usual start'
 Stop-App 'after a damaged file'
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
@@ -452,7 +526,7 @@ if ("$report" -notmatch 'items: 50000') { throw "Wrong number of items: $report"
 Bench 'bench-no-icons' "$root/big" '--no-icons'
 # Hundreds of programs, each with an icon of its own.
 Bench 'bench-programs' "$env:SystemRoot/System32" ''
-$start = "file-explorer settings 1`nshown 0`n"
+$start = "file-explorer settings 1`nstart tabs`nshown 0`n"
 $big = "pane grid name up - - - - $((Get-Item "$root/big").FullName)`n"
 $start + ("tab 0.5 0`n$big" * 20) | Set-Content "$root/20.txt"
 Bench 'bench-20-tabs' '' "--settings `"$root/20.txt`""

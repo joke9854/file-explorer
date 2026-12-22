@@ -79,8 +79,17 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 is built (0.3.0) and
-waits for the test on that PC.
+Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 works on the
+test PC (0.3.0); 0.3.1 with the Home page waits for the test there.
+
+Milestone 3 (0.3.0) on the test PC:
+
+- Start to first picture 116 ms, drawing a frame 2.07 ms, memory 11.6 MB after going around with three panels open.
+- The snap menu appears. Moving between laptop and monitor keeps a sensible size and sharp text.
+- Everything came back after a restart. The person wants that as an option: normally the app should open a Home page,
+  as File Explorer does. That is 0.3.1.
+- After "Safely remove" of a real USB stick, its pane goes to This PC.
+- Not tried: touch, because the laptop has no touch screen, and a taskbar that hides itself.
 
 Milestone 2 (0.2.2) on the test PC, with its real graphics driver:
 
@@ -157,7 +166,7 @@ How it was built (0.3.0):
   that one only. A selected item in the other pane is grey.
 - **Keys:** Ctrl+P for two panes, and Tab besides F6, because F keys need Fn on many laptops. Ctrl+1 to 9 as
   in browsers. Alt+P stays free for the preview pane, as in File Explorer.
-- **A new tab starts in the user's folder** with the view, sorting and columns of the active pane. A middle
+- **A new tab starts in the user's folder** (since 0.3.1 on the Home page) with the view, sorting and columns of the active pane. A middle
   click opens the tab without going there.
 - **The second pane comes back as it was** when it is closed and opened again, until the app closes.
 - **The settings are read before the window exists**, because its place is in them. They are written on a
@@ -177,8 +186,17 @@ So the start is as fast as before; tabs and panes cost about 0.6 MB and 0.1 ms a
 machine, 20 tabs of 50,000 files used 13.6 / 14.5 MB, and showing another tab took 111 ms because its folder
 is read again. Two panes of 50,000 files used 18.1 / 19.7 MB.
 
-Not tried yet, because GitHub's machines cannot: the snap menu, two screens with different scaling, touch,
-a taskbar that hides itself, and taking out a real USB stick with two panes open.
+The Home page (0.3.1):
+
+- **Normally the app starts with one tab showing Home**; the tabs come back only when chosen. The choice stands at
+  the bottom of the Home page and **moves to the settings in milestone 8**. The tabs are always written down, so
+  the choice works at the next start. The new tab looks like the pane used last.
+- **Home is a place like This PC**, with history, keys, middle click and panes, and shows what the sidebar knows:
+  usual folders, and the drives from a new row on. Opening it reads nothing, so there is nothing to wait for.
+- **The names of the usual folders are in the settings file too.** Windows needs a moment to tell them, and Home
+  would otherwise start empty and then jump. Windows is still asked at every start, and its answer goes first.
+- Nothing on Home or This PC can be sorted. The switch can only be used with the mouse; keys come with the settings.
+- File Explorer's Home also shows recent and favourite files; whether to have those is up to the person.
 
 ### Safety rules for milestone 7
 

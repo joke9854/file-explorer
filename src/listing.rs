@@ -11,6 +11,8 @@ use crate::sort;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Location {
+    /// The page with the usual folders and the drives.
+    Home,
     /// The list of drives, above every drive root.
     Drives,
     Folder(PathBuf),
@@ -19,7 +21,7 @@ pub enum Location {
 impl Location {
     pub fn parent(&self) -> Option<Location> {
         match self {
-            Location::Drives => None,
+            Location::Home | Location::Drives => None,
             Location::Folder(p) => Some(match p.parent() {
                 Some(up) if !up.as_os_str().is_empty() => Location::Folder(up.to_path_buf()),
                 _ => Location::Drives,
@@ -42,7 +44,7 @@ impl Location {
     /// The name this location has inside its parent.
     pub fn name(&self) -> Option<Vec<u16>> {
         match self {
-            Location::Drives => None,
+            Location::Home | Location::Drives => None,
             Location::Folder(p) => Some(wide(p.file_name().unwrap_or(p.as_os_str()))),
         }
     }
@@ -50,6 +52,8 @@ impl Location {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    /// One of the usual folders. Its name in the list is its whole path.
+    Place,
     Drive,
     Folder,
     File,
@@ -178,6 +182,12 @@ impl Listing {
 
     fn name_of(&self, e: &Entry) -> &[u16] {
         &self.names[e.name_start as usize..][..e.name_len as usize]
+    }
+
+    /// How many usual folders there are. They always come first.
+    pub fn places(&self) -> usize {
+        let places = self.entries.iter().take_while(|e| e.kind == Kind::Place);
+        places.count()
     }
 
     pub fn find(&self, name: &[u16]) -> Option<usize> {

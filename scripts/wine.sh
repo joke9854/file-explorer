@@ -2,7 +2,7 @@
 # Builds and runs the program on Linux with Wine, for quick checks by screenshot.
 #   scripts/wine.sh setup            install what is needed (once per machine, about 2 minutes)
 #   scripts/wine.sh build            build the Windows program
-#   scripts/wine.sh start <folder>   open a window on an invisible 1000x700 screen
+#   scripts/wine.sh start [folder]   open a window on an invisible 1000x700 screen
 #   scripts/wine.sh do <xdotool...>  send input, e.g. `do key Down` or `do mousemove 80 90 click 1`
 #   scripts/wine.sh shot <file.png>  take a picture of the screen
 #   scripts/wine.sh stop             close it
@@ -35,14 +35,15 @@ start)
     # After a restart of the machine a stale lock may be left without a screen.
     pgrep -f 'Xvfb :77' >/dev/null || rm -f /tmp/.X77-lock /tmp/.X11-unix/X77
     [ -e /tmp/.X77-lock ] || { setsid Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
-    folder=$(realpath "$2")
+    folder=${2:+$(realpath "$2")}
+    title=$(basename "${folder:-${TITLE:-Home}}")
     # With KEEP=1 it starts with the tabs of the last time.
     [ -n "${KEEP:-}" ] || rm -f "$work/settings.txt"
-    clean /usr/lib/wine/wine64 "$exe" --settings "Z:$work/settings.txt" "Z:$folder" >"$work/run.log" 2>&1 &
+    clean /usr/lib/wine/wine64 "$exe" --settings "Z:$work/settings.txt" ${folder:+"Z:$folder"} >"$work/run.log" 2>&1 &
     echo $! >"$work/pid"
     for _ in $(seq 40); do
         sleep 0.25
-        window=$(clean xdotool search --onlyvisible --name "^$(basename "$folder")\$" 2>/dev/null | tail -1) || true
+        window=$(clean xdotool search --onlyvisible --name "^$title\$" 2>/dev/null | tail -1) || true
         [ -n "$window" ] && break
     done
     [ -n "$window" ] || { echo "no window appeared, see $work/run.log"; exit 1; }

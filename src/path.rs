@@ -4,11 +4,13 @@ use std::path::PathBuf;
 
 use crate::listing::{Location, os_string, wide};
 
+pub const HOME: &str = "Home";
 pub const DRIVES: &str = "This PC";
 
 /// The short name of a place.
 pub fn label(place: &Location) -> String {
     match place {
+        Location::Home => HOME.into(),
         Location::Drives => DRIVES.into(),
         Location::Folder(p) => p
             .file_name()
@@ -23,6 +25,7 @@ pub fn label(place: &Location) -> String {
 /// All of a place's path.
 pub fn full(place: &Location) -> Vec<u16> {
     match place {
+        Location::Home => HOME.encode_utf16().collect(),
         Location::Drives => DRIVES.encode_utf16().collect(),
         Location::Folder(p) => wide(p.as_os_str()),
     }
@@ -52,6 +55,13 @@ pub fn first_part(widths: &[f32], room: f32) -> usize {
     widths.len() - fitting.count().max(1).min(widths.len())
 }
 
+/// Whether someone typed the name of the Home page. A folder with that name goes first.
+pub fn is_home(text: &[u16]) -> bool {
+    String::from_utf16_lossy(text)
+        .trim()
+        .eq_ignore_ascii_case(HOME)
+}
+
 /// What someone typed or pasted. `None` if there is nothing in it.
 /// Variables such as `%TEMP%` must already be filled in.
 pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
@@ -63,6 +73,9 @@ pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
     }
     if text.eq_ignore_ascii_case(DRIVES) {
         return Some(Location::Drives);
+    }
+    if text.eq_ignore_ascii_case(HOME) && !matches!(here, Location::Folder(_)) {
+        return Some(Location::Home);
     }
     let text = match text.get(..8) {
         Some(start) if start.eq_ignore_ascii_case("file:///") => &text[8..],
@@ -109,6 +122,13 @@ mod tests {
             Some(Location::Drives)
         );
         assert_eq!(parts(&Location::Drives).len(), 1);
+        assert_eq!(parts(&Location::Home), [("Home".into(), Location::Home)]);
+        assert_eq!(typed(&w("home"), &Location::Drives), Some(Location::Home));
+        // In a folder it may be the name of something there.
+        let here = Location::Folder("a".into());
+        let there = Location::Folder(PathBuf::from("a").join("home"));
+        assert_eq!(typed(&w("home"), &here), Some(there));
+        assert!(is_home(&w(" Home ")) && !is_home(&w("home/a")));
         assert!(labels("a").ends_with(&["a".into()]));
     }
 

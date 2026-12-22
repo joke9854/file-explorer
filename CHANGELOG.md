@@ -3,7 +3,16 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.3.0: milestone 3, tabs and two panes
+## 0.3.1
+
+- The app starts with a Home page, as File Explorer does: the usual folders, and below them the drives with
+  their free space. It is also at the top of the sidebar, in every new tab, and under Alt+Home.
+- Bringing back the tabs from last time is a choice now, at the bottom of the Home page, and is off at first.
+  The window, view, sorting, column widths and hidden files are remembered either way.
+- A folder given on the command line opens by itself, without other tabs unless that choice is on.
+- The names of the usual folders are there from the first moment, except the very first time.
+
+## 0.3.0 (effc218): milestone 3, tabs and two panes
 
 - Tabs in the title bar. Ctrl+T opens one, Ctrl+W closes it, Ctrl+Tab goes to the next, Ctrl+1 to 9 to
   one by number, and Ctrl+Shift+T brings back the one closed last. A middle click opens a folder in a

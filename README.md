@@ -16,6 +16,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Arrows, Page Up/Down, Home, End | Move the selection |
 | Enter or double-click | Open |
 | Backspace or Alt+Up | Parent folder |
+| Alt+Home | The Home page |
 | Alt+Left, Alt+Right, or the mouse side buttons | Back, forward |
 | Any letters | Jump to a name |
 | Ctrl+G, or the button at the top right | Switch between grid and list |
@@ -34,14 +35,15 @@ Windows may warn that the publisher is unknown, because the program is not signe
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
 In the list, resting the mouse on a name that is cut shows all of it.
-Tabs can be dragged into another order, and the line between two panes can be dragged too. Tabs, panes and the window
-are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
+Tabs can be dragged into another order, and the line between two panes can be dragged too.
+The app starts with the Home page, or with the tabs from last time if you choose that at the bottom of that page.
+The window, view, sorting, tabs and panes are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
 
 ## For development
 
 - `cargo run --release` on Windows. `cargo test` works on any system.
 - `file-explorer.exe --bench report.txt C:\some\folder` scrolls through a folder, in the grid and then in the list, and writes down what it measured.
   `--no-icons` leaves out Windows' icons, to see what they cost; `--list` starts in the list.
-  With `--settings <file>` it measures the tabs and panes in that file, which also works without `--bench`, to keep the usual file out of it.
+  With `--settings <file>` it measures the tabs and panes in that file (if it says `start tabs`), which also works without `--bench`, to keep the usual file out of it.
 - `src/` holds the logic, which does not depend on Windows. `src/win/` is everything that does.
 - Every push is built and tried on real Windows (`scripts/try.ps1`).

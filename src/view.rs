@@ -45,6 +45,7 @@ impl View {
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
         self.selected = selected.and_then(|n| items.find(n));
         self.grid.count = items.len();
+        self.grid.first = items.places();
         self.grid.extra = 0.0;
         self.items = items;
         self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
@@ -85,6 +86,7 @@ impl View {
         let before = anchor.map(|(old, _)| self.grid.row_top(old));
         self.selected = selected.map(|(_, new)| new);
         self.grid.count = items.len();
+        self.grid.first = items.places();
         self.items = items;
         let moved = match (anchor, before) {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
@@ -144,10 +146,9 @@ impl View {
 
     /// Reserves room below the last row for a selected name that needs more than its tile.
     pub fn set_overflow(&mut self, overflow: f32) {
-        let columns = self.grid.columns();
         let in_last_row = self
             .selected
-            .is_some_and(|i| i / columns + 1 == self.grid.rows());
+            .is_some_and(|i| self.grid.row(i) + 1 == self.grid.rows());
         self.grid.extra = if in_last_row { overflow } else { 0.0 };
         self.target = self.clamp(self.target);
         self.scroll = self.clamp(self.scroll);
@@ -183,22 +184,25 @@ impl View {
             self.selected = Some(if m == Move::Last { last } else { 0 });
             return;
         };
-        let columns = self.grid.columns();
-        let page = columns * self.grid.page_rows();
+        let grid = &self.grid;
+        let columns = grid.columns();
+        let page = columns * grid.page_rows();
+        let slot = grid.slot(i);
         let down = |by: usize| {
-            // From the second-to-last row, going down past a short last row lands on its end.
-            if i / columns == last / columns {
+            // Going down past the end of a short row lands on its last item.
+            if grid.row(i) == grid.row(last) {
                 i
             } else {
-                (i + by).min(last)
+                grid.at_slot(slot + by)
             }
         };
+        let up = |by: usize| slot.checked_sub(by).map(|s| grid.at_slot(s));
         self.selected = Some(match m {
             Move::Left => i.saturating_sub(1),
             Move::Right => (i + 1).min(last),
-            Move::Up => i.checked_sub(columns).unwrap_or(i),
+            Move::Up => up(columns).unwrap_or(i),
             Move::Down => down(columns),
-            Move::PageUp => i.checked_sub(page).unwrap_or(i % columns),
+            Move::PageUp => up(page).unwrap_or(grid.at_slot(slot % columns)),
             Move::PageDown => down(page),
             Move::First => 0,
             Move::Last => last,
@@ -206,14 +210,15 @@ impl View {
     }
 
     /// Selects the next item starting with `typed`. Typing one letter again moves on.
-    pub fn type_ahead(&mut self, typed: &[u16]) -> bool {
+    /// `titles` are what the first items are called, if that is not their name in the list.
+    pub fn type_ahead(&mut self, typed: &[u16], titles: &[Vec<u16>]) -> bool {
         let count = self.items.len();
         if typed.is_empty() || count == 0 {
             return false;
         }
         let repeated = typed.iter().all(|c| sort::fold(*c) == sort::fold(typed[0]));
         let starts_with = |i: usize, t: &[u16]| {
-            let n = self.items.name(i);
+            let n = titles.get(i).map_or(self.items.name(i), |t| t);
             n.len() >= t.len()
                 && n.iter()
                     .zip(t)
@@ -280,6 +285,29 @@ mod tests {
         assert_eq!(walk(&mut v, Move::Last), 11);
         assert_eq!(walk(&mut v, Move::PageUp), 1);
         view(0).step(Move::Down);
+    }
+
+    #[test]
+    fn arrows_on_the_home_page() {
+        let mut items = Listing::default();
+        for i in 0..11 {
+            let kind = if i < 7 { Kind::Place } else { Kind::Drive };
+            items.push(&w(&format!("path {i}")), Facts::new(kind));
+        }
+        let mut v = view(0);
+        v.show(items, None, None); // rows of 5 and 2, and then 4
+        assert_eq!(walk(&mut v, Move::Down), 0);
+        assert_eq!(walk(&mut v, Move::Down), 5);
+        assert_eq!(walk(&mut v, Move::Down), 7);
+        assert_eq!(walk(&mut v, Move::Last), 10);
+        assert_eq!(walk(&mut v, Move::Up), 6);
+        assert_eq!(walk(&mut v, Move::Right), 7);
+        assert_eq!(walk(&mut v, Move::Left), 6);
+        v.selected = Some(4);
+        assert_eq!(walk(&mut v, Move::Down), 6);
+        assert!(v.type_ahead(&w("mus"), &[w("Home"), w("Music")]));
+        assert_eq!(v.selected, Some(1));
+        assert!(!v.type_ahead(&w("path 1x"), &[]));
     }
 
     #[test]
@@ -395,9 +423,9 @@ mod tests {
             items.push(&w(n), Facts::new(Kind::File));
         }
         v.show(items, None, None);
-        assert!(v.type_ahead(&w("e")) && v.selected == Some(2));
-        assert!(v.type_ahead(&w("ee")) && v.selected == Some(3));
-        assert!(v.type_ahead(&w("ev")) && v.selected == Some(4));
-        assert!(!v.type_ahead(&w("zz")) && v.selected == Some(4));
+        assert!(v.type_ahead(&w("e"), &[]) && v.selected == Some(2));
+        assert!(v.type_ahead(&w("ee"), &[]) && v.selected == Some(3));
+        assert!(v.type_ahead(&w("ev"), &[]) && v.selected == Some(4));
+        assert!(!v.type_ahead(&w("zz"), &[]) && v.selected == Some(4));
     }
 }

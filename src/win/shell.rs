@@ -199,7 +199,8 @@ fn known_folder(id: &GUID, flags: KNOWN_FOLDER_FLAG) -> Option<PathBuf> {
     }
 }
 
-pub fn ask_places(post: Post) {
+/// Finds the usual folders. With `known` ones from the last time, only the final answer is sent.
+pub fn ask_places(post: Post, known: bool) {
     std::thread::spawn(move || {
         let _com = Com::start();
         let ids = [
@@ -212,12 +213,15 @@ pub fn ask_places(post: Post) {
             FOLDERID_Videos,
         ];
         // First without touching them, because one may be on a drive that is not there.
-        let quick = ids.iter().filter_map(|id| {
+        let quick = ids.iter().filter(|_| !known).filter_map(|id| {
             let path = known_folder(id, KF_FLAG_DONT_VERIFY)?;
             let name = path.file_name()?.to_string_lossy().into_owned();
             Some(Place { name, path })
         });
-        post.send(News::Places(quick.collect()));
+        let quick: Vec<Place> = quick.collect();
+        if !quick.is_empty() {
+            post.send(News::Places(quick));
+        }
         // Then only the ones that exist, with their names in the user's language.
         let checked = ids.iter().filter_map(|id| {
             let path = known_folder(id, KF_FLAG_DEFAULT)?;
@@ -295,8 +299,11 @@ pub fn find(typed: Vec<u16>, here: Location, post: Post, ticket: u64) {
     std::thread::spawn(move || {
         let answer = match path::typed(&super::system::expand(&typed), &here) {
             None => Ok((here, None)),
-            Some(Location::Drives) => Ok((Location::Drives, None)),
-            Some(Location::Folder(p)) => find_folder(p),
+            Some(Location::Folder(p)) => match find_folder(p) {
+                Err(_) if path::is_home(&typed) => Ok((Location::Home, None)),
+                found => found,
+            },
+            Some(place) => Ok((place, None)),
         };
         post.send(News::Found(ticket, answer));
     });

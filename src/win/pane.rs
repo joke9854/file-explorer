@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::folder::{self, Folder, Loaded};
 use super::render::{LINE_BEFORE, On};
@@ -101,6 +101,23 @@ impl Pane {
         }
     }
 
+    /// Gets ready to show these items, which are here already, as if a worker had read them.
+    pub fn at_hand(&mut self, items: Listing, update: bool) -> Loaded {
+        if !update {
+            self.generation = number();
+            self.loading = true;
+            self.sorting = false;
+            self.folder = None;
+        }
+        Loaded {
+            generation: self.generation,
+            update,
+            order: self.order(),
+            result: Ok(items),
+            took: Duration::ZERO,
+        }
+    }
+
     /// Keeps only what is needed to show it again: no items, and no eye on its folder.
     pub fn sleep(&mut self) {
         self.remember();
@@ -156,7 +173,9 @@ impl Pane {
     pub fn loaded(&mut self, loaded: Loaded) -> Change {
         self.took = loaded.took.as_secs_f64() * 1000.0;
         let (items, message) = match loaded.result {
-            Ok(items) if items.is_empty() => (items, Some("This folder is empty.".into())),
+            Ok(items) if items.is_empty() && *self.here() != Location::Home => {
+                (items, Some("This folder is empty.".into()))
+            }
             Ok(items) => (items, None),
             Err(e) => (Listing::default(), Some(explain(&e))),
         };
@@ -187,7 +206,8 @@ impl Pane {
         }
         let name = PathBuf::from(listing::os_string(self.view.items.name(i)));
         let path = match self.here() {
-            Location::Drives => name,
+            // There the names are whole paths.
+            Location::Home | Location::Drives => name,
             Location::Folder(p) => p.join(name),
         };
         Some((self.view.items.kind(i), path))
@@ -195,7 +215,15 @@ impl Pane {
 
     // Sorting ---------------------------------------------------------------
 
+    /// Usual folders and drives have an order of their own.
+    fn sortable(&self) -> bool {
+        matches!(self.here(), Location::Folder(_))
+    }
+
     pub fn sort_by(&mut self, column: Column, post: &Post) {
+        if !self.sortable() {
+            return;
+        }
         {
             let mut order = self.order.lock().unwrap();
             *order = order.click(column);
@@ -206,8 +234,7 @@ impl Pane {
     /// Sorts in the background if the items are not in the order that was asked for.
     pub fn sort_if_needed(&mut self, post: &Post) {
         let order = self.order();
-        let drives = *self.here() == Location::Drives;
-        if self.loading || self.sorting || drives || order == self.shown_order {
+        if self.loading || self.sorting || !self.sortable() || order == self.shown_order {
             return;
         }
         self.sorting = true;
@@ -258,6 +285,9 @@ impl Pane {
             {
                 return Some(On::Line(line.0));
             }
+            if *self.here() == Location::Home {
+                return None;
+            }
             let title = columns.into_iter().find(|c| x >= c.1 && x < c.1 + c.2);
             return title.map(|c| On::Column(c.0));
         }
@@ -268,6 +298,12 @@ impl Pane {
                 .grid
                 .hit(x - items.x, y - items.y, self.view.scroll);
             return Some(item.filter(|_| !self.loading).map_or(On::Empty, On::Item));
+        }
+        if let Some(answers) = area.answers() {
+            let on = |n: usize| answers[n].contains(x, y);
+            if on(0) || on(1) {
+                return Some(On::Start(on(1)));
+            }
         }
         area.scrollbar().contains(x, y).then_some(On::Scrollbar)
     }

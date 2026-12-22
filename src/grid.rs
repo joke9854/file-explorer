@@ -43,6 +43,8 @@ pub struct Grid {
     /// One item per row, over the full width.
     pub list: bool,
     pub count: usize,
+    /// So many items come first, and the others start on a new row.
+    pub first: usize,
     pub width: f32,
     pub height: f32,
     /// Extra room below the last row, for a selected name that needs more lines.
@@ -65,8 +67,35 @@ impl Grid {
         (((self.width - 2.0 * MARGIN) / TILE_WIDTH) as usize).max(1)
     }
 
+    /// The place of an item when places are counted along the rows, also those left empty
+    /// after the first items.
+    pub fn slot(&self, i: usize) -> usize {
+        if i < self.first {
+            i
+        } else {
+            i - self.first + self.first.next_multiple_of(self.columns())
+        }
+    }
+
+    /// The item in a place, or the last one before it when it is empty.
+    pub fn at_slot(&self, slot: usize) -> usize {
+        let rest = self.first.next_multiple_of(self.columns());
+        let i = if slot < rest {
+            slot.min(self.first - 1)
+        } else {
+            slot - rest + self.first
+        };
+        i.min(self.count.saturating_sub(1))
+    }
+
+    pub fn row(&self, i: usize) -> usize {
+        self.slot(i) / self.columns()
+    }
+
     pub fn rows(&self) -> usize {
-        self.count.div_ceil(self.columns())
+        self.count
+            .checked_sub(1)
+            .map_or(0, |last| self.row(last) + 1)
     }
 
     // Positions use f64: with hundreds of thousands of files, f32 would make scrolling jitter.
@@ -77,7 +106,7 @@ impl Grid {
     }
 
     pub fn row_top(&self, i: usize) -> f64 {
-        (i / self.columns()) as f64 * self.row_height() as f64 + self.margin() as f64
+        self.row(i) as f64 * self.row_height() as f64 + self.margin() as f64
     }
 
     /// The tile on screen, relative to the top left of the grid area.
@@ -93,7 +122,7 @@ impl Grid {
         let columns = self.columns();
         let cell = (self.width - 2.0 * self.margin()).max(TILE_WIDTH) / columns as f32;
         Rect {
-            x: self.margin() + (i % columns) as f32 * cell + (cell - TILE_WIDTH) / 2.0,
+            x: self.margin() + (self.slot(i) % columns) as f32 * cell + (cell - TILE_WIDTH) / 2.0,
             y: (self.row_top(i) - scroll) as f32,
             w: TILE_WIDTH,
             h: self.row_height(),
@@ -104,7 +133,16 @@ impl Grid {
         let row = |y: f64| (y / self.row_height() as f64).max(0.0);
         let first = row(scroll - self.margin() as f64).floor() as usize;
         let last = row(scroll - self.margin() as f64 + self.height as f64).ceil() as usize;
-        let at = |r: usize| (r * self.columns()).min(self.count);
+        let rest = self.first.next_multiple_of(self.columns());
+        let at = |r: usize| {
+            let slot = r * self.columns();
+            let i = if slot < rest {
+                slot.min(self.first)
+            } else {
+                slot - rest + self.first
+            };
+            i.min(self.count)
+        };
         at(first)..at(last)
     }
 
@@ -121,6 +159,45 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_others_start_on_a_new_row() {
+        // Rows of 5 and 2, and then 4.
+        let g = Grid {
+            count: 11,
+            first: 7,
+            width: 660.0,
+            height: 1000.0,
+            ..Grid::default()
+        };
+        assert_eq!((g.columns(), g.rows()), (5, 3));
+        assert_eq!((g.row(6), g.row(7), g.row(10)), (1, 2, 2));
+        assert_eq!(g.tile(7, 0.0).x, g.tile(0, 0.0).x);
+        assert_eq!(g.visible(0.0), 0..11);
+        assert_eq!(g.visible(g.row_top(7) + 1.0).start, 7);
+        assert_eq!(g.visible(g.row_top(5) + 1.0).start, 5);
+        for i in 0..11 {
+            let r = g.tile(i, 0.0);
+            assert_eq!(g.hit(r.x + 1.0, r.y + 1.0, 0.0), Some(i));
+            assert_eq!(g.at_slot(g.slot(i)), i);
+        }
+        // Beside the last of the first ones there is nothing.
+        let (beside, below) = (g.tile(3, 0.0), g.tile(5, 0.0));
+        assert_eq!(g.hit(beside.x + 1.0, below.y + 1.0, 0.0), None);
+        assert_eq!((g.at_slot(8), g.at_slot(99)), (6, 10));
+        // Only first ones, or none at all.
+        assert_eq!(Grid { count: 7, ..g }.rows(), 2);
+        assert_eq!(
+            Grid {
+                count: 0,
+                first: 0,
+                ..g
+            }
+            .rows(),
+            0
+        );
+        assert_eq!(Grid { list: true, ..g }.rows(), 11);
+    }
 
     #[test]
     fn only_items_near_the_screen_are_visible() {
@@ -160,6 +237,7 @@ mod tests {
         let g = Grid {
             list: true,
             count: 50_000,
+            first: 0,
             width: 700.0,
             height: 600.0,
             extra: 0.0,

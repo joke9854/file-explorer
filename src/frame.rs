@@ -1,6 +1,6 @@
 //! How the window is divided. All sizes are in 1/96 inch units.
 
-use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON};
+use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON, TILE_HEIGHT};
 use crate::listing::Column;
 use crate::tabs::TITLE;
 
@@ -19,6 +19,15 @@ const DIVIDER: f32 = 7.0;
 const NARROWEST_PANE: f32 = 150.0;
 const BUTTON: f32 = 32.0;
 const PATH_LEFT: f32 = 124.0;
+/// The question below the items of the Home page: a line of text and two answers.
+const FOOTER: f32 = 92.0;
+const FOOTER_LEFT: f32 = 20.0;
+const FOOTER_TOP: f32 = 8.0;
+const FOOTER_TEXT: f32 = 24.0;
+const ANSWER: f32 = 26.0;
+const ANSWER_WIDTH: f32 = 280.0;
+/// The circle before an answer.
+pub const CIRCLE: f32 = 14.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
@@ -37,9 +46,44 @@ pub struct Area {
     pub header: Rect,
     /// The items, without the scrollbar at their right.
     pub items: Rect,
+    /// Below the items; without height nearly everywhere.
+    pub footer: Rect,
 }
 
 impl Area {
+    /// For items that cannot be sorted: gives them the room of the column titles.
+    pub fn without_header(mut self) -> Area {
+        self.items.y -= self.header.h;
+        self.items.h += self.header.h;
+        self.header.h = 0.0;
+        self
+    }
+
+    /// Makes room for the question, unless the items need it more.
+    pub fn with_footer(mut self) -> Area {
+        if self.items.h >= FOOTER + TILE_HEIGHT {
+            self.items.h -= FOOTER;
+            let y = self.items.y + self.items.h;
+            self.footer = rect(self.header.x, y, self.header.w, FOOTER);
+        }
+        self
+    }
+
+    /// The text of the question.
+    pub fn question(&self) -> Rect {
+        let f = self.footer;
+        let w = f.w - 2.0 * FOOTER_LEFT;
+        rect(f.x + FOOTER_LEFT, f.y + FOOTER_TOP, w, FOOTER_TEXT)
+    }
+
+    /// The two answers, or `None` where there is no question.
+    pub fn answers(&self) -> Option<[Rect; 2]> {
+        let q = self.question();
+        let w = q.w.min(ANSWER_WIDTH);
+        let answer = |n: f32| rect(q.x, q.y + q.h + n * ANSWER, w, ANSWER);
+        (self.footer.h > 0.0).then(|| [answer(0.0), answer(1.0)])
+    }
+
     pub fn scrollbar(&self) -> Rect {
         Rect {
             x: self.items.x + self.items.w,
@@ -123,6 +167,7 @@ impl Frame {
             title: rect(x, room.y, w, title),
             header: rect(x, room.y + title, w, HEADER),
             items: rect(x, y, w - SCROLLBAR, self.height - y),
+            footer: Rect::default(),
         }
     }
 
@@ -287,6 +332,28 @@ pub const CELL_BESIDES: f32 = 12.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_question_leaves_room_for_the_items() {
+        let of = |height: f32| {
+            let frame = Frame {
+                width: 900.0,
+                height,
+                split: Some(0.2),
+            };
+            frame.pane(0).without_header().with_footer()
+        };
+        let area = of(700.0);
+        assert_eq!(area.items.y, area.title.y + area.title.h);
+        assert_eq!(area.items.y + area.items.h, area.footer.y);
+        assert_eq!(area.footer.y + area.footer.h, 700.0);
+        for a in area.answers().unwrap() {
+            assert!(a.x >= area.footer.x && a.x + a.w <= area.footer.x + area.footer.w);
+            assert!(a.y > area.question().y && a.y + a.h <= 700.0);
+        }
+        assert_eq!(of(260.0).answers(), None);
+        assert!(of(260.0).items.h > 0.0);
+    }
 
     #[test]
     fn columns_fill_the_width_and_hide_when_narrow() {

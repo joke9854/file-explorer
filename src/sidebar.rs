@@ -1,9 +1,10 @@
-//! The places at the left: usual folders and drives.
+//! The places at the left: usual folders and drives. The Home page shows the same ones.
 
 use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::grid::Rect;
+use crate::listing::{Facts, Kind, Listing, wide};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DriveKind {
@@ -63,6 +64,7 @@ pub struct Sidebar {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
+    Home,
     Place(usize),
     /// The title above the drives, which leads to the list of them.
     Drives,
@@ -83,12 +85,17 @@ impl Sidebar {
             w: (width - 12.0).max(0.0),
             h,
         };
-        let top = TOP - self.scroll;
+        let home = TOP - self.scroll;
+        let top = home + PLACE;
         let title = top + self.places.len() as f32 * PLACE + 6.0;
         let drives = title + TITLE;
         let each = |r: Range<usize>| r.map(|i| (i, i as f32));
-        each(0..self.places.len())
-            .map(move |(i, n)| (Spot::Place(i), row(top + n * PLACE, PLACE)))
+        [(Spot::Home, row(home, PLACE))]
+            .into_iter()
+            .chain(
+                each(0..self.places.len())
+                    .map(move |(i, n)| (Spot::Place(i), row(top + n * PLACE, PLACE))),
+            )
             .chain([(Spot::Drives, row(title, TITLE - 4.0))])
             .chain(
                 each(0..self.drives.len())
@@ -104,7 +111,7 @@ impl Sidebar {
 
     pub fn scroll_by(&mut self, dy: f32, height: f32) {
         let content = 2.0 * TOP
-            + self.places.len() as f32 * PLACE
+            + (1 + self.places.len()) as f32 * PLACE
             + 6.0
             + TITLE
             + self.drives.len() as f32 * DRIVE;
@@ -134,6 +141,24 @@ impl Sidebar {
             }
             _ => false,
         }
+    }
+
+    /// The items of the Home page.
+    pub fn home(&self) -> Listing {
+        let mut list = Listing::default();
+        for place in &self.places {
+            list.push(&wide(place.path.as_os_str()), Facts::new(Kind::Place));
+        }
+        for drive in &self.drives {
+            let root: Vec<u16> = drive.root.encode_utf16().collect();
+            list.push(&root, Facts::new(Kind::Drive));
+        }
+        list
+    }
+
+    pub fn place(&self, path: &[u16]) -> Option<&Place> {
+        let mut places = self.places.iter();
+        places.find(|p| wide(p.path.as_os_str()) == path)
     }
 
     pub fn drive(&self, root: &[u16]) -> Option<&Drive> {
@@ -178,6 +203,22 @@ mod tests {
     }
 
     #[test]
+    fn home_shows_the_folders_and_then_the_drives() {
+        let mut s = Sidebar::default();
+        assert!(s.home().is_empty());
+        s.set_drives(vec![drive("C:\\")]);
+        s.places.push(Place {
+            name: "Documenti".into(),
+            path: "docs".into(),
+        });
+        let home = s.home();
+        assert_eq!((home.len(), home.places()), (2, 1));
+        assert_eq!(home.kind(1), Kind::Drive);
+        assert_eq!(s.place(home.name(0)), Some(&s.places[0]));
+        assert_eq!(s.drive(home.name(1)), Some(&s.drives[0]));
+    }
+
+    #[test]
     fn finds_what_is_under_the_mouse_after_scrolling() {
         let mut s = Sidebar::default();
         for i in 0..7 {
@@ -187,6 +228,7 @@ mod tests {
             });
         }
         s.set_drives(('C'..'M').map(|c| drive(&format!("{c}:\\"))).collect());
+        assert_eq!(s.hit(20.0, 20.0, 200.0), Some(Spot::Home));
         s.scroll_by(1e6, 300.0);
         let last = s.spots(200.0).last().unwrap();
         assert!(last.1.y + last.1.h <= 300.0);
