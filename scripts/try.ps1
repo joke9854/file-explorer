@@ -11,7 +11,7 @@ if ($properties.FileVersion -ne $version -or $properties.ProductVersion -ne $ver
 }
 "ok: version $version in the file properties"
 if (-not (Select-String -Path CHANGELOG.md -SimpleMatch "## $version")) { throw "CHANGELOG.md does not mention $version" }
-New-Item -ItemType Directory out, $names, "$root/big", "$root/target folder" -Force | Out-Null
+New-Item -ItemType Directory out, $names, "$root/big", "$root/target folder", "$root/second" -Force | Out-Null
 
 1..50000 | ForEach-Object { [IO.File]::Create("$root/big/file number $_ with a fairly long name.txt").Dispose() }
 foreach ($n in 'Projects 2026', 'vacanze_estate_sardegna_2025_originali', 'Folder with its own icon') {
@@ -43,6 +43,7 @@ Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, int data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int w, int h, bool draw);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
 [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
@@ -86,8 +87,27 @@ function Expect($title, $what) {
     throw "$what`: expected to be in '$title' but it is in '$($app.MainWindowTitle)'"
 }
 
-$app = Start-Process $exe "`"$names`"" -PassThru
-Start-Sleep 4
+$settings = "$root/settings/settings.txt"
+$usual = Test-Path "$env:LOCALAPPDATA/file-explorer"
+function Start-App($more) {
+    $script:app = Start-Process $exe "--settings `"$settings`" $more" -PassThru
+    foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+    Start-Sleep 1
+}
+function Stop-App($what) {
+    $app.CloseMainWindow() | Out-Null
+    if (-not $app.WaitForExit(5000)) { $app.Kill(); throw "It did not close: $what" }
+    if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode): $what" }
+}
+function GoTo($path, $title) {
+    Set-Clipboard $path
+    Send '^l'
+    Send '^v'
+    Send '{ENTER}'
+    Expect $title "go to $title"
+}
+Start-App "`"$names`""
+Start-Sleep 3
 Expect 'names' 'start'
 Send '^i'
 Send 'quart'
@@ -202,10 +222,8 @@ Send '%{LEFT}'
 Expect 'etc' 'back does not lead to the drive that is gone'
 
 # Tabs, by keyboard and mouse. They are 200 wide and start at 8.
-Send '^l'
-Send '^v'
-Send '{ENTER}'
-Expect 'names' 'ready for tabs'
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+GoTo "$root\names" 'names'
 Send 'projects'
 Send '^t'
 Expect (Split-Path $env:USERPROFILE -Leaf) 'new tab'
@@ -247,6 +265,63 @@ foreach ($i in 1..18) { Send '^w' }
 Send '^1'
 Expect 'names' 'back at the first tab'
 
+# Two panes. At this size the line between them is near 592.
+Send '^p'
+GoTo "$root\second" 'second'
+Send '{F6}'
+Expect 'names' 'F6 goes to the other pane'
+Click 800 500
+Expect 'second' 'a click goes to the other pane'
+Send '^g'
+New-Item -ItemType Directory "$names/zz left", "$root/second/zz right" | Out-Null
+Start-Sleep -Milliseconds 900
+Send 'zz r'
+Send '{ENTER}'
+Expect 'zz right' 'live update in the right pane'
+Send '{BACKSPACE}'
+Send '{TAB}'
+Expect 'names' 'Tab goes to the other pane'
+Send 'zz l'
+Send '{ENTER}'
+Expect 'zz left' 'live update in the left pane'
+Send '{BACKSPACE}'
+Expect 'names' 'up in the left pane'
+Remove-Item "$names/zz left", "$root/second/zz right"
+Send 'quart'
+Start-Sleep 1
+Shot 'two-panes'
+Drag 592 400 @((560, 400), (500, 400), (450, 400))
+Shot 'two-panes-dragged'
+Click 520 400
+Expect 'second' 'the line between the panes has moved'
+Send '^p'
+Expect 'second' 'the active pane stays'
+Send '^p'
+Expect 'names' 'the other pane comes back where it was'
+
+# A drive that is taken away while both panes and a tab in the background are on it.
+subst X: (Get-Item "$root/target folder").FullName
+Send '^t'
+GoTo 'X:\inside' 'inside'
+Send '^1'
+Expect 'names' 'the first tab'
+GoTo 'X:\inside' 'inside'
+Send '{F6}'
+GoTo 'X:\' 'X:'
+subst X: /D
+Expect 'This PC' 'the drive is gone in one pane'
+Send '{F6}'
+Expect 'This PC' 'and in the other'
+Start-Sleep 1
+Shot 'drive-gone-twice'
+Send '^9'
+Expect 'This PC' 'a tab from the background whose drive is gone'
+Send '^w'
+Send '^1'
+GoTo "$root\names" 'names'
+Send '{F6}'
+GoTo "$root\second" 'second'
+
 # The title bar is ours, but it must behave like that of other windows.
 $place = Place
 Drag 700 20 @((710, 30), (730, 50), (740, 60))
@@ -285,14 +360,67 @@ $corner = $place.Split(' ')
 Drag 500 1 @((500, 10), (500, 30), (500, 41))
 Check ((Place).Split(' ')[3] -eq $corner[3] -and (Place).Split(' ')[1] -gt $corner[1]) 'the top edge changes the height'
 
+Send '^1'
+Expect 'second' 'the tab with two panes'
+$place = Place
 Click ($right - 23) 18
 if (-not $app.WaitForExit(5000)) { $app.Kill(); throw 'It did not close' }
 if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode)" }
+
+# Everything comes back.
+Get-Content $settings
+Start-App ''
+Expect 'second' 'started where it ended'
+Check ((Place) -eq $place) "the window is back at $place"
+Send '{F6}'
+Expect 'names' 'both panes are back'
+Shot 'restored'
+Send '^2'
+Expect (Split-Path $env:USERPROFILE -Leaf) 'the other tab too'
+Stop-App 'after a restart'
+$good = Get-Content $settings -Raw
+Check ((Get-ChildItem (Split-Path $settings)).Count -eq 1) 'nothing but the settings file is left'
+
+$good -replace 'normal', 'maximized' | Set-Content $settings -NoNewline
+Start-App ''
+Check ([Native.Mouse]::IsZoomed($app.MainWindowHandle)) 'maximised again'
+Send '{F6}'
+Shot 'restored-maximised'
+Stop-App 'maximised'
+
+# A screen, a server and a folder that are no longer there.
+@"
+file-explorer settings 1
+window 9000 -4000 1000 700 96 normal
+hidden no
+shown 0
+tab 0.5 0
+pane grid name up - - - - \\10.255.255.1\share\folder
+pane list name up - - - - C:\this\is\gone
+"@ | Set-Content $settings
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$app = Start-Process $exe "--settings `"$settings`"" -PassThru
+while ($app.MainWindowHandle -eq 0 -and $clock.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 20; $app.Refresh() }
+Check ($clock.ElapsedMilliseconds -lt 2000) "a server that is gone does not delay the start ($($clock.ElapsedMilliseconds) ms)"
+Start-Sleep 1
+Expect 'folder' 'the tab is still about the server'
+$corner = (Place).Split(' ') | ForEach-Object { [int]$_ }
+Check ($corner[0] -ge 0 -and $corner[1] -ge 0 -and $corner[0] -lt 1000) 'the window is on a screen that exists'
+Shot 'odd-start'
+Send '{F6}'
+Expect 'gone' 'the window is usable meanwhile'
+Stop-App 'while waiting for a server'
+
+[IO.File]::WriteAllBytes($settings, [byte[]](1..200))
+Start-App ''
+Expect (Split-Path $env:USERPROFILE -Leaf) 'a damaged file means the usual start'
+Stop-App 'after a damaged file'
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
 
 function Bench($name, $folder, $options) {
-    $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options `"$folder`"" -PassThru
+    $where = if ($folder) { "`"$folder`"" }
+    $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
     if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
     $report = Get-Content "out/$name.txt" -Raw
     $report
@@ -303,4 +431,11 @@ if ("$report" -notmatch 'items: 50000') { throw "Wrong number of items: $report"
 Bench 'bench-no-icons' "$root/big" '--no-icons'
 # Hundreds of programs, each with an icon of its own.
 Bench 'bench-programs' "$env:SystemRoot/System32" ''
+$start = "file-explorer settings 1`nshown 0`n"
+$big = "pane grid name up - - - - $((Get-Item "$root/big").FullName)`n"
+$start + ("tab 0.5 0`n$big" * 20) | Set-Content "$root/20.txt"
+Bench 'bench-20-tabs' '' "--settings `"$root/20.txt`""
+"${start}tab 0.5 0`n$big$big" | Set-Content "$root/two.txt"
+Bench 'bench-two-panes' '' "--settings `"$root/two.txt`""
+if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 Remove-Item $root -Recurse -Force

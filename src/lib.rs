@@ -9,6 +9,7 @@ pub mod history;
 pub mod listing;
 pub mod names;
 pub mod path;
+pub mod session;
 pub mod sidebar;
 pub mod sort;
 pub mod tabs;

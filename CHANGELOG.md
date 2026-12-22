@@ -3,6 +3,19 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.3.0: milestone 3, tabs and two panes
+
+- Tabs in the title bar. Ctrl+T opens one, Ctrl+W closes it, Ctrl+Tab goes to the next, Ctrl+1 to 9 to
+  one by number, and Ctrl+Shift+T brings back the one closed last. A middle click opens a folder in a
+  new tab, or closes a tab. Tabs can be dragged into another order.
+- Two folders side by side: the button beside the one for grid and list, or Ctrl+P. A click, Tab or F6
+  goes to the other pane, and the line between them can be dragged. Each has its own view, sorting,
+  columns and history.
+- Everything comes back at the next start: the window, tabs, panes, and the view, sorting and column
+  widths of each pane. For this the app writes one small file of its own, in
+  `%LOCALAPPDATA%\file-explorer`.
+- Coming back to a folder shows the same place as before, also when the window has another size.
+
 ## 0.2.3 (51cb170)
 
 - In the list, names always stay on one line, as in File Explorer. Rest the mouse on a name that is cut

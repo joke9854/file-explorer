@@ -12,6 +12,7 @@ use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
 use file_explorer::history::{History, Visit};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
+use file_explorer::session;
 use file_explorer::view::View;
 
 pub struct Pane {
@@ -75,13 +76,29 @@ impl Pane {
         }
     }
 
+    pub fn restore(state: &session::Pane) -> Self {
+        let mut pane = Pane::new(Visit::new(state.place.clone()));
+        pane.view.grid.list = state.list;
+        pane.widths = state.widths;
+        *pane.order.lock().unwrap() = state.order;
+        pane
+    }
+
+    pub fn state(&self) -> session::Pane {
+        session::Pane {
+            place: self.here().clone(),
+            list: self.view.grid.list,
+            order: self.order(),
+            widths: self.widths,
+        }
+    }
+
     /// A new pane that looks like this one but starts elsewhere.
     pub fn like(&self, first: Visit) -> Self {
-        let mut pane = Pane::new(first);
-        pane.view.grid.list = self.view.grid.list;
-        pane.widths = self.widths;
-        *pane.order.lock().unwrap() = self.order();
-        pane
+        Pane {
+            history: History::new(first),
+            ..Pane::restore(&self.state())
+        }
     }
 
     /// Keeps only what is needed to show it again: no items, and no eye on its folder.

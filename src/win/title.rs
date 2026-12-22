@@ -2,7 +2,8 @@
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
+    MonitorFromWindow,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
@@ -10,6 +11,8 @@ use windows::Win32::UI::Shell::{
     APPBARDATA, SHAppBarMessage,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
+
+use file_explorer::session::Window;
 
 /// The smallest window, in 1/96 inch.
 const SMALLEST: (i32, i32) = (400, 260);
@@ -47,7 +50,10 @@ unsafe fn leave_taskbar(hwnd: HWND, area: &mut RECT) {
         if SHAppBarMessage(ABM_GETSTATE, &mut data) as u32 & ABS_AUTOHIDE == 0 {
             return;
         }
-        let Some(monitor) = monitor(hwnd) else { return };
+        let nearest = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let Some(monitor) = about(nearest) else {
+            return;
+        };
         data.rc = monitor.rcMonitor;
         for edge in [ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM] {
             data.uEdge = edge;
@@ -64,16 +70,63 @@ unsafe fn leave_taskbar(hwnd: HWND, area: &mut RECT) {
     }
 }
 
-pub fn monitor(hwnd: HWND) -> Option<MONITORINFO> {
+fn about(monitor: HMONITOR) -> Option<MONITORINFO> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
+    let known = unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool();
+    known.then_some(info)
+}
+
+/// Where the window is, to open it there the next time.
+pub fn place(hwnd: HWND) -> Option<Window> {
     unsafe {
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &mut info)
-            .as_bool()
-            .then_some(info)
+        let mut placement = WINDOWPLACEMENT {
+            length: size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        GetWindowPlacement(hwnd, &mut placement).ok()?;
+        let maximized = IsZoomed(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool() && placement.flags.contains(WPF_RESTORETOMAXIMIZED);
+        let mut r = placement.rcNormalPosition;
+        if maximized || IsIconic(hwnd).as_bool() {
+            // This one is counted from the corner of the room beside the taskbar.
+            let nearest = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+            if let Some(m) = about(nearest) {
+                let (dx, dy) = (
+                    m.rcWork.left - m.rcMonitor.left,
+                    m.rcWork.top - m.rcMonitor.top,
+                );
+                (r.left, r.right) = (r.left + dx, r.right + dx);
+                (r.top, r.bottom) = (r.top + dy, r.bottom + dy);
+            }
+        } else {
+            // Also right when the window was snapped to a side.
+            GetWindowRect(hwnd, &mut r).ok()?;
+        }
+        Some(Window {
+            x: r.left,
+            y: r.top,
+            w: r.right - r.left,
+            h: r.bottom - r.top,
+            dpi: GetDpiForWindow(hwnd) as i32,
+            maximized,
+        })
+    }
+}
+
+/// The remembered place, or the nearest one if that screen is no longer there.
+pub fn on_screen(window: Window) -> Window {
+    let r = RECT {
+        left: window.x,
+        top: window.y,
+        right: window.x + window.w,
+        bottom: window.y + window.h,
+    };
+    match about(unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) }) {
+        Some(m) => window.on_screen((m.rcWork.left, m.rcWork.top, m.rcWork.right, m.rcWork.bottom)),
+        None => window,
     }
 }
 

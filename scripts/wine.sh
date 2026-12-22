@@ -36,7 +36,9 @@ start)
     pgrep -f 'Xvfb :77' >/dev/null || rm -f /tmp/.X77-lock /tmp/.X11-unix/X77
     [ -e /tmp/.X77-lock ] || { setsid Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
     folder=$(realpath "$2")
-    clean /usr/lib/wine/wine64 "$exe" "Z:$folder" >"$work/run.log" 2>&1 &
+    # With KEEP=1 it starts with the tabs of the last time.
+    [ -n "${KEEP:-}" ] || rm -f "$work/settings.txt"
+    clean /usr/lib/wine/wine64 "$exe" --settings "Z:$work/settings.txt" "Z:$folder" >"$work/run.log" 2>&1 &
     echo $! >"$work/pid"
     for _ in $(seq 40); do
         sleep 0.25

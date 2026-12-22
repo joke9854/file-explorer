@@ -5,6 +5,7 @@ mod icons;
 mod pane;
 mod render;
 mod shell;
+mod store;
 mod system;
 mod title;
 
@@ -34,6 +35,7 @@ use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::path;
+use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
 use file_explorer::view::Move;
@@ -42,6 +44,7 @@ use folder::Loaded;
 use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
 use render::{Bar, Hit, On, PART_GAP, PART_PAD, PaneScene, Renderer, Scene};
+use store::Store;
 
 const NEWS: u32 = WM_APP + 1;
 const TIMER_LOADING: usize = 1;
@@ -49,6 +52,9 @@ const TIMER_RETRY: usize = 2;
 const TIMER_CARET: usize = 3;
 const TIMER_TIP: usize = 4;
 const TIMER_HOLD: usize = 5;
+const TIMER_SAVE: usize = 6;
+/// Changes are written down this long after they were made, in case the app cannot end properly.
+const SAVE_AFTER: u32 = 3000;
 /// Folders that open faster than this never show "Loading", which would only flicker.
 const LOADING_DELAY: u32 = 150;
 
@@ -174,6 +180,12 @@ struct App {
     hold: bool,
     /// Where new tabs start.
     home: Location,
+    /// `None` while measuring.
+    store: Option<Store>,
+    /// A look at whether there is something to write is coming.
+    save_soon: bool,
+    /// What to write when the window is gone.
+    last_words: Option<Session>,
     focused: bool,
     show_hidden: bool,
     sidebar: Sidebar,
@@ -236,6 +248,8 @@ struct Bench {
 #[derive(Default)]
 struct Options {
     bench: Option<PathBuf>,
+    /// Another file for the settings than the usual one.
+    settings: Option<PathBuf>,
     list: bool,
     /// Only to measure what icons cost.
     no_icons: bool,
@@ -259,6 +273,8 @@ pub fn run() {
     while let Some(a) = args.next() {
         if a == "--bench" {
             options.bench = args.next().map(PathBuf::from);
+        } else if a == "--settings" {
+            options.settings = args.next().map(PathBuf::from);
         } else if a == "--list" {
             options.list = true;
         } else if a == "--no-icons" {
@@ -269,16 +285,24 @@ pub fn run() {
     }
     let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
     let home = home.map_or(Location::Drives, Location::Folder);
-    let start = start
-        .and_then(|p| std::path::absolute(p).ok())
-        .map_or(home.clone(), Location::Folder);
+    let start = start.and_then(|p| std::path::absolute(p).ok());
+    let start = start.map(Location::Folder);
     if let Err(e) = start_window(start, home, options) {
         let text = HSTRING::from(format!("The window could not be opened.\n\n{e}"));
         unsafe { MessageBoxW(None, &text, w!("File explorer"), MB_ICONERROR) };
     }
 }
 
-fn start_window(start: Location, home: Location, options: Options) -> Result<()> {
+fn start_window(start: Option<Location>, home: Location, options: Options) -> Result<()> {
+    // Measuring always starts the same way and leaves nothing behind.
+    let measuring = options.bench.is_some();
+    let path = match options.settings {
+        Some(path) => Some(path),
+        None if measuring => None,
+        None => store::usual_path(),
+    };
+    let (store, session) = path.map(Store::open).unzip();
+    let session = session.unwrap_or_default();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(None)?.into();
@@ -291,20 +315,33 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
             ..Default::default()
         };
         RegisterClassW(&class);
+        // On the right screen from the start, so that it has the scaling of that screen.
+        let place = session.window.map(title::on_screen);
+        let (x, y, w, h) = place.map_or(
+            (CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT),
+            |p| (p.x, p.y, p.w, p.h),
+        );
         let hwnd = CreateWindowExW(
             Default::default(),
             class.lpszClassName,
             w!("File explorer"),
             WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
+            x,
+            y,
+            w,
+            h,
             None,
             None,
             Some(instance),
             None,
         )?;
+        let dpi = GetDpiForWindow(hwnd) as i32;
+        if let Some(p) = place.filter(|p| p.dpi != dpi && dpi > 0) {
+            // Someone changed the scaling meanwhile: keep the size as it looks.
+            let (w, h) = (p.w * dpi / p.dpi, p.h * dpi / p.dpi);
+            let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            let _ = SetWindowPos(hwnd, None, 0, 0, w, h, how);
+        }
         let dark = 1u32;
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -323,14 +360,17 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
         let mut app = App {
             hwnd,
             renderer: None,
-            tabs: Tabs::new(Tab::new(Pane::new(Visit::new(start)))),
+            tabs: restore(&session, start, &home),
             tabs_scroll: 0.0,
             tab_drag: None,
             divider_drag: None,
             hold: false,
             home,
+            store: store.filter(|_| !measuring),
+            save_soon: false,
+            last_words: None,
             focused: true,
-            show_hidden: false,
+            show_hidden: session.show_hidden,
             sidebar: Sidebar::default(),
             drives_asked: None,
             loader: (!options.no_icons).then(|| Loader::new(post.clone())),
@@ -365,11 +405,16 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
             }),
         };
         // Read the folder while the graphics start, so the first picture has content.
-        app.tabs.now.panes[0].view.set_list(options.list);
-        app.load(0);
+        if options.list {
+            app.tabs.now.panes[0].view.set_list(true);
+        }
+        for p in 0..app.tabs.now.panes.len() {
+            app.load(p);
+        }
         app.ask_drives();
         app.renderer = Some(Renderer::new(hwnd, app.client_size(), app.dpi())?);
         app.fit();
+        app.show_shown_tab();
         let limit = Instant::now() + Duration::from_millis(60);
         while app.tabs.now.loading() {
             let left = limit.saturating_duration_since(Instant::now());
@@ -382,7 +427,14 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
         // Waking up the shell takes a while, and the first picture does not wait for it.
         shell::ask_places(app.post.clone());
         APP.with(|a| *a.borrow_mut() = Some(app));
-        let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
+        let _ = ShowWindow(
+            hwnd,
+            if place.is_some_and(|p| p.maximized) {
+                SW_SHOWMAXIMIZED
+            } else {
+                SW_SHOWDEFAULT
+            },
+        );
 
         let mut message = MSG::default();
         loop {
@@ -406,7 +458,11 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_DESTROY => {
                 // Let go of the graphics now: at process exit the drivers are already unloading.
                 let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));
-                drop(app);
+                if let Some(mut app) = app
+                    && let (Some(store), Some(session)) = (&mut app.store, &app.last_words)
+                {
+                    store.save_now(session);
+                }
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
@@ -479,6 +535,21 @@ impl App {
                     self.news(news);
                 }
             }
+            WM_CLOSE => {
+                self.last_words = Some(self.session());
+                return None;
+            }
+            WM_ENDSESSION => {
+                // Windows is shutting down and will not wait for the window to be destroyed.
+                let session = self.session();
+                if let Some(store) = self.store.as_mut().filter(|_| wp.0 != 0) {
+                    store.save_now(&session);
+                }
+            }
+            WM_EXITSIZEMOVE => {
+                self.save_soon();
+                return None;
+            }
             WM_NCACTIVATE => {
                 self.focused = wp.0 != 0;
                 self.redraw();
@@ -536,6 +607,14 @@ impl App {
             WM_TIMER if wp.0 == TIMER_TIP => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
                 self.show_tip();
+            }
+            WM_TIMER if wp.0 == TIMER_SAVE => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SAVE) };
+                self.save_soon = false;
+                let session = self.session();
+                if let Some(store) = &mut self.store {
+                    store.save(&session);
+                }
             }
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
@@ -622,6 +701,30 @@ impl App {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+
+    // Remembering -----------------------------------------------------------
+
+    fn session(&self) -> Session {
+        let tab = |t: &Tab| session::Tab {
+            split: t.split,
+            active: t.active,
+            panes: t.panes.iter().map(Pane::state).collect(),
+        };
+        Session {
+            window: title::place(self.hwnd),
+            show_hidden: self.show_hidden,
+            shown: self.tabs.at(),
+            tabs: self.tabs.iter().map(tab).collect(),
+        }
+    }
+
+    /// Looks in a moment whether there is something new to write down.
+    fn save_soon(&mut self) {
+        if !self.save_soon && self.store.is_some() {
+            self.save_soon = true;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_SAVE, SAVE_AFTER, None) };
+        }
     }
 
     // Title bar -------------------------------------------------------------
@@ -1845,6 +1948,8 @@ impl App {
 
     /// Draws the window. Returns false if it could not be shown.
     fn paint(&mut self) -> bool {
+        // Whatever is worth remembering also changes the picture.
+        self.save_soon();
         self.fit();
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
@@ -2053,6 +2158,35 @@ impl App {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         false
     }
+}
+
+/// The tabs of the last time, and one more if a folder was asked for that is not among them.
+fn restore(session: &Session, start: Option<Location>, home: &Location) -> Tabs<Tab> {
+    let mut saved = session.tabs.iter().map(|t| Tab {
+        panes: t.panes.iter().map(Pane::restore).collect(),
+        active: t.active,
+        split: t.split,
+        spare: None,
+    });
+    let Some(first) = saved.next() else {
+        let start = start.unwrap_or_else(|| home.clone());
+        return Tabs::new(Tab::new(Pane::new(Visit::new(start))));
+    };
+    let mut tabs = Tabs::new(first);
+    for tab in saved {
+        tabs.insert(tabs.len(), tab);
+    }
+    tabs.show(session.shown);
+    if let Some(start) = start {
+        let there = |t: &Tab| t.panes.len() == 1 && *t.pane().here() == start;
+        let i = tabs.iter().position(there).unwrap_or(tabs.len());
+        if i == tabs.len() {
+            let pane = tabs.now.pane().like(Visit::new(start));
+            tabs.insert(i, Tab::new(pane));
+        }
+        tabs.show(i);
+    }
+    tabs
 }
 
 /// The button of the title bar that Windows says the mouse is on.

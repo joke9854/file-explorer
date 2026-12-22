@@ -154,7 +154,7 @@ impl Frame {
 
 /// Widths someone chose for the columns of the list. The others are automatic.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Widths([Option<f32>; 4]);
+pub struct Widths(pub(crate) [Option<f32>; 4]);
 
 /// A column that is shown, with its place from the left edge of the items.
 pub type Shown = (Column, f32, f32);
