@@ -472,6 +472,12 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 title::smallest(hwnd, lp);
                 return LRESULT(0);
             }
+            // The menu of the window. It waits for an answer, so the app must not be in use.
+            WM_NCRBUTTONDOWN if wp.0 as u32 == HTCAPTION => return LRESULT(0),
+            WM_NCRBUTTONUP if wp.0 as u32 == HTCAPTION => {
+                title::menu(hwnd, point(lp));
+                return LRESULT(0);
+            }
             WM_NCHITTEST => {
                 // The edges at the left, right and bottom are Windows' business.
                 let place = DefWindowProcW(hwnd, msg, wp, lp);
@@ -558,7 +564,8 @@ impl App {
             WM_NCMOUSEMOVE => {
                 self.track(true);
                 self.set_hover(button(wp).map(Hit::Title));
-                return None;
+                // Windows would show little yellow texts on the buttons.
+                button(wp)?;
             }
             WM_NCMOUSELEAVE => {
                 self.tracking_title = false;

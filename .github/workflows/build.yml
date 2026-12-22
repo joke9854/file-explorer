@@ -20,6 +20,10 @@ jobs:
       - name: Try it on real Windows
         shell: pwsh
         run: ./scripts/try.ps1
+      - name: Compare with main
+        if: contains(github.event.head_commit.message, '[compare]')
+        shell: pwsh
+        run: ./scripts/compare.ps1
       - name: Read the version
         id: version
         shell: pwsh

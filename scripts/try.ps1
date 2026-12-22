@@ -330,6 +330,26 @@ $right = Width
 Point ($right - 69) 18
 Start-Sleep 2
 Shot 'snap-menu'
+# CONTROL-BEGIN
+$pad = Start-Process notepad -PassThru
+Start-Sleep 4
+$pad.Refresh()
+$ours = $app; $app = $pad
+[Native.Mouse]::MoveWindow($pad.MainWindowHandle, 4, 4, 900, 600, $true) | Out-Null
+Start-Sleep 1
+$r = (Place).Split(' ')
+foreach ($i in 0..10) { [Native.Mouse]::SetCursorPos([int]$r[2] - 72 + $i % 3, [int]$r[1] + 16) | Out-Null; Start-Sleep -Milliseconds 150 }
+Start-Sleep 2
+Shot 'control-snap'
+$pad.Kill()
+$app = $ours
+Start-Sleep 1
+[Native.Mouse]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+foreach ($i in 0..10) { Point ($right - 72 + $i % 3) 18; Start-Sleep -Milliseconds 150 }
+Start-Sleep 2
+Shot 'snap-menu-2'
+[Windows.Forms.SendKeys]::SendWait('{ESC}')
+# CONTROL-END
 Click ($right - 69) 18
 Start-Sleep 1
 Check ([Native.Mouse]::IsZoomed($app.MainWindowHandle)) 'the button maximises'

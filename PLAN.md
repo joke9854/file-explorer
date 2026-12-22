@@ -142,6 +142,28 @@ How it was built:
 - **Memory:** a tab in the background keeps where it was, not its list, texts or icons, and does not watch its folder. It is read again when shown.
 - **The settings file** is the first thing the app writes. It lies in the user's local application data, is replaced in one step so that it can never be half written, and a missing or damaged one means the defaults.
 
+How it was built (0.3.0):
+
+- **A tab in the background holds only places and settings.** Showing it reads its folder again. The last
+  picture stays for up to 0.06 s meanwhile, so a fast folder appears at once instead of after an empty one.
+- **Every request for a folder has a number no other request ever gets.** Results look for the pane with
+  their number, so those for a tab that was switched or closed find nobody and are dropped.
+- **A drive that is gone sends each visible pane to This PC.** A background tab goes there only when shown,
+  so putting the stick back in time loses nothing.
+- **The title bar is ours, the rest of the frame is Windows'.** Windows is told where the maximise button and
+  the part for dragging are; that is what makes the snap menu, double click, window menu and touch work.
+- **With two panes each shows the name of its folder**, bright in the active one, since the path bar is about
+  that one only. A selected item in the other pane is grey.
+- **Keys:** Ctrl+P for two panes, and Tab besides F6, because F keys need Fn on many laptops. Ctrl+1 to 9 as
+  in browsers. Alt+P stays free for the preview pane, as in File Explorer.
+- **A new tab starts in the user's folder** with the view, sorting and columns of the active pane. A middle
+  click opens the tab without going there.
+- **The second pane comes back as it was** when it is closed and opened again, until the app closes.
+- **The settings are read before the window exists**, because its place is in them. They are written on a
+  worker 3 seconds after a change, and once more when the window has closed. The history, the selection and
+  the scroll position are not kept.
+- Two windows at once share the file: the one closed last is remembered.
+
 ### Safety rules for milestone 7
 
 - Delete goes to the Recycle Bin by default. Permanent delete always asks.

@@ -130,6 +130,30 @@ pub fn on_screen(window: Window) -> Window {
     }
 }
 
+/// Shows the menu with move, size, close and the like.
+pub fn menu(hwnd: HWND, at: POINT) {
+    unsafe {
+        let menu = GetSystemMenu(hwnd, false);
+        let maximized = IsZoomed(hwnd).as_bool();
+        for (command, possible) in [
+            (SC_RESTORE, maximized),
+            (SC_MOVE, !maximized),
+            (SC_SIZE, !maximized),
+            (SC_MAXIMIZE, !maximized),
+        ] {
+            let state = if possible { MF_ENABLED } else { MF_GRAYED };
+            let _ = EnableMenuItem(menu, command, MF_BYCOMMAND | state);
+        }
+        let _ = SetMenuDefaultItem(menu, SC_CLOSE, 0);
+        let how = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        let chosen = TrackPopupMenu(menu, how, at.x, at.y, None, hwnd, None);
+        if chosen.0 != 0 {
+            let chosen = WPARAM(chosen.0 as usize);
+            let _ = PostMessageW(Some(hwnd), WM_SYSCOMMAND, chosen, LPARAM(0));
+        }
+    }
+}
+
 /// Answers `WM_GETMINMAXINFO`.
 pub fn smallest(hwnd: HWND, lp: LPARAM) {
     unsafe {

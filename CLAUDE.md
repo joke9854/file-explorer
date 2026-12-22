@@ -51,9 +51,13 @@ safety rules. Read it first, and keep it up to date when something is decided or
 
 - `window_proc` can be entered again while the app is in use. `with_app` returns `None` then, so do
   not call `SetWindowPos` or anything else that sends messages while expecting them to be handled.
+- Dragging, the snap menu and the window menu depend on the answer to `WM_NCHITTEST`. Mouse messages on
+  the three window buttons are `WM_NC...` ones, not the usual ones.
+- Tests must pass `--settings <file>`, or they change the tabs of whoever runs them. `--bench` never writes.
 - Release graphics objects in `WM_DESTROY`. Left until process exit, they crash on real Windows.
 - Wine does not know `HitTestTextPosition`; caret positions come from cluster widths instead.
 - Speed on GitHub machines varies twofold: compare two versions by taking turns in one run.
+  `scripts/compare.ps1` does that against `main` when a commit message contains `[compare]`.
 - DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
