@@ -2129,6 +2129,11 @@ impl App {
                 let folder = self.tabs.now.panes[p].folder_of(i)?;
                 Some(path::full(&folder.location))
             }
+            // In a narrow pane there is little or no room for it.
+            Hit::Pane(p, On::Search | On::SearchButton) => {
+                let status = self.tabs.now.panes[p].status();
+                (!status.is_empty()).then(|| status.encode_utf16().collect())
+            }
             Hit::Pane(p, On::Title) => Some(path::full(self.tabs.now.panes[p].here())),
             Hit::Title(Part::Tab(i)) => {
                 let panes = &self.tabs.get(i)?.panes;

@@ -310,10 +310,10 @@ pub fn describe(counts: &Counts, end: Option<&End>) -> String {
         Some(End::Failed(_)) => return String::new(),
     };
     if counts.unreadable > 0 {
-        out += &format!(" Could not read {}.", folders(counts.unreadable));
+        out += &format!(" {} not readable.", grouped(counts.unreadable));
     }
     if counts.online > 0 {
-        out += &format!(" Left out {} only online.", folders(counts.online));
+        out += &format!(" {} only online.", grouped(counts.online));
     }
     out
 }
@@ -522,7 +522,7 @@ mod tests {
         c.online = 2;
         assert_eq!(
             describe(&c, Some(&End::Complete)),
-            "Searched 1\u{202F}200 folders. Could not read 1 folder. Left out 2 folders only online."
+            "Searched 1\u{202F}200 folders. 1 not readable. 2 only online."
         );
     }
 }
