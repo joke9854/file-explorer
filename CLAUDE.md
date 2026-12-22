@@ -1,0 +1,58 @@
+# Working on this project
+
+A light, fast Windows file explorer in Rust. `PLAN.md` has the goals, decisions, milestones and
+safety rules. Read it first, and keep it up to date when something is decided or measured.
+
+## The person you work for
+
+- Reads code but does not write it. Explain in plain words, and ask only what you cannot decide.
+- Uses Windows 11 on a laptop with 8 GB of RAM and built-in graphics, plus a 24-inch monitor.
+- Cares most about speed, low memory use and multiline file names.
+- Gets each version as a **zip** sent in the chat: a bare `.exe` could not be downloaded.
+
+## How work is organised
+
+- One session is the hub: it starts the others, reviews and merges. Each milestone has its own
+  session and its own branch, `milestone-N`.
+- Push to your branch only. `main` always holds a version that works; the hub merges after the
+  person has tried the new one. No pull requests unless they ask.
+- Version tags cannot be pushed from cloud sessions (HTTP 403). Do not try to work around it.
+
+## Rules for the code
+
+- Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
+- Few dependencies: ask before adding one.
+- The app only reads until milestone 7. Nothing may create, change, move or delete user files.
+- Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
+  that are no longer wanted, and stop work when the folder changes.
+- Memory use must not grow with the number of files beyond the compact list in `Listing`.
+  Prepare text and pictures only for items near the screen, and cap every cache.
+- Sizes are in 1/96 inch units; text must be sharp at any scaling, on every monitor.
+- No warnings: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, the latter also
+  with `--target x86_64-pc-windows-gnu` when not on Windows.
+
+## Traps already met
+
+- `window_proc` can be entered again while the app is in use. `with_app` returns `None` then, so do
+  not call `SetWindowPos` or anything else that sends messages while expecting them to be handled.
+- Release graphics objects in `WM_DESTROY`. Left until process exit, they crash on real Windows.
+- DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
+- Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
+
+## Checking your work
+
+1. `cargo test`.
+2. `scripts/wine.sh` runs the program here and takes pictures; look at them.
+3. Every push to any branch is built, tested, photographed and measured on real Windows by
+   `scripts/try.ps1`. Extend that script for new features. To read the result:
+
+   ```sh
+   R=repos/joke9854/file-explorer
+   gh api $R/commits/$(git rev-parse HEAD)/check-runs --jq '.check_runs[]|"\(.id) \(.status) \(.conclusion)"'
+   gh api $R/check-runs/<id>/annotations --jq '.[].message'      # measurements
+   gh api $R/actions/jobs/<id>/logs                              # full log
+   gh api $R/actions/artifacts --jq '.artifacts[]|"\(.id) \(.workflow_run.head_sha)"'
+   gh api $R/actions/artifacts/<id>/zip > build.zip              # program, picture, measurements
+   ```
+
+   Give the person only a program that passed there.

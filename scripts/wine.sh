@@ -1,0 +1,47 @@
+#!/bin/bash
+# Builds and runs the program on Linux with Wine, for quick checks by screenshot.
+#   scripts/wine.sh setup            install what is needed (once per machine, about 2 minutes)
+#   scripts/wine.sh build            build the Windows program
+#   scripts/wine.sh start <folder>   open a window on an invisible 1000x700 screen
+#   scripts/wine.sh do <xdotool...>  send input, e.g. `do key Down` or `do mousemove 80 90 click 1`
+#   scripts/wine.sh shot <file.png>  take a picture of the screen
+#   scripts/wine.sh stop             close it
+# Speed and memory measured here mean nothing: Wine draws in software.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=${WINE_WORK:-/tmp/file-explorer-wine}
+exe=$PWD/target/x86_64-pc-windows-gnu/release/file-explorer.exe
+mkdir -p "$work/home"
+# Wine crashes at start with some variables cloud containers set, so it gets a clean environment.
+clean() {
+    env -i HOME="$work/home" PATH=/usr/bin:/bin DISPLAY=:77 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+        WINEARCH=win64 WINEPREFIX="$work/prefix" WINEDEBUG="${WINEDEBUG:--all}" "$@"
+}
+case ${1:-} in
+setup)
+    rustup target add x86_64-pc-windows-gnu
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc-mingw-w64-x86-64 wine wine64 \
+        xvfb xdotool imagemagick fonts-dejavu-core >"$work/apt.log" 2>&1
+    clean /usr/lib/wine/wine64 cmd /c ver
+    ;;
+build) cargo build --release --target x86_64-pc-windows-gnu ;;
+start)
+    [ -e /tmp/.X77-lock ] || { Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
+    folder=$(realpath "$2")
+    clean /usr/lib/wine/wine64 "$exe" "Z:$folder" >"$work/run.log" 2>&1 &
+    echo $! >"$work/pid"
+    for _ in $(seq 40); do
+        sleep 0.25
+        window=$(clean xdotool search --onlyvisible --name "^$(basename "$folder")\$" 2>/dev/null | tail -1) || true
+        [ -n "$window" ] && break
+    done
+    [ -n "$window" ] || { echo "no window appeared, see $work/run.log"; exit 1; }
+    clean xdotool windowmove "$window" 0 0 windowsize "$window" 1000 700 windowfocus "$window"
+    sleep 0.7
+    ;;
+do) shift; clean xdotool "$@"; sleep 0.4 ;;
+shot) clean import -window root "$(realpath -m "$2")" ;;
+stop) kill "$(cat "$work/pid")" 2>/dev/null || true ;;
+*) sed -n '2,10p' "$0" ;;
+esac

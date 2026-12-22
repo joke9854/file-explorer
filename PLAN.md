@@ -79,11 +79,21 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, themes, installer | It can replace your current explorer |
 
-Status: milestone 1 is built and passes on real Windows. It still has to be tried on the test PC and compared with File Pilot.
+Status: milestone 1 is built and passes on real Windows. It starts on the test PC; its speed there still has to be compared with File Pilot.
 
 First measurements, 50,000 files, on a GitHub Windows machine without a graphics card: first picture after 0.2 s, folder read in 0.1 s, 12 MB of memory, about 1 ms to draw a frame. Memory will differ on a PC with a graphics driver.
 
 **The app is read-only until milestone 7.** Until then it cannot damage files.
+
+### Milestone 2 in detail
+
+- **List view** with columns for name, date modified, type and size, next to the grid; one key or button switches.
+- **Sorting** by any column, both ways, in both views. Folders stay first.
+- **Real Windows icons.** One per file type, shared; own icons only for programs, shortcuts and folders that have one. Loaded in the background, with a capped cache.
+- **Path bar:** click a part to go there, or click beside it (Ctrl+L) to type or paste a path.
+- **Sidebar** with drives (name and free space) and the usual folders such as Desktop, Documents and Downloads. A slow or missing drive must not hold anything up.
+- **Live updates:** files that appear, disappear or change show up by themselves, keeping selection and scroll position.
+- **Folder shortcuts** open inside the app.
 
 ### Safety rules for milestone 7
 
