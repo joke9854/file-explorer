@@ -25,6 +25,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - The app only reads until milestone 7. Nothing may create, change, move or delete user files.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
+- Browsing must never open the contents of a file that is only online (OneDrive and similar), because
+  that downloads it. `has_own_icon` in `listing.rs` has the attributes to look for.
 - Memory use must not grow with the number of files beyond the compact list in `Listing`.
   Prepare text and pictures only for items near the screen, and cap every cache.
 - Sizes are in 1/96 inch units; text must be sharp at any scaling, on every monitor.

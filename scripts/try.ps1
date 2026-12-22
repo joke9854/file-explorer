@@ -18,6 +18,9 @@ foreach ($n in 'Quarterly financial report - final version (revised after review
     [IO.File]::WriteAllBytes("$names/$n", [byte[]]::new((Get-Random -Maximum 3000000)))
 }
 Copy-Item "$env:SystemRoot/regedit.exe" "$names/program.exe"
+# Marked as being somewhere else, so it must show the plain icon of programs.
+Copy-Item "$env:SystemRoot/regedit.exe" "$names/online only.exe"
+[IO.File]::SetAttributes("$names/online only.exe", 'Offline')
 $special = "$names/Folder with its own icon"
 "[.ShellClassInfo]`r`nIconResource=%SystemRoot%\system32\shell32.dll,43" | Set-Content "$special/desktop.ini"
 (Get-Item $special).Attributes += 'ReadOnly'

@@ -285,12 +285,28 @@ fn carries_icon(name: &[u16]) -> bool {
     .any(|e| e.len() == ext.len() && e.bytes().zip(ext).all(|(a, &b)| a as u16 == sort::fold(b)))
 }
 
+/// Whether to ask Windows for the icon of this very item, which opens it.
+fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
+    const READ_ONLY: u32 = 0x1;
+    const SYSTEM: u32 = 0x4;
+    const DIRECTORY: u32 = 0x10;
+    // Offline, recall on open, recall on data access: the contents are somewhere else, such as
+    // in OneDrive, and opening them would download them.
+    const ONLY_ONLINE: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
+    if attributes & ONLY_ONLINE != 0 {
+        false
+    } else if attributes & DIRECTORY != 0 {
+        // Windows marks folders that have settings of their own with one of these.
+        attributes & (READ_ONLY | SYSTEM) != 0
+    } else {
+        carries_icon(name)
+    }
+}
+
 #[cfg(windows)]
 fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
     use std::os::windows::fs::MetadataExt;
-    const READ_ONLY: u32 = 0x1;
     const HIDDEN: u32 = 0x2;
-    const SYSTEM: u32 = 0x4;
     const DIRECTORY: u32 = 0x10;
     // On Windows this comes with the listing and costs no extra disk access.
     let Ok(m) = e.metadata() else {
@@ -300,12 +316,7 @@ fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
     let folder = has(DIRECTORY);
     let facts = Facts {
         kind: if folder { Kind::Folder } else { Kind::File },
-        // Windows marks folders that have settings of their own with one of these.
-        own_icon: if folder {
-            has(READ_ONLY | SYSTEM)
-        } else {
-            carries_icon(name)
-        },
+        own_icon: has_own_icon(m.file_attributes(), name),
         modified: m.last_write_time(),
         size: if folder { 0 } else { m.file_size() },
     };
@@ -316,7 +327,7 @@ fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
 fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
     let folder = e.path().is_dir();
     let facts = Facts {
-        own_icon: !folder && carries_icon(name),
+        own_icon: has_own_icon(if folder { 0x10 } else { 0 }, name),
         size: e.metadata().map_or(0, |m| if folder { 0 } else { m.len() }),
         ..Facts::new(if folder { Kind::Folder } else { Kind::File })
     };
@@ -435,6 +446,18 @@ mod tests {
         assert!(o.descending && !o.click(Column::Date).descending);
         assert!(!o.click(Column::Name).descending);
         assert!(Order::default().click(Column::Name).descending);
+    }
+
+    #[test]
+    fn files_that_are_only_online_are_never_opened_for_an_icon() {
+        let (file, folder) = (w("Setup.exe"), w("Pictures"));
+        assert!(has_own_icon(0x20, &file) && !has_own_icon(0x20, &w("a.txt")));
+        assert!(has_own_icon(0x11, &folder) && has_own_icon(0x14, &folder));
+        assert!(!has_own_icon(0x10, &folder));
+        for online in [0x1000, 0x4_0000, 0x40_0000] {
+            assert!(!has_own_icon(0x20 | online, &file));
+            assert!(!has_own_icon(0x11 | online, &folder));
+        }
     }
 
     #[test]
