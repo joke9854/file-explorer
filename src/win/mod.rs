@@ -770,7 +770,13 @@ impl App {
                 self.zoom_wheel((wp.0 >> 16) as i16, point(lp))
             }
             WM_MOUSEWHEEL => self.wheel((wp.0 >> 16) as i16, point(lp)),
-            WM_KEYDOWN => return self.key(VIRTUAL_KEY(wp.0 as u16)).then_some(LRESULT(0)),
+            WM_KEYDOWN => {
+                if !self.key(VIRTUAL_KEY(wp.0 as u16)) {
+                    return None;
+                }
+                // Whatever is typed after a key that did something is a new name.
+                self.typed.clear();
+            }
             WM_SYSKEYDOWN => match VIRTUAL_KEY(wp.0 as u16) {
                 VK_LEFT => self.back(),
                 VK_RIGHT => self.forward(),
@@ -1975,10 +1981,6 @@ impl App {
         // AltGr counts as Ctrl and Alt together, but it is for typing.
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
-        // What is typed after a shortcut is a new name. AltGr arrives as Ctrl first, hence the check.
-        if ctrl && key != VK_CONTROL {
-            self.typed.clear();
-        }
         if ctrl && self.tab_key(key) {
             return true;
         }
@@ -2025,7 +2027,6 @@ impl App {
                         self.redraw();
                     }
                     VK_ESCAPE => {
-                        self.typed.clear();
                         let p = self.tabs.now.active;
                         self.tabs.now.panes[p].view.selected = None;
                         self.selection_changed(p, false);
@@ -2035,7 +2036,6 @@ impl App {
                 return true;
             }
         };
-        self.typed.clear();
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
         if !pane.loading {
