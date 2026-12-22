@@ -72,16 +72,27 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 |---|---|---|
 | 1 | **Browse:** grid with multiline names, folder navigation, mouse and keyboard, smooth scrolling, sharp on both screens | Long names are readable with and without spaces; speed and memory measured against File Pilot |
 | 2 | **Everyday view:** list view with columns, sorting, real icons, path bar, sidebar with drives, live updates | You can browse with it all day |
-| 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart |
+| 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart, with view and sorting |
 | 4 | **Thumbnails** | Large photo folders scroll smoothly and memory stays capped |
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, themes, installer | It can replace your current explorer |
 
-Status: milestone 1 is built and passes on real Windows. It starts on the test PC; its speed there still has to be compared with File Pilot.
+Status: milestone 2 is built and passes on real Windows; it still has to be tried on the test PC. The speed of milestone 1 there still has to be compared with File Pilot.
 
-First measurements, 50,000 files, on a GitHub Windows machine without a graphics card: first picture after 0.2 s, folder read in 0.1 s, 12 MB of memory, about 1 ms to draw a frame. Memory will differ on a PC with a graphics driver.
+Measured with 50,000 files on GitHub's Windows machines, which have no graphics card. Their speed differs from run to run by a factor of two or more, so versions were compared by taking turns on the same machine:
+
+| | Milestone 1 | Milestone 2 |
+|---|---|---|
+| First picture | 98 to 186 ms | 93 to 218 ms |
+| Reading and sorting the folder | 74 to 122 ms | 67 to 123 ms |
+| Drawing a frame, grid / list | about 1.1 ms | 1.2 / 1.3 ms |
+| Memory, grid / list | 12.4 MB | 12.8 / 13.6 MB |
+| The same without Windows' icons | | 11.3 / 12.0 MB |
+| Memory in a folder with hundreds of programs (System32) | | 9.4 / 11.0 MB |
+
+Memory will differ on a PC with a graphics driver.
 
 **The app is read-only until milestone 7.** Until then it cannot damage files.
 
@@ -94,6 +105,14 @@ First measurements, 50,000 files, on a GitHub Windows machine without a graphics
 - **Sidebar** with drives (name and free space) and the usual folders such as Desktop, Documents and Downloads. A slow or missing drive must not hold anything up.
 - **Live updates:** files that appear, disappear or change show up by themselves, keeping selection and scroll position.
 - **Folder shortcuts** open inside the app.
+
+How it was built:
+
+- **Live updates read the folder again** instead of patching the list, because that cannot get out of step. Changes are gathered for 0.15 s, and a folder that takes long to read is read less often.
+- **Icons load in two lanes.** Icons of types only need the registry. Icons of single items need their drive, so a dead drive holds up only those. The cache is capped at 6 MB; what scrolled away is never loaded.
+- **Each drive is asked for its name and free space on its own thread.** Drive icons are Windows' standard ones, so showing them asks the drive nothing.
+- **An open folder would block "Safely remove" for its USB stick**, so the app lets go when Windows asks. Not tested yet: it needs a real stick.
+- Sort order and grid or list are not remembered after closing; that comes with milestone 3. Column widths are automatic.
 
 ### Safety rules for milestone 7
 
