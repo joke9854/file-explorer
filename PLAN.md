@@ -77,7 +77,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
-| 8 | **Finish:** settings, recent files on the Home page as an option, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
+| 8 | **Finish:** settings, including icon size and text size, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
 Status: milestones 1 to 3 are done and in `main` (0.3.1). 0.3.0 was tried on the test PC; 0.3.1 with the Home page is with the
 person, and what they find goes into the next version. Milestone 4 is next.
