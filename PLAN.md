@@ -79,8 +79,22 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 4 are done and in `main` (0.4.1). 0.4.0 was tried on the test PC; 0.4.1 answers what was found there (scrolling,
-and what the Home page shows) and is with the person now. What they find goes into the next version. Milestone 5 is being built.
+Status: milestones 1 to 4 are done and in `main` (0.4.1). All were tried on the test PC. Milestone 5
+is being built, as 0.5.0.
+
+Version 0.4.1 on the test PC, in a folder of 254 screenshots, with the mouse wheel:
+
+| | Laptop screen | Philips monitor |
+|---|---|---|
+| Refreshes a second | 60.0 | 75.0 |
+| Missed while gliding, and the longest | 7 of 315, 27 ms | 2 of 302, 40 ms |
+| Drawing a frame | 2.71 ms | 2.46 ms |
+| Memory, and for graphics | 17.6 and 30.4 MB | 23.4 and 34.0 MB |
+
+- Start 214 ms, reading 0.8 ms. Windows tells there what was really shown, so these are no guesses, and the rate of the second
+  screen is found. The panel mixed both screens after the window moved (27 ms is two refreshes of the other one); fixed in 0.5.0.
+- Smoothness: "better than before, but i think the problem was also the wheel of my mouse that sometimes skips a scroll", since
+  the touchpad was better. The distance of a click is fine, and Home is as wanted. So the curve, the distance and Home stay.
 
 Milestone 4 (0.4.0) on the test PC:
 

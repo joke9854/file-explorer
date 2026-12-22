@@ -16,6 +16,7 @@ The code in brackets is the commit it was built from.
 - Typing more words in the results picks from them, and other words search again.
 - Folders that may not be opened are counted. Folders that only lead to another place, and those that are only online, are left out.
 - Nothing is written about searches: there is no index, and the settings file does not tell what was searched for.
+- Fixed: after moving to another screen, the information panel (Ctrl+I) still counted the missed refreshes of the last one.
 
 ## 0.4.1 (e4a5ad9): smoother scrolling
 

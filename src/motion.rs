@@ -100,9 +100,10 @@ impl Pace {
         (self.first, self.last, self.handed) = (None, None, None);
     }
 
-    /// The window is on another screen.
+    /// The window is on another screen. What was missed on the last one says nothing about this one.
     pub fn forget_screen(&mut self) {
         self.measured = None;
+        self.frames.clear();
         (self.first, self.last, self.handed) = (None, None, None);
     }
 
@@ -270,8 +271,11 @@ mod tests {
         p.frame(20.0, shown(15, 5000), 144_000.0, FRAME);
         p.frame(20.1, shown(16, 5001), 144_000.0, FRAME);
         assert_eq!(p.summary().missed, 2);
+        // Another screen starts from nothing.
         p.forget_screen();
         assert_eq!(p.period(FRAME), FRAME);
+        let s = p.summary();
+        assert_eq!((s.refreshes, s.missed, s.longest), (0, 0, 0.0));
     }
 
     #[test]
