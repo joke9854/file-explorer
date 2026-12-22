@@ -732,6 +732,7 @@ Bench 'bench-photos' '' "--photos --settings `"$root/photos.txt`""
 Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
 "${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
+Bench 'bench-photos-two-panes-again' '' "--photos --settings `"$root/photos-two.txt`""
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue

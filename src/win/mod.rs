@@ -228,6 +228,7 @@ struct App {
     /// The same for the title bar.
     tracking_title: bool,
     typed: Vec<u16>,
+    tidies: u32,
     /// The last step of the mouse wheel or touchpad.
     wheel_step: Option<wheel::Step>,
     typed_at: Instant,
@@ -432,6 +433,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tracking: false,
             tracking_title: false,
             typed: Vec::new(),
+            tidies: 0,
             wheel_step: None,
             typed_at: Instant::now(),
             zoom_rest: 0,
@@ -671,11 +673,29 @@ impl App {
             WM_TIMER if wp.0 == TIMER_TIDY => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIDY) };
                 let started = Instant::now();
+                let before = system::memory();
                 if let Some(r) = &self.renderer {
                     r.give_back();
                 }
+                let between = system::memory();
                 system::tidy_heap();
                 self.stats.tidy = started.elapsed().as_secs_f64() * 1000.0;
+                if let Some(b) = &mut self.bench {
+                    let mb = |bytes: usize| bytes as f64 / 1_048_576.0;
+                    b.report += &format!(
+                        "photos: tidy {:.1} {:.1} {:.1}\n",
+                        mb(before),
+                        mb(between),
+                        mb(system::memory())
+                    );
+                    self.tidies += 1;
+                    if self.tidies < 3 {
+                        unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
+                    }
+                }
+                if self.stats.shown {
+                    self.redraw();
+                }
             }
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
