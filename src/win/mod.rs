@@ -204,6 +204,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match msg {
             WM_DESTROY => {
+                // Let go of the graphics now: at process exit the drivers are already unloading.
+                let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));
+                drop(app);
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
