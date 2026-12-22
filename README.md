@@ -22,7 +22,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
-| F12 | Show speed and memory use |
+| Ctrl+I or F12 | Show or hide speed, memory use and version |
 
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.

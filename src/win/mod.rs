@@ -1105,7 +1105,8 @@ impl App {
 
     fn key(&mut self, key: VIRTUAL_KEY) -> bool {
         let ctrl = held(VK_CONTROL);
-        if self.edit.is_some() && !matches!(key, VK_F5 | VK_F12) {
+        let info = key == VK_F12 || (ctrl && key == VK_I);
+        if self.edit.is_some() && !info && key != VK_F5 {
             self.edit_key(key, ctrl);
             return true;
         }
@@ -1130,7 +1131,7 @@ impl App {
                         self.show_hidden = !self.show_hidden;
                         self.refresh();
                     }
-                    VK_F12 => {
+                    _ if info => {
                         self.stats.shown = !self.stats.shown;
                         self.redraw();
                     }
