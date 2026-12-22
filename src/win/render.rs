@@ -21,6 +21,7 @@ use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Frame};
+use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{
     self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
 };
@@ -47,7 +48,6 @@ const FOLDER: u32 = 0xD9A441;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
 
-const SMALL_ICON: f32 = 16.0;
 /// Pictures of icons kept ready, in bytes. More than one screen of them at any scaling.
 const ICON_LIMIT: usize = 6 << 20;
 
@@ -235,16 +235,16 @@ impl Renderer {
                     w!(""),
                 )
             };
-            let name_format = format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let name_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             name_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             name_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             // Fixed lines, so a name in another script cannot push the others around.
             name_format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_HEIGHT, 12.5)?;
-            let ui_format = format(13.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let ui_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             // Text that is too long for its column ends in an ellipsis.
-            let cell_format = format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            let cell_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             cell_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             cell_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             let sign = write.CreateEllipsisTrimmingSign(&cell_format)?;
