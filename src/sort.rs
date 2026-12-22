@@ -45,7 +45,13 @@ fn rank(c: u16) -> (u8, u16) {
 
 /// Compares two folded names.
 pub fn natural(a: &[u16], b: &[u16]) -> Ordering {
-    let (mut i, mut j) = (0, 0);
+    // Names in one folder often start alike. That part decides nothing, except that a number
+    // has to be compared from its first digit.
+    let mut same = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    while same > 0 && is_digit(a[same - 1]) {
+        same -= 1;
+    }
+    let (mut i, mut j) = (same, same);
     let mut zeros = Ordering::Equal;
     while i < a.len() && j < b.len() {
         if is_digit(a[i]) && is_digit(b[j]) {
@@ -100,6 +106,10 @@ mod tests {
             "file1b",
             "file2",
             "file10",
+            "file100 9",
+            "file100 10",
+            "file105",
+            "file1000",
             "zebra",
             "日本",
         ];

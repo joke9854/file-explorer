@@ -287,7 +287,6 @@ fn start_window(start: Location, options: Options) -> Result<()> {
         app.view.set_list(options.list);
         app.load();
         app.ask_drives();
-        shell::ask_places(app.post.clone());
         app.renderer = Some(Renderer::new(hwnd, app.client_size(), app.dpi())?);
         app.fit();
         let limit = Instant::now() + Duration::from_millis(60);
@@ -299,6 +298,8 @@ fn start_window(start: Location, options: Options) -> Result<()> {
             app.news(news);
         }
         app.paint();
+        // Waking up the shell takes a while, and the first picture does not wait for it.
+        shell::ask_places(app.post.clone());
         APP.with(|a| *a.borrow_mut() = Some(app));
         let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
 
