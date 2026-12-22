@@ -79,8 +79,8 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 3 are done and in `main` (0.3.1). Milestone 4 was tried on the test PC as 0.4.0; 0.4.1 answers what was
-found there: scrolling, and what the Home page shows.
+Status: milestones 1 to 4 are done and in `main` (0.4.1). 0.4.0 was tried on the test PC; 0.4.1 answers what was found there (scrolling,
+and what the Home page shows) and is with the person now. What they find goes into the next version. Milestone 5 is being built.
 
 Milestone 4 (0.4.0) on the test PC:
 
@@ -286,6 +286,28 @@ Smooth scrolling (0.4.1), all in `motion.rs`:
 
 The Home page (0.4.1): the usual folders without the person's own one, then the favourites. The own folder can be made a favourite.
 Where the sidebar has no room, an item for This PC takes its place as the way to the drives.
+
+### Milestone 5 in detail
+
+Written by the hub as sensible defaults, apart from the decision "current folder and subfolders first". A better way is welcome, with the reason.
+
+- **One search box per pane**, opened with Ctrl+F or by clicking it. Typing a letter without the box still jumps to a name, as now.
+- **Filter:** what is typed narrows the folder at once, from the list already in memory. Esc brings back everything, with the selection and
+  the place on the page as they were. Opening another folder clears it.
+- **Search in subfolders:** an easy second step from the same box, for the same words. Results appear while it runs, with a sign that it
+  is still busy and a way to stop. It ends by itself when the words, the folder or the tab make it pointless.
+- **What matches:** parts of names, several words in any order, upper and lower case alike, and letters with and without accents alike
+  ("perche" finds "perché"), as the test PC is Italian. `*` and `?` work as in Windows. Only names, not what is in the files.
+- **Results are a normal page:** grid with three-line names and list, sorting, thumbnails, icons, favourites, opening, and which folder each
+  one is in. One key or click opens that folder with the item selected. Going back from there returns to the results.
+- **New results never move what someone is about to click** without need: the selection and the item under the mouse stay in place as far as possible.
+- **Nothing blocks and nothing goes round in circles:** links to other folders are not followed. Folders that may not be read are left out
+  and counted in one quiet line. A dead network drive holds up only its own search, and a USB stick can still be removed during one.
+- **Nothing is downloaded:** searching reads the lists of folders, never files. Folders that exist only online are not opened for it.
+- **Memory has a limit** also with a million matches: past it the search stops and says so.
+- **Nothing is written:** no index on the disk. What was searched for is not kept in the settings file.
+- On Home and This PC the box only filters what is shown. Searching a whole drive is possible from its root; an index for that is for later, if at all.
+- Finding text inside files, and by size or date, is not part of this.
 
 ### Safety rules for milestone 7
 

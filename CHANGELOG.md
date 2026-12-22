@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.4.1
+## 0.4.1 (e4a5ad9): smoother scrolling
 
 - Scrolling with the wheel, the keys and the scrollbar moves like File Pilot: twice as quick to arrive, and without creeping
   at the end. A click of the wheel goes a little less far. The steps follow the refreshes of the screen.
