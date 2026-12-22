@@ -220,6 +220,24 @@ Asked about recent and favourite files on the Home page, the person said: "Favor
 - **Nothing holds on to files:** taking out a USB stick must still work while its thumbnails are being made, and damaged pictures or a slow
   drive must hold up neither the window nor the other thumbnails.
 
+How it was built (0.4.0):
+
+- **Pinning is a star and Ctrl+D.** The star shows on the item under the mouse and on selected ones, and stays, in gold, on
+  favourites. In File Explorer Ctrl+D deletes; here it stands for "favourite", as in browsers, and deleting (milestone 7) uses Del.
+- **Favourites are a place in the settings file, nothing more.** Home does not look whether they are still there, so a missing
+  drive cannot delay it; opening one that is gone says so beside it. Two windows open at once keep each other's favourites.
+- **Six tile sizes** (48 to 256), with Ctrl and the wheel, a pinch, or Ctrl and + or -. Smaller than the smallest is the list.
+- **Thumbnails come from Windows' own store** (`IThumbnailCache`), which other programs share: one that File Explorer made before is
+  there at once, and new ones are made in a helper process of Windows, so a damaged file cannot bring this program down.
+  That process (`dllhost.exe`) has memory of its own, not counted in ours. Windows adds new ones to its store, as with File Explorer.
+- **Windows is asked once per type** whether it has thumbnails. Folders show no preview of what is in them.
+- **Each drive has a queue of its own**, with 3 workers for thumbnails and 1 for icons, so a slow drive holds up only itself.
+  They end after 20 s without work, and let go of a drive at once when it is to be removed.
+- **What is loaded:** the screen first, then one row before and after it. At most 24 MB of thumbnails are kept. A
+  thumbnail of a file that changed, or of another tile size, stays until the new one is there, so nothing flickers.
+- **Online-only files** are asked for with "only if you have it already". Microsoft does not say in so many words that this never
+  downloads; it follows from not making anything. The Windows build only has a file marked as offline, not a real one.
+
 ### Safety rules for milestone 7
 
 - Delete goes to the Recycle Bin by default. Permanent delete always asks.
