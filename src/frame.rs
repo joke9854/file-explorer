@@ -1,6 +1,6 @@
 //! How the window is divided. All sizes are in 1/96 inch units.
 
-use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON, TILE_HEIGHT};
+use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON, SMALLEST_TILE_HEIGHT};
 use crate::listing::Column;
 use crate::tabs::TITLE;
 
@@ -61,7 +61,7 @@ impl Area {
 
     /// Makes room for the question, unless the items need it more.
     pub fn with_footer(mut self) -> Area {
-        if self.items.h >= FOOTER + TILE_HEIGHT {
+        if self.items.h >= FOOTER + SMALLEST_TILE_HEIGHT {
             self.items.h -= FOOTER;
             let y = self.items.y + self.items.h;
             self.footer = rect(self.header.x, y, self.header.w, FOOTER);

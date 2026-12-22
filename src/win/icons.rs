@@ -37,7 +37,7 @@ pub enum What {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Icon {
     pub what: What,
-    /// Its size in real pixels, so that it is never scaled on screen.
+    /// Its size in real pixels, so that it is never scaled on screen, except for the largest.
     pub pixels: u32,
 }
 

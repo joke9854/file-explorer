@@ -26,9 +26,7 @@ use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, CIRCLE, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
-use file_explorer::grid::{
-    self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
-};
+use file_explorer::grid::{self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect};
 use file_explorer::listing::{self, Column, Kind, Location, Order};
 use file_explorer::names::{self, Cluster};
 use file_explorer::sidebar::{Sidebar, Spot};
@@ -163,8 +161,8 @@ pub struct PaneScene<'a> {
 /// The texts of a pane, prepared for the items near the screen only.
 #[derive(Default)]
 struct Texts {
-    /// Whether names were prepared for the list, and for which columns.
-    shape: (bool, Vec<Shown>),
+    /// Whether names were prepared for the list, for which columns, and for which size of tiles.
+    shape: (bool, Vec<Shown>, usize),
     items: HashMap<usize, Prepared>,
     /// The selected name in full, if it does not fit in its place.
     full: Option<(usize, Name)>,
@@ -419,7 +417,7 @@ impl Renderer {
             Vec::new()
         };
         let texts = &mut self.texts[p];
-        let shape = (grid.list, columns);
+        let shape = (grid.list, columns, grid.level);
         let changed = texts.shape != shape;
         if changed {
             texts.shape = shape;
@@ -586,7 +584,7 @@ impl Renderer {
         };
         if self.texts[p].full.as_ref().is_none_or(|f| f.0 != i) {
             let (name, below) = shown_name(view, sidebar, i);
-            let full = self.name_layout(&name, &below, TEXT_WIDTH, usize::MAX)?;
+            let full = self.name_layout(&name, &below, view.grid.text_width(), usize::MAX)?;
             self.texts[p].full = Some((i, full));
         }
         let lines = self.texts[p].full.as_ref().map_or(0, |f| f.1.lines);
@@ -625,7 +623,7 @@ impl Renderer {
             name: if view.grid.list {
                 self.list_name(&shown, &columns)?
             } else {
-                self.name_layout(&shown, &below, TEXT_WIDTH, grid::MAX_LINES)?
+                self.name_layout(&shown, &below, view.grid.text_width(), grid::MAX_LINES)?
             },
             icon,
             own_icon: (facts.kind == Kind::PinnedFolder
@@ -819,7 +817,8 @@ impl Renderer {
     ) -> Option<Option<ID2D1Bitmap1>> {
         let icon = Icon {
             what: what.clone(),
-            pixels: (size * self.dpi / 96.0).round() as u32,
+            // Windows has no larger ones.
+            pixels: ((size * self.dpi / 96.0).round() as u32).min(256),
         };
         match self.icons.get(&icon) {
             Some(ready) => Some(ready.clone()),
@@ -896,11 +895,8 @@ impl Renderer {
                 SMALL_ICON,
             )
         } else {
-            (
-                r.x + (r.w - grid::ICON) / 2.0,
-                r.y + grid::ICON_TOP,
-                grid::ICON,
-            )
+            let size = pane.view.grid.icon();
+            (r.x + (r.w - size) / 2.0, r.y + grid::ICON_TOP, size)
         };
         if let Some(own) = self.texts[p].items[&i].own_icon.clone()
             && let Some(Some(_)) = self.find_icon(None, &own, size)
@@ -912,7 +908,9 @@ impl Renderer {
             self.shortcut_mark(x, y, size);
         }
         if !list {
-            return (r.x + (r.w - TEXT_WIDTH - 4.0) / 2.0, r.y + TEXT_TOP);
+            let grid = &pane.view.grid;
+            let x = r.x + (r.w - grid.text_width() - 4.0) / 2.0;
+            return (x, r.y + grid.text_top());
         }
         let columns = self.texts[p].shape.1.clone();
         self.type_cell(p, pane, i, &columns);

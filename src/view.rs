@@ -1,6 +1,6 @@
 //! What the folder view shows: items, selection and scrolling.
 
-use crate::grid::Grid;
+use crate::grid::{Grid, ICONS};
 use crate::listing::Listing;
 use crate::sort;
 
@@ -98,13 +98,35 @@ impl View {
 
     /// Switches between grid and list, staying at the same place in the folder.
     pub fn set_list(&mut self, list: bool) {
+        self.reshape(None, |grid| grid.list = list);
+    }
+
+    /// Makes the tiles larger or smaller. Below the smallest ones there is the list.
+    /// The item `at` stays where it is, if possible. Returns whether anything changed.
+    pub fn zoom(&mut self, by: i32, at: Option<usize>) -> bool {
+        let now = if self.grid.list {
+            -1
+        } else {
+            self.grid.level as i32
+        };
+        let new = (now + by).clamp(-1, ICONS.len() as i32 - 1);
+        if new != now {
+            self.reshape(at, |grid| {
+                grid.list = new < 0;
+                grid.level = new.max(0) as usize;
+            });
+        }
+        new != now
+    }
+
+    fn reshape(&mut self, at: Option<usize>, change: impl FnOnce(&mut Grid)) {
         let visible = self.grid.visible(self.scroll);
-        let first = self
-            .selected
+        let first = at
+            .or(self.selected)
             .filter(|i| visible.contains(i))
             .unwrap_or(visible.start);
         let offset = (self.grid.row_top(first) - self.scroll).max(0.0);
-        self.grid.list = list;
+        change(&mut self.grid);
         self.jump(self.grid.row_top(first) - offset);
     }
 
@@ -413,6 +435,21 @@ mod tests {
         assert!(v.grid.visible(v.scroll).contains(&500));
         v.set_list(false);
         assert!(v.grid.visible(v.scroll).contains(&500));
+    }
+
+    #[test]
+    fn zooming_keeps_an_item_in_place() {
+        let mut v = view(1000);
+        v.jump(v.grid.row_top(500) - 30.0);
+        let y = |v: &View| v.grid.tile(502, v.scroll).y;
+        let before = y(&v);
+        for _ in 0..5 {
+            assert!(v.zoom(1, Some(502)));
+            assert!((y(&v) - before).abs() < 0.01);
+        }
+        assert!(!v.zoom(1, None) && v.zoom(-99, None));
+        assert!(v.grid.list && !v.zoom(-1, None) && v.zoom(1, None));
+        assert_eq!((v.grid.list, v.grid.level), (false, 0));
     }
 
     #[test]

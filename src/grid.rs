@@ -3,17 +3,20 @@
 
 use std::ops::Range;
 
-pub const TILE_WIDTH: f32 = 124.0;
-pub const TEXT_WIDTH: f32 = TILE_WIDTH - 14.0;
-pub const ICON: f32 = 48.0;
+/// Icons in the grid come in these sizes, which someone chooses for each pane.
+pub const ICONS: [f32; 6] = [48.0, 72.0, 96.0, 128.0, 176.0, 256.0];
+/// Tiles are never narrower than this, for the names.
+const TILE_WIDTH: f32 = 124.0;
+/// How much wider and higher a tile is than its icon.
+const BESIDE_ICON: f32 = 20.0;
+const BELOW_ICON: f32 = 6.0 + LINE_HEIGHT * MAX_LINES as f32 + 8.0;
 pub const ICON_TOP: f32 = 12.0;
-pub const TEXT_TOP: f32 = ICON_TOP + ICON + 6.0;
 pub const LINE_HEIGHT: f32 = 16.0;
 /// Of names and columns, and of the toolbar.
 pub const TEXT_SIZE: f32 = 12.0;
 pub const TOOLBAR_TEXT_SIZE: f32 = 13.0;
 pub const MAX_LINES: usize = 3;
-pub const TILE_HEIGHT: f32 = TEXT_TOP + LINE_HEIGHT * MAX_LINES as f32 + 8.0;
+pub const SMALLEST_TILE_HEIGHT: f32 = ICON_TOP + ICONS[0] + BELOW_ICON;
 pub const MARGIN: f32 = 10.0;
 
 /// In the list, one row per item.
@@ -45,6 +48,8 @@ impl Rect {
 pub struct Grid {
     /// One item per row, over the full width.
     pub list: bool,
+    /// Which of the sizes the icons in the grid have. Kept while the list is shown.
+    pub level: usize,
     pub count: usize,
     /// Where the second and the third group of items start. Each group starts on a new row.
     pub groups: [usize; 2],
@@ -56,7 +61,30 @@ pub struct Grid {
 
 impl Grid {
     pub fn row_height(&self) -> f32 {
-        if self.list { ROW_HEIGHT } else { TILE_HEIGHT }
+        if self.list {
+            ROW_HEIGHT
+        } else {
+            ICON_TOP + self.icon() + BELOW_ICON
+        }
+    }
+
+    /// The size of icons in the grid.
+    pub fn icon(&self) -> f32 {
+        ICONS[self.level]
+    }
+
+    fn tile_width(&self) -> f32 {
+        TILE_WIDTH.max(self.icon() + BESIDE_ICON)
+    }
+
+    /// Of names in the grid.
+    pub fn text_width(&self) -> f32 {
+        self.tile_width() - 14.0
+    }
+
+    /// Where the name starts in a tile.
+    pub fn text_top(&self) -> f32 {
+        ICON_TOP + self.icon() + 6.0
     }
 
     pub fn margin(&self) -> f32 {
@@ -67,7 +95,7 @@ impl Grid {
         if self.list {
             return 1;
         }
-        (((self.width - 2.0 * MARGIN) / TILE_WIDTH) as usize).max(1)
+        (((self.width - 2.0 * MARGIN) / self.tile_width()) as usize).max(1)
     }
 
     /// The first item of each group and its place, when places are counted along the rows, also
@@ -133,11 +161,12 @@ impl Grid {
             };
         }
         let columns = self.columns();
-        let cell = (self.width - 2.0 * self.margin()).max(TILE_WIDTH) / columns as f32;
+        let w = self.tile_width();
+        let cell = (self.width - 2.0 * self.margin()).max(w) / columns as f32;
         Rect {
-            x: self.margin() + (self.slot(i) % columns) as f32 * cell + (cell - TILE_WIDTH) / 2.0,
+            x: self.margin() + (self.slot(i) % columns) as f32 * cell + (cell - w) / 2.0,
             y: (self.row_top(i) - scroll) as f32,
-            w: TILE_WIDTH,
+            w,
             h: self.row_height(),
         }
     }
@@ -176,9 +205,38 @@ impl Grid {
     }
 }
 
+/// The size nearest to this one.
+pub fn nearest_level(icon: f32) -> usize {
+    let far = |i: &usize| (ICONS[*i] - icon).abs();
+    let nearest = (0..ICONS.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+    nearest.unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_of_every_size() {
+        for level in 0..ICONS.len() {
+            for width in [100.0, 777.0] {
+                let g = Grid {
+                    level,
+                    width,
+                    count: 1000,
+                    height: 600.0,
+                    ..Grid::default()
+                };
+                assert_eq!(nearest_level(g.icon()), level);
+                let r = g.tile(20, 1000.0);
+                assert!(r.w >= g.icon() + 14.0 && r.w >= g.text_width());
+                assert!(g.columns() == 1 || g.tile(1, 0.0).x >= g.tile(0, 0.0).x + r.w);
+                let v = g.visible(1000.0);
+                assert!(v.contains(&g.hit(g.tile(v.start, 1000.0).x + 1.0, 1.0, 1000.0).unwrap()));
+            }
+        }
+        assert_eq!((nearest_level(0.0), nearest_level(1e9)), (0, 5));
+    }
 
     #[test]
     fn the_others_start_on_a_new_row() {

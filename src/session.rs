@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use crate::favourites::Favourite;
 use crate::frame::Widths;
+use crate::grid::{self, ICONS};
 use crate::listing::{Column, Location, Order, os_string, wide};
 use crate::sidebar::Place;
 
@@ -55,6 +56,8 @@ pub struct Tab {
 pub struct Pane {
     pub place: Location,
     pub list: bool,
+    /// The size of the icons in the grid, as a number in `ICONS`.
+    pub level: usize,
     pub order: Order,
     pub widths: Widths,
 }
@@ -71,6 +74,7 @@ impl Default for Pane {
         Pane {
             place: Location::Home,
             list: false,
+            level: 0,
             order: Order::default(),
             widths: Widths::default(),
         }
@@ -183,6 +187,12 @@ impl Session {
                         tab.panes.extend(Pane::read(rest));
                     }
                 }
+                "size" => {
+                    let pane = out.tabs.last_mut().and_then(|t| t.panes.last_mut());
+                    if let (Some(pane), Some(size)) = (pane, number(rest, 1.0, 1000.0)) {
+                        pane.level = grid::nearest_level(size);
+                    }
+                }
                 _ => {}
             }
         }
@@ -260,6 +270,10 @@ impl Pane {
             Location::Folder(path) => out.push_str(&escape(&wide(path.as_os_str()))),
         }
         out.push('\n');
+        // On a line of its own, so that older versions can still read the rest.
+        if self.level > 0 {
+            let _ = writeln!(out, "size {}", ICONS[self.level]);
+        }
     }
 
     fn read(text: &str) -> Option<Pane> {
@@ -280,6 +294,7 @@ impl Pane {
         Some(Pane {
             place,
             list,
+            level: 0,
             order: Order { by, descending },
             widths,
         })
@@ -367,6 +382,7 @@ mod tests {
                         Pane {
                             place: Location::Drives,
                             list: true,
+                            level: 3,
                             order: Order {
                                 by: Column::Date,
                                 descending: true,

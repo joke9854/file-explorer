@@ -58,6 +58,8 @@ const TIMER_SAVE: usize = 6;
 const SAVE_AFTER: u32 = 3000;
 const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
 const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
+/// In mouse messages: the Ctrl key is held.
+const MK_CONTROL: usize = 0x8;
 /// Folders that open faster than this never show "Loading", which would only flicker.
 const LOADING_DELAY: u32 = 150;
 
@@ -223,6 +225,8 @@ struct App {
     /// The last step of the mouse wheel or touchpad.
     wheel_step: Option<wheel::Step>,
     typed_at: Instant,
+    /// Small steps of a touchpad with Ctrl, until they make a whole one.
+    zoom_rest: i32,
 
     stats: Stats,
     bench: Option<Bench>,
@@ -399,6 +403,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             typed: Vec::new(),
             wheel_step: None,
             typed_at: Instant::now(),
+            zoom_rest: 0,
             stats: Stats::default(),
             bench: options.bench.map(|output| Bench {
                 output,
@@ -698,6 +703,10 @@ impl App {
                     _ => return None,
                 }
                 return Some(LRESULT(1));
+            }
+            // Pinching on a touchpad arrives as the wheel with Ctrl too.
+            WM_MOUSEWHEEL if wp.0 & MK_CONTROL != 0 => {
+                self.zoom_wheel((wp.0 >> 16) as i16, point(lp))
             }
             WM_MOUSEWHEEL => self.wheel((wp.0 >> 16) as i16, point(lp)),
             WM_KEYDOWN => return self.key(VIRTUAL_KEY(wp.0 as u16)).then_some(LRESULT(0)),
@@ -1662,6 +1671,37 @@ impl App {
         self.rehover();
     }
 
+    /// Makes the tiles of a pane larger or smaller, keeping the item `at` in place.
+    fn zoom(&mut self, p: usize, by: i32, at: Option<usize>) {
+        self.hide_tip();
+        if self.tabs.now.panes[p].view.zoom(by, at) {
+            self.measure_selection(p);
+            self.rehover();
+            self.redraw();
+        }
+    }
+
+    fn zoom_wheel(&mut self, delta: i16, screen: POINT) {
+        const NOTCH: i32 = WHEEL_DELTA as i32;
+        let delta = delta as i32;
+        if self.zoom_rest.signum() == -delta.signum() {
+            self.zoom_rest = 0;
+        }
+        self.zoom_rest += delta;
+        let steps = self.zoom_rest / NOTCH;
+        self.zoom_rest %= NOTCH;
+        let mut p = screen;
+        let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
+        let (x, y) = self.to_view(p);
+        if let Some(Hit::Pane(p, on)) = self.hit(x, y).filter(|_| steps != 0) {
+            let at = match on {
+                On::Item(i) | On::Star(i) => Some(i),
+                _ => None,
+            };
+            self.zoom(p, steps, at);
+        }
+    }
+
     fn scroll_sidebar(&mut self, by: f32) {
         self.sidebar.scroll_by(by, self.frame().sidebar().h);
     }
@@ -1872,6 +1912,8 @@ impl App {
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
                     VK_G if ctrl => self.switch_view(),
+                    VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
+                    VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom(self.tabs.now.active, -1, None),
                     VK_D if ctrl => {
                         let p = self.tabs.now.active;
                         if let Some(i) = self.tabs.now.pane().view.selected {

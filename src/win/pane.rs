@@ -84,6 +84,7 @@ impl Pane {
     pub fn restore(state: &session::Pane) -> Self {
         let mut pane = Pane::new(Visit::new(state.place.clone()));
         pane.view.grid.list = state.list;
+        pane.view.grid.level = state.level;
         pane.widths = state.widths;
         *pane.order.lock().unwrap() = state.order;
         pane
@@ -93,6 +94,7 @@ impl Pane {
         session::Pane {
             place: self.here().clone(),
             list: self.view.grid.list,
+            level: self.view.grid.level,
             order: self.order(),
             widths: self.widths,
         }
