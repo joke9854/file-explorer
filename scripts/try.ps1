@@ -786,7 +786,9 @@ Expect 'This PC' 'a drive that is taken away during a search'
 Stop-App 'after searching'
 Get-Content $settings
 Check (-not (Select-String -Path $settings -Pattern 'citta|relazione|report|results')) 'the settings do not tell what was searched for'
-if (Compare-Object $treeBefore (TreeNow)) { throw 'Searching changed something' }
+$changes = Compare-Object $treeBefore (TreeNow)
+$changes | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" }
+if ($changes) { throw 'Searching changed something' }
 'ok: searching changed nothing'
 icacls "$tree/locked" /remove:d $env:USERNAME | Out-Null
 
