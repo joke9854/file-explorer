@@ -10,7 +10,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    # Usually 6 minutes, but some of these machines are five times slower.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - run: cargo fmt --check

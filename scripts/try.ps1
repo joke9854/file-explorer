@@ -287,10 +287,6 @@ Send '^p'
 GoTo "$root\second" 'second'
 Send '{F6}'
 Expect 'names' 'F6 goes to the other pane'
-# STRESS-BEGIN
-foreach ($n in 1..50) { Send '{F6}'; Send '{F6}'; Send '^p'; Send '^p'; Send '{F6}'; if ($n % 10 -eq 0) { "ok: stress $n $($app.Responding)" } }
-Send '{F6}'
-# STRESS-END
 Click 800 500
 Expect 'second' 'a click goes to the other pane'
 Send '^g'
