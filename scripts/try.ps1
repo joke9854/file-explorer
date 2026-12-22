@@ -240,7 +240,18 @@ Send '%{LEFT}'
 Expect 'Home' 'back to Home'
 Send '{END}'
 Send '{ENTER}'
-Expect ([Environment]::GetLogicalDrives()[-1].TrimEnd('\')) 'the last item of Home is a drive'
+Expect 'Videos' 'Home ends with the usual folders'
+Send '%{HOME}'
+Expect 'Home' 'to a narrow Home page'
+$wide = $(Place) -split ' '
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, $wide[0], $wide[1], 520, 560, $true) | Out-Null
+Start-Sleep 1
+Shot 'home-narrow'
+Send '{END}'
+Send '{ENTER}'
+Expect 'This PC' 'without the sidebar Home leads to This PC'
+$right, $bottom = ([int]$wide[2] - [int]$wide[0]), ([int]$wide[3] - [int]$wide[1])
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, $wide[0], $wide[1], $right, $bottom, $true) | Out-Null
 Send '%{HOME}'
 Expect 'Home' 'the key for Home'
 Send '^l'
@@ -641,6 +652,58 @@ function Zoom($x, $y, $by) {
     [Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 400
 }
+# Smooth scrolling: whatever moves the page, only the item under the mouse is highlighted.
+function Highlight {
+    $picture = [Drawing.Bitmap]::new(1000, 700)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(4, 4, 0, 0, $picture.Size)
+    $box = 9999, 9999, 0, 0
+    for ($y = 130; $y -lt 690; $y += 3) {
+        for ($x = 215; $x -lt 975; $x += 3) {
+            $c = $picture.GetPixel($x, $y)
+            if ($c.R -eq 0x2A -and $c.G -eq 0x2C -and $c.B -eq 0x32) {
+                $box = [Math]::Min($box[0], $x), [Math]::Min($box[1], $y), [Math]::Max($box[2], $x), [Math]::Max($box[3], $y)
+            }
+        }
+    }
+    $box
+}
+function Follows($what) {
+    Start-Sleep -Milliseconds 700
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
+    $m = [Drawing.Point]::Empty
+    [Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$m) | Out-Null
+    $x, $y = (500 + $m.X - 4), (400 + $m.Y - 4)
+    $b = Highlight
+    Check ($b[0] -le $x -and $b[2] -ge $x -and $b[1] -le $y -and $b[3] -ge $y -and $b[2] - $b[0] -lt 135 -and $b[3] - $b[1] -lt 135) "$what`: the highlight is at $b and the mouse at $x $y"
+}
+function Wheel($by) { [Native.Mouse]::mouse_event(0x800, 0, 0, $by, [UIntPtr]::Zero) }
+Remove-Item $settings
+Start-App "`"$root/big`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Point 500 380
+Point 500 400
+Follows 'before scrolling'
+Wheel -120
+Follows 'after one click of the wheel'
+foreach ($i in 1..6) { Wheel -120; Start-Sleep -Milliseconds 50 }
+Follows 'after several clicks'
+Wheel -120; Start-Sleep -Milliseconds 60; Wheel 120; Wheel 120
+Follows 'after turning around'
+foreach ($i in 1..9) { Wheel -30; Start-Sleep -Milliseconds 15 }
+Follows 'after a touchpad'
+Send '{PGDN}'
+Send '{PGDN}'
+Follows 'after a key'
+Send '^i'
+Shot 'gliding'
+Send '^i'
+Click 977 600
+Start-Sleep -Milliseconds 700
+Check ((Highlight)[2] -eq 0) 'no item is highlighted while the mouse is on the scrollbar'
+Point 500 400
+Follows 'after the scrollbar'
+Stop-App 'after scrolling'
+
 Remove-Item $settings
 $photosBefore = Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 Start-App "`"$photos`""
@@ -732,6 +795,12 @@ Bench 'bench-photos' '' "--photos --settings `"$root/photos.txt`""
 Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
 "${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
+foreach ($folder in 'big', 'many') {
+    Bench "bench-glide-$folder" "$root/$folder" '--glide'
+    $env:TRY = 'repaint'
+    Bench "bench-glide-$folder-repainting" "$root/$folder" '--glide'
+    $env:TRY = ''
+}
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue

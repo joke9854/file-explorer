@@ -8,6 +8,10 @@ use windows::Win32::Foundation::{FILETIME, GlobalFree, HANDLE, HGLOBAL, HWND, SY
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
+use windows::Win32::Graphics::Gdi::{
+    DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, HMONITOR,
+    MONITORINFOEXW,
+};
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
@@ -17,6 +21,7 @@ use windows::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, HeapOptimizeResources,
     HeapSetInformation,
 };
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
 };
@@ -72,6 +77,41 @@ pub fn attributes(path: &Path) -> Option<u32> {
     let name = terminated(path.as_os_str());
     let found = unsafe { GetFileAttributesW(PCWSTR(name.as_ptr())) };
     (found != INVALID_FILE_ATTRIBUTES).then_some(found)
+}
+
+/// The clock that Windows also uses to say when frames were shown, and its ticks a second.
+pub fn ticks() -> (i64, f64) {
+    let (mut now, mut rate) = (0, 0);
+    unsafe {
+        // Neither can fail since Windows XP.
+        let _ = QueryPerformanceCounter(&mut now);
+        let _ = QueryPerformanceFrequency(&mut rate);
+    }
+    (now, rate.max(1) as f64)
+}
+
+/// The time between two refreshes of a screen, in seconds, as set in Windows.
+pub fn refresh_period(screen: HMONITOR) -> f64 {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    let known = unsafe {
+        GetMonitorInfoW(screen, (&raw mut info).cast()).as_bool()
+            && EnumDisplaySettingsW(
+                PCWSTR(info.szDevice.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut mode,
+            )
+            .as_bool()
+    };
+    // 0 and 1 stand for whatever the screen does by itself.
+    match mode.dmDisplayFrequency {
+        hertz @ 20..=1000 if known => 1.0 / hertz as f64,
+        _ => 1.0 / 60.0,
+    }
 }
 
 /// Milliseconds since Windows created this process.

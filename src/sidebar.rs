@@ -1,5 +1,5 @@
-//! The places at the left: usual folders and drives. The Home page shows the same ones, and the
-//! favourites between them.
+//! The places at the left: usual folders and drives. The Home page shows most of the folders, and
+//! the favourites below them.
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -63,6 +63,8 @@ pub struct Sidebar {
     pub drives: Vec<Drive>,
     /// Only on the Home page.
     pub favourites: Vec<Favourite>,
+    /// The person's own folder, which is not on the Home page unless it is a favourite.
+    pub own: Option<PathBuf>,
     pub scroll: f32,
 }
 
@@ -147,15 +149,23 @@ impl Sidebar {
         }
     }
 
-    /// The items of the Home page.
-    pub fn home(&self) -> Listing {
+    /// The items of the Home page. `alone` is when the sidebar has no room: then there must be
+    /// another way to the drives.
+    pub fn home(&self, alone: bool) -> Listing {
         let mut list = Listing::default();
-        for place in &self.places {
+        let own = self.own.as_ref().map(|p| p.as_os_str());
+        let on_page =
+            |p: &&Place| !own.is_some_and(|own| p.path.as_os_str().eq_ignore_ascii_case(own));
+        for place in self.places.iter().filter(on_page) {
             list.push(&wide(place.path.as_os_str()), Facts::new(Kind::Place));
+        }
+        if alone {
+            let name: Vec<u16> = crate::path::DRIVES.encode_utf16().collect();
+            list.push(&name, Facts::new(Kind::Computer));
         }
         for f in &self.favourites {
             // A usual folder is on the page already.
-            if self.place(&f.path).is_none() {
+            if self.place(&f.path).filter(on_page).is_none() {
                 let kind = if f.folder {
                     Kind::PinnedFolder
                 } else {
@@ -163,10 +173,6 @@ impl Sidebar {
                 };
                 list.push(&f.path, Facts::new(kind));
             }
-        }
-        for drive in &self.drives {
-            let root: Vec<u16> = drive.root.encode_utf16().collect();
-            list.push(&root, Facts::new(Kind::Drive));
         }
         list
     }
@@ -218,26 +224,34 @@ mod tests {
     }
 
     #[test]
-    fn home_shows_the_folders_and_then_the_drives() {
+    fn home_shows_the_folders_and_then_the_favourites() {
         let mut s = Sidebar::default();
-        assert!(s.home().is_empty());
+        assert!(s.home(false).is_empty());
         s.set_drives(vec![drive("C:\\")]);
-        s.places.push(Place {
-            name: "Documenti".into(),
-            path: "docs".into(),
-        });
-        let home = s.home();
-        assert_eq!((home.len(), home.groups()), (2, [1, 1]));
-        assert_eq!(home.kind(1), Kind::Drive);
-        assert_eq!(s.place(home.name(0)), Some(&s.places[0]));
-        assert_eq!(s.drive(home.name(1)), Some(&s.drives[0]));
-        for (path, folder) in [("docs", true), ("a\\b", true), ("c.txt", false)] {
+        s.own = Some("me".into());
+        for path in ["me", "docs"] {
+            s.places.push(Place {
+                name: path.to_uppercase(),
+                path: path.into(),
+            });
+        }
+        let home = s.home(false);
+        assert_eq!((home.len(), home.groups()), (1, [1, 1]));
+        assert_eq!(s.place(home.name(0)), Some(&s.places[1]));
+        assert!(home.lacks_favourites());
+        // The own folder can be a favourite; the other usual ones are there anyway.
+        for (path, folder) in [("docs", true), ("me", true), ("c.txt", false)] {
             let path = path.encode_utf16().collect();
             s.favourites.push(Favourite { path, folder });
         }
-        let home = s.home();
-        assert_eq!((home.len(), home.groups()), (4, [1, 3]));
+        let home = s.home(false);
+        assert_eq!((home.len(), home.groups()), (3, [1, 3]));
+        assert_eq!(home.kind(1), Kind::PinnedFolder);
         assert_eq!(home.kind(2), Kind::PinnedFile);
+        assert!(!home.lacks_favourites());
+        // Without the sidebar there is another way to the drives.
+        let home = s.home(true);
+        assert_eq!((home.kind(1), home.groups()), (Kind::Computer, [2, 4]));
     }
 
     #[test]

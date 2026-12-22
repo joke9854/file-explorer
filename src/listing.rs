@@ -54,6 +54,8 @@ impl Location {
 pub enum Kind {
     /// One of the usual folders. Its name in the list is its whole path.
     Place,
+    /// The way to This PC. It has no path.
+    Computer,
     /// Favourites on the Home page. Their names are whole paths too.
     PinnedFolder,
     PinnedFile,
@@ -66,6 +68,11 @@ impl Kind {
     /// Whether it opens in a program instead of in the app.
     pub fn is_file(self) -> bool {
         matches!(self, Kind::File | Kind::PinnedFile)
+    }
+
+    /// Whether it is on the Home page without being asked for.
+    pub fn usual(self) -> bool {
+        matches!(self, Kind::Place | Kind::Computer)
     }
 
     pub fn pinned(self) -> bool {
@@ -215,13 +222,18 @@ impl Listing {
     }
 
     /// Where the second and the third group of the Home page start: the usual folders come first,
-    /// then the favourites, and then the drives. Elsewhere everything is one group.
+    /// and then the favourites. Elsewhere everything is one group.
     pub fn groups(&self) -> [usize; 2] {
         let is = |test: fn(Kind) -> bool| self.entries.iter().take_while(move |e| test(e.kind));
         [
-            is(|k| k == Kind::Place).count(),
-            is(|k| k == Kind::Place || k.pinned()).count(),
+            is(Kind::usual).count(),
+            is(|k| k.usual() || k.pinned()).count(),
         ]
+    }
+
+    /// Whether it is the Home page without any favourite.
+    pub fn lacks_favourites(&self) -> bool {
+        !self.is_empty() && self.groups()[0] == self.len()
     }
 
     pub fn find(&self, name: &[u16]) -> Option<usize> {

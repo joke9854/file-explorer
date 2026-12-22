@@ -33,12 +33,16 @@ pub enum What {
     /// A favourite, if it has an icon of its own.
     Pinned(PathBuf),
     Drive(DriveKind),
+    Computer,
 }
 
 impl What {
     /// Whether many items show it. Windows always has such an icon, without looking at a drive.
     pub fn is_shared(&self) -> bool {
-        matches!(self, What::Folder | What::Type(_) | What::Drive(_))
+        matches!(
+            self,
+            What::Folder | What::Type(_) | What::Drive(_) | What::Computer
+        )
     }
 }
 
@@ -251,7 +255,8 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
 fn load(icon: &Icon, path: Option<PathBuf>) -> Option<Picture> {
     let px = icon.pixels;
     match &icon.what {
-        What::Drive(kind) => stock(*kind, px),
+        What::Drive(kind) => stock(drive(*kind), px),
+        What::Computer => stock(SIID_DESKTOPPC, px),
         What::Type(ext) => {
             let mut name: Vec<u16> = "C:\\x".encode_utf16().collect();
             if !ext.is_empty() {
@@ -338,14 +343,17 @@ fn simple(
     from_icon(info.hIcon)
 }
 
-/// Icons for kinds of drives, which do not need the drive to answer.
-fn stock(kind: DriveKind, px: u32) -> Option<Picture> {
-    let id = match kind {
+fn drive(kind: DriveKind) -> SHSTOCKICONID {
+    match kind {
         DriveKind::Fixed => SIID_DRIVEFIXED,
         DriveKind::Removable => SIID_DRIVEREMOVE,
         DriveKind::Network => SIID_DRIVENET,
         DriveKind::Disc => SIID_DRIVECD,
-    };
+    }
+}
+
+/// Icons that are part of Windows. Those for drives do not need the drive to answer.
+fn stock(id: SHSTOCKICONID, px: u32) -> Option<Picture> {
     // Sizes these icons come in; anything between is scaled down when drawn.
     let source = [16, 20, 24, 32, 48]
         .into_iter()

@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect};
+use windows::Win32::Graphics::Gdi::{
+    HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
+    ValidateRect,
+};
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -36,6 +39,7 @@ use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
+use file_explorer::motion::{Clock, Pace};
 use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
@@ -184,6 +188,8 @@ struct App {
     renderer: Option<Renderer>,
     tabs: Tabs<Tab>,
     tabs_scroll: f32,
+    /// Whether the window has no room for the sidebar. Home then shows the way to This PC.
+    narrow: bool,
     tab_drag: Option<TabDrag>,
     /// The line between two panes is being dragged; from its left edge to the mouse.
     divider_drag: Option<f32>,
@@ -230,6 +236,13 @@ struct App {
     typed: Vec<u16>,
     /// The last step of the mouse wheel or touchpad.
     wheel_step: Option<wheel::Step>,
+    /// For smooth scrolling: its clock, how evenly it was shown, and the screen it is on, with the
+    /// time between two refreshes that Windows says it has.
+    clock: Clock,
+    extra: u32,
+    pace: Pace,
+    screen: HMONITOR,
+    period: f64,
     typed_at: Instant,
     /// Small steps of a touchpad with Ctrl, until they make a whole one.
     zoom_rest: i32,
@@ -259,6 +272,8 @@ struct Bench {
     asked: Option<Instant>,
     /// Only for folders with thumbnails.
     photos: Option<Photos>,
+    /// How many clicks of a mouse wheel are still to come, and when the next one is.
+    clicks: Option<(usize, Instant)>,
 }
 
 /// Measures thumbnails: how fast a new screen of them fills, whether slow scrolling is quick
@@ -289,6 +304,8 @@ struct Options {
     no_icons: bool,
     /// Measure thumbnails as well.
     photos: bool,
+    /// Measure smooth scrolling as well.
+    glide: bool,
 }
 
 const BENCH_FRAMES: usize = 240;
@@ -317,6 +334,8 @@ pub fn run() {
             options.no_icons = true;
         } else if a == "--photos" {
             options.photos = true;
+        } else if a == "--glide" {
+            options.glide = true;
         } else {
             start = Some(PathBuf::from(a));
         }
@@ -398,6 +417,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             renderer: None,
             tabs: restore(&session, start),
             tabs_scroll: 0.0,
+            narrow: false,
             tab_drag: None,
             divider_drag: None,
             hold: false,
@@ -410,6 +430,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             sidebar: Sidebar {
                 places: session.places,
                 favourites: session.favourites,
+                own: std::env::var_os("USERPROFILE").map(PathBuf::from),
                 ..Sidebar::default()
             },
             drives_asked: None,
@@ -433,6 +454,11 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tracking_title: false,
             typed: Vec::new(),
             wheel_step: None,
+            clock: Clock::default(),
+            extra: 0,
+            pace: Pace::default(),
+            screen: HMONITOR::default(),
+            period: 1.0 / 60.0,
             typed_at: Instant::now(),
             zoom_rest: 0,
             stats: Stats::default(),
@@ -444,6 +470,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 tabs: vec![],
                 asked: None,
                 photos: options.photos.then(Photos::default),
+                clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
         // Read the folder while the graphics start, so the first picture has content.
@@ -482,11 +509,24 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             },
         );
 
+        let repaint = std::env::var("TRY").is_ok_and(|v| v == "repaint");
         let mut message = MSG::default();
         loop {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
                 if message.message == WM_QUIT {
                     return Ok(());
+                }
+                // While the page moves, the next step draws everything anyway. Drawing here as well
+                // would show the same place for another refresh of the screen. Only this loop may
+                // leave it out: Windows has others of its own, for menus and for moving windows.
+                if message.message == WM_PAINT && with_app(|app| app.gliding()) == Some(true) {
+                    if repaint {
+                        with_app(|app| app.extra += 1);
+                        DispatchMessageW(&message);
+                        continue;
+                    }
+                    let _ = ValidateRect(Some(hwnd), None);
+                    continue;
                 }
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -1024,7 +1064,7 @@ impl App {
             }
             Hit::Pane(p, On::Item(i)) => {
                 let (kind, path) = self.tabs.now.panes[p].item(i)?;
-                (!kind.is_file()).then_some(Location::Folder(path))
+                (!kind.is_file()).then(|| pane::leads_to(kind, path))
             }
             _ => None,
         }
@@ -1058,7 +1098,7 @@ impl App {
         }
         let pane = &mut self.tabs.now.panes[p];
         if *pane.here() == Location::Home {
-            let loaded = pane.at_hand(self.sidebar.home(), false);
+            let loaded = pane.at_hand(self.sidebar.home(self.narrow), false);
             return self.loaded(loaded);
         }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
@@ -1224,7 +1264,7 @@ impl App {
             match pane.here() {
                 Location::Folder(_) => continue,
                 Location::Home => {
-                    let loaded = pane.at_hand(self.sidebar.home(), true);
+                    let loaded = pane.at_hand(self.sidebar.home(self.narrow), true);
                     pane.loaded(loaded);
                 }
                 Location::Drives => {}
@@ -1334,7 +1374,7 @@ impl App {
         let Some((kind, path)) = pane.view.selected.and_then(|i| pane.item(i)) else {
             return;
         };
-        let place = Location::Folder(path.clone());
+        let place = pane::leads_to(kind, path.clone());
         if kind.pinned()
             && let Some(letter) = place.drive().filter(|d| !shell::drive_exists(*d))
         {
@@ -1431,7 +1471,11 @@ impl App {
                 let _ = ScreenToClient(self.hwnd, &mut p);
             }
             let (x, y) = self.to_view(p);
-            self.hover = self.hit(x, y);
+            let hit = self.hit(x, y);
+            if self.hover != hit {
+                self.hide_tip();
+                self.hover = hit;
+            }
         }
     }
 
@@ -1593,8 +1637,8 @@ impl App {
                     unsafe { SetCapture(self.hwnd) };
                 } else {
                     let page = area.items.h as f64 * 0.9;
-                    pane.view.glide_by(if y < thumb.y { -page } else { page });
-                    pane.start_moving();
+                    let page = if y < thumb.y { -page } else { page };
+                    self.glide(p, page);
                 }
             }
             On::Line(column) => {
@@ -1948,16 +1992,43 @@ impl App {
             Some(Hit::Pane(p, _)) => p,
             _ => self.tabs.now.active,
         };
-        let pane = &mut self.tabs.now.panes[p];
         if !step.touchpad {
-            pane.view.glide_by(distance);
-            pane.start_moving();
+            self.glide(p, distance);
         } else {
             // Touchpads send many small steps that are already smooth.
-            pane.view.jump_by(distance);
+            self.tabs.now.panes[p].view.jump_by(distance);
         }
-        self.hover = self.hit(x, y);
+        // From now on, what is under the mouse is found out whenever the window is drawn.
+        self.track(false);
         self.redraw();
+    }
+
+    fn glide(&mut self, p: usize, distance: f64) {
+        let before = self.gliding();
+        self.tabs.now.panes[p].view.glide_by(distance);
+        self.start_gliding(before);
+    }
+
+    fn gliding(&self) -> bool {
+        self.tabs.now.panes.iter().any(|p| p.view.moving())
+    }
+
+    /// Starts the clock of a movement, unless something was moving `before`.
+    fn start_gliding(&mut self, before: bool) {
+        if before || !self.gliding() {
+            return;
+        }
+        let screen = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if self.screen != screen {
+            self.screen = screen;
+            self.period = system::refresh_period(screen);
+            self.pace.forget_screen();
+        }
+        self.pace
+            .start(self.renderer.as_ref().map_or(0, |r| r.frames()));
+        let (now, rate) = system::ticks();
+        let period = self.pace.period(self.period);
+        self.clock.start(now as f64 / rate, period);
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) -> bool {
@@ -2066,9 +2137,9 @@ impl App {
 
     fn selection_changed(&mut self, p: usize, smooth: bool) {
         let overflow = self.measure_selection(p);
-        let pane = &mut self.tabs.now.panes[p];
-        pane.view.reveal(overflow, smooth);
-        pane.start_moving();
+        let before = self.gliding();
+        self.tabs.now.panes[p].view.reveal(overflow, smooth);
+        self.start_gliding(before);
         self.redraw();
     }
 
@@ -2168,23 +2239,47 @@ impl App {
         if self.bench.is_some() && !self.tabs.now.loading() {
             return self.bench_step();
         }
-        let moving = |tab: &Tab| tab.panes.iter().any(|p| p.view.moving());
-        if !moving(&self.tabs.now) {
+        self.glide_step()
+    }
+
+    fn glide_step(&mut self) -> bool {
+        if !self.gliding() {
             return false;
         }
-        self.tabs.now.panes.iter_mut().for_each(Pane::tick);
+        let (now, rate) = system::ticks();
+        let period = self.pace.period(self.period);
+        let passed = self.clock.next(now as f64 / rate, period);
+        let panes = &mut self.tabs.now.panes;
+        panes.iter_mut().for_each(|p| p.view.tick(passed));
         if !self.paint() {
             // Nobody can see it, so there is no screen refresh to wait for.
-            self.tabs.now.panes.iter_mut().for_each(|p| p.view.finish());
+            let panes = &mut self.tabs.now.panes;
+            panes.iter_mut().for_each(|p| p.view.finish());
+        } else if let Some(r) = &self.renderer {
+            let now = system::ticks().0 as f64 / rate;
+            self.pace.frame(now, r.shown(), rate, self.period);
         }
-        moving(&self.tabs.now)
+        self.gliding()
     }
 
     /// Draws the window. Returns false if it could not be shown.
     fn paint(&mut self) -> bool {
         // Whatever is worth remembering also changes the picture.
         self.save_soon();
+        let narrow = self.frame().sidebar().w == 0.0;
+        if self.narrow != narrow {
+            self.narrow = narrow;
+            self.sidebar_changed();
+        }
         self.fit();
+        // The page may have moved, or the items on it, while the mouse stayed.
+        if self.grab.is_none()
+            && self.drag.is_none()
+            && self.tab_drag.is_none()
+            && self.divider_drag.is_none()
+        {
+            self.rehover();
+        }
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
             self.renderer = Renderer::new(self.hwnd, size, dpi).ok();
@@ -2235,8 +2330,9 @@ impl App {
                     format!("{device}, step {}", s.delta)
                 }
             };
+            let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -2245,6 +2341,7 @@ impl App {
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
+                1.0 / self.pace.period(self.period),
             )
         });
         let frame = self.frame();
@@ -2298,6 +2395,22 @@ impl App {
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         renderer.present()
+    }
+
+    /// How evenly the page moved the last times, not counting the touchpad, whose own pauses
+    /// cannot be told from missed refreshes.
+    fn pace_text(&self) -> String {
+        let s = self.pace.summary();
+        if s.refreshes == 0 {
+            return "Gliding: none yet".into();
+        }
+        format!(
+            "Gliding: {} of {} missed, longest {:.0} ms{}",
+            s.missed,
+            s.refreshes,
+            s.longest * 1000.0,
+            if self.pace.real { "" } else { " (a guess)" }
+        )
     }
 
     // Measuring -------------------------------------------------------------
@@ -2395,12 +2508,41 @@ impl App {
         true
     }
 
+    /// Turns the mouse wheel, sometimes fast and sometimes slowly, and says how evenly it looked.
+    fn bench_glides(&mut self) -> bool {
+        let Some((left, next)) = self.bench.as_ref().and_then(|b| b.clicks) else {
+            return false;
+        };
+        if left == 0 && !self.gliding() {
+            let text = self.pace_text();
+            let hertz = 1.0 / self.pace.period(self.period);
+            let b = self.bench.as_mut().unwrap();
+            b.report += &format!(
+                "glide: {hertz:.1} refreshes a second\nglide: {text}\nglide: {} extra\n",
+                self.extra
+            );
+            b.clicks = None;
+            return false;
+        }
+        if left > 0 && Instant::now() >= next {
+            let down = left % 20 >= 5;
+            self.glide(0, if down { 108.0 } else { -108.0 });
+            let pause = if left % 10 == 0 { 300 } else { 60 };
+            let next = Instant::now() + Duration::from_millis(pause);
+            self.bench.as_mut().unwrap().clicks = Some((left - 1, next));
+        }
+        if !self.glide_step() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        true
+    }
+
     fn bench_step(&mut self) -> bool {
         let started = Instant::now();
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
         {
-            return self.bench_photos() || self.bench_end();
+            return self.bench_photos() || self.bench_glides() || self.bench_end();
         }
         // First every tab once, until the first one is shown again.
         if self.tabs.len() > 1

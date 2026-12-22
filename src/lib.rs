@@ -8,6 +8,7 @@ pub mod frame;
 pub mod grid;
 pub mod history;
 pub mod listing;
+pub mod motion;
 pub mod names;
 pub mod path;
 pub mod picture;

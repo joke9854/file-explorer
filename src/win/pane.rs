@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::folder::{self, Folder, Loaded};
 use super::render::{LINE_BEFORE, On};
@@ -36,7 +36,6 @@ pub struct Pane {
     pub widths: Widths,
     /// How long reading the folder took, in milliseconds.
     pub took: f64,
-    last_tick: Instant,
 }
 
 /// What new contents mean for the window.
@@ -50,9 +49,17 @@ pub enum Change {
     },
 }
 
-/// The usual folders and the drives are on the Home page anyway.
+/// The usual folders are on the Home page anyway, and drives are in the sidebar.
 pub fn can_be_pinned(kind: Kind) -> bool {
-    !matches!(kind, Kind::Place | Kind::Drive)
+    !kind.usual() && kind != Kind::Drive
+}
+
+/// Where an item leads that is not a file.
+pub fn leads_to(kind: Kind, path: PathBuf) -> Location {
+    match kind {
+        Kind::Computer => Location::Drives,
+        _ => Location::Folder(path),
+    }
 }
 
 /// A number that was never given before.
@@ -77,7 +84,6 @@ impl Pane {
             message: None,
             widths: Widths::default(),
             took: 0.0,
-            last_tick: Instant::now(),
         }
     }
 
@@ -339,17 +345,5 @@ impl Pane {
             w: 8.0,
             h,
         })
-    }
-
-    // Movement --------------------------------------------------------------
-
-    pub fn start_moving(&mut self) {
-        self.last_tick = Instant::now();
-    }
-
-    pub fn tick(&mut self) {
-        let now = Instant::now();
-        self.view.tick((now - self.last_tick).as_secs_f64());
-        self.last_tick = now;
     }
 }

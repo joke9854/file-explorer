@@ -3,7 +3,17 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.4.0: milestone 4, thumbnails and favourites
+## 0.4.1
+
+- Scrolling with the wheel, the keys and the scrollbar is smoother. A click of the wheel speeds up briefly and ends cleanly
+  instead of starting with a jolt, and another click goes on at the speed there is. The steps follow the refreshes of the screen.
+- The page no longer stands still for a moment at every click of the wheel and whenever a thumbnail arrives while it moves.
+- The highlight and its star are always on the item under the mouse, also while the page moves and after it stops.
+- The Home page shows the usual folders without your own folder, and then the favourites. Your own folder and the drives are in the
+  sidebar; in a narrow window without it, Home has an item for This PC. Without favourites a line says how to add one.
+- The information panel (Ctrl+I) also shows how often the screen refreshes, and how many refreshes the last movements missed.
+
+## 0.4.0 (3c43d3f): milestone 4, thumbnails and favourites
 
 - Pictures, videos and whatever else Windows can make a thumbnail for show it in the grid, in place of the
   icon. They come from the same store File Explorer uses, so what it knows already appears at once.

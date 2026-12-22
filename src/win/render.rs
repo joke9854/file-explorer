@@ -29,6 +29,7 @@ use file_explorer::frame::{self, Area, CELL_BESIDES, CIRCLE, Frame, NAME_BESIDES
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect};
 use file_explorer::listing::{self, Column, Kind, Location, Order};
+use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
 use file_explorer::sidebar::{Sidebar, Spot};
 use file_explorer::sort;
@@ -219,6 +220,7 @@ pub struct Renderer {
     name_format: IDWriteTextFormat,
     ui_format: IDWriteTextFormat,
     cell_format: IDWriteTextFormat,
+    hint_format: IDWriteTextFormat,
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
@@ -347,6 +349,7 @@ impl Renderer {
             ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             // Text that is too long for its column ends in an ellipsis.
+            let hint_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             let cell_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             cell_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             cell_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
@@ -375,6 +378,7 @@ impl Renderer {
                 name_format,
                 ui_format,
                 cell_format,
+                hint_format,
                 ellipsis: metrics.width,
                 size,
                 dpi,
@@ -693,6 +697,7 @@ impl Renderer {
                     .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
             ),
             Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
+            Kind::Computer => What::Computer,
             Kind::PinnedFolder => What::Folder,
             Kind::PinnedFile => What::Type(folded_extension(listing::last_part(name))),
             _ if facts.own_icon => What::Own(pane.shown.0, name.to_vec()),
@@ -746,6 +751,9 @@ impl Renderer {
                         .drive(name)
                         .map_or(String::new(), |d| d.free());
                     out.kind = Some(self.cell(&utf16(free), w)?);
+                }
+                Column::Type if facts.kind == Kind::Computer => {
+                    out.kind = Some(self.cell(&[], w)?);
                 }
                 _ => {}
             }
@@ -874,6 +882,23 @@ impl Renderer {
             self.context.EndDraw(None, None)?;
             items.and(tip)
         }
+    }
+
+    /// The number of the last frame that was handed to the screen.
+    pub fn frames(&self) -> u32 {
+        unsafe { self.swap.GetLastPresentCount() }.unwrap_or(0)
+    }
+
+    /// The last frame that was really shown, if Windows tells.
+    pub fn shown(&self) -> Option<motion::Shown> {
+        let mut s = DXGI_FRAME_STATISTICS::default();
+        unsafe { self.swap.GetFrameStatistics(&mut s) }.ok()?;
+        (s.SyncQPCTime != 0).then_some(motion::Shown {
+            frame: s.PresentCount,
+            refresh: s.PresentRefreshCount,
+            sync: s.SyncRefreshCount,
+            ticks: s.SyncQPCTime,
+        })
     }
 
     /// Shows the finished frame. Returns false if the window cannot be seen.
@@ -1052,7 +1077,9 @@ impl Renderer {
                 self.round(part(0.02, 0.12, 0.45, 0.3), radius, FOLDER);
                 self.round(part(0.02, 0.22, 0.96, 0.64), radius, FOLDER);
             }
-            What::Drive(_) => self.round(part(0.02, 0.3, 0.96, 0.4), radius, DRIVE),
+            What::Drive(_) | What::Computer => {
+                self.round(part(0.02, 0.3, 0.96, 0.4), radius, DRIVE)
+            }
             What::Type(_) | What::Own(..) => self.round(part(0.15, 0.02, 0.7, 0.96), radius, PAPER),
         }
     }
@@ -1297,6 +1324,12 @@ impl Renderer {
             let (x, y) = self.item(p, pane, i, r);
             self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
             self.star(p, pane, i, r);
+        }
+        if view.grid.hint > 0.0 {
+            let mut r = view.grid.hint_place(scroll);
+            r.x += area.x;
+            r.y += area.y;
+            self.text(NO_FAVOURITES, &self.hint_format, r, DIM);
         }
         // The rows next to the screen get their thumbnails before they come into view, but after
         // those that can be seen.
@@ -1959,6 +1992,7 @@ const EDIT_PAD: f32 = 10.0;
 pub const PART_PAD: f32 = 7.0;
 pub const PART_GAP: f32 = 10.0;
 
+const NO_FAVOURITES: &str = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.";
 const START: &str = "When the app starts, open";
 const START_HOME: &str = "Home";
 const START_TABS: &str = "The tabs from last time";

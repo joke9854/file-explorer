@@ -1,7 +1,8 @@
 //! What the folder view shows: items, selection and scrolling.
 
-use crate::grid::{Grid, ICONS};
+use crate::grid::{Grid, HINT, ICONS};
 use crate::listing::Listing;
+use crate::motion::Glide;
 use crate::sort;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct View {
     pub grid: Grid,
     pub scroll: f64,
     target: f64,
+    glide: Glide,
     pub selected: Option<usize>,
 }
 
@@ -44,11 +46,16 @@ impl View {
 
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
         self.selected = selected.and_then(|n| items.find(n));
+        self.grid.extra = 0.0;
+        self.take(items);
+        self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
+    }
+
+    fn take(&mut self, items: Listing) {
         self.grid.count = items.len();
         self.grid.groups = items.groups();
-        self.grid.extra = 0.0;
+        self.grid.hint = if items.lacks_favourites() { HINT } else { 0.0 };
         self.items = items;
-        self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
@@ -85,15 +92,14 @@ impl View {
         };
         let before = anchor.map(|(old, _)| self.grid.row_top(old));
         self.selected = selected.map(|(_, new)| new);
-        self.grid.count = items.len();
-        self.grid.groups = items.groups();
-        self.items = items;
+        self.take(items);
         let moved = match (anchor, before) {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
             _ => 0.0,
         };
-        self.target = self.clamp(self.target + moved);
+        let target = self.target + moved;
         self.scroll = self.clamp(self.scroll + moved);
+        self.aim(target);
     }
 
     /// Switches between grid and list, staying at the same place in the folder.
@@ -137,7 +143,18 @@ impl View {
     /// Scrolls at once.
     pub fn jump(&mut self, y: f64) {
         self.scroll = self.clamp(y);
-        self.target = self.scroll;
+        self.finish_at(self.scroll);
+    }
+
+    fn finish_at(&mut self, y: f64) {
+        (self.scroll, self.target, self.glide) = (y, y, Glide::default());
+    }
+
+    /// Goes on from here at the speed it has, to end at another place.
+    fn aim(&mut self, y: f64) {
+        let y = self.clamp(y);
+        self.glide = Glide::new(self.scroll, y, self.glide.speed());
+        self.target = y;
     }
 
     pub fn jump_by(&mut self, dy: f64) {
@@ -146,7 +163,7 @@ impl View {
 
     /// Scrolls smoothly over the next frames.
     pub fn glide_by(&mut self, dy: f64) {
-        self.target = self.clamp(self.target + dy);
+        self.aim(self.target + dy);
     }
 
     pub fn moving(&self) -> bool {
@@ -154,15 +171,15 @@ impl View {
     }
 
     pub fn finish(&mut self) {
-        self.scroll = self.target;
+        self.finish_at(self.target);
     }
 
     pub fn tick(&mut self, seconds: f64) {
-        let left = self.target - self.scroll;
-        if left.abs() < 0.5 {
-            self.scroll = self.target;
-        } else {
-            self.scroll += left * (1.0 - (-seconds.min(0.1) * 18.0).exp());
+        if self.moving() {
+            match self.glide.tick(seconds) {
+                Some(y) => self.scroll = y,
+                None => self.finish(),
+            }
         }
     }
 
@@ -172,8 +189,10 @@ impl View {
             .selected
             .is_some_and(|i| self.grid.row(i) + 1 == self.grid.rows());
         self.grid.extra = if in_last_row { overflow } else { 0.0 };
-        self.target = self.clamp(self.target);
         self.scroll = self.clamp(self.scroll);
+        if self.target != self.clamp(self.target) {
+            self.aim(self.target);
+        }
     }
 
     pub fn reveal(&mut self, overflow: f32, smooth: bool) {
@@ -190,7 +209,7 @@ impl View {
             return;
         };
         if smooth {
-            self.target = self.clamp(y);
+            self.aim(y);
         } else {
             self.jump(y);
         }

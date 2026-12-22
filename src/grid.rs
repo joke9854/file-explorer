@@ -18,6 +18,10 @@ pub const TOOLBAR_TEXT_SIZE: f32 = 13.0;
 pub const MAX_LINES: usize = 3;
 pub const SMALLEST_TILE_HEIGHT: f32 = ICON_TOP + ICONS[0] + BELOW_ICON;
 pub const MARGIN: f32 = 10.0;
+/// Room for a hint, which is a sentence of up to four lines in a narrow window.
+pub const HINT: f32 = HINT_GAP + 4.0 * LINE_HEIGHT;
+const HINT_GAP: f32 = 12.0;
+const HINT_LEFT: f32 = 24.0;
 
 /// In the list, one row per item.
 pub const ROW_HEIGHT: f32 = 28.0;
@@ -57,6 +61,8 @@ pub struct Grid {
     pub height: f32,
     /// Extra room below the last row, for a selected name that needs more lines.
     pub extra: f32,
+    /// Room for a hint below everything else.
+    pub hint: f32,
 }
 
 impl Grid {
@@ -142,8 +148,19 @@ impl Grid {
     // Positions use f64: with hundreds of thousands of files, f32 would make scrolling jitter.
     pub fn max_scroll(&self) -> f64 {
         let content = self.rows() as f64 * self.row_height() as f64
-            + (2.0 * self.margin() + self.extra) as f64;
+            + (2.0 * self.margin() + self.extra + self.hint) as f64;
         (content - self.height as f64).max(0.0)
+    }
+
+    /// Where the hint is, relative to the top left of the grid area.
+    pub fn hint_place(&self, scroll: f64) -> Rect {
+        let below = self.rows() as f64 * self.row_height() as f64 + self.margin() as f64;
+        Rect {
+            x: HINT_LEFT,
+            y: (below - scroll) as f32 + self.extra + HINT_GAP,
+            w: (self.width - 2.0 * HINT_LEFT).max(0.0),
+            h: self.hint - HINT_GAP,
+        }
     }
 
     pub fn row_top(&self, i: usize) -> f64 {
