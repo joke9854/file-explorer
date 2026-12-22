@@ -18,6 +18,15 @@ safety rules. Read it first, and keep it up to date when something is decided or
   person has tried the new one. No pull requests unless they ask.
 - Version tags cannot be pushed from cloud sessions (HTTP 403). Do not try to work around it.
 
+## Versions
+
+- The number is 0.MILESTONE.FIX, and 1.0.0 when milestone 8 is done. `version` in `Cargo.toml` is its
+  only source; run a build afterwards so that `Cargo.lock` follows.
+- Every program given to the person gets a new number. Never give the same number twice.
+- `CHANGELOG.md` says in plain words what is new, newest first, with the commit of each version. A
+  commit cannot contain its own code, so add that with the next change.
+- Zips are named `file-explorer-<version>.zip`.
+
 ## Rules for the code
 
 - Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
@@ -29,6 +38,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
   that downloads it. `has_own_icon` in `listing.rs` has the attributes to look for.
 - Memory use must not grow with the number of files beyond the compact list in `Listing`.
   Prepare text and pictures only for items near the screen, and cap every cache.
+- Icon and text sizes will become options (milestone 8): use the constants in `grid.rs` and `frame.rs`,
+  and do not write such sizes anywhere else.
 - Sizes are in 1/96 inch units; text must be sharp at any scaling, on every monitor.
 - No warnings: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, the latter also
   with `--target x86_64-pc-windows-gnu` when not on Windows.

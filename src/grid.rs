@@ -9,6 +9,9 @@ pub const ICON: f32 = 48.0;
 pub const ICON_TOP: f32 = 12.0;
 pub const TEXT_TOP: f32 = ICON_TOP + ICON + 6.0;
 pub const LINE_HEIGHT: f32 = 16.0;
+/// Of names and columns, and of the toolbar.
+pub const TEXT_SIZE: f32 = 12.0;
+pub const TOOLBAR_TEXT_SIZE: f32 = 13.0;
 pub const MAX_LINES: usize = 3;
 pub const TILE_HEIGHT: f32 = TEXT_TOP + LINE_HEIGHT * MAX_LINES as f32 + 8.0;
 pub const MARGIN: f32 = 10.0;
@@ -16,6 +19,8 @@ pub const MARGIN: f32 = 10.0;
 /// In the list, one row per item.
 pub const ROW_HEIGHT: f32 = 28.0;
 pub const LIST_MARGIN: f32 = 4.0;
+/// Icons in the list and in the sidebar.
+pub const SMALL_ICON: f32 = 16.0;
 /// Where the icon starts in a row.
 pub const ICON_LEFT: f32 = 8.0;
 

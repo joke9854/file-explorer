@@ -1348,7 +1348,8 @@ impl App {
                 }
             };
             format!(
-                "Start to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nLast scroll: {scroll}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nLast scroll: {scroll}",
+                env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 self.stats.listing,
                 self.stats.frame,

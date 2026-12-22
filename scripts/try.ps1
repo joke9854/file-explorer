@@ -4,6 +4,13 @@ $ErrorActionPreference = 'Stop'
 $exe = 'target/release/file-explorer.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-try-$PID"
 $names = "$root/names"
+$version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+$properties = (Get-Item $exe).VersionInfo
+if ($properties.FileVersion -ne $version -or $properties.ProductVersion -ne $version) {
+    throw "The file properties say '$($properties.FileVersion)' instead of $version"
+}
+"ok: version $version in the file properties"
+if (-not (Select-String -Path CHANGELOG.md -SimpleMatch "## $version")) { throw "CHANGELOG.md does not mention $version" }
 New-Item -ItemType Directory out, $names, "$root/big", "$root/target folder" -Force | Out-Null
 
 1..50000 | ForEach-Object { [IO.File]::Create("$root/big/file number $_ with a fairly long name.txt").Dispose() }
@@ -67,7 +74,7 @@ function Expect($title, $what) {
 $app = Start-Process $exe "`"$names`"" -PassThru
 Start-Sleep 4
 Expect 'names' 'start'
-Send '{F12}'
+Send '^i'
 Send 'quart'
 Start-Sleep 1
 Shot 'grid'
@@ -103,6 +110,11 @@ Start-Sleep 1
 Shot 'list'
 Send '%3'
 Send '{ESC}'
+# Small steps, as a touchpad sends them.
+$middle = [Drawing.Point]::new(400, 300)
+[Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$middle) | Out-Null
+[Native.Mouse]::SetCursorPos($middle.X, $middle.Y) | Out-Null
+foreach ($i in 1..4) { [Native.Mouse]::mouse_event(0x800, 0, 0, -30, [UIntPtr]::Zero); Start-Sleep -Milliseconds 20 }
 Start-Sleep 1
 Shot 'list-by-type'
 Send '%1'

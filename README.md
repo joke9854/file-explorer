@@ -1,12 +1,13 @@
 # file-explorer
 
-A light, fast file explorer for Windows, written in Rust. Early work in progress: see the [plan](PLAN.md).
+A light, fast file explorer for Windows, written in Rust. Early work in progress: see the [plan](PLAN.md)
+and [what changed in each version](CHANGELOG.md).
 
 **It only reads.** It cannot rename, move or delete anything yet.
 
 ## Try it
 
-Open the newest green build under [Actions](../../actions), download `file-explorer` at the bottom
+Open the newest green build under [Actions](../../actions), download `file-explorer-<version>` at the bottom
 of its page, unzip it and run `file-explorer.exe`. Nothing needs installing.
 Windows may warn that the publisher is unknown, because the program is not signed.
 

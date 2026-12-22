@@ -20,9 +20,15 @@ jobs:
       - name: Try it on real Windows
         shell: pwsh
         run: ./scripts/try.ps1
+      - name: Read the version
+        id: version
+        shell: pwsh
+        run: |
+          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0]
+          "number=$($package.version)" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         with:
-          name: file-explorer
+          name: file-explorer-${{ steps.version.outputs.number }}
           path: |
             target/release/file-explorer.exe
             out/
