@@ -323,6 +323,46 @@ Written by the hub as sensible defaults, apart from the decision "current folder
 - On Home and This PC the box only filters what is shown. Searching a whole drive is possible from its root; an index for that is for later, if at all.
 - Finding text inside files, and by size or date, is not part of this.
 
+How it was built (0.5.0):
+
+- **The logic is apart from Windows:** `query.rs` decides what matches, `walk.rs` goes through the folders, and `win/search.rs` only
+  reads the list of one folder. Comparing letters is done here and not by Windows, whose function for it is documented as
+  unpredictable with accents written as separate characters.
+- **The box is a strip above the items of its pane**, so with two panes it is clear which one is searched. It takes no room until opened.
+- **Esc first stops a running search and only then closes it.** Closing the filter brings back the selection and the place, unless another
+  item was picked meanwhile: that one was looked for, so it stays selected.
+- **A folder of up to 2,000 items is filtered at once**, a larger one by a worker. Every letter ends the work for the one before.
+- **Results are added at the end in the order in which they are found**, so nothing moves. When the search is over they are sorted, but only
+  if nobody has selected, scrolled or moved the mouse since it began. Otherwise a click on a column title sorts them.
+- **More words in finished results pick from what is there;** other words search again 0.2 s after the last letter.
+- **Results are a place in the history**, so back and forward lead to them. The last ones are kept, with more than 4 MB only until
+  the next step; after that, or in a tab that was left, going back searches again.
+- **Four workers of low priority** read near folders before deep ones. The first results are looked for after 60 ms, later ones come every
+  150 ms. Past 16 MB of results the search stops and says so.
+- **Links are recognised by the mark Windows gives them** ("name surrogate"), which folders of OneDrive do not have. Hidden folders are searched
+  only while hidden files are shown.
+
+Measured on a GitHub machine, with files that Windows had just made and so still had in memory. On a disk that was not read yet it takes longer.
+
+| | |
+|---|---|
+| Picking from 50,000 files, for every letter | 5 ms on the worker, seen after 2 to 3 refreshes of the screen (48 ms) |
+| 100,000 files in 2,211 folders, 2,000 match: first / all ready | 69 / 110 ms |
+| The same, all 102,210 match | 176 ms |
+| Stopping halfway | 1 ms; 28 ms while many results are being sorted |
+| Memory with 102,210 results, at most / 6 s after leaving | 27 / 5.5 MB |
+| Window busy with taking results, at most | 2 to 4 ms |
+
+By turns against 0.4.1, each measured twice, middle of 12: a normal start takes 37 and 36 ms (0.4.1: 35 and 36), memory is the same (6.2 and 13.4 MB),
+and drawing a frame takes 1.11 to 1.15 ms on Home (1.04 to 1.11) and 1.27 ms with 50,000 files (1.25).
+
+Tried there as well: a folder that leads back to the one above it, one that may not be opened, one marked as offline, a path of 386
+characters, a name that is not valid text, and a drive that disappears.
+
+Still to be seen on the test PC: the first search of a disk that was not read yet, a slow USB stick and "Safely remove" during a search, and a
+dead network drive. Real OneDrive folders cannot be checked there. Files with a path of more than 260 characters are found, but Windows
+may refuse to open them or to give a thumbnail.
+
 ### Safety rules for milestone 7
 
 - Delete goes to the Recycle Bin by default. Permanent delete always asks.

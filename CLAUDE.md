@@ -63,6 +63,7 @@ safety rules. Read it first, and keep it up to date when something is decided or
   with one of them twice to see what is chance (reading a folder has differed by 60 ms for no reason).
   `scripts/compare.ps1` does that against `main` when a commit message contains `[compare]`, or against
   another version with `[compare <commit>]`, written in full.
+- The list of a folder tells the times of folders in it late. Tests that compare times must ask each folder itself.
 - DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 

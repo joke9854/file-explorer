@@ -22,6 +22,8 @@ use file_explorer::walk::{self, Counts, End};
 
 /// Results of a search this large are only kept while they are one step away.
 const LARGE: usize = 4 << 20;
+/// Picking from this many items takes a fifth of a millisecond, so no worker is needed.
+const FEW: usize = 2000;
 
 pub struct Pane {
     pub view: View,
@@ -526,7 +528,7 @@ impl Pane {
         (self.filter(How::Typed, post, sidebar), false)
     }
 
-    /// Picks the items to show, on a worker if there may be many.
+    /// Picks the items to show, on a worker if there are many.
     fn filter(&mut self, how: How, post: &Post, sidebar: &Sidebar) -> Change {
         let on_disk = matches!(self.here(), Location::Folder(_));
         let Some(s) = &mut self.search else {
@@ -558,9 +560,13 @@ impl Pane {
         };
         let whole = s.whole.get_or_insert_with(|| self.view.items.clone());
         let mut scratch = Scratch::default();
-        if !on_disk {
-            // Only a few, and they are known by their titles.
-            let keep = |i| query.matches(&render::title_of(whole, sidebar, i), &mut scratch);
+        if whole.len() <= FEW {
+            // On Home and This PC they are known by their titles.
+            let title = |i| match on_disk {
+                true => whole.name(i).into(),
+                false => render::title_of(whole, sidebar, i),
+            };
+            let keep = |i| query.matches(&title(i), &mut scratch);
             let items = whole.filter(keep, || false).unwrap_or_default();
             return self.show(items, how);
         }
