@@ -31,7 +31,9 @@ build)
         CARGO_PROFILE_RELEASE_INCREMENTAL=true cargo build --release --target x86_64-pc-windows-gnu
     ;;
 start)
-    [ -e /tmp/.X77-lock ] || { Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
+    # After a restart of the machine a stale lock may be left without a screen.
+    pgrep -f 'Xvfb :77' >/dev/null || rm -f /tmp/.X77-lock /tmp/.X11-unix/X77
+    [ -e /tmp/.X77-lock ] || { setsid Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
     folder=$(realpath "$2")
     clean /usr/lib/wine/wine64 "$exe" "Z:$folder" >"$work/run.log" 2>&1 &
     echo $! >"$work/pid"
@@ -46,6 +48,6 @@ start)
     ;;
 do) shift; clean xdotool "$@"; sleep 0.4 ;;
 shot) clean import -window root "$(realpath -m "$2")" ;;
-stop) kill "$(cat "$work/pid")" 2>/dev/null || true ;;
+stop) pkill -P "$(cat "$work/pid")" 2>/dev/null || true ;;
 *) sed -n '2,10p' "$0" ;;
 esac

@@ -46,14 +46,14 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref System.Drawing.Point point);' -ReferencedAssemblies System.Drawing.Primitives, System.Drawing
 
 function Send($keys) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
-function Click($x, $y) {
+function Point($x, $y) {
     $p = [Drawing.Point]::new($x, $y)
     [Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$p) | Out-Null
     [Native.Mouse]::SetCursorPos($p.X, $p.Y) | Out-Null
-    [Native.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    [Native.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 400
+    Start-Sleep -Milliseconds 50
 }
+function Button($flag) { [Native.Mouse]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero) }
+function Click($x, $y) { Point $x $y; Button 2; Button 4; Start-Sleep -Milliseconds 400 }
 function Shot($name) {
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
@@ -111,13 +111,39 @@ Shot 'list'
 Send '%3'
 Send '{ESC}'
 # Small steps, as a touchpad sends them.
-$middle = [Drawing.Point]::new(400, 300)
-[Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$middle) | Out-Null
-[Native.Mouse]::SetCursorPos($middle.X, $middle.Y) | Out-Null
+Point 400 300
 foreach ($i in 1..4) { [Native.Mouse]::mouse_event(0x800, 0, 0, -30, [UIntPtr]::Zero); Start-Sleep -Milliseconds 20 }
 Start-Sleep 1
 Shot 'list-by-type'
 Send '%1'
+
+# In the list a long name is cut; resting the mouse on it shows all of it.
+Send '^i'
+Send '{HOME}'
+Point 300 232
+Point 301 233
+Start-Sleep 1
+Shot 'tooltip'
+# Dragging the line after the title "Name" moves "Date modified" to where "Name" was.
+Point 401 59
+Button 2
+foreach ($x in 390, 360, 330) { Point $x 59 }
+Button 4
+Start-Sleep -Milliseconds 400
+Shot 'narrow-column'
+Click 350 59
+Send '%2'
+Send '{HOME}'
+Send '{ENTER}'
+Expect 'Projects 2026' 'a column was made narrower'
+Send '{BACKSPACE}'
+Expect 'names' 'up from the narrow list'
+Send '%1'
+Point 330 59
+foreach ($i in 1..2) { Button 2; Button 4 }
+Start-Sleep -Milliseconds 400
+Shot 'fitted-column'
+Send '^i'
 
 Send 'go th'
 Send '{ENTER}'
@@ -147,6 +173,22 @@ Click 60 97
 Expect 'Desktop' 'click in the sidebar'
 Send '%{LEFT}'
 Expect 'This PC' 'back'
+
+# A drive that is taken away while it is open. Everything about it is forgotten, so back leads to
+# the folder before it.
+subst X: (Get-Item "$root/target folder").FullName
+if ($LASTEXITCODE) { throw 'The extra drive could not be made' }
+New-Item -ItemType Directory "$root/target folder/inside" | Out-Null
+Send '^l'
+Send 'X:\inside'
+Send '{ENTER}'
+Expect 'inside' 'folder on an extra drive'
+subst X: /D
+Expect 'This PC' 'the drive of the open folder is gone'
+Start-Sleep 1
+Shot 'drive-gone'
+Send '%{LEFT}'
+Expect 'etc' 'back does not lead to the drive that is gone'
 
 $app.CloseMainWindow() | Out-Null
 if (-not $app.WaitForExit(5000)) { $app.Kill(); throw 'It did not close' }
