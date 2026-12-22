@@ -3,7 +3,16 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.2.2
+## 0.2.3
+
+- In the list, names always stay on one line, as in File Explorer. Rest the mouse on a name that is cut
+  to see all of it. The grid is unchanged.
+- Columns of the list can be made wider or narrower by dragging the line between their titles. A double
+  click on that line fits the column to its contents.
+- When the drive of the open folder is taken out, the app shows This PC, and Back does not lead to
+  that drive any more.
+
+## 0.2.2 (0d2fc4d)
 
 - Scrolling with a touchpad is slower. The mouse wheel is unchanged.
 - The information panel also opens with Ctrl+I, for keyboards where F12 needs Fn. It now shows the

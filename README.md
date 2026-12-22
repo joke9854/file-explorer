@@ -20,6 +20,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Any letters | Jump to a name |
 | Ctrl+G, or the button at the top right | Switch between grid and list |
 | Alt+1, 2, 3, 4, or a click on a column title | Sort by name, date, type or size; again to reverse |
+| Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
@@ -27,6 +28,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
+In the list, resting the mouse on a name that is cut shows all of it.
 
 ## For development
 

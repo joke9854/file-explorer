@@ -72,14 +72,22 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 |---|---|---|
 | 1 | **Browse:** grid with multiline names, folder navigation, mouse and keyboard, smooth scrolling, sharp on both screens | Long names are readable with and without spaces; speed and memory measured against File Pilot |
 | 2 | **Everyday view:** list view with columns, sorting, real icons, path bar, sidebar with drives, live updates | You can browse with it all day |
-| 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart, with view and sorting |
+| 3 | **Tabs and dual pane** | Tabs and panes work by mouse and keyboard and are restored on restart, with view, sorting and column widths |
 | 4 | **Thumbnails** | Large photo folders scroll smoothly and memory stays capped |
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size and text size, themes, installer | It can replace your current explorer |
 
-Status: milestone 2 is built and passes on real Windows; the person is trying it on the test PC.
+Status: milestone 2 is built and passes on real Windows. The person tried 0.2.2 on the test PC; 0.2.3 changes what they found.
+
+Milestone 2 (0.2.2) on the test PC, with its real graphics driver:
+
+- Start to first picture 205 ms, drawing a frame 1.1 to 2.1 ms.
+- **Memory 8.6 to 10.6 MB, with real icons; File Pilot is still at about 60 MB.**
+- Normal use, live updates, sharp text on both screens and "Safely remove" with the stick's folder open all work.
+- OneDrive cannot be checked there, because the person does not use it.
+- Which device gave "mouse wheel, step 120" in the panel is not known yet, so whether a touchpad is recognised is still open.
 
 Milestone 1 on the test PC:
 
@@ -118,8 +126,11 @@ How it was built:
 - **Live updates read the folder again** instead of patching the list, because that cannot get out of step. Changes are gathered for 0.15 s, and a folder that takes long to read is read less often.
 - **Icons load in two lanes.** Icons of types only need the registry. Icons of single items need their drive, so a dead drive holds up only those. The cache is capped at 6 MB; what scrolled away is never loaded.
 - **Each drive is asked for its name and free space on its own thread.** Drive icons are Windows' standard ones, so showing them asks the drive nothing.
-- **An open folder would block "Safely remove" for its USB stick**, so the app lets go when Windows asks. Not tested yet: it needs a real stick.
-- Sort order and grid or list are not remembered after closing; that comes with milestone 3. Column widths are automatic.
+- **An open folder would block "Safely remove" for its USB stick**, so the app lets go when Windows asks. Works with a real stick.
+- **When the drive of the open folder is gone, the app goes to This PC** and forgets the visits to that drive. A folder deleted from a drive that is still there shows a message instead.
+- **Names in the list stay on one line**, also when selected, with the full name in a tooltip: the person chose File Explorer's behaviour. The grid keeps three lines, and all of them when selected.
+- **Columns fit the window**; there is no sideways scrolling. Widths can be dragged. Fitting to the contents measures only the rows on screen and the 60 names with the most characters, so it takes no longer in a big folder, but it can miss by a little.
+- Sort order, grid or list and column widths are not remembered after closing; that comes with milestone 3.
 
 ### Safety rules for milestone 7
 
