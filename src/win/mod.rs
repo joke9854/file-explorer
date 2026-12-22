@@ -278,7 +278,7 @@ impl App {
             WM_LBUTTONDBLCLK => {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
-                    Some(Hit::Item(_)) => self.open_selected(),
+                    Some(Hit::Item(i)) if self.view.selected == Some(i) => self.open_selected(),
                     // A fast second click on a button is just another click.
                     _ => self.mouse_down(point(lp)),
                 }
