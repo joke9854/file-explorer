@@ -18,6 +18,25 @@ pub struct Frame {
     pub height: f32,
 }
 
+/// Where the parts of one pane are.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    /// The titles of the columns.
+    pub header: Rect,
+    /// The items, without the scrollbar at their right.
+    pub items: Rect,
+}
+
+impl Area {
+    pub fn scrollbar(&self) -> Rect {
+        Rect {
+            x: self.items.x + self.items.w,
+            w: SCROLLBAR,
+            ..self.items
+        }
+    }
+}
+
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect {
         x,
@@ -37,17 +56,14 @@ impl Frame {
         rect(0.0, TOOLBAR, w, self.height - TOOLBAR)
     }
 
-    /// The titles of the columns.
-    pub fn header(&self) -> Rect {
-        let x = self.sidebar().w;
-        rect(x, TOOLBAR, self.width - x, HEADER)
-    }
-
-    /// Where the items go, without the scrollbar at its right.
-    pub fn items(&self) -> Rect {
+    /// The room for a pane.
+    pub fn pane(&self) -> Area {
         let x = self.sidebar().w;
         let y = TOOLBAR + HEADER;
-        rect(x, y, self.width - x - SCROLLBAR, self.height - y)
+        Area {
+            header: rect(x, TOOLBAR, self.width - x, HEADER),
+            items: rect(x, y, self.width - x - SCROLLBAR, self.height - y),
+        }
     }
 
     /// Back, forward and up.
@@ -287,10 +303,10 @@ mod tests {
     fn no_part_has_a_negative_size() {
         for (width, height) in [(0.0, 0.0), (150.0, 60.0), (619.0, 400.0), (1920.0, 1080.0)] {
             let f = Frame { width, height };
-            for r in [f.sidebar(), f.header(), f.items(), f.path(80.0)] {
+            for r in [f.sidebar(), f.pane().header, f.pane().items, f.path(80.0)] {
                 assert!(r.w >= 0.0 && r.h >= 0.0);
             }
-            assert_eq!(f.items().x, f.sidebar().w);
+            assert_eq!(f.pane().items.x, f.sidebar().w);
         }
     }
 }

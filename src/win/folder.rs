@@ -2,7 +2,7 @@
 
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -65,33 +65,52 @@ impl Drop for Event {
     }
 }
 
+struct Shared {
+    /// Both say the same. Looking at the flag costs nothing, and the event can be waited for.
+    stopped: AtomicBool,
+    stop: Event,
+    /// The folder as Windows knows it while it is being watched, or zero.
+    handle: AtomicUsize,
+}
+
 /// Stops the work when dropped.
 pub struct Folder {
-    stop: Arc<Event>,
+    shared: Arc<Shared>,
     ended: Receiver<()>,
 }
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        self.stop.set();
+        self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.stop.set();
     }
 }
 
 impl Folder {
-    pub fn open(post: Post, latest: Arc<AtomicU64>, request: Request) -> Result<Folder> {
-        let stop = Arc::new(Event::new(true)?);
+    pub fn open(post: Post, request: Request) -> Result<Folder> {
+        let shared = Arc::new(Shared {
+            stopped: AtomicBool::new(false),
+            stop: Event::new(true)?,
+            handle: AtomicUsize::new(0),
+        });
         let (alive, ended) = channel();
-        let stopped = stop.clone();
+        let theirs = shared.clone();
         std::thread::spawn(move || {
-            work(&post, &latest, &request, &stopped);
+            work(&post, &request, &theirs);
             drop(alive);
         });
-        Ok(Folder { stop, ended })
+        Ok(Folder { shared, ended })
+    }
+
+    /// Whether this is the open folder Windows means.
+    pub fn is(&self, handle: HANDLE) -> bool {
+        self.shared.handle.load(Ordering::Relaxed) == handle.0 as usize
     }
 
     /// Lets go of the folder right now, because its drive is about to be taken out.
     pub fn let_go(self) {
-        self.stop.set();
+        self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.stop.set();
         let _ = self.ended.recv_timeout(Duration::from_millis(500));
     }
 }
@@ -101,8 +120,9 @@ pub fn sort(list: &mut Listing, order: Order) {
     list.sort(order, &mut shell::type_name_for_sorting());
 }
 
-fn work(post: &Post, latest: &AtomicU64, request: &Request, stop: &Event) {
-    let cancelled = || latest.load(Ordering::Relaxed) != request.generation;
+fn work(post: &Post, request: &Request, shared: &Shared) {
+    let stop = &shared.stop;
+    let cancelled = || shared.stopped.load(Ordering::Relaxed);
     let Location::Folder(path) = &request.location else {
         post.send(News::Loaded(Loaded {
             generation: request.generation,
@@ -115,6 +135,9 @@ fn work(post: &Post, latest: &AtomicU64, request: &Request, stop: &Event) {
     };
     // Listening starts before reading, so that no change falls in between.
     let mut watch = Watch::open(path, post.window()).ok();
+    if let Some(w) = &watch {
+        shared.handle.store(w.folder.0 as usize, Ordering::Relaxed);
+    }
     let mut listening = watch.as_mut().is_some_and(|w| w.listen().is_ok());
     let mut update = false;
     loop {

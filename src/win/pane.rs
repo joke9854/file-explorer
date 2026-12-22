@@ -1,0 +1,249 @@
+//! One pane: a folder with its own history, selection, order and columns.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use super::folder::{self, Folder, Loaded};
+use super::render::{LINE_BEFORE, On};
+use super::{News, Post, explain};
+use file_explorer::frame::{self, Area, Shown, Widths};
+use file_explorer::grid::Rect;
+use file_explorer::history::{History, Visit};
+use file_explorer::listing::{Column, Listing, Location, Order};
+use file_explorer::view::View;
+
+pub struct Pane {
+    pub view: View,
+    pub history: History,
+    pub order: Arc<Mutex<Order>>,
+    /// The order of the items on screen, until they are sorted anew.
+    shown_order: Order,
+    /// Changes when the items are replaced.
+    version: u64,
+    /// The folder the items came from, and its number. While loading that is still the last one.
+    pub shown: (u64, Location),
+    sorting: bool,
+    /// The number of the last request. No two panes ever use the same one, so results of older
+    /// requests, or for a pane that is gone, find nobody.
+    pub generation: u64,
+    /// Reads the folder and follows its changes.
+    pub folder: Option<Folder>,
+    pub loading: bool,
+    pub message: Option<String>,
+    pub widths: Widths,
+    /// How long reading the folder took, in milliseconds.
+    pub took: f64,
+    last_tick: Instant,
+}
+
+/// What new contents mean for the window.
+pub enum Change {
+    Nothing,
+    /// The same folder, with changes in it.
+    Updated,
+    /// Another folder. Says whether to bring the selected item into view.
+    Opened {
+        reveal: bool,
+    },
+}
+
+/// A number that was never given before.
+fn number() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+impl Pane {
+    pub fn new(first: Visit) -> Self {
+        Pane {
+            view: View::default(),
+            history: History::new(first),
+            order: Default::default(),
+            shown_order: Order::default(),
+            version: 0,
+            shown: (0, Location::Drives),
+            sorting: false,
+            generation: 0,
+            folder: None,
+            loading: false,
+            message: None,
+            widths: Widths::default(),
+            took: 0.0,
+            last_tick: Instant::now(),
+        }
+    }
+
+    pub fn here(&self) -> &Location {
+        &self.history.current().location
+    }
+
+    pub fn order(&self) -> Order {
+        *self.order.lock().unwrap()
+    }
+
+    /// Starts reading the current folder. The last one stays on screen meanwhile.
+    pub fn load(&mut self, post: &Post, show_hidden: bool) {
+        self.generation = number();
+        self.loading = true;
+        self.sorting = false;
+        let request = folder::Request {
+            generation: self.generation,
+            location: self.here().clone(),
+            show_hidden,
+            order: self.order.clone(),
+        };
+        // Replacing the old one stops it.
+        self.folder = Folder::open(post.clone(), request).ok();
+    }
+
+    /// Notes where we are in this folder, for coming back to it.
+    pub fn remember(&mut self) {
+        // While loading, the view still shows the previous folder.
+        if self.loading {
+            return;
+        }
+        let selected = self.selected_name();
+        let place = self.view.place();
+        let visit = self.history.current_mut();
+        (visit.place, visit.selected) = (Some(place), selected);
+    }
+
+    fn selected_name(&self) -> Option<Vec<u16>> {
+        self.view.selected.map(|i| self.view.items.name(i).to_vec())
+    }
+
+    /// Takes what a worker read for this pane.
+    pub fn loaded(&mut self, loaded: Loaded) -> Change {
+        self.took = loaded.took.as_secs_f64() * 1000.0;
+        let (items, message) = match loaded.result {
+            Ok(items) if items.is_empty() => (items, Some("This folder is empty.".into())),
+            Ok(items) => (items, None),
+            Err(e) => (Listing::default(), Some(explain(&e))),
+        };
+        if loaded.update && items == self.view.items && message == self.message {
+            return Change::Nothing;
+        }
+        self.loading = false;
+        self.message = message;
+        self.shown_order = loaded.order;
+        self.version = number();
+        if loaded.update {
+            self.view.update(items);
+            return Change::Updated;
+        }
+        let visit = self.history.current();
+        self.shown = (loaded.generation, visit.location.clone());
+        self.view
+            .show(items, visit.place, visit.selected.as_deref());
+        Change::Opened {
+            reveal: visit.place.is_none(),
+        }
+    }
+
+    // Sorting ---------------------------------------------------------------
+
+    pub fn sort_by(&mut self, column: Column, post: &Post) {
+        {
+            let mut order = self.order.lock().unwrap();
+            *order = order.click(column);
+        }
+        self.sort_if_needed(post);
+    }
+
+    /// Sorts in the background if the items are not in the order that was asked for.
+    pub fn sort_if_needed(&mut self, post: &Post) {
+        let order = self.order();
+        let drives = *self.here() == Location::Drives;
+        if self.loading || self.sorting || drives || order == self.shown_order {
+            return;
+        }
+        self.sorting = true;
+        let (generation, version) = (self.generation, self.version);
+        let (mut items, post) = (self.view.items.clone(), post.clone());
+        std::thread::spawn(move || {
+            folder::sort(&mut items, order);
+            post.send(News::Sorted {
+                generation,
+                version,
+                order,
+                items,
+            });
+        });
+    }
+
+    /// Takes sorted items. Returns false if the items changed meanwhile, so that these are
+    /// about the past.
+    pub fn sorted(&mut self, version: u64, order: Order, items: Listing) -> bool {
+        self.sorting = false;
+        if version != self.version || self.loading {
+            return false;
+        }
+        self.version = number();
+        self.shown_order = order;
+        let selected = self.selected_name();
+        self.view.show(items, None, selected.as_deref());
+        true
+    }
+
+    // Places on screen ------------------------------------------------------
+
+    /// The columns with their places from the left edge of the items.
+    pub fn columns(&self) -> Vec<Shown> {
+        frame::columns(self.view.grid.list, self.view.grid.width, &self.widths)
+    }
+
+    pub fn hit(&self, area: &Area, x: f32, y: f32) -> Option<On> {
+        if area.header.contains(x, y) {
+            let x = x - area.header.x;
+            let columns = self.columns();
+            let near = |c: &&Shown| (x - (c.1 + c.2 - LINE_BEFORE)).abs() <= 5.0;
+            if self.view.grid.list
+                && let Some(line) = columns.iter().find(near)
+            {
+                return Some(On::Line(line.0));
+            }
+            let title = columns.into_iter().find(|c| x >= c.1 && x < c.1 + c.2);
+            return title.map(|c| On::Column(c.0));
+        }
+        let items = area.items;
+        if items.contains(x, y) {
+            let item = self
+                .view
+                .grid
+                .hit(x - items.x, y - items.y, self.view.scroll);
+            return Some(item.filter(|_| !self.loading).map_or(On::Empty, On::Item));
+        }
+        area.scrollbar().contains(x, y).then_some(On::Scrollbar)
+    }
+
+    /// The handle of the scrollbar.
+    pub fn thumb(&self, area: &Area) -> Option<Rect> {
+        let g = &self.view.grid;
+        let max = g.max_scroll();
+        if max <= 0.0 {
+            return None;
+        }
+        let h = (g.height as f64 * g.height as f64 / (g.height as f64 + max)).max(32.0) as f32;
+        let h = h.min(g.height);
+        let bar = area.scrollbar();
+        Some(Rect {
+            x: bar.x + 3.0,
+            y: bar.y + ((g.height - h) as f64 * self.view.scroll / max) as f32,
+            w: 8.0,
+            h,
+        })
+    }
+
+    // Movement --------------------------------------------------------------
+
+    pub fn start_moving(&mut self) {
+        self.last_tick = Instant::now();
+    }
+
+    pub fn tick(&mut self) {
+        let now = Instant::now();
+        self.view.tick((now - self.last_tick).as_secs_f64());
+        self.last_tick = now;
+    }
+}

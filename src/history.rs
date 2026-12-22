@@ -1,11 +1,13 @@
 //! Back and forward.
 
 use crate::listing::Location;
+use crate::view::Place;
 
 #[derive(Clone, Debug)]
 pub struct Visit {
     pub location: Location,
-    pub scroll: f64,
+    /// What was at the top; `None` when we have not been there yet.
+    pub place: Option<Place>,
     pub selected: Option<Vec<u16>>,
 }
 
@@ -13,7 +15,7 @@ impl Visit {
     pub fn new(location: Location) -> Self {
         Visit {
             location,
-            scroll: 0.0,
+            place: None,
             selected: None,
         }
     }

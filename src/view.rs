@@ -16,6 +16,14 @@ pub enum Move {
     Last,
 }
 
+/// What is at the top, in a way that also holds when the window gets another size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    first: usize,
+    /// How far the top of that item is above the edge.
+    offset: f64,
+}
+
 #[derive(Default)]
 pub struct View {
     pub items: Listing,
@@ -26,12 +34,20 @@ pub struct View {
 }
 
 impl View {
-    pub fn show(&mut self, items: Listing, scroll: f64, selected: Option<&[u16]>) {
+    pub fn place(&self) -> Place {
+        let first = self.grid.visible(self.scroll).start;
+        Place {
+            first,
+            offset: self.scroll - self.grid.row_top(first),
+        }
+    }
+
+    pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
         self.selected = selected.and_then(|n| items.find(n));
         self.grid.count = items.len();
         self.grid.extra = 0.0;
         self.items = items;
-        self.jump(scroll);
+        self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
@@ -240,7 +256,7 @@ mod tests {
         }
         let mut v = View::default();
         v.resize(660.0, 400.0); // five columns
-        v.show(items, 0.0, None);
+        v.show(items, None, None);
         assert_eq!(v.grid.columns(), 5);
         v
     }
@@ -308,6 +324,24 @@ mod tests {
         assert!(v.grid.visible(v.scroll).contains(&500));
     }
 
+    #[test]
+    fn comes_back_to_the_same_place() {
+        let mut v = view(1000);
+        v.jump(v.grid.row_top(500) + 7.0);
+        let (place, scroll) = (v.place(), v.scroll);
+        let items = v.items.clone();
+        v.show(items.clone(), Some(place), None);
+        assert_eq!(v.scroll, scroll);
+        // Also when the window became wider meanwhile, or the folder nearly empty.
+        v.show(Listing::default(), None, None);
+        v.resize(1000.0, 400.0);
+        v.show(items, Some(place), None);
+        assert!(v.grid.visible(v.scroll).take(8).any(|i| i == 500));
+        let few = view(3).items;
+        v.show(few, Some(place), None);
+        assert_eq!(v.scroll, 0.0);
+    }
+
     fn without(v: &View, gone: std::ops::Range<usize>) -> Listing {
         let mut items = Listing::default();
         for i in (0..v.items.len()).filter(|i| !gone.contains(i)) {
@@ -360,7 +394,7 @@ mod tests {
         for n in ["Alpha", "beta", "Élan", "ember", "eve"] {
             items.push(&w(n), Facts::new(Kind::File));
         }
-        v.show(items, 0.0, None);
+        v.show(items, None, None);
         assert!(v.type_ahead(&w("e")) && v.selected == Some(2));
         assert!(v.type_ahead(&w("ee")) && v.selected == Some(3));
         assert!(v.type_ahead(&w("ev")) && v.selected == Some(4));

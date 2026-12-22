@@ -21,7 +21,7 @@ use super::{shell, system};
 use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
+use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{
     self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
@@ -64,11 +64,20 @@ pub enum Hit {
     Part(usize),
     /// The rest of the path bar.
     Path,
+    Side(Spot),
+    /// Something in the pane with this number.
+    Pane(usize, On),
+}
+
+/// The parts of a pane.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum On {
     Column(Column),
     /// The line at the right of a column's title.
     Line(Column),
-    Side(Spot),
     Item(usize),
+    /// Beside the items.
+    Empty,
     Scrollbar,
 }
 
@@ -86,27 +95,52 @@ pub enum Bar<'a> {
 
 pub struct Scene<'a> {
     pub frame: Frame,
-    pub view: &'a View,
+    pub panes: Vec<PaneScene<'a>>,
+    /// The view of the pane that the toolbar is about, and its folder.
+    pub list: bool,
     pub here: &'a Location,
-    /// The folder the items came from and its number, which changes with every folder opened.
-    pub shown: &'a (u64, Location),
-    pub order: Order,
     pub sidebar: &'a Sidebar,
     pub hover: Option<Hit>,
     pub path: Rect,
     pub bar: Bar<'a>,
     pub count: &'a str,
-    pub message: Option<&'a str>,
     pub stats: Option<&'a str>,
     pub can_back: bool,
     pub can_forward: bool,
     pub can_up: bool,
+    /// A text to show in full, and where the mouse is.
+    pub tip: Option<(&'a [u16], f32, f32)>,
+}
+
+pub struct PaneScene<'a> {
+    pub area: Area,
+    pub view: &'a View,
+    /// The folder the items came from and its number, which changes with every folder opened.
+    pub shown: &'a (u64, Location),
+    pub order: Order,
+    pub hover: Option<On>,
+    pub message: Option<&'a str>,
     pub thumb: Option<Rect>,
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
-    /// The item whose full name to show, and where the mouse is.
-    pub tip: Option<(usize, f32, f32)>,
+}
+
+/// The texts of a pane, prepared for the items near the screen only.
+#[derive(Default)]
+struct Texts {
+    /// Whether names were prepared for the list, and for which columns.
+    shape: (bool, Vec<Shown>),
+    items: HashMap<usize, Prepared>,
+    /// The selected name in full, if it does not fit in its place.
+    full: Option<(usize, Name)>,
+}
+
+impl Texts {
+    fn forget(&mut self) {
+        self.items.clear();
+        self.full = None;
+    }
 }
 
 struct Name {
@@ -136,11 +170,8 @@ pub struct Renderer {
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
-    /// Whether names were prepared for the list, and for which columns.
-    shape: (bool, Vec<Shown>),
-    items: HashMap<usize, Prepared>,
-    /// The selected name in full, if it does not fit in its place.
-    full: Option<(usize, Name)>,
+    /// One for each pane on screen.
+    texts: [Texts; 2],
     clusters: Vec<DWRITE_CLUSTER_METRICS>,
     /// `None` for icons that Windows could not give.
     icons: Cache<Icon, Option<ID2D1Bitmap1>>,
@@ -280,9 +311,7 @@ impl Renderer {
                 ellipsis: metrics.width,
                 size,
                 dpi,
-                shape: (false, Vec::new()),
-                items: HashMap::new(),
-                full: None,
+                texts: Default::default(),
                 clusters: Vec::new(),
                 icons: Cache::new(ICON_LIMIT),
                 wants: Vec::new(),
@@ -329,31 +358,32 @@ impl Renderer {
         self.attach()
     }
 
-    /// Call when the items change.
-    pub fn forget_names(&mut self) {
-        self.items.clear();
-        self.full = None;
+    /// Call when the items of a pane change.
+    pub fn forget_names(&mut self, p: usize) {
+        self.texts[p].forget();
     }
 
     /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
-    pub fn set_shape(&mut self, grid: &Grid, widths: &Widths) -> bool {
+    pub fn set_shape(&mut self, p: usize, grid: &Grid, widths: &Widths) -> bool {
         let columns = if grid.list {
             frame::columns(true, grid.width, widths)
         } else {
             Vec::new()
         };
-        let changed = self.shape != (grid.list, columns.clone());
+        let texts = &mut self.texts[p];
+        let shape = (grid.list, columns);
+        let changed = texts.shape != shape;
         if changed {
-            self.shape = (grid.list, columns);
-            self.forget_names();
+            texts.shape = shape;
+            texts.forget();
         }
         changed
     }
 
     /// Icons of items in folders left behind are of no more use.
-    pub fn forget_icons(&mut self, visit: u64) {
+    pub fn forget_icons(&mut self, shown: &[u64]) {
         self.icons
-            .retain(|i| !matches!(i.what, What::Own(v, _) if v != visit));
+            .retain(|i| !matches!(&i.what, What::Own(v, _) if !shown.contains(v)));
     }
 
     pub fn add_icon(&mut self, icon: Icon, picture: Option<&Picture>) -> Result<()> {
@@ -431,8 +461,8 @@ impl Renderer {
     }
 
     /// A name on one line, which ends in an ellipsis if there is no room for all of it.
-    fn list_name(&mut self, name: &[u16]) -> Result<Name> {
-        let width = frame::list_name_width(&self.shape.1);
+    fn list_name(&mut self, name: &[u16], columns: &[Shown]) -> Result<Name> {
+        let width = frame::list_name_width(columns);
         let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
         Ok(Name {
             layout: self.cell(name, width)?,
@@ -442,8 +472,9 @@ impl Renderer {
     }
 
     /// Whether the name of an item on screen in the list had to be cut.
-    pub fn is_cut(&self, i: usize) -> bool {
-        self.shape.0 && self.items.get(&i).is_some_and(|p| p.name.shortened)
+    pub fn is_cut(&self, p: usize, i: usize) -> bool {
+        let texts = &self.texts[p];
+        texts.shape.0 && texts.items.get(&i).is_some_and(|p| p.name.shortened)
     }
 
     /// The width a column of the list needs for what is in it. In a big folder, only the longest
@@ -463,7 +494,7 @@ impl Renderer {
         for i in rows {
             let facts = view.items.facts(i);
             let text: Cow<[u16]> = match column {
-                Column::Name => self.shown_name(view, sidebar, i).0,
+                Column::Name => shown_name(view, sidebar, i).0,
                 Column::Date => system::date(facts.modified).encode_utf16().collect(),
                 Column::Size if facts.kind == Kind::File => {
                     format::bytes(facts.size).encode_utf16().collect()
@@ -487,43 +518,25 @@ impl Renderer {
 
     /// How far the full name of the selected item reaches below its place.
     /// In the list names stay on one line, as in File Explorer.
-    pub fn select(&mut self, view: &View, sidebar: &Sidebar, widths: &Widths) -> Result<f32> {
-        self.set_shape(&view.grid, widths);
+    pub fn select(
+        &mut self,
+        p: usize,
+        view: &View,
+        sidebar: &Sidebar,
+        widths: &Widths,
+    ) -> Result<f32> {
+        self.set_shape(p, &view.grid, widths);
         let Some(i) = view.selected.filter(|_| !view.grid.list) else {
-            self.full = None;
+            self.texts[p].full = None;
             return Ok(0.0);
         };
-        if self.full.as_ref().is_none_or(|f| f.0 != i) {
-            let (name, below) = self.shown_name(view, sidebar, i);
-            self.full = Some((i, self.name_layout(&name, &below, TEXT_WIDTH, usize::MAX)?));
+        if self.texts[p].full.as_ref().is_none_or(|f| f.0 != i) {
+            let (name, below) = shown_name(view, sidebar, i);
+            let full = self.name_layout(&name, &below, TEXT_WIDTH, usize::MAX)?;
+            self.texts[p].full = Some((i, full));
         }
-        let lines = self.full.as_ref().map_or(0, |f| f.1.lines);
+        let lines = self.texts[p].full.as_ref().map_or(0, |f| f.1.lines);
         Ok(lines.saturating_sub(grid::MAX_LINES) as f32 * LINE_HEIGHT)
-    }
-
-    /// Drives show their own name rather than just the letter, and in the grid their free space.
-    fn shown_name<'a>(
-        &self,
-        view: &'a View,
-        sidebar: &Sidebar,
-        i: usize,
-    ) -> (Cow<'a, [u16]>, String) {
-        let name = view.items.name(i);
-        let drive = match view.items.kind(i) {
-            Kind::Drive => sidebar.drive(name),
-            _ => None,
-        };
-        match drive {
-            None => (name.into(), String::new()),
-            Some(d) => {
-                let below = if self.shape.0 {
-                    String::new()
-                } else {
-                    d.free()
-                };
-                (d.title().encode_utf16().collect(), below)
-            }
-        }
     }
 
     fn cell(&self, text: &[u16], width: f32) -> Result<IDWriteTextLayout> {
@@ -533,11 +546,13 @@ impl Renderer {
         }
     }
 
-    fn prepare(&mut self, scene: &Scene, i: usize) -> Result<Prepared> {
-        let view = scene.view;
+    fn prepare(&mut self, scene: &Scene, p: usize, i: usize) -> Result<Prepared> {
+        let pane = &scene.panes[p];
+        let view = pane.view;
+        let columns = self.texts[p].shape.1.clone();
         let facts = view.items.facts(i);
         let name = view.items.name(i);
-        let (shown, below) = self.shown_name(view, scene.sidebar, i);
+        let (shown, below) = shown_name(view, scene.sidebar, i);
         let icon = match facts.kind {
             Kind::Drive => What::Drive(
                 scene
@@ -545,13 +560,13 @@ impl Renderer {
                     .drive(name)
                     .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
             ),
-            _ if facts.own_icon => What::Own(scene.shown.0, name.to_vec()),
+            _ if facts.own_icon => What::Own(pane.shown.0, name.to_vec()),
             Kind::Folder => What::Folder,
             Kind::File => What::Type(folded_extension(name)),
         };
         let mut out = Prepared {
             name: if view.grid.list {
-                self.list_name(&shown)?
+                self.list_name(&shown, &columns)?
             } else {
                 self.name_layout(&shown, &below, TEXT_WIDTH, grid::MAX_LINES)?
             },
@@ -564,7 +579,7 @@ impl Renderer {
             return Ok(out);
         }
         let utf16 = |s: String| s.encode_utf16().collect::<Vec<_>>();
-        for (column, _, w) in self.shape.1.clone() {
+        for (column, _, w) in columns {
             let w = w - CELL_BESIDES;
             match column {
                 Column::Date => {
@@ -662,15 +677,13 @@ impl Renderer {
             self.context.Clear(Some(&color(BACKGROUND)));
             self.wants.clear();
             self.icons.next_frame();
-            let items = self.items(scene);
-            self.header(scene);
+            let mut items = Ok(());
+            for p in 0..scene.panes.len() {
+                items = items.and(self.pane(scene, p));
+            }
             self.sidebar(scene);
             self.toolbar(scene);
             let tip = self.tip(scene);
-            if let Some(thumb) = scene.thumb {
-                let hot = scene.hover == Some(Hit::Scrollbar);
-                self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
-            }
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {
@@ -714,7 +727,8 @@ impl Renderer {
     }
 
     /// Draws an icon if it is there, and otherwise asks for it.
-    fn icon(&mut self, scene: &Scene, what: &What, x: f32, y: f32, size: f32) {
+    /// `folder` is where items with an icon of their own are.
+    fn icon(&mut self, folder: Option<&Location>, what: &What, x: f32, y: f32, size: f32) {
         let icon = Icon {
             what: what.clone(),
             pixels: (size * self.dpi / 96.0).round() as u32,
@@ -728,9 +742,9 @@ impl Renderer {
         let ready = match self.icons.get(&icon) {
             Some(ready) => ready.clone(),
             None => {
-                let path = match (what, &scene.shown.1) {
+                let path = match (what, folder) {
                     (What::Place(p), _) => Some(p.clone()),
-                    (What::Own(_, name), Location::Folder(p)) => {
+                    (What::Own(_, name), Some(Location::Folder(p))) => {
                         Some(p.join(listing::os_string(name)))
                     }
                     _ => None,
@@ -777,9 +791,9 @@ impl Renderer {
     }
 
     /// Icon and columns of one item; the name goes at the returned place.
-    fn item(&mut self, scene: &Scene, i: usize, r: Rect) -> (f32, f32) {
-        let list = scene.view.grid.list;
-        let what = self.items[&i].icon.clone();
+    fn item(&mut self, p: usize, pane: &PaneScene, i: usize, r: Rect) -> (f32, f32) {
+        let list = pane.view.grid.list;
+        let what = self.texts[p].items[&i].icon.clone();
         let (x, y, size) = if list {
             (
                 r.x + ICON_LEFT,
@@ -793,17 +807,17 @@ impl Renderer {
                 grid::ICON,
             )
         };
-        self.icon(scene, &what, x, y, size);
-        if is_shortcut(scene.view.items.name(i)) {
+        self.icon(Some(&pane.shown.1), &what, x, y, size);
+        if is_shortcut(pane.view.items.name(i)) {
             self.shortcut_mark(x, y, size);
         }
         if !list {
             return (r.x + (r.w - TEXT_WIDTH - 4.0) / 2.0, r.y + TEXT_TOP);
         }
-        let columns = self.shape.1.clone();
-        self.type_cell(scene, i, &columns);
+        let columns = self.texts[p].shape.1.clone();
+        self.type_cell(p, pane, i, &columns);
         let left = r.x - grid::LIST_MARGIN;
-        let item = &self.items[&i];
+        let item = &self.texts[p].items[&i];
         for (column, x, _) in columns {
             let cell = match column {
                 Column::Date => &item.date,
@@ -819,22 +833,22 @@ impl Renderer {
     }
 
     /// Names of types come from Windows a moment later.
-    fn type_cell(&mut self, scene: &Scene, i: usize, columns: &[(Column, f32, f32)]) {
+    fn type_cell(&mut self, p: usize, pane: &PaneScene, i: usize, columns: &[Shown]) {
         let Some(&(_, _, w)) = columns.iter().find(|c| c.0 == Column::Type) else {
             return;
         };
-        if self.items[&i].kind.is_some() {
+        if self.texts[p].items[&i].kind.is_some() {
             return;
         }
-        match known_type(scene.view, i) {
+        match known_type(pane.view, i) {
             Some(name) => {
                 let cell = self.cell(&name, w - CELL_BESIDES).ok();
-                if let Some(item) = self.items.get_mut(&i) {
+                if let Some(item) = self.texts[p].items.get_mut(&i) {
                     item.kind = cell;
                 }
             }
             None => {
-                let want = Want::TypeName(type_of(scene.view, i));
+                let want = Want::TypeName(type_of(pane.view, i));
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
@@ -868,10 +882,34 @@ impl Renderer {
         }
     }
 
-    fn items(&mut self, scene: &Scene) -> Result<()> {
-        let view = scene.view;
-        let area = scene.frame.items();
-        if let Some(message) = scene.message {
+    /// Everything of one pane, which never draws outside its own area.
+    fn pane(&mut self, scene: &Scene, p: usize) -> Result<()> {
+        let pane = &scene.panes[p];
+        let area = pane.area;
+        let whole = Rect {
+            w: area.header.w,
+            h: area.header.h + area.items.h,
+            ..area.header
+        };
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(whole), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        let items = self.items(scene, p);
+        self.header(pane);
+        if let Some(thumb) = pane.thumb {
+            let hot = pane.hover == Some(On::Scrollbar);
+            self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+        items
+    }
+
+    fn items(&mut self, scene: &Scene, p: usize) -> Result<()> {
+        let pane = &scene.panes[p];
+        let view = pane.view;
+        let area = pane.area.items;
+        if let Some(message) = pane.message {
             let w = self.text_width(message).min(area.w);
             let r = Rect {
                 x: area.x + (area.w - w) / 2.0,
@@ -882,13 +920,13 @@ impl Renderer {
             self.text(message, &self.ui_format, r, DIM);
             return Ok(());
         }
-        self.set_shape(&view.grid, scene.widths);
+        self.set_shape(p, &view.grid, pane.widths);
         // Whole pixels keep text crisp while scrolling.
         let scale = self.dpi as f64 / 96.0;
         let scroll = (view.scroll * scale).round() / scale;
         let visible = view.grid.visible(scroll);
         let keep = visible.start.saturating_sub(visible.len())..visible.end + visible.len();
-        self.items.retain(|i, _| keep.contains(i));
+        self.texts[p].items.retain(|i, _| keep.contains(i));
 
         let place = |i| {
             let mut r = view.grid.tile(i, scroll);
@@ -898,51 +936,52 @@ impl Renderer {
         };
         let mut on_top = None;
         for i in visible {
-            if !self.items.contains_key(&i) {
-                let prepared = self.prepare(scene, i)?;
-                self.items.insert(i, prepared);
+            if !self.texts[p].items.contains_key(&i) {
+                let prepared = self.prepare(scene, p, i)?;
+                self.texts[p].items.insert(i, prepared);
             }
             let r = place(i);
             let selected = view.selected == Some(i);
+            let texts = &self.texts[p];
             if selected
-                && self.items[&i].name.shortened
-                && self.full.as_ref().is_some_and(|f| f.0 == i)
+                && texts.items[&i].name.shortened
+                && texts.full.as_ref().is_some_and(|f| f.0 == i)
             {
                 on_top = Some((i, r));
                 continue;
             }
             if selected {
                 self.round(r, 6.0, SELECTED);
-            } else if scene.hover == Some(Hit::Item(i)) {
+            } else if pane.hover == Some(On::Item(i)) {
                 self.round(r, 6.0, HOVER);
             }
-            let (x, y) = self.item(scene, i, r);
-            self.layout(&self.items[&i].name.layout, x, y, TEXT);
+            let (x, y) = self.item(p, pane, i, r);
+            self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
         }
         // Last, because it covers the row below.
-        if let (Some((i, mut r)), Some(lines)) = (on_top, self.full.as_ref().map(|f| f.1.lines)) {
+        let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
+        if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
             let more = lines.saturating_sub(grid::MAX_LINES);
             r.h += more as f32 * LINE_HEIGHT;
             self.round(r, 6.0, SELECTED);
-            let (x, y) = self.item(scene, i, r);
-            if let Some((_, full)) = &self.full {
+            let (x, y) = self.item(p, pane, i, r);
+            if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, TEXT);
             }
         }
         Ok(())
     }
 
-    /// The full name of an item, in a box near the mouse.
+    /// A full name, in a box near the mouse.
     fn tip(&mut self, scene: &Scene) -> Result<()> {
         const PAD: f32 = 8.0;
-        let Some((i, x, y)) = scene.tip.filter(|t| t.0 < scene.view.items.len()) else {
+        let Some((name, x, y)) = scene.tip else {
             return Ok(());
         };
-        let name = self.shown_name(scene.view, scene.sidebar, i).0;
-        let full: f32 = self.measure(&name)?.iter().map(|c| c.width).sum();
+        let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
         let most = (scene.frame.width - 4.0 * PAD).clamp(40.0, 520.0);
         let width = (full + 1.0).min(most);
-        let text = self.name_layout(&name, "", width, usize::MAX)?;
+        let text = self.name_layout(name, "", width, usize::MAX)?;
         unsafe {
             text.layout
                 .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?
@@ -969,18 +1008,18 @@ impl Renderer {
         Ok(())
     }
 
-    fn header(&self, scene: &Scene) {
-        let area = scene.frame.header();
+    fn header(&self, pane: &PaneScene) {
+        let area = pane.area.header;
         self.fill(area, BACKGROUND);
-        let list = scene.view.grid.list;
-        for (column, x, w) in frame::columns(list, scene.view.grid.width, scene.widths) {
+        let list = pane.view.grid.list;
+        for (column, x, w) in frame::columns(list, pane.view.grid.width, pane.widths) {
             let r = Rect {
                 x: area.x + x,
                 y: area.y + 2.0,
                 w: w - LINE_BEFORE - 2.0,
                 h: area.h - 4.0,
             };
-            if scene.hover == Some(Hit::Column(column)) {
+            if pane.hover == Some(On::Column(column)) {
                 // Titles start where their text does, so leave them some air.
                 let air = if column == Column::Name { 0.0 } else { 6.0 };
                 let around = Rect { x: r.x - air, ..r };
@@ -993,11 +1032,11 @@ impl Renderer {
                     w: 1.0,
                     h: area.h - 14.0,
                 };
-                let used = scene.dragged == Some(column) || scene.hover == Some(Hit::Line(column));
+                let used = pane.dragged == Some(column) || pane.hover == Some(On::Line(column));
                 self.fill(line, if used { ACCENT } else { FAINT });
             }
             let title = title(column);
-            let chosen = scene.order.by == column;
+            let chosen = pane.order.by == column;
             let indent = if column == Column::Name { 8.0 } else { 0.0 };
             // In the list, sizes stand at the right, and so does their title.
             let room = r.w - indent - (CELL_BESIDES - LINE_BEFORE - 2.0).max(0.0);
@@ -1022,7 +1061,7 @@ impl Renderer {
             if chosen {
                 let x = x + self.text_width_in(title, &self.cell_format) + 9.0;
                 let y = r.y + r.h / 2.0;
-                let d = if scene.order.descending { 2.0 } else { -2.0 };
+                let d = if pane.order.descending { 2.0 } else { -2.0 };
                 self.line(&[(x - 4.0, y - d), (x, y + d), (x + 4.0, y - d)], ACCENT);
             }
         }
@@ -1070,7 +1109,7 @@ impl Renderer {
                     let place = &scene.sidebar.places[i];
                     let y = r.y + (r.h - SMALL_ICON) / 2.0;
                     self.icon(
-                        scene,
+                        None,
                         &What::Place(place.path.clone()),
                         icon_x,
                         y,
@@ -1085,7 +1124,7 @@ impl Renderer {
                 Spot::Drive(i) => {
                     let drive = &scene.sidebar.drives[i];
                     self.icon(
-                        scene,
+                        None,
                         &What::Drive(drive.kind),
                         icon_x,
                         r.y + 6.0,
@@ -1163,7 +1202,7 @@ impl Renderer {
             self.round(r, 5.0, HOVER_BAR);
         }
         let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        if scene.view.grid.list {
+        if scene.list {
             for (dx, dy) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
                 let square = Rect {
                     x: x + dx,
@@ -1370,6 +1409,26 @@ pub const LINE_BEFORE: f32 = 7.0;
 const EDIT_PAD: f32 = 10.0;
 pub const PART_PAD: f32 = 7.0;
 pub const PART_GAP: f32 = 10.0;
+
+/// Drives show their own name rather than just the letter, and in the grid their free space.
+pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [u16]>, String) {
+    let name = view.items.name(i);
+    let drive = match view.items.kind(i) {
+        Kind::Drive => sidebar.drive(name),
+        _ => None,
+    };
+    match drive {
+        None => (name.into(), String::new()),
+        Some(d) => {
+            let below = if view.grid.list {
+                String::new()
+            } else {
+                d.free()
+            };
+            (d.title().encode_utf16().collect(), below)
+        }
+    }
+}
 
 fn folded_extension(name: &[u16]) -> Vec<u16> {
     let mut out = Vec::new();
