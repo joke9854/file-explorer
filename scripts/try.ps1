@@ -694,6 +694,13 @@ GoTo 'X:\' 'X:'
 Send '{PGDN}'
 subst X: /D
 Expect 'This PC' 'a drive that disappears while thumbnails are being made'
+# The memory is given back a second later, and everything still draws, also when coming back.
+Send '^i'
+Start-Sleep 2
+Shot 'after-photos'
+Send '^i'
+GoTo $photos 'photos'
+Check (Seen $colours.landscape) 'thumbnails come back after their memory was given back'
 Stop-App 'after thumbnails'
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
@@ -702,7 +709,7 @@ function Bench($name, $folder, $options) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
     $where = if ($folder) { "`"$folder`"" }
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
-    if (-not $p.WaitForExit(80000)) { $p.Kill(); throw "Measuring $name did not finish" }
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
     $report = Get-Content "out/$name.txt" -Raw
     $report
     "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"

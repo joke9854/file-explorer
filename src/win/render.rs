@@ -449,29 +449,28 @@ impl Renderer {
         changed
     }
 
-    /// Icons and thumbnails of items in folders left behind are of no more use.
-    pub fn forget_icons(&mut self, shown: &[u64]) {
+    /// Icons and thumbnails of items in folders left behind are of no more use. True when
+    /// there were thumbnails, so that `give_back` is worth calling.
+    pub fn forget_icons(&mut self, shown: &[u64]) -> bool {
         self.icons
             .retain(|i| !matches!(&i.what, What::Own(v, _) if !shown.contains(v)));
         let before = self.thumbs.len();
         self.thumbs.retain(|t| shown.contains(&t.folder));
-        if self.thumbs.len() < before {
-            // Direct2D and the graphics driver keep what they may need again, unless told.
-            unsafe { self.device.ClearResources(0) };
-        }
+        self.thumbs.len() < before
     }
 
-    /// Asks the graphics driver to let go of what it keeps for later.
-    pub fn give_back(&self, trim: bool) {
+    /// Direct2D and the graphics driver keep pictures that were dropped until they are told to
+    /// let go of them.
+    pub fn give_back(&self) {
         unsafe {
-            let Ok(device) = self.dxgi.cast::<ID3D11Device>() else {
-                return;
-            };
-            if let Ok(context) = device.GetImmediateContext() {
+            self.device.ClearResources(0);
+            if let Ok(device) = self.dxgi.cast::<ID3D11Device>()
+                && let Ok(context) = device.GetImmediateContext()
+            {
                 context.ClearState();
                 context.Flush();
             }
-            if trim && let Ok(dxgi) = self.dxgi.cast::<IDXGIDevice3>() {
+            if let Ok(dxgi) = self.dxgi.cast::<IDXGIDevice3>() {
                 dxgi.Trim();
             }
         }

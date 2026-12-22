@@ -56,8 +56,10 @@ const TIMER_CARET: usize = 3;
 const TIMER_TIP: usize = 4;
 const TIMER_HOLD: usize = 5;
 const TIMER_SAVE: usize = 6;
+const TIMER_TIDY: usize = 7;
 /// Changes are written down this long after they were made, in case the app cannot end properly.
 const SAVE_AFTER: u32 = 3000;
+const TIDY_AFTER: u32 = 1000;
 const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
 const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
 /// In mouse messages: the Ctrl key is held.
@@ -241,6 +243,8 @@ struct Stats {
     shown: bool,
     startup: Option<f64>,
     frame: f64,
+    /// How long giving memory back took the last time.
+    tidy: f64,
 }
 
 /// `--bench <file>`: scrolls through the folder, writes what it measured, and closes.
@@ -272,7 +276,6 @@ struct Photos {
     /// How long drawing those took.
     frames: Vec<f64>,
     left: Option<Instant>,
-    ladder: Vec<String>,
 }
 
 /// What the command line asks for.
@@ -664,6 +667,15 @@ impl App {
                 if let Some(store) = &mut self.store {
                     store.save(&session);
                 }
+            }
+            WM_TIMER if wp.0 == TIMER_TIDY => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIDY) };
+                let started = Instant::now();
+                if let Some(r) = &self.renderer {
+                    r.give_back();
+                }
+                system::tidy_heap();
+                self.stats.tidy = started.elapsed().as_secs_f64() * 1000.0;
             }
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
@@ -1140,8 +1152,11 @@ impl App {
     /// Keeps only the icons and thumbnails of the folders on screen.
     fn forget_icons(&mut self) {
         let shown: Vec<u64> = self.tabs.now.panes.iter().map(|p| p.shown.0).collect();
-        if let Some(r) = &mut self.renderer {
-            r.forget_icons(&shown);
+        if let Some(r) = &mut self.renderer
+            && r.forget_icons(&shown)
+        {
+            // A little later, so that the next folder does not have to wait for it.
+            unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
         }
     }
 
@@ -2310,35 +2325,11 @@ impl App {
         photos.memory.1 = photos.memory.1.max(system::memory());
         photos.graphics.1 = photos.graphics.1.max(graphics);
         if let Some(left) = photos.left {
-            // Which step gives memory back.
-            const STEPS: [(u64, &str); 5] = [
-                (3, "waited 3 s"),
-                (5, "flush"),
-                (7, "trim"),
-                (9, "heap"),
-                (27, "workers ended"),
-            ];
-            let n = photos.ladder.len();
-            if n < STEPS.len() {
-                if left.elapsed() >= Duration::from_secs(STEPS[n].0) {
-                    let now = system::memory() as f64 / 1_048_576.0;
-                    photos.ladder.push(format!("{} {now:.1}", STEPS[n].1));
-                    match n {
-                        0 => self.renderer.as_ref().unwrap().give_back(false),
-                        1 => self.renderer.as_ref().unwrap().give_back(true),
-                        2 => system::tidy_heap(),
-                        _ => {}
-                    }
-                }
+            if left.elapsed() < Duration::from_secs(4) {
                 self.bench.as_mut().unwrap().photos = Some(photos);
                 return true;
             }
-            self.bench.as_mut().unwrap().report += &format!(
-                "photos: ladder: before {:.1}; {}; kept {:?}\n",
-                photos.memory.0 as f64 / 1_048_576.0,
-                photos.ladder.join("; "),
-                self.renderer.as_ref().unwrap().thumbs_kept(),
-            );
+            let before = photos.memory.0;
             photos.memory.0 = system::memory();
             photos.graphics.0 = graphics;
             let mb = |bytes: f64| bytes / 1_048_576.0;
@@ -2348,7 +2339,8 @@ impl App {
                 "photos: a new screen filled in {:.0} ms typical, {:.0} ms worst\n\
                  photos: scrolling slowly, {} of {} frames lacked a thumbnail on screen\n\
                  photos: drawing a frame then: {:.2} ms typical, {:.2} ms worst\n\
-                 photos: memory: {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: memory: {:.1} MB before, {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: giving memory back took {:.1} ms\n\
                  photos: memory for graphics: {:.1} MB at most, {:.1} MB after leaving\n\
                  photos: old graphics objects: {}\nphotos: types: {}\n",
                 photos.screens[SCREENS / 2],
@@ -2357,8 +2349,10 @@ impl App {
                 photos.slow.0,
                 photos.frames[SLOW / 2],
                 photos.frames[SLOW - 1],
+                mb(before as f64),
                 mb(photos.memory.1 as f64),
                 mb(photos.memory.0 as f64),
+                self.stats.tidy,
                 mb(photos.graphics.1 as f64),
                 mb(photos.graphics.0 as f64),
                 system::graphics_objects(),

@@ -55,6 +55,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
   the three window buttons are `WM_NC...` ones, not the usual ones.
 - Tests must pass `--settings <file>`, or they change the tabs of whoever runs them. `--bench` never writes.
 - Release graphics objects in `WM_DESTROY`. Left until process exit, they crash on real Windows.
+- Dropping a Direct2D bitmap does not free it: the driver keeps it until `Flush`. `give_back` in `render.rs` does
+  that a second after thumbnails were left behind.
 - Wine does not know `HitTestTextPosition`; caret positions come from cluster widths instead.
 - Speed on GitHub machines varies twofold: compare two versions by taking turns in one run,
   with one of them twice to see what is chance (reading a folder has differed by 60 ms for no reason).
