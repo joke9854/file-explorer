@@ -139,16 +139,16 @@ if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode)" }
 if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was changed' }
 'ok: nothing was changed'
 
-function Measure($name, $folder, $options) {
+function Bench($name, $folder, $options) {
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options `"$folder`"" -PassThru
     if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
     $report = Get-Content "out/$name.txt" -Raw
     $report
     "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"
 }
-Measure 'bench' "$root/big" '' | Tee-Object -Variable report
+Bench 'bench' "$root/big" '' | Tee-Object -Variable report
 if ("$report" -notmatch 'items: 50000') { throw "Wrong number of items: $report" }
-Measure 'bench-no-icons' "$root/big" '--no-icons'
+Bench 'bench-no-icons' "$root/big" '--no-icons'
 # Hundreds of programs, each with an icon of its own.
-Measure 'bench-programs' "$env:SystemRoot/System32" ''
+Bench 'bench-programs' "$env:SystemRoot/System32" ''
 Remove-Item $root -Recurse -Force
