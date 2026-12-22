@@ -228,7 +228,6 @@ struct App {
     /// The same for the title bar.
     tracking_title: bool,
     typed: Vec<u16>,
-    tidies: u32,
     /// The last step of the mouse wheel or touchpad.
     wheel_step: Option<wheel::Step>,
     typed_at: Instant,
@@ -277,6 +276,7 @@ struct Photos {
     /// How long drawing those took.
     frames: Vec<f64>,
     left: Option<Instant>,
+    line: Vec<String>,
 }
 
 /// What the command line asks for.
@@ -433,7 +433,6 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tracking: false,
             tracking_title: false,
             typed: Vec::new(),
-            tidies: 0,
             wheel_step: None,
             typed_at: Instant::now(),
             zoom_rest: 0,
@@ -673,26 +672,13 @@ impl App {
             WM_TIMER if wp.0 == TIMER_TIDY => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIDY) };
                 let started = Instant::now();
-                let before = system::memory();
-                if let Some(r) = &self.renderer {
-                    r.give_back();
-                }
-                let between = system::memory();
-                system::tidy_heap();
-                self.stats.tidy = started.elapsed().as_secs_f64() * 1000.0;
-                if let Some(b) = &mut self.bench {
-                    let mb = |bytes: usize| bytes as f64 / 1_048_576.0;
-                    b.report += &format!(
-                        "photos: tidy {:.1} {:.1} {:.1}\n",
-                        mb(before),
-                        mb(between),
-                        mb(system::memory())
-                    );
-                    self.tidies += 1;
-                    if self.tidies < 3 {
-                        unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
+                if !std::env::var("TRY").is_ok_and(|v| v.contains("untidy")) {
+                    if let Some(r) = &self.renderer {
+                        r.give_back();
                     }
+                    system::tidy_heap();
                 }
+                self.stats.tidy = started.elapsed().as_secs_f64() * 1000.0;
                 if self.stats.shown {
                     self.redraw();
                 }
@@ -2346,17 +2332,33 @@ impl App {
         if filling && photos.since.is_none() {
             photos.since = Some(Instant::now());
         }
-        self.paint();
+        if photos
+            .left
+            .is_some_and(|l| l.elapsed() > Duration::from_millis(500))
+            && std::env::var("TRY").is_ok_and(|v| v.contains("idle"))
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        } else {
+            self.paint();
+        }
         let missing = self.renderer.as_ref().map_or((0, 0), |r| r.missing);
         let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
         photos.memory.1 = photos.memory.1.max(system::memory());
         photos.graphics.1 = photos.graphics.1.max(graphics);
         if let Some(left) = photos.left {
-            if left.elapsed() < Duration::from_secs(4) {
+            let half = left.elapsed().as_millis() as usize / 500;
+            while photos.line.len() < half {
+                photos
+                    .line
+                    .push(format!("{:.0}", system::memory() as f64 / 1_048_576.0));
+            }
+            if left.elapsed() < Duration::from_secs(10) {
                 self.bench.as_mut().unwrap().photos = Some(photos);
                 return true;
             }
             let before = photos.memory.0;
+            self.bench.as_mut().unwrap().report +=
+                &format!("photos: every half second {}\n", photos.line.join(" "));
             photos.memory.0 = system::memory();
             photos.graphics.0 = graphics;
             let mb = |bytes: f64| bytes / 1_048_576.0;
