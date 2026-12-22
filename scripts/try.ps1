@@ -608,7 +608,8 @@ New-Item -ItemType Junction "$tree/a/loop" -Target (Get-Item $tree).FullName | O
 [IO.File]::SetAttributes("$tree/online", 'Directory, Offline')
 icacls "$tree/locked" /deny "$($env:USERNAME):(RD)" | Out-Null
 if ($LASTEXITCODE) { throw 'The locked folder could not be made' }
-function TreeNow { Get-ChildItem $tree -Recurse -Force -ErrorAction Ignore | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } }
+# Lists of folders tell the times of folders in them late, so each is asked for its own.
+function TreeNow { Get-ChildItem $tree -Recurse -Force -ErrorAction Ignore | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } }
 $treeBefore = TreeNow
 $pulse.at = [DateTime]::UtcNow; $pulse.step = 'making many folders'
 0..199 | ForEach-Object -ThrottleLimit 8 -Parallel {
