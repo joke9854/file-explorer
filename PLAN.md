@@ -79,7 +79,8 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 is next.
+Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 is built (0.3.0) and
+waits for the test on that PC.
 
 Milestone 2 (0.2.2) on the test PC, with its real graphics driver:
 
@@ -163,6 +164,21 @@ How it was built (0.3.0):
   worker 3 seconds after a change, and once more when the window has closed. The history, the selection and
   the scroll position are not kept.
 - Two windows at once share the file: the one closed last is remembered.
+
+Measured on one GitHub machine by taking turns, middle of 12, one folder of 50,000 files:
+
+| | 0.2.3 | 0.2.3 again | 0.3.0 |
+|---|---|---|---|
+| Start to first picture | 228 ms | 232 ms | 227 ms |
+| Drawing a frame, grid / list | 1.28 / 1.41 ms | 1.28 / 1.40 ms | 1.37 / 1.51 ms |
+| Memory, grid / list | 12.7 / 13.7 MB | 12.8 / 13.7 MB | 13.3 / 14.3 MB |
+
+So the start is as fast as before; tabs and panes cost about 0.6 MB and 0.1 ms a frame. On another GitHub
+machine, 20 tabs of 50,000 files used 13.6 / 14.5 MB, and showing another tab took 111 ms because its folder
+is read again. Two panes of 50,000 files used 18.1 / 19.7 MB.
+
+Not tried yet, because GitHub's machines cannot: the snap menu, two screens with different scaling, touch,
+a taskbar that hides itself, and taking out a real USB stick with two panes open.
 
 ### Safety rules for milestone 7
 
