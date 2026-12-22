@@ -1138,15 +1138,14 @@ impl Renderer {
 
     fn edit(&mut self, r: Rect, field: &Field, caret: bool) -> Result<()> {
         let layout = self.edit_layout(field.text())?;
-        let x_of = |position: usize| unsafe {
-            let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
-            layout
-                .HitTestTextPosition(position as u32, false, &mut x, &mut y, &mut m)
-                .map(|_| x)
+        let stops = self.edit_stops(&layout, field.text().len())?;
+        let x_of = |position: usize| {
+            let after = stops.partition_point(|s| s.0 <= position);
+            stops[after - 1].1
         };
         let room = r.w - 2.0 * EDIT_PAD;
-        let end = x_of(field.text().len())?;
-        let at_caret = x_of(field.caret())?;
+        let end = x_of(field.text().len());
+        let at_caret = x_of(field.caret());
         self.edit_scroll = self
             .edit_scroll
             .clamp(at_caret - room, at_caret.max(0.0))
@@ -1163,7 +1162,7 @@ impl Renderer {
         }
         let chosen = field.selection();
         if !chosen.is_empty() {
-            let (from, to) = (x_of(chosen.start)?, x_of(chosen.end)?);
+            let (from, to) = (x_of(chosen.start), x_of(chosen.end));
             let mark = Rect {
                 x: left + from,
                 y: r.y + 5.0,
@@ -1190,16 +1189,30 @@ impl Renderer {
     /// The position in the text being edited that is nearest to the mouse.
     pub fn edit_hit(&self, bar: Rect, field: &Field, x: f32) -> usize {
         let x = x - bar.x - EDIT_PAD + self.edit_scroll;
-        let (mut trailing, mut inside) = Default::default();
-        let mut m = DWRITE_HIT_TEST_METRICS::default();
-        let found = self
+        let stops = self
             .edit_layout(field.text())
-            .and_then(|l| unsafe { l.HitTestPoint(x, 15.0, &mut trailing, &mut inside, &mut m) });
-        match found {
-            Ok(()) if trailing.as_bool() => (m.textPosition + m.length) as usize,
-            Ok(()) => m.textPosition as usize,
-            Err(_) => 0,
+            .and_then(|l| self.edit_stops(&l, field.text().len()))
+            .unwrap_or_default();
+        let near = |s: &(usize, f32)| (s.1 - x).abs();
+        let nearest = stops.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+        nearest.map_or(0, |s| s.0)
+    }
+
+    /// Every place the caret can be: the position in the text and how far from its start.
+    fn edit_stops(&self, layout: &IDWriteTextLayout, len: usize) -> Result<Vec<(usize, f32)>> {
+        let mut clusters = vec![DWRITE_CLUSTER_METRICS::default(); len];
+        let mut count = 0;
+        if len > 0 {
+            unsafe { layout.GetClusterMetrics(Some(&mut clusters), &mut count)? };
         }
+        let mut stops = vec![(0, 0.0)];
+        let (mut at, mut x) = (0, 0.0);
+        for c in &clusters[..count as usize] {
+            at += c.length as usize;
+            x += c.width;
+            stops.push((at, x));
+        }
+        Ok(stops)
     }
 
     fn outline(&self, r: Rect, rgb: u32) {
