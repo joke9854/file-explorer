@@ -70,7 +70,7 @@ impl Frame {
 /// The columns that fit, with their place from the left edge of the items. In the grid they
 /// are only titles to sort by, so they stand close together.
 pub fn columns(list: bool, width: f32) -> Vec<(Column, f32, f32)> {
-    const NAME_AT_LEAST: f32 = 220.0;
+    const NAME_AT_LEAST: f32 = 200.0;
     let mut out = Vec::with_capacity(4);
     if !list {
         let mut x = LIST_MARGIN;
@@ -86,7 +86,9 @@ pub fn columns(list: bool, width: f32) -> Vec<(Column, f32, f32)> {
         return out;
     }
     let width = (width - 2.0 * LIST_MARGIN).max(0.0);
-    let (date, kind, size) = (140.0, 170.0, 80.0);
+    let (date, size) = (134.0, 76.0);
+    // The longest texts are here, so this one grows with the window.
+    let kind = (width * 0.22).clamp(110.0, 200.0);
     let shown = [
         (Column::Date, date, NAME_AT_LEAST + size + date),
         (Column::Type, kind, NAME_AT_LEAST + size + date + kind),
@@ -118,7 +120,8 @@ mod tests {
             (1200.0, 4),
             (620.0, 4),
             (500.0, 3),
-            (310.0, 2),
+            (540.0, 4),
+            (290.0, 2),
             (100.0, 1),
             (0.0, 1),
         ] {
