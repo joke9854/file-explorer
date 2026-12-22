@@ -40,6 +40,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
   Prepare text and pictures only for items near the screen, and cap every cache.
 - Icon and text sizes will become options (milestone 8): use the constants in `grid.rs` and `frame.rs`,
   and do not write such sizes anywhere else.
+- The app will follow the language of Windows (milestone 8). Until then, keep new texts shown to the
+  person whole and easy to find, not pieced together, so that they can be collected in one place.
 - Sizes are in 1/96 inch units; text must be sharp at any scaling, on every monitor.
 - No warnings: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, the latter also
   with `--target x86_64-pc-windows-gnu` when not on Windows.

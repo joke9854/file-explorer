@@ -77,7 +77,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 5 | **Search:** instant filter in the folder, background search in subfolders | Results appear while you type and never block the window |
 | 6 | **Preview pane:** images and text first, then PDF and video through Windows | Switching files quickly never stutters |
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
-| 8 | **Finish:** settings, including icon size and text size, themes, installer | It can replace your current explorer |
+| 8 | **Finish:** settings, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
 Status: milestone 2 is built and passes on real Windows. The person tried 0.2.2 on the test PC; 0.2.3 changes what they found.
 
@@ -87,14 +87,14 @@ Milestone 2 (0.2.2) on the test PC, with its real graphics driver:
 - **Memory 8.6 to 10.6 MB, with real icons; File Pilot is still at about 60 MB.**
 - Normal use, live updates, sharp text on both screens and "Safely remove" with the stick's folder open all work.
 - OneDrive cannot be checked there, because the person does not use it.
-- Which device gave "mouse wheel, step 120" in the panel is not known yet, so whether a touchpad is recognised is still open.
+- The touchpad is recognised (the panel showed step 4) and feels better at 60% speed, so that is settled.
 
 Milestone 1 on the test PC:
 
 - **Memory in the user folder: 8 to 10 MB, against 60 to 62 MB for File Pilot.** Milestone 1 had no real icons yet and File Pilot does much more, so this must be repeated later.
 - Text stays sharp when the window moves between the two screens.
 - Three lines per name and the icon and text sizes are fine for now; options for the sizes come in milestone 8.
-- The mouse wheel feels right; the touchpad was too fast, so it now scrolls at 60% of that speed (`TOUCHPAD_SPEED` in `wheel.rs`). Still to be tried.
+- The mouse wheel feels right; the touchpad was too fast, so it now scrolls at 60% of that speed (`TOUCHPAD_SPEED` in `wheel.rs`). Confirmed on the test PC.
 
 Measured with 50,000 files on GitHub's Windows machines, which have no graphics card. Their speed differs from run to run by a factor of two or more, so versions were compared by taking turns on the same machine:
 
