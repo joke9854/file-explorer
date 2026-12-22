@@ -459,8 +459,8 @@ impl Renderer {
         self.thumbs.len() < before
     }
 
-    /// Direct2D and the graphics driver keep pictures that were dropped until they are told to
-    /// let go of them.
+    /// Direct2D and the graphics driver keep some memory of dropped pictures for later. This asks
+    /// for it back; Windows takes a few seconds to do so.
     pub fn give_back(&self) {
         unsafe {
             self.device.ClearResources(0);

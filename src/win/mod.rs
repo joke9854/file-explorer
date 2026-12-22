@@ -276,7 +276,6 @@ struct Photos {
     /// How long drawing those took.
     frames: Vec<f64>,
     left: Option<Instant>,
-    line: Vec<String>,
 }
 
 /// What the command line asks for.
@@ -672,12 +671,10 @@ impl App {
             WM_TIMER if wp.0 == TIMER_TIDY => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIDY) };
                 let started = Instant::now();
-                if !std::env::var("TRY").is_ok_and(|v| v.contains("untidy")) {
-                    if let Some(r) = &self.renderer {
-                        r.give_back();
-                    }
-                    system::tidy_heap();
+                if let Some(r) = &self.renderer {
+                    r.give_back();
                 }
+                system::tidy_heap();
                 self.stats.tidy = started.elapsed().as_secs_f64() * 1000.0;
                 if self.stats.shown {
                     self.redraw();
@@ -2332,33 +2329,18 @@ impl App {
         if filling && photos.since.is_none() {
             photos.since = Some(Instant::now());
         }
-        if photos
-            .left
-            .is_some_and(|l| l.elapsed() > Duration::from_millis(500))
-            && std::env::var("TRY").is_ok_and(|v| v.contains("idle"))
-        {
-            std::thread::sleep(Duration::from_millis(10));
-        } else {
-            self.paint();
-        }
+        self.paint();
         let missing = self.renderer.as_ref().map_or((0, 0), |r| r.missing);
         let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
         photos.memory.1 = photos.memory.1.max(system::memory());
         photos.graphics.1 = photos.graphics.1.max(graphics);
         if let Some(left) = photos.left {
-            let half = left.elapsed().as_millis() as usize / 500;
-            while photos.line.len() < half {
-                photos
-                    .line
-                    .push(format!("{:.0}", system::memory() as f64 / 1_048_576.0));
-            }
-            if left.elapsed() < Duration::from_secs(10) {
+            // Windows holds on to the memory for 3 to 4 seconds.
+            if left.elapsed() < Duration::from_secs(6) {
                 self.bench.as_mut().unwrap().photos = Some(photos);
                 return true;
             }
             let before = photos.memory.0;
-            self.bench.as_mut().unwrap().report +=
-                &format!("photos: every half second {}\n", photos.line.join(" "));
             photos.memory.0 = system::memory();
             photos.graphics.0 = graphics;
             let mb = |bytes: f64| bytes / 1_048_576.0;

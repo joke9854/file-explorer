@@ -80,7 +80,8 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 8 | **Finish:** settings, including icon size and text size, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
 Status: milestones 1 to 3 are done and in `main` (0.3.1). 0.3.0 was tried on the test PC; 0.3.1 with the Home page is with the
-person, and what they find goes into the next version. Milestone 4 is next.
+person, and what they find goes into the next version. Milestone 4 is built as 0.4.0 on its
+branch and waits to be tried.
 
 Milestone 3 (0.3.0) on the test PC:
 
@@ -237,6 +238,22 @@ How it was built (0.4.0):
   thumbnail of a file that changed, or of another tile size, stays until the new one is there, so nothing flickers.
 - **Online-only files** are asked for with "only if you have it already". Microsoft does not say in so many words that this never
   downloads; it follows from not making anything. The Windows build only has a file marked as offline, not a real one.
+- **Memory goes down after leaving a photo folder.** Windows holds on to dropped pictures for 3 to 4 seconds and then lets go by
+  itself, down to 12 to 14 MB. One second after leaving, the app also asks for the rest, which takes 1 ms and makes it 8 to 10 MB.
+
+Measured on a GitHub machine without a graphics card, so all pictures are in ordinary memory: 4,000 photos in tiles of 128.
+
+| | First time | Again | Two panes |
+|---|---|---|---|
+| A new screen filled in, typical / worst | 158 / 174 ms | 81 / 111 ms | 94 / 112 ms |
+| Slow scrolling: frames lacking a thumbnail | 0 of 400 | 0 of 400 | 0 of 400 |
+| Memory at most / some seconds after leaving | 33 / 10 MB | 33 / 10 MB | 39 / 9 MB |
+
+By turns against 0.3.1, each measured twice, middle of 12: a normal start takes 32 and 34 ms (0.3.1: 33 and 33), and memory is the
+same: 6.4 MB on Home, 13.4 MB with 50,000 files. Drawing a frame takes 1.15 instead of 1.02 to 1.06 ms.
+
+Still to be seen on the test PC: speed and memory with a real graphics card, real videos and documents, sharpness above 100% scaling,
+the pinch on the touchpad, and "Safely remove" of a real stick while its thumbnails are being made.
 
 ### Safety rules for milestone 7
 
