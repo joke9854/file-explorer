@@ -52,7 +52,23 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out System.Drawing.Rectangle edges);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref System.Drawing.Point point);' -ReferencedAssemblies System.Drawing.Primitives, System.Drawing
 
-function Send($keys) { [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
+# Should a step hang, this tells whether the program or this script is to blame, and ends it.
+$pulse = [hashtable]::Synchronized(@{ at = [DateTime]::UtcNow; step = 'start'; out = "$PWD/out" })
+Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
+    param($pulse)
+    while (([DateTime]::UtcNow - $pulse.at).TotalSeconds -lt 60) { Start-Sleep 1 }
+    Write-Host "Wrong: hung after '$($pulse.step)'"
+    foreach ($p in Get-Process file-explorer -ErrorAction Ignore) {
+        $threads = $p.Threads | ForEach-Object { "$($_.Id):$($_.ThreadState)/$(if ($_.ThreadState -eq 'Wait') { $_.WaitReason })/$([int]$_.TotalProcessorTime.TotalMilliseconds)ms" }
+        Write-Host "Wrong: program answers: $($p.Responding), used $([int]$p.TotalProcessorTime.TotalMilliseconds) ms, threads $($threads -join ' ')"
+    }
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+    $picture.Save("$($pulse.out)/hung.png")
+    [Environment]::Exit(1)
+} | Out-Null
+function Send($keys) { $pulse.at = [DateTime]::UtcNow; $pulse.step = $keys; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
 function Point($x, $y) {
     $p = [Drawing.Point]::new($x, $y)
     [Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$p) | Out-Null
@@ -77,6 +93,7 @@ function Shot($name) {
     $picture.Save("$PWD/out/$name.png")
 }
 function Expect($title, $what) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
     foreach ($i in 1..30) {
         $app.Refresh()
         if ($app.HasExited) { throw "It closed by itself during: $what" }
@@ -270,6 +287,10 @@ Send '^p'
 GoTo "$root\second" 'second'
 Send '{F6}'
 Expect 'names' 'F6 goes to the other pane'
+# STRESS-BEGIN
+foreach ($n in 1..50) { Send '{F6}'; Send '{F6}'; Send '^p'; Send '^p'; Send '{F6}'; if ($n % 10 -eq 0) { "ok: stress $n $($app.Responding)" } }
+Send '{F6}'
+# STRESS-END
 Click 800 500
 Expect 'second' 'a click goes to the other pane'
 Send '^g'
@@ -422,6 +443,7 @@ if (Compare-Object $before (Snapshot)) { throw 'Something in the test folder was
 'ok: nothing was changed'
 
 function Bench($name, $folder, $options) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
     $where = if ($folder) { "`"$folder`"" }
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
     if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
