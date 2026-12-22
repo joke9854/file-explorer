@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.2.3
+## 0.2.3 (51cb170)
 
 - In the list, names always stay on one line, as in File Explorer. Rest the mouse on a name that is cut
   to see all of it. The grid is unchanged.

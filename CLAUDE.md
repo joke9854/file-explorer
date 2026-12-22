@@ -32,6 +32,7 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
 - Few dependencies: ask before adding one.
 - The app only reads until milestone 7. Nothing may create, change, move or delete user files.
+  The app's own settings file (milestone 3) is the only exception, and never lies among user files.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
 - Browsing must never open the contents of a file that is only online (OneDrive and similar), because

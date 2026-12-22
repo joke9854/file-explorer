@@ -79,7 +79,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size and text size, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestone 2 is built and passes on real Windows. The person tried 0.2.2 on the test PC; 0.2.3 changes what they found.
+Status: milestones 1 and 2 are done, tried on the test PC and in `main` (0.2.3). Milestone 3 is next.
 
 Milestone 2 (0.2.2) on the test PC, with its real graphics driver:
 
@@ -131,6 +131,16 @@ How it was built:
 - **Names in the list stay on one line**, also when selected, with the full name in a tooltip: the person chose File Explorer's behaviour. The grid keeps three lines, and all of them when selected.
 - **Columns fit the window**; there is no sideways scrolling. Widths can be dragged. Fitting to the contents measures only the rows on screen and the 60 names with the most characters, so it takes no longer in a big folder, but it can miss by a little.
 - Sort order, grid or list and column widths are not remembered after closing; that comes with milestone 3.
+
+### Milestone 3 in detail
+
+- **Tabs in the title bar**, which saves height on a laptop screen. Minimise, maximise, close, dragging the window and Windows 11's snap menu must keep working as in other programs.
+- **Using tabs:** Ctrl+T new, Ctrl+W close, Ctrl+Tab and Ctrl+Shift+Tab switch, Ctrl+Shift+T reopens the last closed one. A middle click on a folder opens it in a new tab, on a tab closes it. Tabs can be dragged into another order. Closing the last tab closes the window.
+- **Dual pane:** a button and a key show two folders side by side, with a line between them to drag. Each tab has its own one or two panes. It is always clear which pane is active; a click or F6 changes it, and the path bar, sidebar and keys act on it.
+- **Every pane is independent:** its own folder, history, selection, scroll position, view, sorting and column widths.
+- **Remembered on restart:** window size and place, tabs, panes, and the view, sorting and column widths of each pane. A place that is gone, slow or on a screen that is no longer there must not delay or break the start.
+- **Memory:** a tab in the background keeps where it was, not its list, texts or icons, and does not watch its folder. It is read again when shown.
+- **The settings file** is the first thing the app writes. It lies in the user's local application data, is replaced in one step so that it can never be half written, and a missing or damaged one means the defaults.
 
 ### Safety rules for milestone 7
 
