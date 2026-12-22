@@ -372,7 +372,8 @@ impl Renderer {
         Ok(())
     }
 
-    fn name_layout(&mut self, name: &[u16], max_lines: usize) -> Result<Name> {
+    /// `below` gets a line of its own under the name.
+    fn name_layout(&mut self, name: &[u16], below: &str, max_lines: usize) -> Result<Name> {
         unsafe {
             let plain = self
                 .write
@@ -390,7 +391,14 @@ impl Renderer {
                 })
                 .collect();
             let (list, width) = self.shape;
-            let wrapped = names::wrap(name, &clusters, width, max_lines, self.ellipsis);
+            let own_line = !below.is_empty() as usize;
+            let mut wrapped =
+                names::wrap(name, &clusters, width, max_lines - own_line, self.ellipsis);
+            if own_line > 0 {
+                wrapped.text.push(b'\n' as u16);
+                wrapped.text.extend(below.encode_utf16());
+                wrapped.lines += 1;
+            }
             // Slightly wider than the wrapping width, for differences in letter spacing.
             let layout =
                 self.write
@@ -414,8 +422,8 @@ impl Renderer {
             return Ok(0.0);
         };
         if self.full.as_ref().is_none_or(|f| f.0 != i) {
-            let name = self.shown_name(view, sidebar, i);
-            self.full = Some((i, self.name_layout(&name, usize::MAX)?));
+            let (name, below) = self.shown_name(view, sidebar, i);
+            self.full = Some((i, self.name_layout(&name, &below, usize::MAX)?));
         }
         let lines = self.full.as_ref().map_or(0, |f| f.1.lines);
         Ok(lines.saturating_sub(self.most_lines()) as f32 * LINE_HEIGHT)
@@ -425,20 +433,28 @@ impl Renderer {
         if self.shape.0 { 1 } else { grid::MAX_LINES }
     }
 
-    /// Drives show their own name rather than just the letter.
-    fn shown_name<'a>(&self, view: &'a View, sidebar: &Sidebar, i: usize) -> Cow<'a, [u16]> {
+    /// Drives show their own name rather than just the letter, and in the grid their free space.
+    fn shown_name<'a>(
+        &self,
+        view: &'a View,
+        sidebar: &Sidebar,
+        i: usize,
+    ) -> (Cow<'a, [u16]>, String) {
         let name = view.items.name(i);
         let drive = match view.items.kind(i) {
             Kind::Drive => sidebar.drive(name),
             _ => None,
         };
         match drive {
-            None => name.into(),
-            Some(d) if self.shape.0 => d.title().encode_utf16().collect(),
-            Some(d) => format!("{} {}", d.title(), d.free())
-                .trim_end()
-                .encode_utf16()
-                .collect(),
+            None => (name.into(), String::new()),
+            Some(d) => {
+                let below = if self.shape.0 {
+                    String::new()
+                } else {
+                    d.free()
+                };
+                (d.title().encode_utf16().collect(), below)
+            }
         }
     }
 
@@ -453,7 +469,7 @@ impl Renderer {
         let view = scene.view;
         let facts = view.items.facts(i);
         let name = view.items.name(i);
-        let shown = self.shown_name(view, scene.sidebar, i);
+        let (shown, below) = self.shown_name(view, scene.sidebar, i);
         let icon = match facts.kind {
             Kind::Drive => What::Drive(
                 scene
@@ -466,7 +482,7 @@ impl Renderer {
             Kind::File => What::Type(folded_extension(name)),
         };
         let mut out = Prepared {
-            name: self.name_layout(&shown, self.most_lines())?,
+            name: self.name_layout(&shown, &below, self.most_lines())?,
             icon,
             date: None,
             kind: None,

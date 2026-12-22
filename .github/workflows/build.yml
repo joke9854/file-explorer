@@ -17,20 +17,6 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
-      - name: TEMPORARY compare with milestone 1
-        shell: pwsh
-        run: |
-          git fetch -q --depth 1 origin f57d30b7 2>$null
-          git fetch -q --unshallow origin
-          git worktree add -q m1 f57d30b
-          Push-Location m1; cargo build --release --locked --target-dir ../m1t; Pop-Location
-          New-Item -ItemType Directory C:/ab | Out-Null
-          1..50000 | % { [IO.File]::Create("C:/ab/file number $_ with a fairly long name.txt").Dispose() }
-          $lines = foreach ($i in 1..6) { foreach ($v in 'm1t', 'target') {
-            Start-Process "$v/release/file-explorer.exe" "--bench C:/ab.txt C:/ab" -Wait
-            "$v " + ((Get-Content C:/ab.txt | Select-String 'picture|reading') -join ' ')
-          } }
-          "::notice title=AB::$($lines -join '%0A')"
       - name: Try it on real Windows
         shell: pwsh
         run: ./scripts/try.ps1

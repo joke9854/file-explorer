@@ -36,10 +36,7 @@ impl Drive {
 
     pub fn free(&self) -> String {
         match self.space {
-            Some((free, _)) => {
-                // Kept on one line where names wrap.
-                format!("{} free", crate::format::bytes(free)).replace(' ', "\u{A0}")
-            }
+            Some((free, _)) => format!("{} free", crate::format::bytes(free)),
             None => String::new(),
         }
     }
@@ -173,7 +170,7 @@ mod tests {
         s.set_drives(vec![drive("C:\\"), drive("E:\\")]);
         assert_eq!(s.drives, [known.clone(), drive("E:\\")]);
         assert_eq!(known.title(), "Windows (C:)");
-        assert_eq!(known.free(), "25.0\u{A0}GB\u{A0}free");
+        assert_eq!(known.free(), "25.0 GB free");
         assert_eq!(known.used(), Some(0.75));
         assert_eq!(s.drives[1].title(), "E:");
         let root: Vec<u16> = "E:\\".encode_utf16().collect();
