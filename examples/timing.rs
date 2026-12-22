@@ -1,6 +1,6 @@
 //! Measures reading and sorting a folder: `cargo run --release --example timing <folder>`
 
-use file_explorer::listing::read_folder;
+use file_explorer::listing::{Order, read_folder};
 use std::time::Instant;
 
 fn main() {
@@ -12,9 +12,9 @@ fn main() {
             .unwrap();
         let read = start.elapsed();
         let start = Instant::now();
-        list.sort();
+        list.sort(Order::default(), &mut |_| vec![]);
         println!(
-            "{} items in {read:.1?}, sorting again {:.1?}",
+            "{} items in {read:.1?}, sorting {:.1?}",
             list.len(),
             start.elapsed()
         );

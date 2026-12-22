@@ -1,0 +1,123 @@
+//! The path bar: the parts to click, and what a typed path means.
+
+use std::path::PathBuf;
+
+use crate::listing::{Location, os_string};
+
+pub const DRIVES: &str = "This PC";
+
+/// Every place from the list of drives down to this one.
+pub fn parts(here: &Location) -> Vec<(String, Location)> {
+    let mut out = Vec::new();
+    let mut next = Some(here.clone());
+    while let Some(location) = next {
+        let label = match &location {
+            Location::Drives => DRIVES.into(),
+            Location::Folder(p) => p
+                .file_name()
+                .unwrap_or(p.as_os_str())
+                .to_string_lossy()
+                .trim_end_matches('\\')
+                .trim_start_matches(r"\\?\")
+                .to_owned(),
+        };
+        next = location.parent();
+        out.push((label, location));
+    }
+    out.reverse();
+    out
+}
+
+/// Which parts to show when there is not room for all: the last ones, since they say where
+/// you are. Always at least one.
+pub fn first_part(widths: &[f32], room: f32) -> usize {
+    let mut used = 0.0;
+    let fitting = widths.iter().rev().take_while(|&&w| {
+        used += w;
+        used <= room
+    });
+    widths.len() - fitting.count().max(1).min(widths.len())
+}
+
+/// What someone typed or pasted. `None` if there is nothing in it.
+/// Variables such as `%TEMP%` must already be filled in.
+pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
+    let text = String::from_utf16_lossy(text);
+    // "Copy as path" puts quotes around it.
+    let text = text.trim().trim_matches('"').trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.eq_ignore_ascii_case(DRIVES) {
+        return Some(Location::Drives);
+    }
+    let text = match text.get(..8) {
+        Some(start) if start.eq_ignore_ascii_case("file:///") => &text[8..],
+        _ => text,
+    };
+    let units: Vec<u16> = text
+        .encode_utf16()
+        .map(|c| if c == b'/' as u16 { b'\\' as u16 } else { c })
+        .collect();
+    let mut path = PathBuf::from(os_string(&units));
+    let bytes = text.as_bytes();
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        // Without the backslash it would mean "the current folder of that drive".
+        path.push("\\");
+    } else if let Location::Folder(here) = here {
+        path = here.join(path);
+    }
+    Some(Location::Folder(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels(p: &str) -> Vec<String> {
+        let parts = parts(&Location::Folder(p.into()));
+        parts.into_iter().map(|p| p.0).collect()
+    }
+
+    #[test]
+    fn keeps_the_last_parts_that_fit() {
+        assert_eq!(first_part(&[10.0, 20.0, 30.0], 100.0), 0);
+        assert_eq!(first_part(&[10.0, 20.0, 30.0], 55.0), 1);
+        assert_eq!(first_part(&[10.0, 20.0, 30.0], 5.0), 2);
+        assert_eq!(first_part(&[], 5.0), 0);
+    }
+
+    #[test]
+    fn the_drive_list_and_nothing() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(typed(&w("  \"\" "), &Location::Drives), None);
+        assert_eq!(
+            typed(&w("this pc"), &Location::Drives),
+            Some(Location::Drives)
+        );
+        assert_eq!(parts(&Location::Drives).len(), 1);
+        assert!(labels("a").ends_with(&["a".into()]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+        assert_eq!(labels(r"C:\Users\me"), ["This PC", "C:", "Users", "me"]);
+        assert_eq!(
+            labels(r"\\nas\films\new"),
+            ["This PC", r"\\nas\films", "new"]
+        );
+        let here = Location::Folder(r"C:\Users".into());
+        for (text, path) in [
+            (r#" "D:\My files" "#, r"D:\My files"),
+            ("d:", r"d:\"),
+            ("me/docs", r"C:\Users\me\docs"),
+            ("file:///C:/a b", r"C:\a b"),
+            (r"\\nas\films", r"\\nas\films"),
+            ("è", r"C:\Users\è"),
+        ] {
+            assert_eq!(typed(&w(text), &here), Some(Location::Folder(path.into())));
+        }
+    }
+}

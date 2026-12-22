@@ -1,6 +1,6 @@
 //! What the folder view shows: items, selection and scrolling.
 
-use crate::grid::{Grid, MARGIN, TILE_HEIGHT};
+use crate::grid::Grid;
 use crate::listing::Listing;
 use crate::sort;
 
@@ -52,6 +52,44 @@ impl View {
         self.jump(scroll);
     }
 
+    /// Replaces the items with newer or reordered ones, disturbing as little as possible:
+    /// the same item stays selected, and what was on screen stays where it was.
+    pub fn update(&mut self, items: Listing) {
+        let find = |i: usize| Some((i, items.find(self.items.name(i))?));
+        let visible = self.grid.visible(self.scroll);
+        let selected = self.selected.and_then(find);
+        // At the very top, new items should appear rather than push the rest up out of sight.
+        let anchor = if self.scroll == 0.0 {
+            None
+        } else {
+            selected
+                .filter(|(old, _)| visible.contains(old))
+                .or_else(|| visible.clone().take(50).find_map(find))
+        };
+        let before = anchor.map(|(old, _)| self.grid.row_top(old));
+        self.selected = selected.map(|(_, new)| new);
+        self.grid.count = items.len();
+        self.items = items;
+        let moved = match (anchor, before) {
+            (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
+            _ => 0.0,
+        };
+        self.target = self.clamp(self.target + moved);
+        self.scroll = self.clamp(self.scroll + moved);
+    }
+
+    /// Switches between grid and list, staying at the same place in the folder.
+    pub fn set_list(&mut self, list: bool) {
+        let visible = self.grid.visible(self.scroll);
+        let first = self
+            .selected
+            .filter(|i| visible.contains(i))
+            .unwrap_or(visible.start);
+        let offset = (self.grid.row_top(first) - self.scroll).max(0.0);
+        self.grid.list = list;
+        self.jump(self.grid.row_top(first) - offset);
+    }
+
     fn clamp(&self, y: f64) -> f64 {
         y.clamp(0.0, self.grid.max_scroll())
     }
@@ -101,8 +139,9 @@ impl View {
 
     pub fn reveal(&mut self, overflow: f32, smooth: bool) {
         let Some(i) = self.selected else { return };
-        let top = self.grid.row_top(i) - MARGIN as f64;
-        let bottom = self.grid.row_top(i) + (TILE_HEIGHT + overflow + MARGIN) as f64;
+        let top = self.grid.row_top(i) - self.grid.margin() as f64;
+        let bottom =
+            self.grid.row_top(i) + (self.grid.row_height() + overflow + self.grid.margin()) as f64;
         let lowest = bottom - self.grid.height as f64;
         let y = if self.target > top {
             top
@@ -188,7 +227,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::listing::Kind;
+    use crate::listing::{Facts, Kind};
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
@@ -197,7 +236,7 @@ mod tests {
     fn view(count: usize) -> View {
         let mut items = Listing::default();
         for i in 0..count {
-            items.push(&w(&format!("file {i}")), Kind::File);
+            items.push(&w(&format!("file {i}")), Facts::new(Kind::File));
         }
         let mut v = View::default();
         v.resize(660.0, 400.0); // five columns
@@ -269,12 +308,57 @@ mod tests {
         assert!(v.grid.visible(v.scroll).contains(&500));
     }
 
+    fn without(v: &View, gone: std::ops::Range<usize>) -> Listing {
+        let mut items = Listing::default();
+        for i in (0..v.items.len()).filter(|i| !gone.contains(i)) {
+            items.push(v.items.name(i), v.items.facts(i));
+        }
+        items
+    }
+
+    #[test]
+    fn live_changes_keep_selection_and_place() {
+        for list in [false, true] {
+            let mut v = view(1000);
+            v.set_list(list);
+            v.selected = Some(500);
+            v.reveal(0.0, false);
+            let y = v.grid.tile(500, v.scroll).y;
+            v.update(without(&v, 0..20));
+            assert_eq!(v.selected, Some(480));
+            assert_eq!(v.grid.tile(480, v.scroll).y, y);
+
+            // The selection is far away: what is on screen decides.
+            v.jump(1000.0);
+            let first = v.grid.visible(v.scroll).start;
+            let y = v.grid.tile(first, v.scroll).y;
+            v.update(without(&v, 0..5));
+            assert_eq!(v.grid.tile(first - 5, v.scroll).y, y);
+
+            // The selected item went away, then everything did.
+            v.update(without(&v, v.selected.unwrap()..v.selected.unwrap() + 1));
+            assert_eq!(v.selected, None);
+            v.update(Listing::default());
+            assert_eq!((v.scroll, v.moving()), (0.0, false));
+        }
+    }
+
+    #[test]
+    fn switching_views_stays_in_place() {
+        let mut v = view(1000);
+        v.jump(v.grid.row_top(500));
+        v.set_list(true);
+        assert!(v.grid.visible(v.scroll).contains(&500));
+        v.set_list(false);
+        assert!(v.grid.visible(v.scroll).contains(&500));
+    }
+
     #[test]
     fn typing_finds_names() {
         let mut v = View::default();
         let mut items = Listing::default();
         for n in ["Alpha", "beta", "Élan", "ember", "eve"] {
-            items.push(&w(n), Kind::File);
+            items.push(&w(n), Facts::new(Kind::File));
         }
         v.show(items, 0.0, None);
         assert!(v.type_ahead(&w("e")) && v.selected == Some(2));

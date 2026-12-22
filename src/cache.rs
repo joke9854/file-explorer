@@ -1,0 +1,105 @@
+//! A cache with a limit in bytes that drops what was used longest ago.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+
+struct Slot<V> {
+    value: V,
+    bytes: usize,
+    used: u64,
+}
+
+pub struct Cache<K, V> {
+    slots: HashMap<K, Slot<V>>,
+    limit: usize,
+    bytes: usize,
+    frame: u64,
+}
+
+impl<K: Hash + Eq + Clone, V> Cache<K, V> {
+    pub fn new(limit: usize) -> Self {
+        Cache {
+            slots: HashMap::new(),
+            limit,
+            bytes: 0,
+            frame: 0,
+        }
+    }
+
+    /// Call before each frame. What a frame used is never dropped before the next one,
+    /// because it would be loaded again at once, for ever.
+    pub fn next_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    pub fn get(&mut self, key: &K) -> Option<&V> {
+        let slot = self.slots.get_mut(key)?;
+        slot.used = self.frame;
+        Some(&slot.value)
+    }
+
+    pub fn insert(&mut self, key: K, value: V, bytes: usize) {
+        // Even an empty slot takes some room.
+        let bytes = bytes + 64;
+        let slot = Slot {
+            value,
+            bytes,
+            used: self.frame,
+        };
+        self.bytes += bytes;
+        if let Some(old) = self.slots.insert(key, slot) {
+            self.bytes -= old.bytes;
+        }
+        while self.bytes > self.limit {
+            let oldest = self.slots.iter().min_by_key(|(_, s)| s.used);
+            match oldest.map(|(k, s)| (k.clone(), s.used)) {
+                Some((k, used)) if used + 1 < self.frame => self.remove(&k),
+                _ => break,
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &K) {
+        if let Some(s) = self.slots.remove(key) {
+            self.bytes -= s.bytes;
+        }
+    }
+
+    pub fn retain(&mut self, keep: impl Fn(&K) -> bool) {
+        self.slots.retain(|k, _| keep(k));
+        self.bytes = self.slots.values().map(|s| s.bytes).sum();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drops_the_oldest_but_never_what_is_on_screen() {
+        let mut c = Cache::new(10 * 164);
+        for i in 0..100 {
+            c.next_frame();
+            c.get(&0);
+            c.insert(i, i, 100);
+        }
+        assert!(c.slots.len() <= 10 && c.bytes <= c.limit);
+        assert_eq!(c.get(&0), Some(&0));
+        assert_eq!(c.get(&99), Some(&99));
+        assert_eq!(c.get(&50), None);
+
+        // One frame needs more than the limit: keep it all, and shrink afterwards.
+        c.next_frame();
+        for i in 200..230 {
+            c.insert(i, i, 100);
+        }
+        assert!((200..230).all(|i| c.get(&i).is_some()));
+        for _ in 0..3 {
+            c.next_frame();
+        }
+        c.insert(300, 300, 100);
+        assert!(c.bytes <= c.limit);
+        c.retain(|k| *k == 300);
+        assert_eq!((c.slots.len(), c.bytes), (1, 164));
+    }
+}

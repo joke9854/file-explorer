@@ -1,8 +1,14 @@
 //! Everything that does not need Windows lives here, so it can be tested on any system.
 
+pub mod cache;
+pub mod field;
+pub mod format;
+pub mod frame;
 pub mod grid;
 pub mod history;
 pub mod listing;
 pub mod names;
+pub mod path;
+pub mod sidebar;
 pub mod sort;
 pub mod view;

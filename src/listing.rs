@@ -1,8 +1,11 @@
 //! Reading a folder into a compact list.
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::sort;
 
@@ -40,28 +43,99 @@ pub enum Kind {
     File,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Column {
+    #[default]
+    Name,
+    Date,
+    Type,
+    Size,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Order {
+    pub by: Column,
+    pub descending: bool,
+}
+
+impl Order {
+    /// What clicking a column's title does: the same column again turns the order around.
+    pub fn click(self, by: Column) -> Order {
+        Order {
+            by,
+            descending: if self.by == by {
+                !self.descending
+            } else {
+                // The newest and the largest are what people look for.
+                matches!(by, Column::Date | Column::Size)
+            },
+        }
+    }
+}
+
+/// What is known about an item besides its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub kind: Kind,
+    /// It may have an icon of its own, so it cannot share the one of its type.
+    pub own_icon: bool,
+    /// In Windows' unit: 100 nanoseconds since 1601. Zero if unknown.
+    pub modified: u64,
+    pub size: u64,
+}
+
+impl Facts {
+    pub fn new(kind: Kind) -> Self {
+        Facts {
+            kind,
+            own_icon: false,
+            modified: 0,
+            size: 0,
+        }
+    }
+}
+
 /// Names share one buffer: a folder with 50,000 files needs two allocations, not 50,000.
-#[derive(Clone, Copy, Debug)]
-pub struct Entry {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Entry {
+    modified: u64,
+    size: u64,
     name_start: u32,
     name_len: u16,
-    pub kind: Kind,
+    kind: Kind,
+    own_icon: bool,
 }
 
-#[derive(Default, Debug)]
+/// Cheap to copy: copies share their content, so a worker can sort one while another is shown.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Listing {
-    names: Vec<u16>,
-    entries: Vec<Entry>,
+    names: Arc<Vec<u16>>,
+    entries: Arc<Vec<Entry>>,
 }
+
+/// The part after the last dot, unless the name starts with that dot.
+pub fn extension(name: &[u16]) -> &[u16] {
+    match name.iter().rposition(|&c| c == b'.' as u16) {
+        Some(dot) if dot > 0 => &name[dot + 1..],
+        _ => &[],
+    }
+}
+
+/// Gives the name people see for a type, from a folded extension; `None` means folders.
+pub type TypeNames<'a> = &'a mut dyn FnMut(Option<&[u16]>) -> Vec<u16>;
 
 impl Listing {
-    pub fn push(&mut self, name: &[u16], kind: Kind) {
-        self.entries.push(Entry {
-            name_start: self.names.len() as u32,
+    pub fn push(&mut self, name: &[u16], facts: Facts) {
+        let names = Arc::make_mut(&mut self.names);
+        Arc::make_mut(&mut self.entries).push(Entry {
+            modified: facts.modified,
+            size: facts.size,
+            name_start: names.len() as u32,
             name_len: name.len() as u16,
-            kind,
+            kind: facts.kind,
+            own_icon: facts.own_icon,
         });
-        self.names.extend_from_slice(name);
+        names.extend_from_slice(name);
     }
 
     pub fn len(&self) -> usize {
@@ -70,6 +144,16 @@ impl Listing {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    pub fn facts(&self, i: usize) -> Facts {
+        let e = &self.entries[i];
+        Facts {
+            kind: e.kind,
+            own_icon: e.own_icon,
+            modified: e.modified,
+            size: e.size,
+        }
     }
 
     pub fn kind(&self, i: usize) -> Kind {
@@ -88,28 +172,80 @@ impl Listing {
         (0..self.len()).find(|&i| self.name(i) == name)
     }
 
-    /// Folders first, then names in the order a person would expect.
-    pub fn sort(&mut self) {
-        let mut entries = std::mem::take(&mut self.entries);
+    /// Folders first, whatever the order; equal items are ordered by name, in the way a
+    /// person would expect.
+    pub fn sort(&mut self, order: Order, type_names: TypeNames) {
         let mut keys = Vec::with_capacity(self.names.len());
         sort::fold_into(&self.names, &mut keys);
         let key = |e: &Entry| &keys[e.name_start as usize..][..e.name_len as usize];
-        entries.sort_unstable_by(|a, b| {
+        let types = match order.by {
+            Column::Type => self.type_ranks(&key, type_names),
+            _ => HashMap::new(),
+        };
+        let rank = |e: &Entry| match e.kind {
+            Kind::File => types.get(extension(key(e))).copied(),
+            _ => None,
+        };
+        // Copies the entries only if someone else still shows them.
+        let mut entries = std::mem::take(&mut self.entries);
+        Arc::make_mut(&mut entries).sort_unstable_by(|a, b| {
+            let by_name =
+                || sort::natural(key(a), key(b)).then_with(|| self.name_of(a).cmp(self.name_of(b)));
+            let chosen = match order.by {
+                Column::Name => by_name(),
+                Column::Date => a.modified.cmp(&b.modified),
+                Column::Type => rank(a).cmp(&rank(b)),
+                Column::Size => a.size.cmp(&b.size),
+            };
             (a.kind == Kind::File)
                 .cmp(&(b.kind == Kind::File))
-                .then_with(|| sort::natural(key(a), key(b)))
-                .then_with(|| self.name_of(a).cmp(self.name_of(b)))
+                .then(if order.descending {
+                    chosen.reverse()
+                } else {
+                    chosen
+                })
+                .then_with(|| match order.by {
+                    Column::Name => Ordering::Equal,
+                    _ => by_name(),
+                })
         });
         self.entries = entries;
     }
 
+    /// The place of each extension when their type names are in order.
+    fn type_ranks<'a>(
+        &self,
+        key: &impl Fn(&Entry) -> &'a [u16],
+        type_names: TypeNames,
+    ) -> HashMap<&'a [u16], usize> {
+        let mut named = HashMap::new();
+        for e in self.entries.iter().filter(|e| e.kind == Kind::File) {
+            let ext = extension(key(e));
+            named.entry(ext).or_insert_with(|| {
+                let mut folded = Vec::new();
+                sort::fold_into(&type_names(Some(ext)), &mut folded);
+                folded
+            });
+        }
+        let mut order: Vec<_> = named.into_iter().collect();
+        order.sort_unstable_by(|a, b| sort::natural(&a.1, &b.1).then_with(|| a.1.cmp(&b.1)));
+        // Extensions with the same type name (jpg and jpeg) belong together.
+        let mut rank = 0;
+        let mut ranks = HashMap::with_capacity(order.len());
+        for i in 0..order.len() {
+            rank += (i > 0 && order[i].1 != order[i - 1].1) as usize;
+            ranks.insert(order[i].0, rank);
+        }
+        ranks
+    }
+
     fn shrink(&mut self) {
-        self.names.shrink_to_fit();
-        self.entries.shrink_to_fit();
+        Arc::make_mut(&mut self.names).shrink_to_fit();
+        Arc::make_mut(&mut self.entries).shrink_to_fit();
     }
 }
 
-/// Reads a folder. Returns `None` if `cancelled` became true on the way.
+/// Reads a folder, in no particular order. Returns `None` if `cancelled` became true on the way.
 pub fn read_folder(
     path: &Path,
     show_hidden: bool,
@@ -121,31 +257,70 @@ pub fn read_folder(
             return Ok(None);
         }
         let entry = entry?;
-        let (is_folder, hidden) = traits(&entry);
-        if hidden && !show_hidden {
-            continue;
+        let name = wide(&entry.file_name());
+        let (facts, hidden) = facts(&entry, &name);
+        if !hidden || show_hidden {
+            list.push(&name, facts);
         }
-        let kind = if is_folder { Kind::Folder } else { Kind::File };
-        list.push(&wide(&entry.file_name()), kind);
     }
-    list.sort();
     list.shrink();
     Ok(Some(list))
 }
 
+/// Files that carry their own icon instead of the one of their type.
+fn carries_icon(name: &[u16]) -> bool {
+    let ext = extension(name);
+    [
+        "exe",
+        "lnk",
+        "url",
+        "ico",
+        "cur",
+        "ani",
+        "scr",
+        "appref-ms",
+        "website",
+    ]
+    .iter()
+    .any(|e| e.len() == ext.len() && e.bytes().zip(ext).all(|(a, &b)| a as u16 == sort::fold(b)))
+}
+
 #[cfg(windows)]
-fn traits(e: &std::fs::DirEntry) -> (bool, bool) {
+fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
     use std::os::windows::fs::MetadataExt;
+    const READ_ONLY: u32 = 0x1;
     const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
     const DIRECTORY: u32 = 0x10;
     // On Windows this comes with the listing and costs no extra disk access.
-    let attributes = e.metadata().map(|m| m.file_attributes()).unwrap_or(0);
-    (attributes & DIRECTORY != 0, attributes & HIDDEN != 0)
+    let Ok(m) = e.metadata() else {
+        return (Facts::new(Kind::File), false);
+    };
+    let has = |bits| m.file_attributes() & bits != 0;
+    let folder = has(DIRECTORY);
+    let facts = Facts {
+        kind: if folder { Kind::Folder } else { Kind::File },
+        // Windows marks folders that have settings of their own with one of these.
+        own_icon: if folder {
+            has(READ_ONLY | SYSTEM)
+        } else {
+            carries_icon(name)
+        },
+        modified: m.last_write_time(),
+        size: if folder { 0 } else { m.file_size() },
+    };
+    (facts, has(HIDDEN))
 }
 
 #[cfg(not(windows))]
-fn traits(e: &std::fs::DirEntry) -> (bool, bool) {
-    (e.path().is_dir(), false)
+fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
+    let folder = e.path().is_dir();
+    let facts = Facts {
+        own_icon: !folder && carries_icon(name),
+        size: e.metadata().map_or(0, |m| if folder { 0 } else { m.len() }),
+        ..Facts::new(if folder { Kind::Folder } else { Kind::File })
+    };
+    (facts, false)
 }
 
 #[cfg(windows)]
@@ -182,6 +357,100 @@ mod tests {
             .collect()
     }
 
+    fn by(l: &mut Listing, by: Column, descending: bool) -> Vec<String> {
+        l.sort(Order { by, descending }, &mut |ext| match ext {
+            Some(e) if e == w("jpg") || e == w("jpeg") => w("A picture"),
+            Some(e) => e.to_vec(),
+            None => vec![],
+        });
+        names(l)
+    }
+
+    #[test]
+    fn sorts_by_any_column_with_folders_first() {
+        let mut l = Listing::default();
+        for (n, kind, modified, size) in [
+            ("b.txt", Kind::File, 30, 5),
+            ("a.jpeg", Kind::File, 10, 9),
+            ("c.JPG", Kind::File, 20, 5),
+            ("none", Kind::File, 40, 1),
+            ("old", Kind::Folder, 1, 0),
+            ("new", Kind::Folder, 99, 0),
+        ] {
+            let facts = Facts {
+                modified,
+                size,
+                ..Facts::new(kind)
+            };
+            l.push(&w(n), facts);
+        }
+        let shown = l.clone();
+        use Column::*;
+        for (column, descending, expected) in [
+            (
+                Name,
+                true,
+                ["old", "new", "none", "c.JPG", "b.txt", "a.jpeg"],
+            ),
+            (
+                Date,
+                false,
+                ["old", "new", "a.jpeg", "c.JPG", "b.txt", "none"],
+            ),
+            (
+                Date,
+                true,
+                ["new", "old", "none", "b.txt", "c.JPG", "a.jpeg"],
+            ),
+            (
+                Size,
+                false,
+                ["new", "old", "none", "b.txt", "c.JPG", "a.jpeg"],
+            ),
+            (
+                Size,
+                true,
+                ["new", "old", "a.jpeg", "b.txt", "c.JPG", "none"],
+            ),
+            (
+                Type,
+                false,
+                ["new", "old", "none", "a.jpeg", "c.JPG", "b.txt"],
+            ),
+            (
+                Type,
+                true,
+                ["new", "old", "b.txt", "a.jpeg", "c.JPG", "none"],
+            ),
+        ] {
+            assert_eq!(by(&mut l, column, descending), expected, "{column:?}");
+        }
+        // Sorting a copy leaves the one on screen alone.
+        assert_eq!(shown.name(0), w("b.txt"));
+    }
+
+    #[test]
+    fn clicking_a_column_twice_turns_it_around() {
+        let o = Order::default().click(Column::Date);
+        assert!(o.descending && !o.click(Column::Date).descending);
+        assert!(!o.click(Column::Name).descending);
+        assert!(Order::default().click(Column::Name).descending);
+    }
+
+    #[test]
+    fn extensions() {
+        for (name, ext) in [
+            ("a.tar.gz", "gz"),
+            (".gitignore", ""),
+            ("a.", ""),
+            ("a", ""),
+            ("", ""),
+        ] {
+            assert_eq!(extension(&w(name)), w(ext));
+        }
+        assert!(carries_icon(&w("Setup.EXE")) && !carries_icon(&w("exe")));
+    }
+
     #[test]
     fn folders_come_first_and_numbers_sort_by_value() {
         let mut l = Listing::default();
@@ -191,9 +460,9 @@ mod tests {
             ("Zoo", Kind::Folder),
             ("apple", Kind::Folder),
         ] {
-            l.push(&w(n), k);
+            l.push(&w(n), Facts::new(k));
         }
-        l.sort();
+        by(&mut l, Column::Name, false);
         assert_eq!(names(&l), ["apple", "Zoo", "photo2.jpg", "photo10.jpg"]);
         assert_eq!(l.find(&w("photo2.jpg")), Some(2));
     }
@@ -203,7 +472,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fe-listing-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         std::fs::write(dir.join("è bello.txt"), "x").unwrap();
-        let l = read_folder(&dir, false, || false).unwrap().unwrap();
+        let mut l = read_folder(&dir, false, || false).unwrap().unwrap();
+        assert_eq!(l, read_folder(&dir, false, || false).unwrap().unwrap());
+        by(&mut l, Column::Name, false);
+        assert_eq!(l.facts(1).size, 1);
         assert_eq!(names(&l), ["sub", "è bello.txt"]);
         assert_eq!(l.kind(0), Kind::Folder);
         assert!(read_folder(&dir, false, || true).unwrap().is_none());
