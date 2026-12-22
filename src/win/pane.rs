@@ -229,6 +229,9 @@ impl Pane {
     }
 
     pub fn hit(&self, area: &Area, x: f32, y: f32) -> Option<On> {
+        if area.title.contains(x, y) {
+            return Some(On::Title);
+        }
         if area.header.contains(x, y) {
             let x = x - area.header.x;
             let columns = self.columns();

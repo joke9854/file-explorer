@@ -123,6 +123,10 @@ struct Drag {
 struct Tab {
     panes: Vec<Pane>,
     active: usize,
+    /// The part of the room that the left one gets.
+    split: f32,
+    /// The second pane after it was closed, and which it was. It comes back as it was.
+    spare: Option<(usize, Pane)>,
 }
 
 impl Tab {
@@ -130,6 +134,8 @@ impl Tab {
         Tab {
             panes: vec![pane],
             active: 0,
+            split: 0.5,
+            spare: None,
         }
     }
 
@@ -162,6 +168,8 @@ struct App {
     tabs: Tabs<Tab>,
     tabs_scroll: f32,
     tab_drag: Option<TabDrag>,
+    /// The line between two panes is being dragged; from its left edge to the mouse.
+    divider_drag: Option<f32>,
     /// The picture of the last tab stays until the new one has its items.
     hold: bool,
     /// Where new tabs start.
@@ -219,6 +227,9 @@ struct Bench {
     intervals: Vec<f64>,
     /// What was found out about the grid, while measuring the list.
     report: String,
+    /// How long it took to show each of the other tabs, and when the last one was asked for.
+    tabs: Vec<f64>,
+    asked: Option<Instant>,
 }
 
 /// What the command line asks for.
@@ -315,6 +326,7 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
             tabs: Tabs::new(Tab::new(Pane::new(Visit::new(start)))),
             tabs_scroll: 0.0,
             tab_drag: None,
+            divider_drag: None,
             hold: false,
             home,
             focused: true,
@@ -348,6 +360,8 @@ fn start_window(start: Location, home: Location, options: Options) -> Result<()>
                 frames: vec![],
                 intervals: vec![],
                 report: String::new(),
+                tabs: vec![],
+                asked: None,
             }),
         };
         // Read the folder while the graphics start, so the first picture has content.
@@ -503,8 +517,8 @@ impl App {
             WM_SETCURSOR => {
                 let shape = match self.hover {
                     _ if lp.0 as u32 & 0xFFFF != HTCLIENT => return None,
-                    _ if self.drag.is_some() => IDC_SIZEWE,
-                    Some(Hit::Pane(_, On::Line(_))) => IDC_SIZEWE,
+                    _ if self.drag.is_some() || self.divider_drag.is_some() => IDC_SIZEWE,
+                    Some(Hit::Pane(_, On::Line(_)) | Hit::Divider) => IDC_SIZEWE,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
                     _ => return None,
                 };
@@ -551,6 +565,10 @@ impl App {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
+                    Some(Hit::Divider) => {
+                        self.tabs.now.split = 0.5;
+                        self.redraw();
+                    }
                     Some(Hit::Pane(p, On::Line(column))) => self.fit_column(p, column),
                     Some(Hit::Pane(p, On::Item(i)))
                         if p == self.tabs.now.active
@@ -565,6 +583,7 @@ impl App {
             WM_CAPTURECHANGED => {
                 self.grab = None;
                 self.drag = None;
+                self.divider_drag = None;
                 if self.tab_drag.take().is_some() {
                     self.redraw();
                 }
@@ -573,6 +592,10 @@ impl App {
                 }
             }
             WM_XBUTTONUP => {
+                let (x, y) = self.to_view(point(lp));
+                if let Some(Hit::Pane(p, _)) = self.hit(x, y) {
+                    self.activate(p);
+                }
                 match (wp.0 >> 16) as u16 {
                     XBUTTON1 => self.back(),
                     XBUTTON2 => self.forward(),
@@ -658,6 +681,7 @@ impl App {
         change(&mut self.tabs);
         self.grab = None;
         self.drag = None;
+        self.divider_drag = None;
         for p in 0..self.tabs.now.panes.len() {
             self.items_replaced(p);
             self.load(p);
@@ -726,12 +750,76 @@ impl App {
                 self.show_tab(last);
             }
             VK_W => self.close_tab(self.tabs.at()),
+            VK_P => self.switch_dual(),
             VK_TAB => self.next_tab(held(VK_SHIFT)),
             VK_9 => self.show_tab(self.tabs.len() - 1),
             _ if (VK_1.0..VK_9.0).contains(&key.0) => self.show_tab((key.0 - VK_1.0) as usize),
             _ => return false,
         }
         true
+    }
+
+    // Panes -----------------------------------------------------------------
+
+    /// Makes keys, path bar and sidebar be about this pane.
+    fn activate(&mut self, p: usize) {
+        if p != self.tabs.now.active && p < self.tabs.now.panes.len() {
+            self.tabs.now.active = p;
+            self.active_changed();
+            self.redraw();
+        }
+    }
+
+    /// The active pane is another one, or somewhere else.
+    fn active_changed(&mut self) {
+        self.typed.clear();
+        self.edit = None;
+        self.parts = path::parts(self.tabs.now.pane().here());
+        self.part_widths.clear();
+        let title = path::label(self.tabs.now.pane().here());
+        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
+    }
+
+    /// Shows a second pane, or only the active one. A new pane starts in the same folder.
+    fn switch_dual(&mut self) {
+        let tab = &mut self.tabs.now;
+        let view = &tab.pane().view;
+        let visible = view.grid.visible(view.scroll);
+        let seen = view.selected.is_some_and(|i| visible.contains(&i));
+        let opened = if tab.panes.len() == 1 {
+            let spare = tab.spare.take();
+            let new = || (1, tab.pane().like(Visit::new(tab.pane().here().clone())));
+            let (p, pane) = spare.unwrap_or_else(new);
+            tab.panes.insert(p, pane);
+            tab.active = p;
+            Some(p)
+        } else {
+            let other = 1 - tab.active;
+            let mut pane = tab.panes.remove(other);
+            pane.sleep();
+            tab.spare = Some((other, pane));
+            tab.active = 0;
+            None
+        };
+        self.grab = None;
+        self.drag = None;
+        self.divider_drag = None;
+        self.hover = None;
+        for p in 0..self.tabs.now.panes.len() {
+            // What is prepared belongs to a place on screen, and these have changed places.
+            self.items_replaced(p);
+            self.measure_selection(p);
+        }
+        // With another width the selected item may have moved out of sight.
+        self.fit();
+        if seen {
+            self.selection_changed(opened.map_or(0, |p| 1 - p), false);
+        }
+        self.active_changed();
+        if let Some(p) = opened {
+            self.load(p);
+        }
+        self.redraw();
     }
 
     /// The folder something on screen leads to.
@@ -776,11 +864,7 @@ impl App {
         self.hide_tip();
         self.hover = None;
         if p == self.tabs.now.active {
-            self.typed.clear();
-            self.edit = None;
-            self.parts = path::parts(self.tabs.now.pane().here());
-            self.part_widths.clear();
-            self.update_title();
+            self.active_changed();
         }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
         self.tabs.now.panes[p].load(&self.post, self.show_hidden);
@@ -1027,11 +1111,6 @@ impl App {
         }
     }
 
-    fn update_title(&self) {
-        let title = path::label(self.tabs.now.pane().here());
-        let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
-    }
-
     // Input -----------------------------------------------------------------
 
     fn to_view(&self, p: POINT) -> (f32, f32) {
@@ -1049,6 +1128,9 @@ impl App {
             if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
                 return Some(buttons[n]);
             }
+            if frame.dual().contains(x, y) {
+                return Some(Hit::Dual);
+            }
             if frame.switch().contains(x, y) {
                 return Some(Hit::Switch);
             }
@@ -1063,9 +1145,12 @@ impl App {
         if side.contains(x, y) {
             return self.sidebar.hit(x, y - side.y, side.w).map(Hit::Side);
         }
+        if frame.divider().is_some_and(|d| d.contains(x, y)) {
+            return Some(Hit::Divider);
+        }
         let mut panes = self.tabs.now.panes.iter().enumerate();
         panes.find_map(|(p, pane)| {
-            let on = pane.hit(&frame.pane(), x, y)?;
+            let on = pane.hit(&frame.pane(p), x, y)?;
             Some(Hit::Pane(p, on))
         })
     }
@@ -1125,7 +1210,7 @@ impl App {
             }
         }
         if let Some(d) = &self.drag {
-            let items = self.frame().pane().items;
+            let items = self.frame().pane(d.pane).items;
             let start = d
                 .began
                 .iter()
@@ -1137,6 +1222,11 @@ impl App {
             self.redraw();
             return;
         }
+        if let Some(offset) = self.divider_drag {
+            self.tabs.now.split = self.frame().split_at(x - offset);
+            self.redraw();
+            return;
+        }
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
@@ -1145,7 +1235,7 @@ impl App {
             return;
         }
         if let Some((p, grab)) = self.grab {
-            let area = self.frame().pane();
+            let area = self.frame().pane(p);
             let pane = &mut self.tabs.now.panes[p];
             if let Some(thumb) = pane.thumb(&area) {
                 let travel = area.items.h - thumb.h;
@@ -1176,7 +1266,14 @@ impl App {
             self.stop_editing();
         }
         match hit {
-            Some(Hit::Pane(p, on)) => self.pane_down(p, on, x, y),
+            Some(Hit::Pane(p, on)) => {
+                self.activate(p);
+                self.pane_down(p, on, x, y);
+            }
+            Some(Hit::Divider) => {
+                self.divider_drag = self.frame().divider().map(|d| x - d.x);
+                unsafe { SetCapture(self.hwnd) };
+            }
             Some(Hit::Title(Part::Tab(i))) => self.tab_down(i, x),
             // A finger has no way to see first that it is on a cross.
             Some(Hit::Title(Part::Cross(i))) if i != self.tabs.at() && touched() => {
@@ -1216,7 +1313,7 @@ impl App {
     }
 
     fn pane_down(&mut self, p: usize, on: On, x: f32, y: f32) {
-        let area = self.frame().pane();
+        let area = self.frame().pane(p);
         let pane = &mut self.tabs.now.panes[p];
         match on {
             On::Scrollbar => {
@@ -1252,14 +1349,14 @@ impl App {
                 pane.view.selected = None;
                 self.selection_changed(p, true);
             }
-            On::Empty | On::Column(_) => {}
+            On::Empty | On::Column(_) | On::Title => {}
         }
     }
 
     fn mouse_up(&mut self, p: POINT) {
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting);
-        let dragging_tab = self.tab_drag.take().is_some();
-        if self.grab.take().is_some() || self.drag.take().is_some() || dragging_tab || selecting {
+        let dragging = self.tab_drag.take().is_some() || self.divider_drag.take().is_some();
+        if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
             if let Some(e) = &mut self.edit {
@@ -1277,6 +1374,7 @@ impl App {
                 Some(Hit::Forward) => self.forward(),
                 Some(Hit::Up) => self.up(),
                 Some(Hit::Switch) => self.switch_view(),
+                Some(Hit::Dual) => self.switch_dual(),
                 Some(Hit::Path) => self.edit_path(),
                 Some(Hit::Pane(p, On::Column(c))) => self.sort_by(p, c),
                 Some(Hit::Title(Part::New)) => {
@@ -1325,7 +1423,11 @@ impl App {
     /// The mouse has rested for a moment: shows the full name if it had to be cut.
     fn show_tip(&mut self) {
         let (x, y) = self.mouse;
-        if self.tab_drag.is_some() || self.drag.is_some() || self.grab.is_some() {
+        if self.tab_drag.is_some()
+            || self.divider_drag.is_some()
+            || self.drag.is_some()
+            || self.grab.is_some()
+        {
             return;
         }
         if let Some(text) = self.hover.and_then(|h| self.tip_text(h, x)) {
@@ -1339,10 +1441,11 @@ impl App {
             Hit::Pane(p, On::Item(i)) => {
                 let pane = &self.tabs.now.panes[p];
                 let name = *pane.columns().first()?;
-                let on_name = x < self.frame().pane().items.x + name.1 + name.2;
+                let on_name = x < self.frame().pane(p).items.x + name.1 + name.2;
                 let cut = on_name && self.renderer.as_ref()?.is_cut(p, i);
                 cut.then(|| render::shown_name(&pane.view, &self.sidebar, i).0.into())
             }
+            Hit::Pane(p, On::Title) => Some(path::full(self.tabs.now.panes[p].here())),
             Hit::Title(Part::Tab(i)) => {
                 let panes = &self.tabs.get(i)?.panes;
                 let paths: Vec<_> = panes.iter().map(|p| path::full(p.here())).collect();
@@ -1499,7 +1602,7 @@ impl App {
             );
         }
         let notch = match lines {
-            u32::MAX => self.frame().pane().items.h as f64 * 0.9,
+            u32::MAX => self.frame().pane(0).items.h as f64 * 0.9,
             n => n as f64 * 36.0,
         };
         let mut source = INPUT_MESSAGE_SOURCE::default();
@@ -1550,6 +1653,10 @@ impl App {
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
         if ctrl && self.tab_key(key) {
+            return true;
+        }
+        if key == VK_F6 || (key == VK_TAB && self.edit.is_none()) {
+            self.activate(1 - self.tabs.now.active);
             return true;
         }
         let info = key == VK_F12 || (ctrl && key == VK_I);
@@ -1669,18 +1776,20 @@ impl App {
         Frame {
             width: w as f32 * scale,
             height: h as f32 * scale,
+            split: (self.tabs.now.panes.len() > 1).then_some(self.tabs.now.split),
         }
     }
 
     /// Matches the contents to the window's current size.
     fn fit(&mut self) {
-        let items = self.frame().pane().items;
+        let frame = self.frame();
         self.scroll_sidebar(0.0);
         let mut strip = self.strip();
         strip.scroll_by(0.0);
         self.tabs_scroll = strip.scroll;
         for p in 0..self.tabs.now.panes.len() {
             let pane = &mut self.tabs.now.panes[p];
+            let items = frame.pane(p).items;
             pane.view.resize(items.w, items.h);
             // Names in the list are cut elsewhere when the window gets wider.
             let r = self.renderer.as_mut();
@@ -1795,7 +1904,9 @@ impl App {
         let frame = self.frame();
         let panes = self.tabs.now.panes.iter().enumerate();
         let panes = panes.map(|(p, pane)| PaneScene {
-            area: frame.pane(),
+            title: path::label(pane.here()),
+            active: p == self.tabs.now.active,
+            area: frame.pane(p),
             view: &pane.view,
             shown: &pane.shown,
             order: pane.order(),
@@ -1804,7 +1915,7 @@ impl App {
                 _ => None,
             },
             message: pane.message.as_deref(),
-            thumb: pane.thumb(&frame.pane()),
+            thumb: pane.thumb(&frame.pane(p)),
             widths: &pane.widths,
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });
@@ -1846,6 +1957,24 @@ impl App {
 
     fn bench_step(&mut self) -> bool {
         let started = Instant::now();
+        // First every tab once, until the first one is shown again.
+        if self.tabs.len() > 1
+            && let Some(mut b) = self.bench.take()
+        {
+            if let Some(asked) = b.asked.take() {
+                self.paint();
+                b.tabs.push(asked.elapsed().as_secs_f64() * 1000.0);
+            }
+            let more = b.tabs.len() < self.tabs.len();
+            if more {
+                b.asked = Some(Instant::now());
+            }
+            self.bench = Some(b);
+            if more {
+                self.next_tab(false);
+                return true;
+            }
+        }
         let n = self.bench.as_ref().map_or(0, |b| b.frames.len());
         // Mostly steady scrolling, with a jump to somewhere new now and then.
         for pane in &mut self.tabs.now.panes {
@@ -1875,12 +2004,24 @@ impl App {
         let view = if list { "list" } else { "grid" };
         let before = std::mem::take(&mut b.report);
         let before = if before.is_empty() {
-            format!(
+            let panes = self.tabs.now.panes.iter();
+            let items: Vec<_> = panes.map(|p| p.view.items.len().to_string()).collect();
+            let mut out = format!(
                 "items: {}\nstart to first picture: {:.0} ms\nreading the folder: {:.1} ms\n",
-                self.tabs.now.pane().view.items.len(),
+                items.join(" and "),
                 self.stats.startup.unwrap_or(0.0),
                 self.tabs.now.pane().took,
-            )
+            );
+            if !b.tabs.is_empty() {
+                let t = summary(&mut b.tabs);
+                out += &format!(
+                    "{} tabs: showing another one: {:.1} ms typical, {:.1} ms worst\n",
+                    self.tabs.len(),
+                    t.0,
+                    t.2
+                );
+            }
+            out
         } else {
             before
         };
@@ -1901,7 +2042,10 @@ impl App {
             b.report = report;
             b.frames.clear();
             b.intervals.clear();
-            self.switch_view();
+            for p in 0..self.tabs.now.panes.len() {
+                self.activate(p);
+                self.switch_view();
+            }
             return true;
         }
         let _ = std::fs::write(&b.output, report);

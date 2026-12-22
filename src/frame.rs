@@ -12,6 +12,11 @@ pub const SCROLLBAR: f32 = 14.0;
 const SIDEBAR: f32 = 200.0;
 /// Below this width the items need the room more than the sidebar does.
 const SIDEBAR_FROM: f32 = 620.0;
+/// How much wider it must be for two panes.
+const SECOND_PANE: f32 = 220.0;
+const PANE_TITLE: f32 = 28.0;
+const DIVIDER: f32 = 7.0;
+const NARROWEST_PANE: f32 = 150.0;
 const BUTTON: f32 = 32.0;
 const PATH_LEFT: f32 = 124.0;
 
@@ -19,11 +24,15 @@ const PATH_LEFT: f32 = 124.0;
 pub struct Frame {
     pub width: f32,
     pub height: f32,
+    /// The part of the room that the left one of two panes gets; `None` with a single pane.
+    pub split: Option<f32>,
 }
 
 /// Where the parts of one pane are.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
+    /// The name of the folder; without height when there is a single pane.
+    pub title: Rect,
     /// The titles of the columns.
     pub header: Rect,
     /// The items, without the scrollbar at their right.
@@ -51,7 +60,12 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 
 impl Frame {
     pub fn sidebar(&self) -> Rect {
-        let w = if self.width >= SIDEBAR_FROM {
+        let more = if self.split.is_some() {
+            SECOND_PANE
+        } else {
+            0.0
+        };
+        let w = if self.width >= SIDEBAR_FROM + more {
             SIDEBAR
         } else {
             0.0
@@ -59,13 +73,56 @@ impl Frame {
         rect(0.0, TOP, w, self.height - TOP)
     }
 
-    /// The room for a pane.
-    pub fn pane(&self) -> Area {
+    /// Everything the panes share.
+    fn room(&self) -> Rect {
         let x = self.sidebar().w;
-        let y = TOP + HEADER;
+        rect(x, TOP, self.width - x, self.height - TOP)
+    }
+
+    /// The width for both panes together, without the line between them.
+    fn both(&self) -> f32 {
+        (self.room().w - DIVIDER).max(0.0)
+    }
+
+    fn left_width(&self, split: f32) -> f32 {
+        let least = NARROWEST_PANE.min(self.both() / 2.0);
+        (self.both() * split)
+            .round()
+            .clamp(least, self.both() - least)
+    }
+
+    /// The space between two panes, which can be dragged.
+    pub fn divider(&self) -> Option<Rect> {
+        let room = self.room();
+        let x = room.x + self.left_width(self.split?);
+        Some(rect(x, room.y, DIVIDER, room.h))
+    }
+
+    /// How the room is divided when the left edge of the divider is at `x`.
+    pub fn split_at(&self, x: f32) -> f32 {
+        let part = (x - self.room().x) / self.both().max(1.0);
+        self.left_width(part) / self.both().max(1.0)
+    }
+
+    /// The left pane is 0 and the right one 1.
+    pub fn pane(&self, p: usize) -> Area {
+        let room = self.room();
+        let (x, w, title) = match self.split {
+            None => (room.x, room.w, 0.0),
+            Some(split) => {
+                let left = self.left_width(split);
+                if p == 0 {
+                    (room.x, left, PANE_TITLE)
+                } else {
+                    (room.x + left + DIVIDER, self.both() - left, PANE_TITLE)
+                }
+            }
+        };
+        let y = room.y + title + HEADER;
         Area {
-            header: rect(x, TOP, self.width - x, HEADER),
-            items: rect(x, y, self.width - x - SCROLLBAR, self.height - y),
+            title: rect(x, room.y, w, title),
+            header: rect(x, room.y + title, w, HEADER),
+            items: rect(x, y, w - SCROLLBAR, self.height - y),
         }
     }
 
@@ -79,9 +136,18 @@ impl Frame {
         rect(self.width - BUTTON - 8.0, TITLE + 7.0, BUTTON, 30.0)
     }
 
+    /// Shows one or two panes.
+    pub fn dual(&self) -> Rect {
+        let next = self.switch();
+        Rect {
+            x: next.x - BUTTON - 4.0,
+            ..next
+        }
+    }
+
     /// The path bar, with room for the number of items beside it.
     pub fn path(&self, count_width: f32) -> Rect {
-        let right = self.switch().x - 12.0 - count_width;
+        let right = self.dual().x - 12.0 - count_width;
         rect(PATH_LEFT, TITLE + 7.0, right - 12.0 - PATH_LEFT, 30.0)
     }
 }
@@ -305,11 +371,49 @@ mod tests {
     #[test]
     fn no_part_has_a_negative_size() {
         for (width, height) in [(0.0, 0.0), (150.0, 60.0), (619.0, 400.0), (1920.0, 1080.0)] {
-            let f = Frame { width, height };
-            for r in [f.sidebar(), f.pane().header, f.pane().items, f.path(80.0)] {
-                assert!(r.w >= 0.0 && r.h >= 0.0);
+            for split in [None, Some(0.0), Some(0.3), Some(1.0)] {
+                let f = Frame {
+                    width,
+                    height,
+                    split,
+                };
+                let (a, b) = (f.pane(0), f.pane(1));
+                for r in [
+                    f.sidebar(),
+                    a.title,
+                    a.header,
+                    a.items,
+                    b.title,
+                    b.header,
+                    b.items,
+                    f.path(80.0),
+                ] {
+                    assert!(r.w >= 0.0 && r.h >= 0.0);
+                }
+                assert_eq!(a.items.x, f.sidebar().w);
             }
-            assert_eq!(f.pane().items.x, f.sidebar().w);
         }
+    }
+
+    #[test]
+    fn two_panes_share_the_room() {
+        let mut f = Frame {
+            width: 1200.0,
+            height: 700.0,
+            split: Some(0.5),
+        };
+        for x in [-100.0, 420.0, 700.0, 5000.0] {
+            f.split = Some(f.split_at(x));
+            let (a, line, b) = (f.pane(0), f.divider().unwrap(), f.pane(1));
+            assert!(a.header.w >= NARROWEST_PANE && b.header.w >= NARROWEST_PANE);
+            assert_eq!(a.header.x + a.header.w, line.x);
+            assert_eq!(line.x + line.w, b.header.x);
+            assert!((b.header.x + b.header.w - 1200.0).abs() < 0.01);
+            assert!((f.split_at(line.x) - f.split.unwrap()).abs() < 0.01);
+        }
+        f.split = Some(f.split_at(700.0));
+        assert_eq!(f.divider().unwrap().x, 700.0);
+        f.split = None;
+        assert_eq!((f.divider(), f.pane(0).title.h), (None, 0.0));
     }
 }

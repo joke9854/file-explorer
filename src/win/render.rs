@@ -45,6 +45,8 @@ const FAINT: u32 = 0x55585F;
 const HOVER: u32 = 0x2A2C32;
 const HOVER_BAR: u32 = 0x34373E;
 const SELECTED: u32 = 0x2C4A63;
+/// In the pane that is not active.
+const SELECTED_DIM: u32 = 0x33363E;
 const ACCENT: u32 = 0x5AA9E6;
 const ALMOST_FULL: u32 = 0xD9574A;
 const PROBLEM: u32 = 0xF0A39A;
@@ -64,6 +66,10 @@ pub enum Hit {
     Up,
     /// Between grid and list.
     Switch,
+    /// Between one and two panes.
+    Dual,
+    /// The line between two panes.
+    Divider,
     /// A part of the path.
     Part(usize),
     /// The rest of the path bar.
@@ -76,6 +82,8 @@ pub enum Hit {
 /// The parts of a pane.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum On {
+    /// The name of the folder, when there are two panes.
+    Title,
     Column(Column),
     /// The line at the right of a column's title.
     Line(Column),
@@ -125,6 +133,10 @@ pub struct Scene<'a> {
 }
 
 pub struct PaneScene<'a> {
+    /// The name of its folder.
+    pub title: String,
+    /// Whether this is the pane that keys and path bar are about.
+    pub active: bool,
     pub area: Area,
     pub view: &'a View,
     /// The folder the items came from and its number, which changes with every folder opened.
@@ -693,6 +705,16 @@ impl Renderer {
             for p in 0..scene.panes.len() {
                 items = items.and(self.pane(scene, p));
             }
+            if let Some(space) = scene.frame.divider() {
+                self.fill(space, SIDE);
+                let line = Rect {
+                    x: self.snap(space.x + space.w / 2.0),
+                    w: 1.0,
+                    ..space
+                };
+                let hot = scene.hover == Some(Hit::Divider);
+                self.fill(line, if hot { ACCENT } else { FAINT });
+            }
             self.sidebar(scene);
             self.toolbar(scene);
             self.title(scene);
@@ -900,9 +922,8 @@ impl Renderer {
         let pane = &scene.panes[p];
         let area = pane.area;
         let whole = Rect {
-            w: area.header.w,
-            h: area.header.h + area.items.h,
-            ..area.header
+            h: area.title.h + area.header.h + area.items.h,
+            ..area.title
         };
         unsafe {
             self.context
@@ -910,12 +931,32 @@ impl Renderer {
         }
         let items = self.items(scene, p);
         self.header(pane);
+        self.pane_title(pane);
         if let Some(thumb) = pane.thumb {
             let hot = pane.hover == Some(On::Scrollbar);
             self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
         }
         unsafe { self.context.PopAxisAlignedClip() };
         items
+    }
+
+    /// Which folder it shows, and whether it is the active one.
+    fn pane_title(&self, pane: &PaneScene) {
+        let r = pane.area.title;
+        if r.h == 0.0 {
+            return;
+        }
+        self.fill(r, if pane.active { SELECTED } else { SIDE });
+        if pane.active {
+            self.fill(Rect { h: 2.0, ..r }, ACCENT);
+        }
+        let text = Rect {
+            x: r.x + 12.0,
+            w: (r.w - 24.0).max(0.0),
+            ..r
+        };
+        let rgb = if pane.active { TEXT } else { DIM };
+        self.text(&pane.title, &self.cell_format, text, rgb);
     }
 
     fn items(&mut self, scene: &Scene, p: usize) -> Result<()> {
@@ -947,6 +988,7 @@ impl Renderer {
             r.y += area.y;
             r
         };
+        let mark = if pane.active { SELECTED } else { SELECTED_DIM };
         let mut on_top = None;
         for i in visible {
             if !self.texts[p].items.contains_key(&i) {
@@ -964,7 +1006,7 @@ impl Renderer {
                 continue;
             }
             if selected {
-                self.round(r, 6.0, SELECTED);
+                self.round(r, 6.0, mark);
             } else if pane.hover == Some(On::Item(i)) {
                 self.round(r, 6.0, HOVER);
             }
@@ -976,7 +1018,7 @@ impl Renderer {
         if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
             let more = lines.saturating_sub(grid::MAX_LINES);
             r.h += more as f32 * LINE_HEIGHT;
-            self.round(r, 6.0, SELECTED);
+            self.round(r, 6.0, mark);
             let (x, y) = self.item(p, pane, i, r);
             if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, TEXT);
@@ -1236,10 +1278,10 @@ impl Renderer {
                     line(&[(-4.5, 5.0), (5.0, -4.5)]);
                 }
                 _ if scene.maximized => {
-                    square(&line, -4.5, -2.5, 7.0);
+                    square(&line, -4.5, -2.5, 7.0, 7.0);
                     line(&[(-2.5, -4.5), (4.5, -4.5), (4.5, 2.5)]);
                 }
-                _ => square(&line, -4.5, -4.5, 9.0),
+                _ => square(&line, -4.5, -4.5, 9.0, 9.0),
             }
         }
     }
@@ -1330,6 +1372,15 @@ impl Renderer {
                 }
             }
         }
+
+        let r = frame.dual();
+        if scene.hover == Some(Hit::Dual) {
+            self.round(r, 5.0, HOVER_BAR);
+        }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let rgb = if scene.panes.len() > 1 { ACCENT } else { TEXT };
+        square(&|p| self.line(p, rgb), x - 7.0, y - 5.5, 14.0, 11.0);
+        self.line(&[(x, y - 5.0), (x, y + 5.0)], rgb);
 
         // The picture shows what a click leads to.
         let r = frame.switch();
@@ -1565,8 +1616,8 @@ pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [
     }
 }
 
-fn square(line: &impl Fn(&[(f32, f32)]), x: f32, y: f32, size: f32) {
-    let (right, below) = (x + size, y + size);
+fn square(line: &impl Fn(&[(f32, f32)]), x: f32, y: f32, w: f32, h: f32) {
+    let (right, below) = (x + w, y + h);
     line(&[(x, y), (right, y), (right, below), (x, below), (x, y)]);
 }
 
