@@ -79,9 +79,18 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size and text size, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 3 are done and in `main` (0.3.1). 0.3.0 was tried on the test PC; 0.3.1 with the Home page is with the
-person, and what they find goes into the next version. Milestone 4 is built as 0.4.0 on its
-branch and waits to be tried.
+Status: milestones 1 to 3 are done and in `main` (0.3.1). Milestone 4 was tried on the test PC as 0.4.0; 0.4.1 answers what was
+found there: scrolling, and what the Home page shows.
+
+Milestone 4 (0.4.0) on the test PC:
+
+- In a photo folder: start 195 ms, reading 0.7 ms, a frame 2.48 ms, memory 21.9 MB, memory for graphics 31.3 MB, 180 thumbnails kept
+  (3.3 MB). In a recording later: 254 thumbnails (4.6 MB), 16.3 MB and 32.5 MB.
+- Thumbnails appear quickly, are sharp on both screens, and pinching changes their size. Videos have them; PDFs do not, which is fine
+  until the preview pane shows them.
+- "Safely remove" works, but everything was always loaded before it could be clicked. Removing while loading stays untested.
+- Scrolling was not smooth enough: "i think there is something wrong with it but i can't put a pin on it."
+- Home is what the person had in mind, but "maybe remove the user folder and the SSds from the page."
 
 Milestone 3 (0.3.0) on the test PC:
 
@@ -254,6 +263,23 @@ same: 6.4 MB on Home, 13.4 MB with 50,000 files. Drawing a frame takes 1.15 inst
 
 Still to be seen on the test PC: speed and memory with a real graphics card, real videos and documents, sharpness above 100% scaling,
 the pinch on the touchpad, and "Safely remove" of a real stick while its thumbnails are being made.
+
+Smooth scrolling (0.4.1), all in `motion.rs`:
+
+- **What was wrong.** The highlight stayed on the old tile while the page moved. A movement started at full speed and crept at the end.
+  Its clock started again at every click of the wheel. And every click, and every thumbnail that arrived, drew the page once more at the
+  place where it was, which cost a refresh of the screen each time.
+- **The curve** takes 0.2 s, as browsers do (Chromium: 0.1 to 0.2 s, keeping the speed when another click comes). It speeds up for a
+  third of that time. Turning around starts at once, without going on in the old direction first.
+- **The clock counts refreshes of the screen**, not the moments at which the program happened to run. Their length comes from what
+  Windows says about frames really shown, and until then from the settings of the screen the window is on.
+- **While the page moves only the movement draws.** Whatever else changed is in its next frame.
+- **What is under the mouse is found out for every frame**, however the page moved.
+- **The touchpad is as before:** its small steps are shown directly, at the same speed.
+- The panel counts missed refreshes from what was really shown. The touchpad is left out, since its pauses look the same.
+
+The Home page (0.4.1): the usual folders without the person's own one, then the favourites. The own folder can be made a favourite.
+Where the sidebar has no room, an item for This PC takes its place as the way to the drives.
 
 ### Safety rules for milestone 7
 
