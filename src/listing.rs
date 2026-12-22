@@ -27,6 +27,18 @@ impl Location {
         }
     }
 
+    /// The letter of the drive it is on; network places have none.
+    pub fn drive(&self) -> Option<char> {
+        let Location::Folder(p) = self else {
+            return None;
+        };
+        let text = p.to_string_lossy();
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        let mut chars = text.chars();
+        let letter = chars.next().filter(char::is_ascii_alphabetic)?;
+        (chars.next() == Some(':')).then_some(letter.to_ascii_uppercase())
+    }
+
     /// The name this location has inside its parent.
     pub fn name(&self) -> Option<Vec<u16>> {
         match self {
@@ -170,6 +182,17 @@ impl Listing {
 
     pub fn find(&self, name: &[u16]) -> Option<usize> {
         (0..self.len()).find(|&i| self.name(i) == name)
+    }
+
+    /// The items with the most characters in their names, in no particular order.
+    pub fn longest(&self, count: usize) -> Vec<usize> {
+        let mut found: Vec<usize> = (0..self.len()).collect();
+        if count < found.len() {
+            let length = |i: &usize| std::cmp::Reverse(self.entries[*i].name_len);
+            found.select_nth_unstable_by_key(count, length);
+            found.truncate(count);
+        }
+        found
     }
 
     /// Folders first, whatever the order; equal items are ordered by name, in the way a
@@ -458,6 +481,27 @@ mod tests {
             assert!(!has_own_icon(0x20 | online, &file));
             assert!(!has_own_icon(0x11 | online, &folder));
         }
+    }
+
+    #[test]
+    fn finds_the_longest_names() {
+        let mut l = Listing::default();
+        for n in [3, 9, 1, 7, 5] {
+            l.push(&w(&"x".repeat(n)), Facts::new(Kind::File));
+        }
+        let mut two = l.longest(2);
+        two.sort();
+        assert_eq!(two, [1, 3]);
+        assert_eq!(l.longest(99).len(), 5);
+    }
+
+    #[test]
+    fn the_drive_a_folder_is_on() {
+        let of = |p: &str| Location::Folder(p.into()).drive();
+        assert_eq!(of(r"f:\photos"), Some('F'));
+        assert_eq!(of(r"\\?\C:\x"), Some('C'));
+        assert_eq!(of(r"\\nas\films"), None);
+        assert_eq!(Location::Drives.drive(), None);
     }
 
     #[test]

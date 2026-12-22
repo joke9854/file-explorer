@@ -125,6 +125,11 @@ fn drive_roots() -> impl Iterator<Item = String> {
         .map(|i| format!("{}:\\", (b'A' + i) as char))
 }
 
+/// Whether Windows knows this drive letter now. Does not ask the drive itself.
+pub fn drive_exists(letter: char) -> bool {
+    drive_roots().any(|root| root.starts_with(letter))
+}
+
 pub fn drive_items() -> Listing {
     let mut list = Listing::default();
     for root in drive_roots() {

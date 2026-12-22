@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
+use std::sync::Arc;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -20,7 +21,7 @@ use super::{shell, system};
 use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, Frame};
+use file_explorer::frame::{self, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{
     self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
@@ -44,6 +45,7 @@ const SELECTED: u32 = 0x2C4A63;
 const ACCENT: u32 = 0x5AA9E6;
 const ALMOST_FULL: u32 = 0xD9574A;
 const PROBLEM: u32 = 0xF0A39A;
+const TIP: u32 = 0x303238;
 const FOLDER: u32 = 0xD9A441;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
@@ -63,6 +65,8 @@ pub enum Hit {
     /// The rest of the path bar.
     Path,
     Column(Column),
+    /// The line at the right of a column's title.
+    Line(Column),
     Side(Spot),
     Item(usize),
     Scrollbar,
@@ -98,6 +102,11 @@ pub struct Scene<'a> {
     pub can_forward: bool,
     pub can_up: bool,
     pub thumb: Option<Rect>,
+    pub widths: &'a Widths,
+    /// The line being dragged.
+    pub dragged: Option<Column>,
+    /// The item whose full name to show, and where the mouse is.
+    pub tip: Option<(usize, f32, f32)>,
 }
 
 struct Name {
@@ -127,8 +136,8 @@ pub struct Renderer {
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
-    /// Whether names were prepared for the list, and how wide they may be.
-    shape: (bool, f32),
+    /// Whether names were prepared for the list, and for which columns.
+    shape: (bool, Vec<Shown>),
     items: HashMap<usize, Prepared>,
     /// The selected name in full, if it does not fit in its place.
     full: Option<(usize, Name)>,
@@ -271,7 +280,7 @@ impl Renderer {
                 ellipsis: metrics.width,
                 size,
                 dpi,
-                shape: (false, TEXT_WIDTH),
+                shape: (false, Vec::new()),
                 items: HashMap::new(),
                 full: None,
                 clusters: Vec::new(),
@@ -326,16 +335,16 @@ impl Renderer {
         self.full = None;
     }
 
-    /// Adapts to grid or list and its width. Returns whether names have to be measured again.
-    pub fn set_shape(&mut self, grid: &Grid) -> bool {
-        let width = if grid.list {
-            frame::list_name_width(grid.width)
+    /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
+    pub fn set_shape(&mut self, grid: &Grid, widths: &Widths) -> bool {
+        let columns = if grid.list {
+            frame::columns(true, grid.width, widths)
         } else {
-            TEXT_WIDTH
+            Vec::new()
         };
-        let changed = self.shape != (grid.list, width);
+        let changed = self.shape != (grid.list, columns.clone());
         if changed {
-            self.shape = (grid.list, width);
+            self.shape = (grid.list, columns);
             self.forget_names();
         }
         changed
@@ -372,65 +381,124 @@ impl Renderer {
         Ok(())
     }
 
-    /// `below` gets a line of its own under the name.
-    fn name_layout(&mut self, name: &[u16], below: &str, max_lines: usize) -> Result<Name> {
-        unsafe {
-            let plain = self
-                .write
-                .CreateTextLayout(name, &self.name_format, 1e6, 100.0)?;
-            self.clusters.resize(name.len(), Default::default());
-            let mut count = 0;
-            if !name.is_empty() {
-                plain.GetClusterMetrics(Some(&mut self.clusters), &mut count)?;
-            }
-            let clusters: Vec<Cluster> = self.clusters[..count as usize]
-                .iter()
-                .map(|c| Cluster {
-                    units: c.length,
-                    width: c.width,
-                })
-                .collect();
-            let (list, width) = self.shape;
-            let own_line = !below.is_empty() as usize;
-            let mut wrapped =
-                names::wrap(name, &clusters, width, max_lines - own_line, self.ellipsis);
-            if own_line > 0 {
-                wrapped.text.push(b'\n' as u16);
-                wrapped.text.extend(below.encode_utf16());
-                wrapped.lines += 1;
-            }
-            // Slightly wider than the wrapping width, for differences in letter spacing.
-            let layout =
-                self.write
-                    .CreateTextLayout(&wrapped.text, &self.name_format, width + 4.0, 1e4)?;
-            if list {
-                layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            }
-            Ok(Name {
-                layout,
-                lines: wrapped.lines,
-                shortened: wrapped.shortened,
-            })
+    /// The characters of a text and how wide they are.
+    fn measure(&mut self, text: &[u16]) -> Result<Vec<Cluster>> {
+        if text.is_empty() {
+            return Ok(Vec::new());
         }
+        self.clusters.resize(text.len(), Default::default());
+        let mut count = 0;
+        unsafe {
+            self.write
+                .CreateTextLayout(text, &self.name_format, 1e6, 100.0)?
+                .GetClusterMetrics(Some(&mut self.clusters), &mut count)?;
+        }
+        let measured = self.clusters[..count as usize].iter();
+        Ok(measured
+            .map(|c| Cluster {
+                units: c.length,
+                width: c.width,
+            })
+            .collect())
+    }
+
+    /// A name over several lines. `below` gets a line of its own under it.
+    fn name_layout(
+        &mut self,
+        name: &[u16],
+        below: &str,
+        width: f32,
+        max_lines: usize,
+    ) -> Result<Name> {
+        let clusters = self.measure(name)?;
+        let own_line = !below.is_empty() as usize;
+        let mut wrapped = names::wrap(name, &clusters, width, max_lines - own_line, self.ellipsis);
+        if own_line > 0 {
+            wrapped.text.push(b'\n' as u16);
+            wrapped.text.extend(below.encode_utf16());
+            wrapped.lines += 1;
+        }
+        // Slightly wider than the wrapping width, for differences in letter spacing.
+        let layout = unsafe {
+            self.write
+                .CreateTextLayout(&wrapped.text, &self.name_format, width + 4.0, 1e4)?
+        };
+        Ok(Name {
+            layout,
+            lines: wrapped.lines,
+            shortened: wrapped.shortened,
+        })
+    }
+
+    /// A name on one line, which ends in an ellipsis if there is no room for all of it.
+    fn list_name(&mut self, name: &[u16]) -> Result<Name> {
+        let width = frame::list_name_width(&self.shape.1);
+        let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
+        Ok(Name {
+            layout: self.cell(name, width)?,
+            lines: 1,
+            shortened: full > width,
+        })
+    }
+
+    /// Whether the name of an item on screen in the list had to be cut.
+    pub fn is_cut(&self, i: usize) -> bool {
+        self.shape.0 && self.items.get(&i).is_some_and(|p| p.name.shortened)
+    }
+
+    /// The width a column of the list needs for what is in it. In a big folder, only the longest
+    /// names and what is on screen are measured, which may miss a name by a few letters.
+    pub fn contents_width(
+        &mut self,
+        view: &View,
+        sidebar: &Sidebar,
+        column: Column,
+    ) -> Result<f32> {
+        const NAMES: usize = 60;
+        let mut widest = self.text_width_in(title(column), &self.cell_format) + 28.0;
+        let mut rows: Vec<usize> = view.grid.visible(view.scroll).collect();
+        if column == Column::Name {
+            rows.extend(view.items.longest(NAMES));
+        }
+        for i in rows {
+            let facts = view.items.facts(i);
+            let text: Cow<[u16]> = match column {
+                Column::Name => self.shown_name(view, sidebar, i).0,
+                Column::Date => system::date(facts.modified).encode_utf16().collect(),
+                Column::Size if facts.kind == Kind::File => {
+                    format::bytes(facts.size).encode_utf16().collect()
+                }
+                Column::Size => continue,
+                Column::Type => match known_type(view, i) {
+                    Some(name) => name.to_vec().into(),
+                    None => continue,
+                },
+            };
+            let besides = if column == Column::Name {
+                NAME_BESIDES
+            } else {
+                CELL_BESIDES
+            };
+            let width: f32 = self.measure(&text)?.iter().map(|c| c.width).sum();
+            widest = widest.max(width.ceil() + 1.0 + besides);
+        }
+        Ok(widest)
     }
 
     /// How far the full name of the selected item reaches below its place.
-    pub fn select(&mut self, view: &View, sidebar: &Sidebar) -> Result<f32> {
-        self.set_shape(&view.grid);
-        let Some(i) = view.selected else {
+    /// In the list names stay on one line, as in File Explorer.
+    pub fn select(&mut self, view: &View, sidebar: &Sidebar, widths: &Widths) -> Result<f32> {
+        self.set_shape(&view.grid, widths);
+        let Some(i) = view.selected.filter(|_| !view.grid.list) else {
             self.full = None;
             return Ok(0.0);
         };
         if self.full.as_ref().is_none_or(|f| f.0 != i) {
             let (name, below) = self.shown_name(view, sidebar, i);
-            self.full = Some((i, self.name_layout(&name, &below, usize::MAX)?));
+            self.full = Some((i, self.name_layout(&name, &below, TEXT_WIDTH, usize::MAX)?));
         }
         let lines = self.full.as_ref().map_or(0, |f| f.1.lines);
-        Ok(lines.saturating_sub(self.most_lines()) as f32 * LINE_HEIGHT)
-    }
-
-    fn most_lines(&self) -> usize {
-        if self.shape.0 { 1 } else { grid::MAX_LINES }
+        Ok(lines.saturating_sub(grid::MAX_LINES) as f32 * LINE_HEIGHT)
     }
 
     /// Drives show their own name rather than just the letter, and in the grid their free space.
@@ -482,7 +550,11 @@ impl Renderer {
             Kind::File => What::Type(folded_extension(name)),
         };
         let mut out = Prepared {
-            name: self.name_layout(&shown, &below, self.most_lines())?,
+            name: if view.grid.list {
+                self.list_name(&shown)?
+            } else {
+                self.name_layout(&shown, &below, TEXT_WIDTH, grid::MAX_LINES)?
+            },
             icon,
             date: None,
             kind: None,
@@ -492,8 +564,8 @@ impl Renderer {
             return Ok(out);
         }
         let utf16 = |s: String| s.encode_utf16().collect::<Vec<_>>();
-        for (column, _, w) in frame::columns(true, view.grid.width) {
-            let w = w - 12.0;
+        for (column, _, w) in self.shape.1.clone() {
+            let w = w - CELL_BESIDES;
             match column {
                 Column::Date => {
                     out.date = Some(self.cell(&utf16(system::date(facts.modified)), w)?)
@@ -594,6 +666,7 @@ impl Renderer {
             self.header(scene);
             self.sidebar(scene);
             self.toolbar(scene);
+            let tip = self.tip(scene);
             if let Some(thumb) = scene.thumb {
                 let hot = scene.hover == Some(Hit::Scrollbar);
                 self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
@@ -623,7 +696,7 @@ impl Renderer {
                 }
             }
             self.context.EndDraw(None, None)?;
-            items
+            items.and(tip)
         }
     }
 
@@ -727,7 +800,7 @@ impl Renderer {
         if !list {
             return (r.x + (r.w - TEXT_WIDTH - 4.0) / 2.0, r.y + TEXT_TOP);
         }
-        let columns = frame::columns(true, scene.view.grid.width);
+        let columns = self.shape.1.clone();
         self.type_cell(scene, i, &columns);
         let left = r.x - grid::LIST_MARGIN;
         let item = &self.items[&i];
@@ -742,7 +815,7 @@ impl Renderer {
                 self.layout(cell, left + x, r.y, DIM);
             }
         }
-        (x + size + 8.0, r.y + (ROW_HEIGHT - LINE_HEIGHT) / 2.0)
+        (x + size + 8.0, r.y)
     }
 
     /// Names of types come from Windows a moment later.
@@ -753,19 +826,15 @@ impl Renderer {
         if self.items[&i].kind.is_some() {
             return;
         }
-        let ext = match scene.view.items.kind(i) {
-            Kind::File => Some(folded_extension(scene.view.items.name(i))),
-            _ => None,
-        };
-        match shell::known_type(ext.as_deref()) {
+        match known_type(scene.view, i) {
             Some(name) => {
-                let cell = self.cell(&name, w - 12.0).ok();
+                let cell = self.cell(&name, w - CELL_BESIDES).ok();
                 if let Some(item) = self.items.get_mut(&i) {
                     item.kind = cell;
                 }
             }
             None => {
-                let want = Want::TypeName(ext);
+                let want = Want::TypeName(type_of(scene.view, i));
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
@@ -813,7 +882,7 @@ impl Renderer {
             self.text(message, &self.ui_format, r, DIM);
             return Ok(());
         }
-        self.set_shape(&view.grid);
+        self.set_shape(&view.grid, scene.widths);
         // Whole pixels keep text crisp while scrolling.
         let scale = self.dpi as f64 / 96.0;
         let scroll = (view.scroll * scale).round() / scale;
@@ -852,7 +921,7 @@ impl Renderer {
         }
         // Last, because it covers the row below.
         if let (Some((i, mut r)), Some(lines)) = (on_top, self.full.as_ref().map(|f| f.1.lines)) {
-            let more = lines.saturating_sub(self.most_lines());
+            let more = lines.saturating_sub(grid::MAX_LINES);
             r.h += more as f32 * LINE_HEIGHT;
             self.round(r, 6.0, SELECTED);
             let (x, y) = self.item(scene, i, r);
@@ -863,14 +932,52 @@ impl Renderer {
         Ok(())
     }
 
+    /// The full name of an item, in a box near the mouse.
+    fn tip(&mut self, scene: &Scene) -> Result<()> {
+        const PAD: f32 = 8.0;
+        let Some((i, x, y)) = scene.tip.filter(|t| t.0 < scene.view.items.len()) else {
+            return Ok(());
+        };
+        let name = self.shown_name(scene.view, scene.sidebar, i).0;
+        let full: f32 = self.measure(&name)?.iter().map(|c| c.width).sum();
+        let most = (scene.frame.width - 4.0 * PAD).clamp(40.0, 520.0);
+        let width = (full + 1.0).min(most);
+        let text = self.name_layout(&name, "", width, usize::MAX)?;
+        unsafe {
+            text.layout
+                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?
+        };
+        let (w, h) = (
+            width + 2.0 * PAD,
+            text.lines as f32 * LINE_HEIGHT + 2.0 * PAD - 2.0,
+        );
+        // Below the mouse, or above it where there is no room.
+        let below = y + 20.0;
+        let r = Rect {
+            x: self.snap((x + 8.0).min(scene.frame.width - w - 4.0).max(4.0)),
+            y: self.snap(if below + h > scene.frame.height {
+                (y - h - 6.0).max(0.0)
+            } else {
+                below
+            }),
+            w,
+            h,
+        };
+        self.round(r, 4.0, TIP);
+        self.outline(r, FAINT);
+        self.layout(&text.layout, r.x + PAD, r.y + PAD - 1.0, TEXT);
+        Ok(())
+    }
+
     fn header(&self, scene: &Scene) {
         let area = scene.frame.header();
         self.fill(area, BACKGROUND);
-        for (column, x, w) in frame::columns(scene.view.grid.list, scene.view.grid.width) {
+        let list = scene.view.grid.list;
+        for (column, x, w) in frame::columns(list, scene.view.grid.width, scene.widths) {
             let r = Rect {
                 x: area.x + x,
                 y: area.y + 2.0,
-                w: w - 4.0,
+                w: w - LINE_BEFORE - 2.0,
                 h: area.h - 4.0,
             };
             if scene.hover == Some(Hit::Column(column)) {
@@ -879,17 +986,22 @@ impl Renderer {
                 let around = Rect { x: r.x - air, ..r };
                 self.round(around, 4.0, HOVER);
             }
-            let title = match column {
-                Column::Name => "Name",
-                Column::Date => "Date modified",
-                Column::Type => "Type",
-                Column::Size => "Size",
-            };
+            if list {
+                let line = Rect {
+                    x: self.snap(area.x + x + w - LINE_BEFORE),
+                    y: area.y + 7.0,
+                    w: 1.0,
+                    h: area.h - 14.0,
+                };
+                let used = scene.dragged == Some(column) || scene.hover == Some(Hit::Line(column));
+                self.fill(line, if used { ACCENT } else { FAINT });
+            }
+            let title = title(column);
             let chosen = scene.order.by == column;
             let indent = if column == Column::Name { 8.0 } else { 0.0 };
             // In the list, sizes stand at the right, and so does their title.
-            let room = r.w - indent - 8.0;
-            let shift = if column == Column::Size && scene.view.grid.list {
+            let room = r.w - indent - (CELL_BESIDES - LINE_BEFORE - 2.0).max(0.0);
+            let shift = if column == Column::Size && list {
                 let mark = if chosen { 14.0 } else { 0.0 };
                 (room - self.text_width_in(title, &self.cell_format) - mark).max(0.0)
             } else {
@@ -1253,6 +1365,8 @@ impl Renderer {
     }
 }
 
+/// How far the line between two titles stands before the next column's text.
+pub const LINE_BEFORE: f32 = 7.0;
 const EDIT_PAD: f32 = 10.0;
 pub const PART_PAD: f32 = 7.0;
 pub const PART_GAP: f32 = 10.0;
@@ -1268,4 +1382,25 @@ fn is_shortcut(name: &[u16]) -> bool {
         .iter()
         .copied()
         .eq("lnk".encode_utf16())
+}
+
+fn title(column: Column) -> &'static str {
+    match column {
+        Column::Name => "Name",
+        Column::Date => "Date modified",
+        Column::Type => "Type",
+        Column::Size => "Size",
+    }
+}
+
+/// The key of an item's type: its extension, or `None` for folders.
+fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
+    match view.items.kind(i) {
+        Kind::File => Some(folded_extension(view.items.name(i))),
+        _ => None,
+    }
+}
+
+fn known_type(view: &View, i: usize) -> Option<Arc<[u16]>> {
+    shell::known_type(type_of(view, i).as_deref())
 }

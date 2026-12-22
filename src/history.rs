@@ -51,6 +51,24 @@ impl History {
         self.at = self.visits.len() - 1;
     }
 
+    /// Leaves a place that is gone, forgetting everything else that went with it, so that going
+    /// back never leads there again.
+    pub fn leave(&mut self, to: Visit, gone: impl Fn(&Location) -> bool) {
+        self.visits[self.at] = to;
+        let mut kept: Vec<Visit> = Vec::with_capacity(self.visits.len());
+        let mut at = 0;
+        for (i, visit) in self.visits.drain(..).enumerate() {
+            let again = kept.last().is_some_and(|v| v.location == visit.location);
+            if !again && !gone(&visit.location) {
+                kept.push(visit);
+            }
+            if i == self.at {
+                at = kept.len() - 1;
+            }
+        }
+        (self.visits, self.at) = (kept, at);
+    }
+
     pub fn can_back(&self) -> bool {
         self.at > 0
     }
@@ -92,6 +110,31 @@ mod tests {
         assert!(!h.can_forward());
         assert!(h.back());
         assert_eq!(h.current().location, v("a").location);
+    }
+
+    #[test]
+    fn leaving_a_removed_drive_forgets_it() {
+        let gone = |l: &Location| l.drive() == Some('F');
+        let drives = || Visit::new(Location::Drives);
+        let mut h = History::new(v(r"C:\a"));
+        for place in [r"F:\", r"F:\x", r"C:\b", r"F:\y"] {
+            h.go(v(place));
+        }
+        h.back();
+        h.back(); // at F:\x, with C:\b ahead
+        h.leave(drives(), gone);
+        assert_eq!(h.current().location, Location::Drives);
+        assert!(h.forward() && h.current().location == v(r"C:\b").location);
+        assert!(!h.can_forward());
+        assert!(h.back() && h.back() && h.current().location == v(r"C:\a").location);
+        assert!(!h.can_back());
+
+        // Coming from the list of drives, it does not appear twice.
+        let mut h = History::new(drives());
+        h.go(v(r"F:\"));
+        h.leave(drives(), gone);
+        assert!(!h.can_back() && !h.can_forward());
+        assert_eq!(h.current().location, Location::Drives);
     }
 
     #[test]

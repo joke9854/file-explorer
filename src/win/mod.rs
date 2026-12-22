@@ -29,7 +29,7 @@ use windows::core::{HSTRING, Result, w};
 
 use file_explorer::field::{Field, Go};
 use file_explorer::format;
-use file_explorer::frame::{self, Frame};
+use file_explorer::frame::{self, Frame, Shown, Widths};
 use file_explorer::grid::Rect;
 use file_explorer::history::{History, Visit};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
@@ -39,12 +39,13 @@ use file_explorer::view::{Move, View};
 use file_explorer::wheel;
 use folder::{Folder, Loaded};
 use icons::{Icon, Loader, Picture};
-use render::{Bar, Hit, PART_GAP, PART_PAD, Renderer, Scene};
+use render::{Bar, Hit, LINE_BEFORE, PART_GAP, PART_PAD, Renderer, Scene};
 
 const NEWS: u32 = WM_APP + 1;
 const TIMER_LOADING: usize = 1;
 const TIMER_RETRY: usize = 2;
 const TIMER_CARET: usize = 3;
+const TIMER_TIP: usize = 4;
 /// Folders that open faster than this never show "Loading", which would only flicker.
 const LOADING_DELAY: u32 = 150;
 
@@ -95,6 +96,14 @@ struct Edit {
     selecting: bool,
 }
 
+/// A line between two column titles being dragged.
+struct Drag {
+    column: Column,
+    /// From the mouse to the line.
+    offset: f32,
+    began: Vec<Shown>,
+}
+
 struct App {
     hwnd: HWND,
     renderer: Option<Renderer>,
@@ -133,6 +142,11 @@ struct App {
     pressed: Option<Hit>,
     /// Distance from the top of the scrollbar's handle to where it was grabbed.
     grab: Option<f32>,
+    widths: Widths,
+    drag: Option<Drag>,
+    /// The item whose full name is shown, and where the mouse was.
+    tip: Option<(usize, f32, f32)>,
+    mouse: (f32, f32),
     tracking: bool,
     typed: Vec<u16>,
     /// The last step of the mouse wheel or touchpad.
@@ -277,6 +291,10 @@ fn start_window(start: Location, options: Options) -> Result<()> {
             hover: None,
             pressed: None,
             grab: None,
+            widths: Widths::default(),
+            drag: None,
+            tip: None,
+            mouse: (-1.0, -1.0),
             tracking: false,
             typed: Vec::new(),
             wheel_step: None,
@@ -398,11 +416,14 @@ impl App {
             }
             WM_DEVICECHANGE => return self.device_change(wp.0 as u32, lp),
             WM_SETCURSOR => {
-                let over_items = lp.0 as u32 & 0xFFFF == HTCLIENT;
-                if !over_items || self.edit.is_none() || self.hover != Some(Hit::Path) {
-                    return None;
-                }
-                unsafe { SetCursor(LoadCursorW(None, IDC_IBEAM).ok()) };
+                let shape = match self.hover {
+                    _ if lp.0 as u32 & 0xFFFF != HTCLIENT => return None,
+                    _ if self.drag.is_some() => IDC_SIZEWE,
+                    Some(Hit::Line(_)) => IDC_SIZEWE,
+                    Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
+                    _ => return None,
+                };
+                unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
                 return Some(LRESULT(1));
             }
             WM_TIMER if wp.0 == TIMER_CARET => {
@@ -412,6 +433,10 @@ impl App {
                 } else {
                     let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_CARET) };
                 }
+            }
+            WM_TIMER if wp.0 == TIMER_TIP => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
+                self.show_tip();
             }
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
@@ -431,6 +456,7 @@ impl App {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
+                    Some(Hit::Line(column)) => self.fit_column(column),
                     Some(Hit::Item(i)) if self.view.selected == Some(i) => self.open_selected(),
                     // A fast second click on a button is just another click.
                     _ => self.mouse_down(point(lp)),
@@ -438,6 +464,7 @@ impl App {
             }
             WM_CAPTURECHANGED => {
                 self.grab = None;
+                self.drag = None;
                 if let Some(e) = &mut self.edit {
                     e.selecting = false;
                 }
@@ -477,6 +504,7 @@ impl App {
     fn load(&mut self) {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         self.loading = true;
+        self.hide_tip();
         self.hover = None;
         self.typed.clear();
         self.edit = None;
@@ -513,6 +541,7 @@ impl App {
             News::Drives(drives) => {
                 self.sidebar.set_drives(drives);
                 self.drives_changed();
+                self.leave_removed_drive();
             }
             News::Drive(drive) => {
                 if self.sidebar.learn(drive) {
@@ -530,6 +559,9 @@ impl App {
 
     fn loaded(&mut self, loaded: Loaded) {
         if loaded.generation != self.generation.load(Ordering::Relaxed) {
+            return;
+        }
+        if loaded.result.is_err() && self.leave_removed_drive() {
             return;
         }
         self.stats.listing = loaded.took.as_secs_f64() * 1000.0;
@@ -566,6 +598,7 @@ impl App {
     }
 
     fn items_replaced(&mut self) {
+        self.hide_tip();
         if let Some(r) = &mut self.renderer {
             r.forget_names();
         }
@@ -620,6 +653,21 @@ impl App {
             self.drives_asked = Some(Instant::now());
             shell::ask_drives(self.post.clone());
         }
+    }
+
+    /// When the drive we are on is gone, shows the drives that are left. A folder that was
+    /// deleted from a drive that is still there says so instead.
+    fn leave_removed_drive(&mut self) -> bool {
+        let here = &self.history.current().location;
+        let gone = |place: &Location| place.drive().is_some_and(|d| !shell::drive_exists(d));
+        if !gone(here) {
+            return false;
+        }
+        self.history.leave(Visit::new(Location::Drives), gone);
+        self.drives_asked = None;
+        self.ask_drives();
+        self.load();
+        true
     }
 
     fn drives_changed(&mut self) {
@@ -766,7 +814,13 @@ impl App {
         let header = frame.header();
         if header.contains(x, y) {
             let x = x - header.x;
-            return frame::columns(self.view.grid.list, self.view.grid.width)
+            let list = self.view.grid.list;
+            let columns = frame::columns(list, self.view.grid.width, &self.widths);
+            let near = |c: &&Shown| (x - (c.1 + c.2 - LINE_BEFORE)).abs() <= 5.0;
+            if list && let Some(line) = columns.iter().find(near) {
+                return Some(Hit::Line(line.0));
+            }
+            return columns
                 .into_iter()
                 .find(|c| x >= c.1 && x < c.1 + c.2)
                 .map(|c| Hit::Column(c.0));
@@ -799,6 +853,7 @@ impl App {
 
     fn set_hover(&mut self, hit: Option<Hit>) {
         if self.hover != hit {
+            self.hide_tip();
             self.hover = hit;
             self.redraw();
         }
@@ -815,6 +870,26 @@ impl App {
             self.tracking = unsafe { TrackMouseEvent(&mut track) }.is_ok();
         }
         let (x, y) = self.to_view(p);
+        // Windows also sends this when the mouse did not move.
+        if self.mouse != (x, y) {
+            self.mouse = (x, y);
+            if self.tip.is_none() && self.view.grid.list {
+                let time = tip_delay();
+                unsafe { SetTimer(Some(self.hwnd), TIMER_TIP, time, None) };
+            }
+        }
+        if let Some(d) = &self.drag {
+            let items = self.frame().items();
+            let start = d
+                .began
+                .iter()
+                .find(|c| c.0 == d.column)
+                .map_or(0.0, |c| c.1);
+            let wanted = x + d.offset - items.x - start;
+            self.widths = self.widths.drag(&d.began, d.column, wanted, items.w);
+            self.redraw();
+            return;
+        }
         if self.edit.as_ref().is_some_and(|e| e.selecting) {
             self.edit_mouse(x, true);
             return;
@@ -833,6 +908,7 @@ impl App {
     fn mouse_down(&mut self, p: POINT) {
         let (x, y) = self.to_view(p);
         let hit = self.hit(x, y);
+        self.hide_tip();
         self.pressed = hit;
         if self.edit.is_some() {
             if hit == Some(Hit::Path) {
@@ -857,6 +933,18 @@ impl App {
                     self.start_moving();
                 }
             }
+            Some(Hit::Line(column)) => {
+                let items = self.frame().items();
+                let began = frame::columns(true, items.w, &self.widths);
+                if let Some(c) = began.iter().find(|c| c.0 == column) {
+                    self.drag = Some(Drag {
+                        column,
+                        offset: items.x + c.1 + c.2 - x,
+                        began,
+                    });
+                    unsafe { SetCapture(self.hwnd) };
+                }
+            }
             Some(Hit::Item(i)) => {
                 self.view.selected = Some(i);
                 self.selection_changed(true);
@@ -871,7 +959,7 @@ impl App {
 
     fn mouse_up(&mut self, p: POINT) {
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting);
-        if self.grab.take().is_some() || selecting {
+        if self.grab.take().is_some() || self.drag.take().is_some() || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
             if let Some(e) = &mut self.edit {
@@ -934,7 +1022,41 @@ impl App {
         });
     }
 
+    /// Makes a column as wide as its contents.
+    fn fit_column(&mut self, column: Column) {
+        let width = self.view.grid.width;
+        let Some(r) = &mut self.renderer else { return };
+        if let Ok(contents) = r.contents_width(&self.view, &self.sidebar, column) {
+            let now = frame::columns(true, width, &self.widths);
+            self.widths = self.widths.fit(&now, column, contents, width);
+            self.redraw();
+        }
+    }
+
+    /// The mouse has rested for a moment: shows the full name if it had to be cut.
+    fn show_tip(&mut self) {
+        let Some(Hit::Item(i)) = self.hover.filter(|_| self.view.grid.list) else {
+            return;
+        };
+        let items = self.frame().items();
+        let columns = frame::columns(true, items.w, &self.widths);
+        let (x, y) = self.mouse;
+        let on_name = x < items.x + columns[0].1 + columns[0].2;
+        if on_name && self.renderer.as_ref().is_some_and(|r| r.is_cut(i)) {
+            self.tip = Some((i, x, y));
+            self.redraw();
+        }
+    }
+
+    fn hide_tip(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
+        if self.tip.take().is_some() {
+            self.redraw();
+        }
+    }
+
     fn switch_view(&mut self) {
+        self.hide_tip();
         let list = !self.view.grid.list;
         self.view.set_list(list);
         self.selection_changed(false);
@@ -1061,6 +1183,7 @@ impl App {
     }
 
     fn wheel(&mut self, delta: i16, screen: POINT) {
+        self.hide_tip();
         let mut lines = 3u32;
         unsafe {
             let _ = SystemParametersInfoW(
@@ -1105,6 +1228,7 @@ impl App {
 
     fn key(&mut self, key: VIRTUAL_KEY) -> bool {
         let ctrl = held(VK_CONTROL);
+        self.hide_tip();
         let info = key == VK_F12 || (ctrl && key == VK_I);
         if self.edit.is_some() && !info && key != VK_F5 {
             self.edit_key(key, ctrl);
@@ -1189,7 +1313,9 @@ impl App {
     /// Makes room for the full name of the selected item.
     fn measure_selection(&mut self) -> f32 {
         let overflow = match &mut self.renderer {
-            Some(r) => r.select(&self.view, &self.sidebar).unwrap_or(0.0),
+            Some(r) => r
+                .select(&self.view, &self.sidebar, &self.widths)
+                .unwrap_or(0.0),
             None => 0.0,
         };
         self.view.set_overflow(overflow);
@@ -1226,7 +1352,7 @@ impl App {
         if self
             .renderer
             .as_mut()
-            .is_some_and(|r| r.set_shape(&self.view.grid))
+            .is_some_and(|r| r.set_shape(&self.view.grid, &self.widths))
         {
             self.measure_selection();
         }
@@ -1373,6 +1499,9 @@ impl App {
             can_forward: self.history.can_forward(),
             can_up: here.parent().is_some(),
             thumb: self.thumb(),
+            widths: &self.widths,
+            dragged: self.drag.as_ref().map(|d| d.column),
+            tip: self.tip,
         };
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);
@@ -1450,6 +1579,20 @@ impl App {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         false
     }
+}
+
+/// How long the mouse has to rest, as set in Windows.
+fn tip_delay() -> u32 {
+    let mut time = 400u32;
+    unsafe {
+        let _ = SystemParametersInfoW(
+            SPI_GETMOUSEHOVERTIME,
+            0,
+            Some((&raw mut time).cast()),
+            Default::default(),
+        );
+    }
+    time.clamp(100, 2000)
 }
 
 fn explain(e: &std::io::Error) -> String {
