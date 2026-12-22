@@ -1,37 +1,29 @@
-//! Small questions to Windows: drives, memory use, opening files.
+//! Small questions to Windows that are answered at once: memory use, dates, the clipboard.
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::PathBuf;
 
-use windows::Win32::Foundation::FILETIME;
-use windows::Win32::Storage::FileSystem::GetLogicalDrives;
-use windows::Win32::System::Com::{
-    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize,
+use windows::Win32::Foundation::{FILETIME, GlobalFree, HANDLE, HGLOBAL, HWND, SYSTEMTIME};
+use windows::Win32::Globalization::{
+    DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+};
+use windows::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
+use windows::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
-use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::core::PCWSTR;
-
-use file_explorer::listing::{Kind, Listing};
 
 pub fn terminated(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
-}
-
-/// Every drive letter in use. Asks nothing of the drives, so it never waits for one.
-pub fn drives() -> Listing {
-    let mask = unsafe { GetLogicalDrives() };
-    let mut list = Listing::default();
-    for i in (0..26u16).filter(|i| mask & (1 << i) != 0) {
-        list.push(&[b'A' as u16 + i, b':' as u16, b'\\' as u16], Kind::Drive);
-    }
-    list
 }
 
 /// Memory only this program uses, in bytes: the number Task Manager shows.
@@ -63,26 +55,104 @@ pub fn since_launch() -> f64 {
     }
 }
 
-/// Opens a file in its usual program. Runs elsewhere because Windows may take its time.
-pub fn open(path: PathBuf) {
-    std::thread::spawn(move || unsafe {
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        let file = terminated(path.as_os_str());
-        let folder = path.parent().map(|p| terminated(p.as_os_str()));
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_NOASYNC,
-            lpFile: PCWSTR(file.as_ptr()),
-            lpDirectory: folder
-                .as_ref()
-                .map_or(PCWSTR::null(), |f| PCWSTR(f.as_ptr())),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        // Windows tells the user itself when something cannot be opened.
-        let _ = ShellExecuteExW(&mut info);
-        if com.is_ok() {
-            CoUninitialize();
+/// A date and time the way this PC writes them.
+pub fn date(modified: u64) -> String {
+    if modified == 0 {
+        return String::new();
+    }
+    let time = FILETIME {
+        dwLowDateTime: modified as u32,
+        dwHighDateTime: (modified >> 32) as u32,
+    };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    let (mut day, mut clock) = ([0u16; 80], [0u16; 80]);
+    unsafe {
+        if FileTimeToSystemTime(&time, &mut utc).is_err()
+            || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err()
+        {
+            return String::new();
         }
-    });
+        GetDateFormatEx(
+            PCWSTR::null(),
+            DATE_SHORTDATE,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut day),
+            PCWSTR::null(),
+        );
+        GetTimeFormatEx(
+            PCWSTR::null(),
+            TIME_NOSECONDS,
+            Some(&local),
+            PCWSTR::null(),
+            Some(&mut clock),
+        );
+    }
+    format!("{} {}", text(&day), text(&clock))
+}
+
+/// The text before the zero that ends it.
+pub fn text(units: &[u16]) -> String {
+    let end = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Fills in variables such as `%TEMP%`.
+pub fn expand(typed: &[u16]) -> Vec<u16> {
+    let source: Vec<u16> = typed.iter().copied().chain([0]).collect();
+    let mut out = vec![0u16; 32_768];
+    let n = unsafe { ExpandEnvironmentStringsW(PCWSTR(source.as_ptr()), Some(&mut out)) } as usize;
+    if n == 0 || n > out.len() {
+        return typed.to_vec();
+    }
+    out.truncate(n - 1);
+    out
+}
+
+const UNICODE_TEXT: u32 = 13;
+
+pub fn paste(hwnd: HWND) -> Option<Vec<u16>> {
+    unsafe {
+        OpenClipboard(Some(hwnd)).ok()?;
+        let copied = GetClipboardData(UNICODE_TEXT).ok().and_then(|h| {
+            let memory = HGLOBAL(h.0);
+            let start = GlobalLock(memory) as *const u16;
+            if start.is_null() {
+                return None;
+            }
+            // Someone may have copied a whole book; a path is never this long.
+            let most = (GlobalSize(memory) / 2).min(40_000);
+            let units = std::slice::from_raw_parts(start, most);
+            let end = units.iter().position(|&c| c == 0).unwrap_or(most);
+            let copied = units[..end].to_vec();
+            let _ = GlobalUnlock(memory);
+            Some(copied)
+        });
+        let _ = CloseClipboard();
+        copied
+    }
+}
+
+pub fn copy(hwnd: HWND, text: &[u16]) {
+    unsafe {
+        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, (text.len() + 1) * 2) else {
+            return;
+        };
+        let start = GlobalLock(memory) as *mut u16;
+        if !start.is_null() {
+            std::ptr::copy_nonoverlapping(text.as_ptr(), start, text.len());
+            *start.add(text.len()) = 0;
+            let _ = GlobalUnlock(memory);
+            if OpenClipboard(Some(hwnd)).is_ok() {
+                // Once it is on the clipboard, the memory belongs to Windows.
+                let given = EmptyClipboard().is_ok()
+                    && SetClipboardData(UNICODE_TEXT, Some(HANDLE(memory.0))).is_ok();
+                let _ = CloseClipboard();
+                if given {
+                    return;
+                }
+            }
+        }
+        let _ = GlobalFree(Some(memory));
+    }
 }

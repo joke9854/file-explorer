@@ -1,5 +1,6 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 
@@ -14,53 +15,82 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result, w};
 use windows_numerics::Vector2;
 
-use file_explorer::grid::{self, LINE_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH};
-use file_explorer::listing::{Kind, Listing};
+use super::icons::{Icon, Picture, Want, What};
+use super::{shell, system};
+use file_explorer::cache::Cache;
+use file_explorer::field::Field;
+use file_explorer::format;
+use file_explorer::frame::{self, Frame};
+use file_explorer::grid::{
+    self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect, TEXT_TOP, TEXT_WIDTH,
+};
+use file_explorer::listing::{self, Column, Kind, Location, Order};
 use file_explorer::names::{self, Cluster};
+use file_explorer::sidebar::{Sidebar, Spot};
+use file_explorer::sort;
 use file_explorer::view::View;
 
-pub const TOOLBAR: f32 = 44.0;
-pub const SCROLLBAR: f32 = 14.0;
-
 const BACKGROUND: u32 = 0x1B1C20;
+const SIDE: u32 = 0x202126;
 const BAR: u32 = 0x24262B;
+const BOX: u32 = 0x191A1D;
 const TEXT: u32 = 0xE8E9EC;
 const DIM: u32 = 0x9A9DA6;
 const FAINT: u32 = 0x55585F;
 const HOVER: u32 = 0x2A2C32;
+const HOVER_BAR: u32 = 0x34373E;
 const SELECTED: u32 = 0x2C4A63;
+const ACCENT: u32 = 0x5AA9E6;
+const ALMOST_FULL: u32 = 0xD9574A;
+const PROBLEM: u32 = 0xF0A39A;
 const FOLDER: u32 = 0xD9A441;
-const FOLDER_BACK: u32 = 0xB07F27;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
+
+const SMALL_ICON: f32 = 16.0;
+/// Pictures of icons kept ready, in bytes. More than one screen of them at any scaling.
+const ICON_LIMIT: usize = 6 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
     Back,
     Forward,
     Up,
+    /// Between grid and list.
+    Switch,
+    /// A part of the path.
+    Part(usize),
+    /// The rest of the path bar.
+    Path,
+    Column(Column),
+    Side(Spot),
     Item(usize),
     Scrollbar,
 }
 
-pub fn button(hit: Hit) -> Rect {
-    let n = match hit {
-        Hit::Back => 0.0,
-        Hit::Forward => 1.0,
-        _ => 2.0,
-    };
-    Rect {
-        x: 8.0 + n * 36.0,
-        y: 7.0,
-        w: 32.0,
-        h: 30.0,
-    }
+pub enum Bar<'a> {
+    Parts {
+        parts: &'a [(String, Location)],
+        places: &'a [(usize, Rect)],
+    },
+    Edit {
+        field: &'a Field,
+        caret: bool,
+        problem: Option<&'a str>,
+    },
 }
 
 pub struct Scene<'a> {
+    pub frame: Frame,
     pub view: &'a View,
+    pub here: &'a Location,
+    /// Changes with every folder opened.
+    pub visit: u64,
+    pub order: Order,
+    pub sidebar: &'a Sidebar,
     pub hover: Option<Hit>,
-    pub path: &'a str,
+    pub path: Rect,
+    pub bar: Bar<'a>,
     pub count: &'a str,
     pub message: Option<&'a str>,
     pub stats: Option<&'a str>,
@@ -76,6 +106,16 @@ struct Name {
     shortened: bool,
 }
 
+/// What an item near the screen needs to be drawn.
+struct Prepared {
+    name: Name,
+    icon: What,
+    /// The other columns, in the list only. The type may still be missing.
+    date: Option<IDWriteTextLayout>,
+    kind: Option<IDWriteTextLayout>,
+    size: Option<IDWriteTextLayout>,
+}
+
 pub struct Renderer {
     context: ID2D1DeviceContext,
     swap: IDXGISwapChain1,
@@ -83,14 +123,21 @@ pub struct Renderer {
     write: IDWriteFactory,
     name_format: IDWriteTextFormat,
     ui_format: IDWriteTextFormat,
-    label_format: IDWriteTextFormat,
+    cell_format: IDWriteTextFormat,
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
-    names: HashMap<usize, Name>,
-    /// The selected name in full, if it does not fit in its tile.
+    /// Whether names were prepared for the list, and how wide they may be.
+    shape: (bool, f32),
+    items: HashMap<usize, Prepared>,
+    /// The selected name in full, if it does not fit in its place.
     full: Option<(usize, Name)>,
     clusters: Vec<DWRITE_CLUSTER_METRICS>,
+    /// `None` for icons that Windows could not give.
+    icons: Cache<Icon, Option<ID2D1Bitmap1>>,
+    /// What the last frame would have liked to show but did not have.
+    pub wants: Vec<Want>,
+    edit_scroll: f32,
 }
 
 fn color(rgb: u32) -> D2D1_COLOR_F {
@@ -196,10 +243,17 @@ impl Renderer {
             let ui_format = format(13.0, DWRITE_FONT_WEIGHT_NORMAL)?;
             ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            let label_format = format(11.0, DWRITE_FONT_WEIGHT_BOLD)?;
-            label_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            label_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            label_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            // Text that is too long for its column ends in an ellipsis.
+            let cell_format = format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
+            cell_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            cell_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let sign = write.CreateEllipsisTrimmingSign(&cell_format)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            };
+            cell_format.SetTrimming(&trimming, &sign)?;
+            ui_format.SetTrimming(&trimming, &sign)?;
 
             let mut metrics = DWRITE_TEXT_METRICS::default();
             write
@@ -213,13 +267,17 @@ impl Renderer {
                 write,
                 name_format,
                 ui_format,
-                label_format,
+                cell_format,
                 ellipsis: metrics.width,
                 size,
                 dpi,
-                names: HashMap::new(),
+                shape: (false, TEXT_WIDTH),
+                items: HashMap::new(),
                 full: None,
                 clusters: Vec::new(),
+                icons: Cache::new(ICON_LIMIT),
+                wants: Vec::new(),
+                edit_scroll: 0.0,
             };
             renderer.attach()?;
             Ok(renderer)
@@ -264,8 +322,54 @@ impl Renderer {
 
     /// Call when the items change.
     pub fn forget_names(&mut self) {
-        self.names.clear();
+        self.items.clear();
         self.full = None;
+    }
+
+    /// Adapts to grid or list and its width. Returns whether names have to be measured again.
+    pub fn set_shape(&mut self, grid: &Grid) -> bool {
+        let width = if grid.list {
+            frame::list_name_width(grid.width)
+        } else {
+            TEXT_WIDTH
+        };
+        let changed = self.shape != (grid.list, width);
+        if changed {
+            self.shape = (grid.list, width);
+            self.forget_names();
+        }
+        changed
+    }
+
+    /// Icons of items in folders left behind are of no more use.
+    pub fn forget_icons(&mut self, visit: u64) {
+        self.icons
+            .retain(|i| !matches!(i.what, What::Own(v, _) if v != visit));
+    }
+
+    pub fn add_icon(&mut self, icon: Icon, picture: Option<&Picture>) -> Result<()> {
+        let bitmap = picture.map(|p| unsafe {
+            self.context.CreateBitmap(
+                D2D_SIZE_U {
+                    width: p.width,
+                    height: p.height,
+                },
+                Some(p.pixels.as_ptr().cast()),
+                p.width * 4,
+                &D2D1_BITMAP_PROPERTIES1 {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                    },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                    ..Default::default()
+                },
+            )
+        });
+        let bytes = picture.map_or(0, |p| p.pixels.len());
+        self.icons.insert(icon, bitmap.transpose()?, bytes);
+        Ok(())
     }
 
     fn name_layout(&mut self, name: &[u16], max_lines: usize) -> Result<Name> {
@@ -285,14 +389,15 @@ impl Renderer {
                     width: c.width,
                 })
                 .collect();
-            let wrapped = names::wrap(name, &clusters, TEXT_WIDTH, max_lines, self.ellipsis);
+            let (list, width) = self.shape;
+            let wrapped = names::wrap(name, &clusters, width, max_lines, self.ellipsis);
             // Slightly wider than the wrapping width, for differences in letter spacing.
-            let layout = self.write.CreateTextLayout(
-                &wrapped.text,
-                &self.name_format,
-                TEXT_WIDTH + 4.0,
-                1e4,
-            )?;
+            let layout =
+                self.write
+                    .CreateTextLayout(&wrapped.text, &self.name_format, width + 4.0, 1e4)?;
+            if list {
+                layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            }
             Ok(Name {
                 layout,
                 lines: wrapped.lines,
@@ -301,17 +406,98 @@ impl Renderer {
         }
     }
 
-    /// How far the full name of the selected item reaches below its tile.
-    pub fn select(&mut self, items: &Listing, selected: Option<usize>) -> Result<f32> {
-        let Some(i) = selected else {
+    /// How far the full name of the selected item reaches below its place.
+    pub fn select(&mut self, view: &View, sidebar: &Sidebar) -> Result<f32> {
+        self.set_shape(&view.grid);
+        let Some(i) = view.selected else {
             self.full = None;
             return Ok(0.0);
         };
         if self.full.as_ref().is_none_or(|f| f.0 != i) {
-            self.full = Some((i, self.name_layout(items.name(i), usize::MAX)?));
+            let name = self.shown_name(view, sidebar, i);
+            self.full = Some((i, self.name_layout(&name, usize::MAX)?));
         }
         let lines = self.full.as_ref().map_or(0, |f| f.1.lines);
-        Ok(lines.saturating_sub(grid::MAX_LINES) as f32 * LINE_HEIGHT)
+        Ok(lines.saturating_sub(self.most_lines()) as f32 * LINE_HEIGHT)
+    }
+
+    fn most_lines(&self) -> usize {
+        if self.shape.0 { 1 } else { grid::MAX_LINES }
+    }
+
+    /// Drives show their own name rather than just the letter.
+    fn shown_name<'a>(&self, view: &'a View, sidebar: &Sidebar, i: usize) -> Cow<'a, [u16]> {
+        let name = view.items.name(i);
+        let drive = match view.items.kind(i) {
+            Kind::Drive => sidebar.drive(name),
+            _ => None,
+        };
+        match drive {
+            None => name.into(),
+            Some(d) if self.shape.0 => d.title().encode_utf16().collect(),
+            Some(d) => format!("{} {}", d.title(), d.free())
+                .trim_end()
+                .encode_utf16()
+                .collect(),
+        }
+    }
+
+    fn cell(&self, text: &[u16], width: f32) -> Result<IDWriteTextLayout> {
+        unsafe {
+            self.write
+                .CreateTextLayout(text, &self.cell_format, width.max(0.0), ROW_HEIGHT)
+        }
+    }
+
+    fn prepare(&mut self, scene: &Scene, i: usize) -> Result<Prepared> {
+        let view = scene.view;
+        let facts = view.items.facts(i);
+        let name = view.items.name(i);
+        let shown = self.shown_name(view, scene.sidebar, i);
+        let icon = match facts.kind {
+            Kind::Drive => What::Drive(
+                scene
+                    .sidebar
+                    .drive(name)
+                    .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
+            ),
+            _ if facts.own_icon => What::Own(scene.visit, name.to_vec()),
+            Kind::Folder => What::Folder,
+            Kind::File => What::Type(folded_extension(name)),
+        };
+        let mut out = Prepared {
+            name: self.name_layout(&shown, self.most_lines())?,
+            icon,
+            date: None,
+            kind: None,
+            size: None,
+        };
+        if !view.grid.list {
+            return Ok(out);
+        }
+        let utf16 = |s: String| s.encode_utf16().collect::<Vec<_>>();
+        for (column, _, w) in frame::columns(true, view.grid.width) {
+            let w = w - 12.0;
+            match column {
+                Column::Date => {
+                    out.date = Some(self.cell(&utf16(system::date(facts.modified)), w)?)
+                }
+                Column::Size if facts.kind == Kind::File => {
+                    let size = self.cell(&utf16(format::bytes(facts.size)), w)?;
+                    unsafe { size.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)? };
+                    out.size = Some(size);
+                }
+                Column::Type if facts.kind == Kind::Drive => {
+                    let free = scene
+                        .sidebar
+                        .drive(name)
+                        .map_or(String::new(), |d| d.free());
+                    out.kind = Some(self.cell(&utf16(free), w)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(out)
     }
 
     fn fill(&self, r: Rect, rgb: u32) {
@@ -334,6 +520,10 @@ impl Renderer {
     }
 
     fn line(&self, points: &[(f32, f32)], rgb: u32) {
+        self.stroke(points, rgb, 1.6);
+    }
+
+    fn stroke(&self, points: &[(f32, f32)], rgb: u32, width: f32) {
         unsafe {
             self.brush.SetColor(&color(rgb));
             for p in points.windows(2) {
@@ -341,7 +531,7 @@ impl Renderer {
                     at(p[0].0, p[0].1),
                     at(p[1].0, p[1].1),
                     &self.brush,
-                    1.6,
+                    width,
                     None,
                 );
             }
@@ -363,14 +553,15 @@ impl Renderer {
         }
     }
 
-    fn text_width(&self, s: &str) -> f32 {
+    pub fn text_width(&self, s: &str) -> f32 {
+        self.text_width_in(s, &self.ui_format)
+    }
+
+    fn text_width_in(&self, s: &str, format: &IDWriteTextFormat) -> f32 {
         let units: Vec<u16> = s.encode_utf16().collect();
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe {
-            if let Ok(l) = self
-                .write
-                .CreateTextLayout(&units, &self.ui_format, 1e6, 100.0)
-            {
+            if let Ok(l) = self.write.CreateTextLayout(&units, format, 1e6, 100.0) {
                 let _ = l.GetMetrics(&mut m);
             }
         }
@@ -381,18 +572,21 @@ impl Renderer {
         unsafe {
             self.context.BeginDraw();
             self.context.Clear(Some(&color(BACKGROUND)));
+            self.wants.clear();
+            self.icons.next_frame();
             let items = self.items(scene);
+            self.header(scene);
+            self.sidebar(scene);
             self.toolbar(scene);
             if let Some(thumb) = scene.thumb {
                 let hot = scene.hover == Some(Hit::Scrollbar);
                 self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
             }
             if let Some(stats) = scene.stats {
-                let grid = &scene.view.grid;
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {
-                    x: grid.width - 330.0,
-                    y: TOOLBAR + grid.height - h - 12.0,
+                    x: scene.frame.width - 344.0,
+                    y: scene.frame.height - h - 12.0,
                     w: 320.0,
                     h,
                 };
@@ -424,48 +618,212 @@ impl Renderer {
         Ok(r != windows::Win32::Foundation::DXGI_STATUS_OCCLUDED)
     }
 
+    /// Whole pixels keep pictures and moving text crisp.
+    fn snap(&self, v: f32) -> f32 {
+        let scale = self.dpi / 96.0;
+        (v * scale).round() / scale
+    }
+
+    /// Draws an icon if it is there, and otherwise asks for it.
+    fn icon(&mut self, scene: &Scene, what: &What, x: f32, y: f32, size: f32) {
+        let icon = Icon {
+            what: what.clone(),
+            pixels: (size * self.dpi / 96.0).round() as u32,
+        };
+        let r = Rect {
+            x: self.snap(x),
+            y: self.snap(y),
+            w: size,
+            h: size,
+        };
+        let ready = match self.icons.get(&icon) {
+            Some(ready) => ready.clone(),
+            None => {
+                let path = match (what, scene.here) {
+                    (What::Place(p), _) => Some(p.clone()),
+                    (What::Own(_, name), Location::Folder(p)) => {
+                        Some(p.join(listing::os_string(name)))
+                    }
+                    _ => None,
+                };
+                let want = Want::Icon(icon, path);
+                if !self.wants.contains(&want) {
+                    self.wants.push(want);
+                }
+                return;
+            }
+        };
+        match ready {
+            Some(bitmap) => unsafe {
+                self.context.DrawBitmap(
+                    &bitmap,
+                    Some(&d2d(r)),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    None,
+                    None,
+                );
+            },
+            None => self.plain_icon(what, r),
+        }
+    }
+
+    /// For when Windows has no icon to give.
+    fn plain_icon(&self, what: &What, r: Rect) {
+        let part = |x: f32, y: f32, w: f32, h: f32| Rect {
+            x: r.x + x * r.w,
+            y: r.y + y * r.h,
+            w: w * r.w,
+            h: h * r.h,
+        };
+        let radius = r.w * 0.06;
+        match what {
+            What::Folder | What::Place(_) => {
+                self.round(part(0.02, 0.12, 0.45, 0.3), radius, FOLDER);
+                self.round(part(0.02, 0.22, 0.96, 0.64), radius, FOLDER);
+            }
+            What::Drive(_) => self.round(part(0.02, 0.3, 0.96, 0.4), radius, DRIVE),
+            What::Type(_) | What::Own(..) => self.round(part(0.15, 0.02, 0.7, 0.96), radius, PAPER),
+        }
+    }
+
+    /// Icon and columns of one item; the name goes at the returned place.
+    fn item(&mut self, scene: &Scene, i: usize, r: Rect) -> (f32, f32) {
+        let list = scene.view.grid.list;
+        let what = self.items[&i].icon.clone();
+        let (x, y, size) = if list {
+            (
+                r.x + ICON_LEFT,
+                r.y + (ROW_HEIGHT - SMALL_ICON) / 2.0,
+                SMALL_ICON,
+            )
+        } else {
+            (
+                r.x + (r.w - grid::ICON) / 2.0,
+                r.y + grid::ICON_TOP,
+                grid::ICON,
+            )
+        };
+        self.icon(scene, &what, x, y, size);
+        if is_shortcut(scene.view.items.name(i)) {
+            self.shortcut_mark(x, y, size);
+        }
+        if !list {
+            return (r.x + (r.w - TEXT_WIDTH - 4.0) / 2.0, r.y + TEXT_TOP);
+        }
+        let columns = frame::columns(true, scene.view.grid.width);
+        self.type_cell(scene, i, &columns);
+        let left = r.x - grid::LIST_MARGIN;
+        let item = &self.items[&i];
+        for (column, x, _) in columns {
+            let cell = match column {
+                Column::Date => &item.date,
+                Column::Type => &item.kind,
+                Column::Size => &item.size,
+                Column::Name => continue,
+            };
+            if let Some(cell) = cell {
+                self.layout(cell, left + x, r.y, DIM);
+            }
+        }
+        (x + size + 8.0, r.y + (ROW_HEIGHT - LINE_HEIGHT) / 2.0)
+    }
+
+    /// Names of types come from Windows a moment later.
+    fn type_cell(&mut self, scene: &Scene, i: usize, columns: &[(Column, f32, f32)]) {
+        let Some(&(_, _, w)) = columns.iter().find(|c| c.0 == Column::Type) else {
+            return;
+        };
+        if self.items[&i].kind.is_some() {
+            return;
+        }
+        let ext = match scene.view.items.kind(i) {
+            Kind::File => Some(folded_extension(scene.view.items.name(i))),
+            _ => None,
+        };
+        match shell::known_type(ext.as_deref()) {
+            Some(name) => {
+                let cell = self.cell(&name, w - 12.0).ok();
+                if let Some(item) = self.items.get_mut(&i) {
+                    item.kind = cell;
+                }
+            }
+            None => {
+                let want = Want::TypeName(ext);
+                if !self.wants.contains(&want) {
+                    self.wants.push(want);
+                }
+            }
+        }
+    }
+
+    fn shortcut_mark(&self, x: f32, y: f32, icon: f32) {
+        let s = (icon * 0.34).max(8.0);
+        let (x, y) = (x, y + icon - s);
+        self.round(Rect { x, y, w: s, h: s }, s * 0.2, 0xF4F6F9);
+        let p = |px: f32, py: f32| (x + px * s, y + py * s);
+        let blue = 0x1F6FB2;
+        self.stroke(&[p(0.25, 0.75), p(0.72, 0.28)], blue, s * 0.12);
+        self.stroke(
+            &[p(0.38, 0.26), p(0.74, 0.26), p(0.74, 0.62)],
+            blue,
+            s * 0.12,
+        );
+    }
+
+    fn layout(&self, text: &IDWriteTextLayout, x: f32, y: f32, rgb: u32) {
+        unsafe {
+            self.brush.SetColor(&color(rgb));
+            self.context.DrawTextLayout(
+                at(x, y),
+                text,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+            );
+        }
+    }
+
     fn items(&mut self, scene: &Scene) -> Result<()> {
         let view = scene.view;
-        let area = Rect {
-            x: 0.0,
-            y: TOOLBAR,
-            w: view.grid.width,
-            h: view.grid.height,
-        };
+        let area = scene.frame.items();
         if let Some(message) = scene.message {
             let w = self.text_width(message).min(area.w);
             let r = Rect {
-                x: (area.w - w) / 2.0,
-                y: TOOLBAR + 40.0,
+                x: area.x + (area.w - w) / 2.0,
+                y: area.y + 40.0,
                 w: w + 2.0,
                 h: 30.0,
             };
             self.text(message, &self.ui_format, r, DIM);
             return Ok(());
         }
+        self.set_shape(&view.grid);
         // Whole pixels keep text crisp while scrolling.
         let scale = self.dpi as f64 / 96.0;
         let scroll = (view.scroll * scale).round() / scale;
         let visible = view.grid.visible(scroll);
         let keep = visible.start.saturating_sub(visible.len())..visible.end + visible.len();
-        self.names.retain(|i, _| keep.contains(i));
+        self.items.retain(|i, _| keep.contains(i));
 
-        let tile = |i| {
+        let place = |i| {
             let mut r = view.grid.tile(i, scroll);
-            r.y += TOOLBAR;
+            r.x += area.x;
+            r.y += area.y;
             r
         };
         let mut on_top = None;
         for i in visible {
-            if !self.names.contains_key(&i) {
-                let name = self.name_layout(view.items.name(i), grid::MAX_LINES)?;
-                self.names.insert(i, name);
+            if !self.items.contains_key(&i) {
+                let prepared = self.prepare(scene, i)?;
+                self.items.insert(i, prepared);
             }
-            let r = tile(i);
+            let r = place(i);
             let selected = view.selected == Some(i);
-            if selected && self.names[&i].shortened && self.full.as_ref().is_some_and(|f| f.0 == i)
+            if selected
+                && self.items[&i].name.shortened
+                && self.full.as_ref().is_some_and(|f| f.0 == i)
             {
-                on_top = Some(i);
+                on_top = Some((i, r));
                 continue;
             }
             if selected {
@@ -473,146 +831,184 @@ impl Renderer {
             } else if scene.hover == Some(Hit::Item(i)) {
                 self.round(r, 6.0, HOVER);
             }
-            self.icon(r, view.items.kind(i), view.items.name(i));
-            self.name(r, &self.names[&i]);
+            let (x, y) = self.item(scene, i, r);
+            self.layout(&self.items[&i].name.layout, x, y, TEXT);
         }
         // Last, because it covers the row below.
-        if let (Some(i), Some((_, full))) = (on_top, &self.full) {
-            let mut r = tile(i);
-            r.h = r.h.max(TEXT_TOP + full.lines as f32 * LINE_HEIGHT + 8.0);
+        if let (Some((i, mut r)), Some(lines)) = (on_top, self.full.as_ref().map(|f| f.1.lines)) {
+            let more = lines.saturating_sub(self.most_lines());
+            r.h += more as f32 * LINE_HEIGHT;
             self.round(r, 6.0, SELECTED);
-            self.icon(r, view.items.kind(i), view.items.name(i));
-            self.name(r, full);
+            let (x, y) = self.item(scene, i, r);
+            if let Some((_, full)) = &self.full {
+                self.layout(&full.layout, x, y, TEXT);
+            }
         }
         Ok(())
     }
 
-    fn name(&self, r: Rect, name: &Name) {
-        unsafe {
-            self.brush.SetColor(&color(TEXT));
-            let x = r.x + (r.w - TEXT_WIDTH - 4.0) / 2.0;
-            self.context.DrawTextLayout(
-                at(x, r.y + TEXT_TOP),
-                &name.layout,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+    fn header(&self, scene: &Scene) {
+        let area = scene.frame.header();
+        self.fill(area, BACKGROUND);
+        for (column, x, w) in frame::columns(scene.view.grid.list, scene.view.grid.width) {
+            let r = Rect {
+                x: area.x + x,
+                y: area.y + 2.0,
+                w: w - 4.0,
+                h: area.h - 4.0,
+            };
+            if scene.hover == Some(Hit::Column(column)) {
+                self.round(r, 4.0, HOVER);
+            }
+            let title = match column {
+                Column::Name => "Name",
+                Column::Date => "Date modified",
+                Column::Type => "Type",
+                Column::Size => "Size",
+            };
+            let chosen = scene.order.by == column;
+            let indent = if column == Column::Name { 8.0 } else { 0.0 };
+            // In the list, sizes stand at the right, and so does their title.
+            let room = r.w - indent - 8.0;
+            let shift = if column == Column::Size && scene.view.grid.list {
+                let mark = if chosen { 14.0 } else { 0.0 };
+                (room - self.text_width_in(title, &self.cell_format) - mark).max(0.0)
+            } else {
+                0.0
+            };
+            let x = r.x + indent + shift;
+            let text = Rect {
+                x,
+                w: room - shift,
+                ..r
+            };
+            self.text(
+                title,
+                &self.cell_format,
+                text,
+                if chosen { TEXT } else { DIM },
             );
+            if chosen {
+                let x = x + self.text_width_in(title, &self.cell_format) + 9.0;
+                let y = r.y + r.h / 2.0;
+                let d = if scene.order.descending { 2.0 } else { -2.0 };
+                self.line(&[(x - 4.0, y - d), (x, y + d), (x + 4.0, y - d)], ACCENT);
+            }
         }
+        let edge = Rect {
+            y: area.y + area.h - 1.0,
+            h: 1.0,
+            ..area
+        };
+        self.fill(edge, HOVER);
     }
 
-    /// Simple shapes for now; real Windows icons come with milestone 2.
-    fn icon(&self, tile: Rect, kind: Kind, name: &[u16]) {
-        let x = tile.x + (tile.w - grid::ICON) / 2.0;
-        let y = tile.y + grid::ICON_TOP;
-        match kind {
-            Kind::Folder => {
-                self.round(
-                    Rect {
-                        x: x + 2.0,
-                        y: y + 7.0,
-                        w: 24.0,
-                        h: 14.0,
-                    },
-                    3.0,
-                    FOLDER_BACK,
-                );
-                self.round(
-                    Rect {
-                        x: x + 2.0,
-                        y: y + 12.0,
-                        w: 52.0,
-                        h: 37.0,
-                    },
-                    3.0,
-                    FOLDER_BACK,
-                );
-                self.round(
-                    Rect {
-                        x: x + 2.0,
-                        y: y + 17.0,
-                        w: 52.0,
-                        h: 32.0,
-                    },
-                    3.0,
-                    FOLDER,
-                );
+    fn sidebar(&mut self, scene: &Scene) {
+        let area = scene.frame.sidebar();
+        if area.w == 0.0 {
+            return;
+        }
+        self.fill(area, SIDE);
+        for (spot, mut r) in scene.sidebar.spots(area.w) {
+            r.y += area.y;
+            if r.y > area.y + area.h || r.y + r.h < area.y {
+                continue;
             }
-            Kind::File => {
-                self.round(
-                    Rect {
-                        x: x + 8.0,
-                        y: y + 1.0,
-                        w: 40.0,
-                        h: 53.0,
-                    },
-                    3.0,
-                    PAPER,
-                );
-                if let Some((label, rgb)) = label(name) {
-                    let r = Rect {
-                        x: x + 8.0,
-                        y: y + 32.0,
-                        w: 40.0,
-                        h: 16.0,
-                    };
-                    self.fill(r, rgb);
-                    self.text(&label, &self.label_format, r, 0xFFFFFF);
+            let here = match (spot, scene.here) {
+                (Spot::Drives, Location::Drives) => true,
+                (Spot::Place(i), Location::Folder(p)) => scene.sidebar.places[i].path == *p,
+                (Spot::Drive(i), Location::Folder(p)) => {
+                    p.as_os_str() == scene.sidebar.drives[i].root.as_str()
+                }
+                _ => false,
+            };
+            if here {
+                self.round(r, 5.0, SELECTED);
+            } else if scene.hover == Some(Hit::Side(spot)) {
+                self.round(r, 5.0, HOVER_BAR);
+            }
+            let icon_x = r.x + 10.0;
+            let line = |y: f32, h: f32| Rect {
+                x: icon_x + SMALL_ICON + 10.0,
+                y,
+                w: r.w - SMALL_ICON - 28.0,
+                h,
+            };
+            match spot {
+                Spot::Place(i) => {
+                    let place = &scene.sidebar.places[i];
+                    let y = r.y + (r.h - SMALL_ICON) / 2.0;
+                    self.icon(
+                        scene,
+                        &What::Place(place.path.clone()),
+                        icon_x,
+                        y,
+                        SMALL_ICON,
+                    );
+                    self.text(&place.name, &self.cell_format, line(r.y, r.h), TEXT);
+                }
+                Spot::Drives => {
+                    let text = Rect { x: icon_x, ..r };
+                    self.text(file_explorer::path::DRIVES, &self.cell_format, text, DIM);
+                }
+                Spot::Drive(i) => {
+                    let drive = &scene.sidebar.drives[i];
+                    self.icon(
+                        scene,
+                        &What::Drive(drive.kind),
+                        icon_x,
+                        r.y + 6.0,
+                        SMALL_ICON,
+                    );
+                    self.text(
+                        &drive.title(),
+                        &self.cell_format,
+                        line(r.y + 4.0, 20.0),
+                        TEXT,
+                    );
+                    if let Some(used) = drive.used() {
+                        let bar = Rect {
+                            h: 3.0,
+                            ..line(r.y + 25.0, 3.0)
+                        };
+                        self.round(bar, 1.5, FAINT);
+                        let part = Rect {
+                            w: bar.w * used,
+                            ..bar
+                        };
+                        let rgb = if used > 0.92 { ALMOST_FULL } else { ACCENT };
+                        self.round(part, 1.5, rgb);
+                    }
+                    self.text(
+                        &drive.free(),
+                        &self.cell_format,
+                        line(r.y + 28.0, 18.0),
+                        DIM,
+                    );
                 }
             }
-            Kind::Drive => {
-                self.round(
-                    Rect {
-                        x: x + 2.0,
-                        y: y + 16.0,
-                        w: 52.0,
-                        h: 26.0,
-                    },
-                    4.0,
-                    DRIVE,
-                );
-                self.round(
-                    Rect {
-                        x: x + 8.0,
-                        y: y + 30.0,
-                        w: 28.0,
-                        h: 5.0,
-                    },
-                    2.0,
-                    BACKGROUND,
-                );
-                self.round(
-                    Rect {
-                        x: x + 43.0,
-                        y: y + 30.0,
-                        w: 5.0,
-                        h: 5.0,
-                    },
-                    2.5,
-                    0x6FD08C,
-                );
-            }
         }
     }
 
-    fn toolbar(&self, scene: &Scene) {
-        let width = self.size.0 as f32 * 96.0 / self.dpi;
+    fn toolbar(&mut self, scene: &Scene) {
+        let frame = scene.frame;
         self.fill(
             Rect {
                 x: 0.0,
                 y: 0.0,
-                w: width,
-                h: TOOLBAR,
+                w: frame.width,
+                h: frame::TOOLBAR,
             },
             BAR,
         );
-        for (hit, enabled) in [
-            (Hit::Back, scene.can_back),
-            (Hit::Forward, scene.can_forward),
-            (Hit::Up, scene.can_up),
+        for (n, hit, enabled) in [
+            (0, Hit::Back, scene.can_back),
+            (1, Hit::Forward, scene.can_forward),
+            (2, Hit::Up, scene.can_up),
         ] {
-            let r = button(hit);
+            let r = frame.button(n);
             if enabled && scene.hover == Some(hit) {
-                self.round(r, 5.0, 0x34373E);
+                self.round(r, 5.0, HOVER_BAR);
             }
             let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
             let rgb = if enabled { TEXT } else { FAINT };
@@ -629,69 +1025,215 @@ impl Renderer {
                 }
             }
         }
-        let count_width = self.text_width(scene.count) + 1.0;
-        let left = 124.0;
-        let right = width - count_width - 16.0;
-        self.text(
-            scene.count,
-            &self.ui_format,
-            Rect {
-                x: right,
-                y: 0.0,
-                w: count_width,
-                h: TOOLBAR,
-            },
-            DIM,
-        );
 
-        // A path that does not fit loses its beginning, since the end says where you are.
-        let room = (right - left - 20.0).max(0.0);
-        let mut path = scene.path;
-        let mut shown = path.to_owned();
-        while self.text_width(&shown) > room {
-            let mut rest = path.chars();
-            if rest.next().is_none() {
-                break;
-            }
-            path = rest.as_str();
-            path = path
-                .find('\\')
-                .filter(|&p| p + 1 < path.len())
-                .map_or(path, |p| &path[p..]);
-            shown = format!("…{path}");
+        // The picture shows what a click leads to.
+        let r = frame.switch();
+        if scene.hover == Some(Hit::Switch) {
+            self.round(r, 5.0, HOVER_BAR);
         }
-        self.text(
-            &shown,
-            &self.ui_format,
-            Rect {
-                x: left,
-                y: 0.0,
-                w: room,
-                h: TOOLBAR,
-            },
-            TEXT,
-        );
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        if scene.view.grid.list {
+            for (dx, dy) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
+                let square = Rect {
+                    x: x + dx,
+                    y: y + dy,
+                    w: 5.0,
+                    h: 5.0,
+                };
+                self.round(square, 1.0, TEXT);
+            }
+        } else {
+            for dy in [-5.0, 0.0, 5.0] {
+                self.line(&[(x - 6.0, y + dy), (x + 6.0, y + dy)], TEXT);
+            }
+        }
+
+        let count = Rect {
+            x: scene.path.x + scene.path.w + 12.0,
+            y: 0.0,
+            w: 200.0,
+            h: frame::TOOLBAR,
+        };
+        self.text(scene.count, &self.ui_format, count, DIM);
+        self.path_bar(scene);
+    }
+
+    fn path_bar(&mut self, scene: &Scene) {
+        let r = scene.path;
+        if r.w < 20.0 {
+            return;
+        }
+        self.round(r, 5.0, BOX);
+        match &scene.bar {
+            Bar::Parts { parts, places } => {
+                if places.first().is_some_and(|p| p.0 > 0) {
+                    let hidden = Rect {
+                        x: r.x + 8.0,
+                        w: 14.0,
+                        ..r
+                    };
+                    self.text("…", &self.ui_format, hidden, DIM);
+                }
+                for &(i, p) in *places {
+                    let last = i + 1 == parts.len();
+                    if scene.hover == Some(Hit::Part(i)) {
+                        let r = Rect {
+                            y: p.y + 3.0,
+                            h: p.h - 6.0,
+                            ..p
+                        };
+                        self.round(r, 4.0, HOVER_BAR);
+                    }
+                    let text = Rect {
+                        x: p.x + PART_PAD,
+                        w: p.w - 2.0 * PART_PAD + 1.0,
+                        ..p
+                    };
+                    self.text(
+                        &parts[i].0,
+                        &self.ui_format,
+                        text,
+                        if last { TEXT } else { DIM },
+                    );
+                    if !last {
+                        let (x, y) = (p.x + p.w + PART_GAP / 2.0, p.y + p.h / 2.0);
+                        self.line(
+                            &[(x - 1.5, y - 3.0), (x + 1.5, y), (x - 1.5, y + 3.0)],
+                            FAINT,
+                        );
+                    }
+                }
+            }
+            Bar::Edit {
+                field,
+                caret,
+                problem,
+            } => {
+                let _ = self.edit(r, field, *caret);
+                if let Some(problem) = problem {
+                    let below = Rect {
+                        x: r.x,
+                        y: r.y + r.h + 4.0,
+                        w: self.text_width(problem) + 26.0,
+                        h: 30.0,
+                    };
+                    self.round(below, 5.0, 0x000000);
+                    let text = Rect {
+                        x: below.x + 12.0,
+                        w: below.w - 24.0,
+                        ..below
+                    };
+                    self.text(problem, &self.ui_format, text, PROBLEM);
+                }
+            }
+        }
+    }
+
+    fn edit_layout(&self, text: &[u16]) -> Result<IDWriteTextLayout> {
+        unsafe {
+            self.write
+                .CreateTextLayout(text, &self.ui_format, 1e6, 30.0)
+        }
+    }
+
+    fn edit(&mut self, r: Rect, field: &Field, caret: bool) -> Result<()> {
+        let layout = self.edit_layout(field.text())?;
+        let x_of = |position: usize| unsafe {
+            let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+            layout
+                .HitTestTextPosition(position as u32, false, &mut x, &mut y, &mut m)
+                .map(|_| x)
+        };
+        let room = r.w - 2.0 * EDIT_PAD;
+        let end = x_of(field.text().len())?;
+        let at_caret = x_of(field.caret())?;
+        self.edit_scroll = self
+            .edit_scroll
+            .clamp(at_caret - room, at_caret.max(0.0))
+            .clamp(0.0, (end - room).max(0.0));
+        let left = r.x + EDIT_PAD - self.edit_scroll;
+        let clip = Rect {
+            x: r.x + EDIT_PAD - 2.0,
+            w: room + 4.0,
+            ..r
+        };
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(clip), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        let chosen = field.selection();
+        if !chosen.is_empty() {
+            let (from, to) = (x_of(chosen.start)?, x_of(chosen.end)?);
+            let mark = Rect {
+                x: left + from,
+                y: r.y + 5.0,
+                w: to - from,
+                h: r.h - 10.0,
+            };
+            self.fill(mark, 0x2F6EA3);
+        }
+        self.layout(&layout, left, r.y, TEXT);
+        if caret {
+            let line = Rect {
+                x: self.snap(left + at_caret),
+                y: r.y + 6.0,
+                w: 1.0,
+                h: r.h - 12.0,
+            };
+            self.fill(line, TEXT);
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+        self.outline(r, ACCENT);
+        Ok(())
+    }
+
+    /// The position in the text being edited that is nearest to the mouse.
+    pub fn edit_hit(&self, bar: Rect, field: &Field, x: f32) -> usize {
+        let x = x - bar.x - EDIT_PAD + self.edit_scroll;
+        let (mut trailing, mut inside) = Default::default();
+        let mut m = DWRITE_HIT_TEST_METRICS::default();
+        let found = self
+            .edit_layout(field.text())
+            .and_then(|l| unsafe { l.HitTestPoint(x, 15.0, &mut trailing, &mut inside, &mut m) });
+        match found {
+            Ok(()) if trailing.as_bool() => (m.textPosition + m.length) as usize,
+            Ok(()) => m.textPosition as usize,
+            Err(_) => 0,
+        }
+    }
+
+    fn outline(&self, r: Rect, rgb: u32) {
+        let shape = D2D1_ROUNDED_RECT {
+            rect: d2d(Rect {
+                x: r.x + 0.5,
+                y: r.y + 0.5,
+                w: r.w - 1.0,
+                h: r.h - 1.0,
+            }),
+            radiusX: 5.0,
+            radiusY: 5.0,
+        };
+        unsafe {
+            self.brush.SetColor(&color(rgb));
+            self.context
+                .DrawRoundedRectangle(&shape, &self.brush, 1.0, None);
+        }
     }
 }
 
-/// The extension and a colour for its type.
-fn label(name: &[u16]) -> Option<(String, u32)> {
-    let dot = name.iter().rposition(|&c| c == b'.' as u16)?;
-    let ext = String::from_utf16_lossy(&name[dot + 1..]).to_uppercase();
-    if ext.is_empty() || ext.chars().count() > 4 {
-        return None;
-    }
-    let rgb = match ext.as_str() {
-        "JPG" | "JPEG" | "PNG" | "GIF" | "WEBP" | "BMP" | "HEIC" | "SVG" | "TIFF" => 0x3D8B5F,
-        "MP4" | "MKV" | "AVI" | "MOV" | "WEBM" | "WMV" => 0x8A4FBF,
-        "MP3" | "FLAC" | "WAV" | "OGG" | "M4A" | "AAC" => 0xB8567E,
-        "PDF" => 0xC2413B,
-        "DOC" | "DOCX" | "ODT" | "RTF" | "TXT" | "MD" => 0x3C6DB5,
-        "XLS" | "XLSX" | "CSV" | "ODS" => 0x2E7D4F,
-        "PPT" | "PPTX" | "ODP" => 0xC4622D,
-        "ZIP" | "RAR" | "7Z" | "TAR" | "GZ" => 0x8C6D2F,
-        "EXE" | "MSI" | "BAT" | "PS1" => 0x4A5568,
-        _ => 0x6B7280,
-    };
-    Some((ext, rgb))
+const EDIT_PAD: f32 = 10.0;
+pub const PART_PAD: f32 = 7.0;
+pub const PART_GAP: f32 = 10.0;
+
+fn folded_extension(name: &[u16]) -> Vec<u16> {
+    let mut out = Vec::new();
+    sort::fold_into(listing::extension(name), &mut out);
+    out
+}
+
+fn is_shortcut(name: &[u16]) -> bool {
+    folded_extension(name)
+        .iter()
+        .copied()
+        .eq("lnk".encode_utf16())
 }

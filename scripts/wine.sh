@@ -25,7 +25,11 @@ setup)
         xvfb xdotool imagemagick fonts-dejavu-core >"$work/apt.log" 2>&1
     clean /usr/lib/wine/wine64 cmd /c ver
     ;;
-build) cargo build --release --target x86_64-pc-windows-gnu ;;
+build)
+    # Less optimised than the real release, which takes four times as long to build.
+    CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+        CARGO_PROFILE_RELEASE_INCREMENTAL=true cargo build --release --target x86_64-pc-windows-gnu
+    ;;
 start)
     [ -e /tmp/.X77-lock ] || { Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
     folder=$(realpath "$2")
