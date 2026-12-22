@@ -61,9 +61,12 @@ const TIMER_TIP: usize = 4;
 const TIMER_HOLD: usize = 5;
 const TIMER_SAVE: usize = 6;
 const TIMER_TIDY: usize = 7;
+const TIMER_STILL: usize = 8;
 /// Changes are written down this long after they were made, in case the app cannot end properly.
 const SAVE_AFTER: u32 = 3000;
 const TIDY_AFTER: u32 = 1000;
+/// The highlight under the mouse comes back this long after the last scrolling, in milliseconds.
+const STILL_AFTER: u32 = 200;
 const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
 const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
 /// In mouse messages: the Ctrl key is held.
@@ -190,6 +193,8 @@ struct App {
     tabs_scroll: f32,
     /// Whether the window has no room for the sidebar. Home then shows the way to This PC.
     narrow: bool,
+    /// The page moves or did a moment ago, so no item under the mouse is highlighted.
+    scrolling: bool,
     tab_drag: Option<TabDrag>,
     /// The line between two panes is being dragged; from its left edge to the mouse.
     divider_drag: Option<f32>,
@@ -418,6 +423,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tabs: restore(&session, start),
             tabs_scroll: 0.0,
             narrow: false,
+            scrolling: false,
             tab_drag: None,
             divider_drag: None,
             hold: false,
@@ -706,6 +712,13 @@ impl App {
                 let session = self.session();
                 if let Some(store) = &mut self.store {
                     store.save(&session);
+                }
+            }
+            WM_TIMER if wp.0 == TIMER_STILL => {
+                if !self.gliding() {
+                    let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_STILL) };
+                    self.scrolling = false;
+                    self.redraw();
                 }
             }
             WM_TIMER if wp.0 == TIMER_TIDY => {
@@ -1471,7 +1484,9 @@ impl App {
                 let _ = ScreenToClient(self.hwnd, &mut p);
             }
             let (x, y) = self.to_view(p);
+            let on_item = |hit: &Hit| matches!(hit, Hit::Pane(_, On::Item(_) | On::Star(_)));
             let hit = self.hit(x, y);
+            let hit = hit.filter(|hit| !(self.scrolling && on_item(hit)));
             if self.hover != hit {
                 self.hide_tip();
                 self.hover = hit;
@@ -1555,6 +1570,8 @@ impl App {
                 self.redraw();
             }
         } else {
+            // Whoever moves the mouse wants to know what is below it.
+            self.scrolling &= self.gliding();
             let hit = self.hit(x, y);
             self.set_hover(hit);
         }
@@ -1959,7 +1976,7 @@ impl App {
         }
         let notch = match lines {
             u32::MAX => self.area(0).items.h as f64 * 0.9,
-            n => n as f64 * 36.0,
+            n => n as f64 * wheel::LINE,
         };
         let mut source = INPUT_MESSAGE_SOURCE::default();
         let time = unsafe {
@@ -1997,8 +2014,9 @@ impl App {
         } else {
             // Touchpads send many small steps that are already smooth.
             self.tabs.now.panes[p].view.jump_by(distance);
+            self.scrolls();
         }
-        // From now on, what is under the mouse is found out whenever the window is drawn.
+        // What is under the mouse is found out whenever the window is drawn.
         self.track(false);
         self.redraw();
     }
@@ -2009,13 +2027,23 @@ impl App {
         self.start_gliding(before);
     }
 
+    /// Items passing below the mouse are not highlighted, until the page has stood still a moment.
+    fn scrolls(&mut self) {
+        self.scrolling = true;
+        unsafe { SetTimer(Some(self.hwnd), TIMER_STILL, STILL_AFTER, None) };
+    }
+
     fn gliding(&self) -> bool {
         self.tabs.now.panes.iter().any(|p| p.view.moving())
     }
 
     /// Starts the clock of a movement, unless something was moving `before`.
     fn start_gliding(&mut self, before: bool) {
-        if before || !self.gliding() {
+        if !self.gliding() {
+            return;
+        }
+        self.scrolls();
+        if before {
             return;
         }
         let screen = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
@@ -2530,6 +2558,9 @@ impl App {
             let pause = if left % 10 == 0 { 300 } else { 60 };
             let next = Instant::now() + Duration::from_millis(pause);
             self.bench.as_mut().unwrap().clicks = Some((left - 1, next));
+            // As for a real click, so that the usual loop decides what is drawn next.
+            self.redraw();
+            return true;
         }
         if !self.glide_step() {
             std::thread::sleep(Duration::from_millis(1));
@@ -2636,7 +2667,7 @@ impl App {
             return true;
         }
         b.report = report;
-        if b.photos.is_some() {
+        if b.photos.is_some() || b.clicks.is_some() {
             for p in 0..self.tabs.now.panes.len() {
                 self.activate(p);
                 self.switch_view();

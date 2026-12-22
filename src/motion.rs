@@ -3,66 +3,19 @@
 
 use std::collections::VecDeque;
 
-/// How long one movement takes. Browsers take 0.15 to 0.2 s for one click of a mouse wheel.
-const LENGTH: f64 = 0.2;
-/// Closer than this counts as arrived, so that the end does not creep.
-const ARRIVED: f64 = 0.5;
+/// How quickly a movement slows down, per second: of what is left, 0.41 remain after 26.7 ms. This
+/// is how File Pilot moves, measured from a recording.
+const RATE: f64 = 33.0;
+/// It heads for a place this much further, so that it arrives at a visible speed instead of
+/// creeping for several frames.
+const BEYOND: f64 = 2.0;
 
-/// A movement that keeps the speed it starts with, speeds up briefly, and slows down to a stop.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Glide {
-    from: f64,
-    distance: f64,
-    /// At the start, per second.
-    speed: f64,
-    length: f64,
-    at: f64,
-}
-
-impl Glide {
-    /// `speed` is the one of the movement before, or 0.
-    pub fn new(from: f64, to: f64, speed: f64) -> Self {
-        let distance = to - from;
-        // After a change of direction it never goes the wrong way first.
-        let speed = if speed * distance > 0.0 { speed } else { 0.0 };
-        // Being fast already means arriving sooner. Any longer, and it would overshoot.
-        let length = if speed == 0.0 {
-            LENGTH
-        } else {
-            LENGTH.min(4.0 * distance / speed)
-        };
-        Glide {
-            from,
-            distance,
-            speed,
-            length,
-            at: 0.0,
-        }
-    }
-
-    /// Moves on, and returns the new place, or nothing at the end.
-    pub fn tick(&mut self, seconds: f64) -> Option<f64> {
-        self.at += seconds.max(0.0);
-        let u = self.at / self.length;
-        if u.is_nan() || u >= 1.0 {
-            return None;
-        }
-        // The speed is this one's derivative: 12 u (1 - u)^2, which is highest after a third of
-        // the time, plus the speed from before, which fades out.
-        let curve = u * u * (6.0 - 8.0 * u + 3.0 * u * u);
-        let place = self.distance * curve + self.speed * self.length * u * (1.0 - u).powi(3);
-        let left = (self.distance - place).abs();
-        (u < 0.5 || left >= ARRIVED).then_some(self.from + place)
-    }
-
-    pub fn speed(&self) -> f64 {
-        let u = self.at / self.length;
-        if u.is_nan() || u >= 1.0 {
-            return 0.0;
-        }
-        let rest = (1.0 - u) * (1.0 - u);
-        self.distance / self.length * 12.0 * u * rest + self.speed * rest * (1.0 - 4.0 * u)
-    }
+/// How much of a way is `left` after some more time. It starts at full speed and slows down.
+/// Only what is left matters, so ways simply add up, and the frames may be uneven.
+pub fn glide(left: f64, seconds: f64) -> f64 {
+    let beyond = left.abs() + BEYOND;
+    let left_then = beyond * (-RATE * seconds.max(0.0)).exp() - BEYOND;
+    left_then.max(0.0).copysign(left)
 }
 
 /// Counts the time of a movement in whole refreshes of the screen. The moment a frame is
@@ -223,109 +176,44 @@ mod tests {
 
     const FRAME: f64 = 1.0 / 60.0;
 
-    /// Follows a movement of these clicks of the wheel, each at a time and with a distance.
-    fn follow(clicks: &[(f64, f64)], frame: impl Fn(usize) -> f64) -> Vec<(f64, f64)> {
-        let (mut place, mut target, mut now) = (0.0, 0.0, 0.0);
-        let mut glide: Option<Glide> = None;
-        let mut clicks = clicks.iter().peekable();
-        let mut out = vec![(0.0, 0.0)];
-        for n in 0.. {
-            while let Some(c) = clicks.next_if(|c| c.0 <= now + 1e-9) {
-                target += c.1;
-                let speed = glide.map_or(0.0, |g| g.speed());
-                glide = Some(Glide::new(place, target, speed));
-            }
-            now += frame(n);
-            if let Some(g) = &mut glide {
-                match g.tick(frame(n)) {
-                    Some(p) => place = p,
-                    None => (place, glide) = (target, None),
-                }
-            } else if clicks.peek().is_none() {
-                break;
-            }
-            out.push((now, place));
+    /// The steps of a movement in real pixels, at a scaling of 125%.
+    fn steps(way: f64, frame: f64) -> Vec<f64> {
+        let mut left = way;
+        let mut steps = Vec::new();
+        while left != 0.0 {
+            let before = (left * 1.25).round();
+            left = glide(left, frame);
+            steps.push(before - (left * 1.25).round());
         }
-        out
-    }
-
-    fn steps(path: &[(f64, f64)]) -> Vec<f64> {
-        path.windows(2).map(|w| w[1].1 - w[0].1).collect()
+        steps
     }
 
     #[test]
-    fn one_click_speeds_up_briefly_and_ends_cleanly() {
-        let path = follow(&[(0.0, 108.0)], |_| FRAME);
-        let s = steps(&path);
-        let top = (0..s.len()).max_by(|a, b| s[*a].total_cmp(&s[*b])).unwrap();
-        assert!((2..=5).contains(&top), "{s:?}");
-        assert!(s[..top].is_sorted(), "{s:?}");
-        assert!(s[top..].is_sorted_by(|a, b| a >= b), "{s:?}");
-        // It reacts at once, and most is done soon.
-        assert!(s[0] > 2.0, "{s:?}");
-        assert!(path[8].1 > 0.8 * 108.0, "{path:?}");
-        assert!(path.len() <= 14 && path.last().unwrap().1 == 108.0);
-        // Hardly any steps too small to be seen as movement.
-        assert!(
-            s.iter().filter(|s| **s > 0.0 && **s < 1.0).count() <= 1,
-            "{s:?}"
-        );
-    }
-
-    #[test]
-    fn more_clicks_keep_the_speed() {
-        for apart in [0.03, 0.05, 0.08, 0.12] {
-            let clicks: Vec<_> = (0..20).map(|n| (n as f64 * apart, 108.0)).collect();
-            let path = follow(&clicks, |_| 1.0 / 240.0);
-            assert_eq!(path.last().unwrap().1, 2160.0);
-            let s = steps(&path);
-            assert!(s.iter().all(|s| *s >= 0.0), "{apart}: {s:?}");
-            // No jolt: from one 240th of a second to the next the speed changes only a little.
-            let top = s.iter().copied().fold(0.0, f64::max);
-            for w in s.windows(2) {
-                assert!((w[1] - w[0]).abs() <= 0.16 * top, "{apart}: {w:?} of {top}");
-            }
+    fn moves_like_file_pilot() {
+        // One click there is 96 pixels, and the recording has 37.5 frames a second.
+        let ours = steps(96.0 / 1.25, 1.0 / 37.5);
+        for (n, theirs) in [60.0, 22.0, 9.0, 3.0, 1.0, 1.0].iter().enumerate() {
+            let ours = ours.get(n).copied().unwrap_or(0.0);
+            assert!((ours - theirs).abs() <= 3.0, "{n}: {ours}, not {theirs}");
         }
     }
 
     #[test]
-    fn turning_around_never_goes_the_wrong_way() {
-        let path = follow(&[(0.0, 300.0), (0.1, -200.0)], |_| FRAME);
-        let turn = path.iter().position(|p| p.0 > 0.1 + 1e-9).unwrap();
-        let s = steps(&path);
-        assert!(s[..turn - 1].iter().all(|s| *s >= 0.0), "{s:?}");
-        assert!(s[turn..].iter().all(|s| *s <= 0.0), "{s:?}");
-        assert_eq!(path.last().unwrap().1, 100.0);
+    fn arrives_soon_and_without_creeping() {
+        let s = steps(108.0, FRAME);
+        assert_eq!(s.iter().sum::<f64>(), 135.0);
+        assert!(s.is_sorted_by(|a, b| a >= b), "{s:?}");
+        assert!(s.len() <= 8, "{s:?}");
+        assert!(s.iter().filter(|s| **s <= 1.0).count() <= 1, "{s:?}");
     }
 
     #[test]
-    fn uneven_frames_follow_the_same_curve() {
-        let clicks = [(0.0, 108.0)];
-        let even = follow(&clicks, |_| 0.001);
-        let uneven = follow(&clicks, |n| [0.004, 0.03, 0.011, 0.05][n % 4]);
-        for (now, place) in uneven {
-            let near = even
-                .iter()
-                .min_by(|a, b| (a.0 - now).abs().total_cmp(&(b.0 - now).abs()));
-            assert!((near.unwrap().1 - place).abs() < 1.0, "at {now}: {place}");
-        }
-    }
-
-    #[test]
-    fn a_fast_movement_never_overshoots_the_end() {
-        for (distance, speed) in [
-            (1.0, 9000.0),
-            (50.0, 3000.0),
-            (-30.0, -8000.0),
-            (0.0, 500.0),
-        ] {
-            let mut g = Glide::new(0.0, distance, speed);
-            let mut last = 0.0;
-            while let Some(p) = g.tick(0.001) {
-                assert!((p - last) * distance >= -1e-9 && p.abs() <= distance.abs() + 1e-9);
-                last = p;
-            }
-        }
+    fn uneven_frames_end_at_the_same_place() {
+        let frames = [0.004, 0.03, 0.0, 0.011, 0.005];
+        let uneven = frames.iter().fold(-300.0, |left, f| glide(left, *f));
+        assert!((uneven - glide(-300.0, 0.05)).abs() < 1e-9 && uneven < 0.0);
+        assert_eq!(glide(-300.0, 1.0), 0.0);
+        assert_eq!(glide(0.0, 0.01), 0.0);
     }
 
     #[test]

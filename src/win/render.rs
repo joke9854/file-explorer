@@ -1325,7 +1325,7 @@ impl Renderer {
             self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
             self.star(p, pane, i, r);
         }
-        if view.grid.hint > 0.0 {
+        if view.grid.hint {
             let mut r = view.grid.hint_place(scroll);
             r.x += area.x;
             r.y += area.y;

@@ -1,8 +1,8 @@
 //! What the folder view shows: items, selection and scrolling.
 
-use crate::grid::{Grid, HINT, ICONS};
+use crate::grid::{Grid, ICONS};
 use crate::listing::Listing;
-use crate::motion::Glide;
+use crate::motion;
 use crate::sort;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,6 @@ pub struct View {
     pub grid: Grid,
     pub scroll: f64,
     target: f64,
-    glide: Glide,
     pub selected: Option<usize>,
 }
 
@@ -54,7 +53,7 @@ impl View {
     fn take(&mut self, items: Listing) {
         self.grid.count = items.len();
         self.grid.groups = items.groups();
-        self.grid.hint = if items.lacks_favourites() { HINT } else { 0.0 };
+        self.grid.hint = items.lacks_favourites();
         self.items = items;
     }
 
@@ -97,9 +96,8 @@ impl View {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
             _ => 0.0,
         };
-        let target = self.target + moved;
+        self.target = self.clamp(self.target + moved);
         self.scroll = self.clamp(self.scroll + moved);
-        self.aim(target);
     }
 
     /// Switches between grid and list, staying at the same place in the folder.
@@ -143,18 +141,7 @@ impl View {
     /// Scrolls at once.
     pub fn jump(&mut self, y: f64) {
         self.scroll = self.clamp(y);
-        self.finish_at(self.scroll);
-    }
-
-    fn finish_at(&mut self, y: f64) {
-        (self.scroll, self.target, self.glide) = (y, y, Glide::default());
-    }
-
-    /// Goes on from here at the speed it has, to end at another place.
-    fn aim(&mut self, y: f64) {
-        let y = self.clamp(y);
-        self.glide = Glide::new(self.scroll, y, self.glide.speed());
-        self.target = y;
+        self.target = self.scroll;
     }
 
     pub fn jump_by(&mut self, dy: f64) {
@@ -163,7 +150,7 @@ impl View {
 
     /// Scrolls smoothly over the next frames.
     pub fn glide_by(&mut self, dy: f64) {
-        self.aim(self.target + dy);
+        self.target = self.clamp(self.target + dy);
     }
 
     pub fn moving(&self) -> bool {
@@ -171,16 +158,11 @@ impl View {
     }
 
     pub fn finish(&mut self) {
-        self.finish_at(self.target);
+        self.scroll = self.target;
     }
 
     pub fn tick(&mut self, seconds: f64) {
-        if self.moving() {
-            match self.glide.tick(seconds) {
-                Some(y) => self.scroll = y,
-                None => self.finish(),
-            }
-        }
+        self.scroll = self.target - motion::glide(self.target - self.scroll, seconds);
     }
 
     /// Reserves room below the last row for a selected name that needs more than its tile.
@@ -189,10 +171,8 @@ impl View {
             .selected
             .is_some_and(|i| self.grid.row(i) + 1 == self.grid.rows());
         self.grid.extra = if in_last_row { overflow } else { 0.0 };
+        self.target = self.clamp(self.target);
         self.scroll = self.clamp(self.scroll);
-        if self.target != self.clamp(self.target) {
-            self.aim(self.target);
-        }
     }
 
     pub fn reveal(&mut self, overflow: f32, smooth: bool) {
@@ -209,7 +189,7 @@ impl View {
             return;
         };
         if smooth {
-            self.aim(y);
+            self.target = self.clamp(y);
         } else {
             self.jump(y);
         }
@@ -380,6 +360,15 @@ mod tests {
             assert!(frames < 60);
         }
         assert_eq!(v.scroll, 600.0);
+        // Turning around in the middle goes back at once, and every click counts in full.
+        v.glide_by(300.0);
+        v.tick(1.0 / 60.0);
+        let there = v.scroll;
+        v.glide_by(-600.0);
+        v.tick(1.0 / 60.0);
+        assert!(there > 600.0 && v.scroll < there);
+        v.finish();
+        assert_eq!(v.scroll, 300.0);
         v.glide_by(-1e9);
         v.finish();
         assert_eq!(v.scroll, 0.0);

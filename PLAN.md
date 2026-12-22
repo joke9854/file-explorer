@@ -202,7 +202,7 @@ The Home page (0.3.1):
   the bottom of the Home page and **moves to the settings in milestone 8**. The tabs are always written down, so
   the choice works at the next start. The new tab looks like the pane used last.
 - **Home is a place like This PC**, with history, keys, middle click and panes, and shows what the sidebar knows:
-  usual folders, and the drives from a new row on. Opening it reads nothing, so there is nothing to wait for.
+  usual folders and favourites (since 0.4.1 without the own folder and the drives). Opening it reads nothing, so there is nothing to wait for.
 - **The names of the usual folders are in the settings file too.** Windows needs a moment to tell them, and Home
   would otherwise start empty and then jump. Windows is still asked at every start, and its answer goes first.
 - Nothing on Home or This PC can be sorted. The switch can only be used with the mouse; keys come with the settings.
@@ -266,15 +266,18 @@ the pinch on the touchpad, and "Safely remove" of a real stick while its thumbna
 
 Smooth scrolling (0.4.1), all in `motion.rs`:
 
-- **What was wrong.** The highlight stayed on the old tile while the page moved. A movement started at full speed and crept at the end.
+- **What was wrong.** The highlight stayed on the old tile while the page moved. A movement took twice as long as in File Pilot and crept at the end.
   Its clock started again at every click of the wheel. And every click, and every thumbnail that arrived, drew the page once more at the
   place where it was, which cost a refresh of the screen each time.
-- **The curve** takes 0.2 s, as browsers do (Chromium: 0.1 to 0.2 s, keeping the speed when another click comes). It speeds up for a
-  third of that time. Turning around starts at once, without going on in the old direction first.
+- **The curve is that of File Pilot**, which the person knows and likes. The hub measured both from recordings on the test PC: one
+  click there moves 60, 22, 9, 3, 1 and 1 pixels, 26.7 ms apart, so of what is left 0.41 remain each time. In 0.4.0 it was 0.62, and
+  then several frames of one pixel. A slow start, as in browsers, was tried in between and dropped for this.
+- One click still moves 108 units (File Pilot: 77). That is `LINE` in `wheel.rs`, times the lines set in Windows.
 - **The clock counts refreshes of the screen**, not the moments at which the program happened to run. Their length comes from what
   Windows says about frames really shown, and until then from the settings of the screen the window is on.
 - **While the page moves only the movement draws.** Whatever else changed is in its next frame.
-- **What is under the mouse is found out for every frame**, however the page moved.
+- **No item is highlighted while the page moves**, as in File Pilot. 0.2 s after the last movement, or as soon as the mouse moves, the
+  one under the mouse is, however the page was moved.
 - **The touchpad is as before:** its small steps are shown directly, at the same speed.
 - The panel counts missed refreshes from what was really shown. The touchpad is left out, since its pauses look the same.
 
