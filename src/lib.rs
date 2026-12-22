@@ -11,5 +11,6 @@ pub mod names;
 pub mod path;
 pub mod sidebar;
 pub mod sort;
+pub mod tabs;
 pub mod view;
 pub mod wheel;

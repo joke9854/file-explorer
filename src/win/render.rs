@@ -30,9 +30,12 @@ use file_explorer::listing::{self, Column, Kind, Location, Order};
 use file_explorer::names::{self, Cluster};
 use file_explorer::sidebar::{Sidebar, Spot};
 use file_explorer::sort;
+use file_explorer::tabs::{Part, Strip, TITLE};
 use file_explorer::view::View;
 
 const BACKGROUND: u32 = 0x1B1C20;
+const BEHIND_TABS: u32 = 0x15161A;
+const CLOSE: u32 = 0xC42B1C;
 const SIDE: u32 = 0x202126;
 const BAR: u32 = 0x24262B;
 const BOX: u32 = 0x191A1D;
@@ -55,6 +58,7 @@ const ICON_LIMIT: usize = 6 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
+    Title(Part),
     Back,
     Forward,
     Up,
@@ -95,6 +99,14 @@ pub enum Bar<'a> {
 
 pub struct Scene<'a> {
     pub frame: Frame,
+    pub strip: Strip,
+    pub tabs: Vec<String>,
+    /// The tab that is shown, and where its left edge is while it is being dragged.
+    pub tab: usize,
+    pub tab_left: Option<f32>,
+    pub maximized: bool,
+    /// Whether the window is the one being used.
+    pub focused: bool,
     pub panes: Vec<PaneScene<'a>>,
     /// The view of the pane that the toolbar is about, and its folder.
     pub list: bool,
@@ -683,6 +695,7 @@ impl Renderer {
             }
             self.sidebar(scene);
             self.toolbar(scene);
+            self.title(scene);
             let tip = self.tip(scene);
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
@@ -1160,12 +1173,134 @@ impl Renderer {
         }
     }
 
+    /// The title bar with the tabs.
+    fn title(&self, scene: &Scene) {
+        let strip = &scene.strip;
+        let whole = Rect {
+            w: scene.frame.width,
+            h: TITLE,
+            ..Rect::default()
+        };
+        self.fill(whole, BEHIND_TABS);
+        let room = strip.room();
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(room), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        // The shown one is last, because it covers the others while it is dragged.
+        let others = (0..strip.count).filter(|&i| i != scene.tab);
+        for i in others.chain([scene.tab]) {
+            let mut r = strip.tab(i);
+            if let Some(left) = scene.tab_left.filter(|_| i == scene.tab) {
+                r.x = left;
+            }
+            if r.x < room.x + room.w && r.x + r.w > room.x {
+                self.tab(scene, i, r);
+            }
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+
+        let dim = if scene.focused { TEXT } else { DIM };
+        let plus = strip.plus();
+        if scene.hover == Some(Hit::Title(Part::New)) {
+            self.round(plus, 5.0, HOVER_BAR);
+        }
+        let (x, y) = (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0);
+        self.stroke(&[(x - 5.0, y), (x + 5.0, y)], dim, 1.2);
+        self.stroke(&[(x, y - 5.0), (x, y + 5.0)], dim, 1.2);
+
+        for (n, part) in [Part::Minimize, Part::Maximize, Part::Close]
+            .into_iter()
+            .enumerate()
+        {
+            let r = strip.button(n);
+            let hot = scene.hover == Some(Hit::Title(part));
+            if hot {
+                let rgb = if part == Part::Close {
+                    CLOSE
+                } else {
+                    HOVER_BAR
+                };
+                self.fill(r, rgb);
+            }
+            let rgb = if hot { TEXT } else { dim };
+            let (x, y) = (self.snap(r.x + r.w / 2.0), self.snap(r.y + r.h / 2.0));
+            let line = |points: &[(f32, f32)]| {
+                let points: Vec<_> = points.iter().map(|p| (x + p.0, y + p.1)).collect();
+                self.stroke(&points, rgb, 1.0);
+            };
+            match part {
+                Part::Minimize => line(&[(-5.0, 0.5), (5.0, 0.5)]),
+                Part::Close => {
+                    line(&[(-4.5, -4.5), (5.0, 5.0)]);
+                    line(&[(-4.5, 5.0), (5.0, -4.5)]);
+                }
+                _ if scene.maximized => {
+                    square(&line, -4.5, -2.5, 7.0);
+                    line(&[(-2.5, -4.5), (4.5, -4.5), (4.5, 2.5)]);
+                }
+                _ => square(&line, -4.5, -4.5, 9.0),
+            }
+        }
+    }
+
+    fn tab(&self, scene: &Scene, i: usize, r: Rect) {
+        let shown = i == scene.tab;
+        let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
+        let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
+        if shown {
+            // Its lower corners are out of sight, so it grows out of the toolbar.
+            let r = Rect { h: r.h + 10.0, ..r };
+            self.round(r, 7.0, BAR);
+        } else if hot {
+            let r = Rect {
+                y: r.y + 1.0,
+                h: r.h - 5.0,
+                x: r.x + 2.0,
+                w: r.w - 4.0,
+            };
+            self.round(r, 5.0, HOVER);
+        }
+        // A line between two tabs that would otherwise run into each other.
+        if !shown && i + 1 != scene.tab {
+            let line = Rect {
+                x: self.snap(r.x + r.w - 1.0),
+                y: r.y + 9.0,
+                w: 1.0,
+                h: r.h - 18.0,
+            };
+            self.fill(line, HOVER_BAR);
+        }
+        let cross = Strip::cross(r);
+        let closing = shown || hot;
+        let end = if closing {
+            cross.x - 4.0
+        } else {
+            r.x + r.w - 10.0
+        };
+        let text = Rect {
+            x: r.x + 12.0,
+            w: (end - r.x - 12.0).max(0.0),
+            ..r
+        };
+        let rgb = if shown && scene.focused { TEXT } else { DIM };
+        self.text(&scene.tabs[i], &self.cell_format, text, rgb);
+        if closing {
+            if on_cross {
+                self.round(cross, 4.0, HOVER_BAR);
+            }
+            let (x, y) = (cross.x + cross.w / 2.0, cross.y + cross.h / 2.0);
+            self.stroke(&[(x - 3.5, y - 3.5), (x + 3.5, y + 3.5)], rgb, 1.1);
+            self.stroke(&[(x - 3.5, y + 3.5), (x + 3.5, y - 3.5)], rgb, 1.1);
+        }
+    }
+
     fn toolbar(&mut self, scene: &Scene) {
         let frame = scene.frame;
         self.fill(
             Rect {
                 x: 0.0,
-                y: 0.0,
+                y: TITLE,
                 w: frame.width,
                 h: frame::TOOLBAR,
             },
@@ -1220,7 +1355,7 @@ impl Renderer {
 
         let count = Rect {
             x: scene.path.x + scene.path.w + 12.0,
-            y: 0.0,
+            y: TITLE,
             w: 200.0,
             h: frame::TOOLBAR,
         };
@@ -1428,6 +1563,11 @@ pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [
             (d.title().encode_utf16().collect(), below)
         }
     }
+}
+
+fn square(line: &impl Fn(&[(f32, f32)]), x: f32, y: f32, size: f32) {
+    let (right, below) = (x + size, y + size);
+    line(&[(x, y), (right, y), (right, below), (x, below), (x, y)]);
 }
 
 fn folded_extension(name: &[u16]) -> Vec<u16> {

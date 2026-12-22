@@ -2,25 +2,38 @@
 
 use std::path::PathBuf;
 
-use crate::listing::{Location, os_string};
+use crate::listing::{Location, os_string, wide};
 
 pub const DRIVES: &str = "This PC";
+
+/// The short name of a place.
+pub fn label(place: &Location) -> String {
+    match place {
+        Location::Drives => DRIVES.into(),
+        Location::Folder(p) => p
+            .file_name()
+            .unwrap_or(p.as_os_str())
+            .to_string_lossy()
+            .trim_end_matches('\\')
+            .trim_start_matches(r"\\?\")
+            .to_owned(),
+    }
+}
+
+/// All of a place's path.
+pub fn full(place: &Location) -> Vec<u16> {
+    match place {
+        Location::Drives => DRIVES.encode_utf16().collect(),
+        Location::Folder(p) => wide(p.as_os_str()),
+    }
+}
 
 /// Every place from the list of drives down to this one.
 pub fn parts(here: &Location) -> Vec<(String, Location)> {
     let mut out = Vec::new();
     let mut next = Some(here.clone());
     while let Some(location) = next {
-        let label = match &location {
-            Location::Drives => DRIVES.into(),
-            Location::Folder(p) => p
-                .file_name()
-                .unwrap_or(p.as_os_str())
-                .to_string_lossy()
-                .trim_end_matches('\\')
-                .trim_start_matches(r"\\?\")
-                .to_owned(),
-        };
+        let label = label(&location);
         next = location.parent();
         out.push((label, location));
     }

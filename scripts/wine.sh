@@ -23,7 +23,8 @@ setup)
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq gcc-mingw-w64-x86-64 wine wine64 \
         xvfb xdotool imagemagick fonts-dejavu-core >"$work/apt.log" 2>&1
-    clean /usr/lib/wine/wine64 cmd /c ver
+    # Otherwise Wine leaves the title bar, which the program draws itself, to Linux.
+    clean /usr/lib/wine/wine64 reg add 'HKCU\Software\Wine\X11 Driver' /v Decorated /d N /f
     ;;
 build)
     # Less optimised than the real release, which takes four times as long to build.

@@ -2,8 +2,11 @@
 
 use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON};
 use crate::listing::Column;
+use crate::tabs::TITLE;
 
 pub const TOOLBAR: f32 = 44.0;
+/// Where the toolbar ends.
+pub const TOP: f32 = TITLE + TOOLBAR;
 pub const HEADER: f32 = 28.0;
 pub const SCROLLBAR: f32 = 14.0;
 const SIDEBAR: f32 = 200.0;
@@ -53,33 +56,33 @@ impl Frame {
         } else {
             0.0
         };
-        rect(0.0, TOOLBAR, w, self.height - TOOLBAR)
+        rect(0.0, TOP, w, self.height - TOP)
     }
 
     /// The room for a pane.
     pub fn pane(&self) -> Area {
         let x = self.sidebar().w;
-        let y = TOOLBAR + HEADER;
+        let y = TOP + HEADER;
         Area {
-            header: rect(x, TOOLBAR, self.width - x, HEADER),
+            header: rect(x, TOP, self.width - x, HEADER),
             items: rect(x, y, self.width - x - SCROLLBAR, self.height - y),
         }
     }
 
     /// Back, forward and up.
     pub fn button(&self, n: usize) -> Rect {
-        rect(8.0 + n as f32 * 36.0, 7.0, BUTTON, 30.0)
+        rect(8.0 + n as f32 * 36.0, TITLE + 7.0, BUTTON, 30.0)
     }
 
     /// Switches between grid and list.
     pub fn switch(&self) -> Rect {
-        rect(self.width - BUTTON - 8.0, 7.0, BUTTON, 30.0)
+        rect(self.width - BUTTON - 8.0, TITLE + 7.0, BUTTON, 30.0)
     }
 
     /// The path bar, with room for the number of items beside it.
     pub fn path(&self, count_width: f32) -> Rect {
         let right = self.switch().x - 12.0 - count_width;
-        rect(PATH_LEFT, 7.0, right - 12.0 - PATH_LEFT, 30.0)
+        rect(PATH_LEFT, TITLE + 7.0, right - 12.0 - PATH_LEFT, 30.0)
     }
 }
 

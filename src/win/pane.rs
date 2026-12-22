@@ -1,5 +1,6 @@
 //! One pane: a folder with its own history, selection, order and columns.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -10,7 +11,7 @@ use super::{News, Post, explain};
 use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
 use file_explorer::history::{History, Visit};
-use file_explorer::listing::{Column, Listing, Location, Order};
+use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::view::View;
 
 pub struct Pane {
@@ -72,6 +73,27 @@ impl Pane {
             took: 0.0,
             last_tick: Instant::now(),
         }
+    }
+
+    /// A new pane that looks like this one but starts elsewhere.
+    pub fn like(&self, first: Visit) -> Self {
+        let mut pane = Pane::new(first);
+        pane.view.grid.list = self.view.grid.list;
+        pane.widths = self.widths;
+        *pane.order.lock().unwrap() = self.order();
+        pane
+    }
+
+    /// Keeps only what is needed to show it again: no items, and no eye on its folder.
+    pub fn sleep(&mut self) {
+        self.remember();
+        self.folder = None;
+        self.generation = number();
+        self.loading = false;
+        self.sorting = false;
+        self.message = None;
+        self.shown = (0, Location::Drives);
+        self.view.show(Listing::default(), None, None);
     }
 
     pub fn here(&self) -> &Location {
@@ -139,6 +161,19 @@ impl Pane {
         Change::Opened {
             reveal: visit.place.is_none(),
         }
+    }
+
+    /// What an item is and where. Nothing while the items are still those of another folder.
+    pub fn item(&self, i: usize) -> Option<(Kind, PathBuf)> {
+        if self.loading || i >= self.view.items.len() {
+            return None;
+        }
+        let name = PathBuf::from(listing::os_string(self.view.items.name(i)));
+        let path = match self.here() {
+            Location::Drives => name,
+            Location::Folder(p) => p.join(name),
+        };
+        Some((self.view.items.kind(i), path))
     }
 
     // Sorting ---------------------------------------------------------------
