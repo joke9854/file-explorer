@@ -196,6 +196,11 @@ The Home page (0.3.1):
 - **The names of the usual folders are in the settings file too.** Windows needs a moment to tell them, and Home
   would otherwise start empty and then jump. Windows is still asked at every start, and its answer goes first.
 - Nothing on Home or This PC can be sorted. The switch can only be used with the mouse; keys come with the settings.
+- **Home costs no time.** Middle of 12 turns against 0.3.0, each measured twice: a normal start takes 42 and 43 ms
+  (0.3.0, with the user's folder: 43 and 43 ms), with 6.3 instead of 7.0 MB in the grid.
+- Reading 50,000 files took 155 to 166 ms instead of 133 to 137, and starting there 247 to 251 instead of 237 to 243.
+  That code is unchanged, also after compiling; only its place in the program moved. So a difference of that size
+  between two versions says little.
 - **More groups can follow:** which items start on a new row is decided in three small functions of `grid.rs`.
 
 ### Safety rules for milestone 7

@@ -15,7 +15,7 @@ $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Mus
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
 $scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
-# copies: one that ran many times before was not treated the same by Windows.
+# copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
 foreach ($name in 'before', 'now', 'before again', 'now again') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
