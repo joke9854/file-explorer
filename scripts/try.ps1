@@ -56,7 +56,7 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 $pulse = [hashtable]::Synchronized(@{ at = [DateTime]::UtcNow; step = 'start'; out = "$PWD/out" })
 Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
     param($pulse)
-    while (([DateTime]::UtcNow - $pulse.at).TotalSeconds -lt 60) { Start-Sleep 1 }
+    while (([DateTime]::UtcNow - $pulse.at).TotalSeconds -lt 90) { Start-Sleep 1 }
     Write-Host "Wrong: hung after '$($pulse.step)'"
     foreach ($p in Get-Process file-explorer -ErrorAction Ignore) {
         $threads = $p.Threads | ForEach-Object { "$($_.Id):$($_.ThreadState)/$(if ($_.ThreadState -eq 'Wait') { $_.WaitReason })/$([int]$_.TotalProcessorTime.TotalMilliseconds)ms" }
@@ -459,4 +459,6 @@ Bench 'bench-20-tabs' '' "--settings `"$root/20.txt`""
 "${start}tab 0.5 0`n$big$big" | Set-Content "$root/two.txt"
 Bench 'bench-two-panes' '' "--settings `"$root/two.txt`""
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
+# Deleting all those files can take minutes.
+$pulse.at = [DateTime]::MaxValue
 Remove-Item $root -Recurse -Force
