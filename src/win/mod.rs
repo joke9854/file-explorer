@@ -4,6 +4,7 @@ mod folder;
 mod icons;
 mod pane;
 mod render;
+mod search;
 mod shell;
 mod store;
 mod system;
@@ -45,11 +46,15 @@ use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
 use file_explorer::view::Move;
+use file_explorer::walk::End;
 use file_explorer::wheel;
-use folder::Loaded;
+use folder::{Loaded, Results};
 use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
-use render::{Bar, Hit, On, PART_GAP, PART_PAD, PaneScene, Renderer, Scene};
+use render::{
+    Bar, EDIT_PAD, Hit, On, PART_GAP, PART_PAD, PATH_BAR, PaneScene, Renderer, Scene, SearchScene,
+    search_box,
+};
 use store::Store;
 use thumbs::{Stamp, Thumb};
 
@@ -62,6 +67,11 @@ const TIMER_HOLD: usize = 5;
 const TIMER_SAVE: usize = 6;
 const TIMER_TIDY: usize = 7;
 const TIMER_STILL: usize = 8;
+const TIMER_SEARCH: usize = 9;
+/// Subfolders are searched again when nothing has been typed for this long.
+const SEARCH_AFTER: u32 = 200;
+/// Leaving results that take more bytes than this is worth asking for the memory back.
+const MANY_RESULTS: usize = 1 << 20;
 /// Changes are written down this long after they were made, in case the app cannot end properly.
 const SAVE_AFTER: u32 = 3000;
 const TIDY_AFTER: u32 = 1000;
@@ -91,6 +101,13 @@ enum News {
         generation: u64,
         version: u64,
         order: Order,
+        items: Listing,
+    },
+    /// What a search of the subfolders found since the last time.
+    Results(Results),
+    /// The items that match the search box of the pane that waits for this number.
+    Filtered {
+        ticket: u64,
         items: Listing,
     },
     Icon(Icon, Option<Picture>),
@@ -134,6 +151,12 @@ struct Edit {
     selecting: bool,
 }
 
+/// Keys go to the search box of the active pane.
+struct Typing {
+    caret: bool,
+    selecting: bool,
+}
+
 /// A line between two column titles being dragged.
 struct Drag {
     pane: usize,
@@ -164,7 +187,7 @@ impl Tab {
     }
 
     fn label(&self) -> String {
-        let labels: Vec<String> = self.panes.iter().map(|p| path::label(p.here())).collect();
+        let labels: Vec<String> = self.panes.iter().map(Pane::label).collect();
         labels.join("  |  ")
     }
 
@@ -220,6 +243,9 @@ struct App {
     part_places: Vec<(usize, Rect)>,
     path_box: Rect,
     edit: Option<Edit>,
+    typing: Option<Typing>,
+    /// Where the mouse was when the last search of subfolders began.
+    search_mouse: (f32, f32),
     tickets: u64,
 
     post: Post,
@@ -445,6 +471,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             part_places: Vec::new(),
             path_box: Rect::default(),
             edit: None,
+            typing: None,
+            search_mouse: (0.0, 0.0),
             tickets: 0,
             post,
             receiver,
@@ -681,6 +709,8 @@ impl App {
                     _ if self.drag.is_some() || self.divider_drag.is_some() => IDC_SIZEWE,
                     Some(Hit::Pane(_, On::Line(_)) | Hit::Divider) => IDC_SIZEWE,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
+                    Some(Hit::Pane(_, On::SearchBox)) => IDC_IBEAM,
+                    Some(Hit::Pane(_, On::Folder(_))) => IDC_HAND,
                     _ => return None,
                 };
                 unsafe { SetCursor(LoadCursorW(None, shape).ok()) };
@@ -690,6 +720,9 @@ impl App {
                 if let Some(e) = &mut self.edit {
                     e.caret = !e.caret;
                     self.redraw();
+                } else if let Some(t) = &mut self.typing {
+                    t.caret = !t.caret;
+                    self.redraw();
                 } else {
                     let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_CARET) };
                 }
@@ -697,6 +730,14 @@ impl App {
             WM_TIMER if wp.0 == TIMER_TIP => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
                 self.show_tip();
+            }
+            WM_TIMER if wp.0 == TIMER_SEARCH => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SEARCH) };
+                for p in 0..self.tabs.now.panes.len() {
+                    if self.search_due(p) {
+                        self.start_search(p);
+                    }
+                }
             }
             WM_TIMER if wp.0 == TIMER_SAVE => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SAVE) };
@@ -753,6 +794,9 @@ impl App {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
+                    Some(Hit::Pane(p, On::SearchBox)) if p == self.tabs.now.active => {
+                        self.search_key(VK_A, true);
+                    }
                     Some(Hit::Divider) => {
                         self.tabs.now.split = 0.5;
                         self.redraw();
@@ -777,9 +821,7 @@ impl App {
                 if self.tab_drag.take().is_some() {
                     self.redraw();
                 }
-                if let Some(e) = &mut self.edit {
-                    e.selecting = false;
-                }
+                self.stop_selecting();
             }
             WM_XBUTTONUP => {
                 let (x, y) = self.to_view(point(lp));
@@ -906,6 +948,7 @@ impl App {
     /// Changes which tab is shown. The one that was keeps only its places.
     fn change_tab(&mut self, change: impl FnOnce(&mut Tabs<Tab>)) {
         self.tabs.now.panes.iter_mut().for_each(Pane::sleep);
+        self.typing = None;
         change(&mut self.tabs);
         self.grab = None;
         self.drag = None;
@@ -943,8 +986,8 @@ impl App {
     }
 
     /// A tab that looks like the active pane.
-    fn new_tab(&mut self, i: usize, place: Location) {
-        let pane = self.tabs.now.pane().like(Visit::new(place));
+    fn new_tab(&mut self, i: usize, visit: Visit) {
+        let pane = self.tabs.now.pane().like(visit);
         self.tabs.insert(i, Tab::new(pane));
         self.redraw();
     }
@@ -976,7 +1019,7 @@ impl App {
             VK_T if held(VK_SHIFT) => self.reopen_tab(),
             VK_T => {
                 let last = self.tabs.len();
-                self.new_tab(last, Location::Home);
+                self.new_tab(last, Visit::new(Location::Home));
                 self.show_tab(last);
             }
             VK_W => self.close_tab(self.tabs.at()),
@@ -995,6 +1038,7 @@ impl App {
     fn activate(&mut self, p: usize) {
         if p != self.tabs.now.active && p < self.tabs.now.panes.len() {
             self.tabs.now.active = p;
+            self.typing = None;
             self.active_changed();
             self.redraw();
         }
@@ -1004,9 +1048,12 @@ impl App {
     fn active_changed(&mut self) {
         self.typed.clear();
         self.edit = None;
+        if self.tabs.now.pane().search.is_none() {
+            self.typing = None;
+        }
         self.parts = path::parts(self.tabs.now.pane().here());
         self.part_widths.clear();
-        let title = path::label(self.tabs.now.pane().here());
+        let title = self.tabs.now.pane().label();
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
     }
 
@@ -1035,6 +1082,7 @@ impl App {
         self.drag = None;
         self.divider_drag = None;
         self.hover = None;
+        self.typing = None;
         for p in 0..self.tabs.now.panes.len() {
             // What is prepared belongs to a place on screen, and these have changed places.
             self.items_replaced(p);
@@ -1083,9 +1131,13 @@ impl App {
         };
         if let Hit::Title(Part::Tab(i) | Part::Cross(i)) = hit {
             self.close_tab(i);
+        } else if let Hit::Pane(p, On::Folder(i)) = hit {
+            if let Some(visit) = self.tabs.now.panes[p].folder_of(i) {
+                self.new_tab(self.tabs.at() + 1, visit);
+            }
         } else if let Some(place) = self.place_of(hit) {
             // Beside this one, without leaving what is being looked at.
-            self.new_tab(self.tabs.at() + 1, place);
+            self.new_tab(self.tabs.at() + 1, Visit::new(place));
         }
     }
 
@@ -1102,12 +1154,19 @@ impl App {
             self.active_changed();
         }
         let pane = &mut self.tabs.now.panes[p];
+        if pane.view.grid.below && pane.whole().bytes() > MANY_RESULTS {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
+        }
         if *pane.here() == Location::Home {
             let loaded = pane.at_hand(self.sidebar.home(self.narrow), false);
             return self.loaded(loaded);
         }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
-        self.tabs.now.panes[p].load(&self.post, self.show_hidden);
+        self.search_mouse = self.mouse;
+        let kept = self.tabs.now.panes[p].load(&self.post, self.show_hidden);
+        if let Some(results) = kept {
+            return self.results(results);
+        }
         self.redraw();
     }
 
@@ -1128,6 +1187,14 @@ impl App {
             } => {
                 if let Some(p) = self.asked_by(generation) {
                     self.sorted(p, version, order, items);
+                }
+            }
+            News::Results(results) => self.results(results),
+            News::Filtered { ticket, items } => {
+                let mut panes = self.tabs.now.panes.iter();
+                if let Some(p) = panes.position(|p| p.waits_for(ticket)) {
+                    let change = self.tabs.now.panes[p].filtered(items);
+                    self.changed(p, change);
                 }
             }
             News::Icon(icon, picture) => {
@@ -1179,8 +1246,15 @@ impl App {
         if loaded.result.is_err() && self.leave_removed_drive(p) {
             return;
         }
-        match self.tabs.now.panes[p].loaded(loaded) {
+        let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
+        self.changed(p, change);
+    }
+
+    /// Follows up on what happened to the contents of a pane.
+    fn changed(&mut self, p: usize, change: Change) {
+        match change {
             Change::Nothing => return,
+            Change::More => self.rehover(),
             Change::Updated => {
                 self.items_replaced(p);
                 self.measure_selection(p);
@@ -1196,7 +1270,7 @@ impl App {
                 }
             }
         }
-        self.tabs.now.panes[p].sort_if_needed(&self.post);
+        self.tabs.now.panes[p].sort_if_needed(&self.post, false);
         if !self.tabs.now.loading() {
             self.hold = false;
         }
@@ -1229,12 +1303,188 @@ impl App {
     }
 
     fn sorted(&mut self, p: usize, version: u64, order: Order, items: Listing) {
-        if self.tabs.now.panes[p].sorted(version, order, items) {
-            self.items_replaced(p);
-            self.selection_changed(p, false);
-            self.rehover();
+        let pane = &mut self.tabs.now.panes[p];
+        let change = pane.sorted(version, order, items, &self.post, &self.sidebar);
+        self.changed(p, change);
+        let pane = &mut self.tabs.now.panes[p];
+        pane.sort_if_needed(&self.post, false);
+        pane.sort_results(false, &self.post);
+    }
+
+    // Searching -------------------------------------------------------------
+
+    /// Opens the search box of the active pane, or goes back to it.
+    fn open_search(&mut self) {
+        self.edit = None;
+        let pane = &mut self.tabs.now.panes[self.tabs.now.active];
+        pane.open_search();
+        if let Some(s) = &mut pane.search {
+            s.field.select_all();
         }
-        self.tabs.now.panes[p].sort_if_needed(&self.post);
+        self.type_search();
+    }
+
+    /// Lets keys go to the search box of the active pane.
+    fn type_search(&mut self) {
+        let selecting = self.typing.as_ref().is_some_and(|t| t.selecting);
+        self.typing = Some(Typing {
+            caret: true,
+            selecting,
+        });
+        self.blink();
+        self.redraw();
+    }
+
+    /// Closes the search box, and shows the folder as it was before.
+    fn close_search(&mut self, p: usize) {
+        if p == self.tabs.now.active {
+            self.typing = None;
+        }
+        let (change, load) = self.tabs.now.panes[p].close_search();
+        if load {
+            self.load(p);
+        } else {
+            self.changed(p, change);
+        }
+    }
+
+    /// Looks in the subfolders too. Returns false if there is nothing to look for.
+    fn start_search(&mut self, p: usize) -> bool {
+        let start = self.tabs.now.panes[p].search_below();
+        if start {
+            self.load(p);
+        }
+        start
+    }
+
+    fn stop_search(&mut self, p: usize) {
+        let change = self.tabs.now.panes[p].stop_search();
+        self.changed(p, change);
+        self.sort_results(p);
+    }
+
+    fn search_due(&self, p: usize) -> bool {
+        let search = self.tabs.now.panes[p].search.as_ref();
+        search.is_some_and(|s| s.due)
+    }
+
+    fn searching(&self, p: usize) -> bool {
+        let search = self.tabs.now.panes[p].search.as_ref();
+        search.is_some_and(|s| s.running())
+    }
+
+    /// The button beside the search box.
+    fn search_button(&mut self, p: usize) {
+        if self.searching(p) {
+            self.stop_search(p);
+        } else if self.tabs.now.panes[p].shows_results() {
+            self.tabs.now.panes[p].only_here();
+            self.load(p);
+        } else {
+            self.start_search(p);
+        }
+    }
+
+    /// Something else is in the search box.
+    fn search_typed(&mut self) {
+        let p = self.tabs.now.active;
+        let pane = &mut self.tabs.now.panes[p];
+        let (change, again) = pane.typed(&self.post, &self.sidebar);
+        self.changed(p, change);
+        if again {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_SEARCH, SEARCH_AFTER, None) };
+        }
+    }
+
+    fn results(&mut self, results: Results) {
+        let Some(p) = self.asked_by(results.generation) else {
+            return;
+        };
+        let lost = matches!(results.end, Some(End::Failed(_)))
+            || results.end.is_some() && results.counts.unreadable > 0;
+        if lost && !results.kept && self.leave_removed_drive(p) {
+            return;
+        }
+        let pane = &mut self.tabs.now.panes[p];
+        let change = pane.results(results, &self.post, &self.sidebar);
+        self.changed(p, change);
+        self.sort_results(p);
+    }
+
+    /// Results that nobody has looked through yet may still change places.
+    fn sort_results(&mut self, p: usize) {
+        let still = self.mouse == self.search_mouse;
+        let pane = &mut self.tabs.now.panes[p];
+        let view = &pane.view;
+        let untouched = still && view.selected.is_none() && view.scroll == 0.0 && !view.moving();
+        pane.sort_results(untouched, &self.post);
+    }
+
+    /// Opens the folder that a result is in.
+    fn open_folder_of(&mut self, p: usize, i: usize) {
+        if let Some(visit) = self.tabs.now.panes[p].folder_of(i) {
+            self.go_in(p, visit);
+        }
+    }
+
+    /// From the search box to the items.
+    fn enter_items(&mut self) {
+        self.typing = None;
+        let p = self.tabs.now.active;
+        let pane = &mut self.tabs.now.panes[p];
+        if pane.view.selected.is_none() && !pane.loading {
+            pane.view.step(Move::First);
+        }
+        self.selection_changed(p, true);
+    }
+
+    fn place_caret(&mut self, p: usize, x: f32, select: bool) {
+        let parts = self.area(p).search_parts();
+        let search = self.tabs.now.panes[p].search.as_mut();
+        if let (Some(parts), Some(s), Some(r)) = (parts, search, &self.renderer) {
+            let at = r.edit_hit(search_box(p), parts.text.x, &s.field, x);
+            s.field.place(at, select);
+        }
+        self.type_search();
+    }
+
+    /// A key while the search box has them. Returns false for those it has no use for.
+    fn search_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) -> bool {
+        let p = self.tabs.now.active;
+        match key {
+            VK_ESCAPE => self.end_search(p),
+            VK_RETURN if !ctrl => {
+                let due = self.search_due(p) || !self.tabs.now.panes[p].shows_results();
+                if !(due && self.start_search(p)) {
+                    self.enter_items();
+                }
+            }
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT => self.enter_items(),
+            _ => {
+                let Some(s) = &mut self.tabs.now.panes[p].search else {
+                    return false;
+                };
+                let before = s.field.text().to_vec();
+                if !field_key(self.hwnd, &mut s.field, key, ctrl) {
+                    return false;
+                }
+                let other = s.field.text() != before;
+                self.type_search();
+                if other {
+                    self.search_typed();
+                }
+            }
+        }
+        true
+    }
+
+    /// Esc: first stops a search, and then closes it.
+    fn end_search(&mut self, p: usize) {
+        if self.searching(p) {
+            self.stop_search(p);
+        } else {
+            self.close_search(p);
+        }
     }
 
     // Drives ----------------------------------------------------------------
@@ -1256,6 +1506,7 @@ impl App {
             return false;
         }
         pane.history.leave(Visit::new(Location::Drives), gone);
+        pane.arrived();
         self.drives_asked = None;
         self.ask_drives();
         self.load(p);
@@ -1270,7 +1521,11 @@ impl App {
                 Location::Folder(_) => continue,
                 Location::Home => {
                     let loaded = pane.at_hand(self.sidebar.home(self.narrow), true);
-                    pane.loaded(loaded);
+                    pane.loaded(loaded, &self.post, &self.sidebar);
+                }
+                // The names of the drives may have changed.
+                Location::Drives if pane.search.is_some() => {
+                    pane.typed(&self.post, &self.sidebar);
                 }
                 Location::Drives => {}
             }
@@ -1291,7 +1546,8 @@ impl App {
             DBT_DEVICEQUERYREMOVE if kind == DBT_DEVTYP_HANDLE => {
                 // Someone wants to take out the drive we are showing: do not hold on to it.
                 let handle = unsafe { (*(lp.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
-                for pane in &mut self.tabs.now.panes {
+                for p in 0..self.tabs.now.panes.len() {
+                    let pane = &mut self.tabs.now.panes[p];
                     if let Some(folder) = pane.folder.take_if(|f| f.is(handle)) {
                         folder.let_go();
                         if let (Some(loader), Location::Folder(path)) =
@@ -1299,11 +1555,13 @@ impl App {
                         {
                             loader.let_go(listing::volume(path));
                         }
+                        let change = pane.stop_search();
+                        self.changed(p, change);
                     }
                 }
             }
             DBT_DEVICEQUERYREMOVEFAILED if kind == DBT_DEVTYP_HANDLE => {
-                self.refresh_where(|p| p.folder.is_none());
+                self.refresh_where(Pane::unwatched);
             }
             DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE => {
                 if let Some(loader) = &mut self.loader {
@@ -1311,7 +1569,7 @@ impl App {
                 }
                 self.drives_asked = None;
                 self.ask_drives();
-                self.refresh_where(|p| *p.here() == Location::Drives || p.folder.is_none());
+                self.refresh_where(|p| *p.here() == Location::Drives || p.unwatched());
             }
             _ => return None,
         }
@@ -1321,8 +1579,9 @@ impl App {
 
     fn go_in(&mut self, p: usize, visit: Visit) {
         let pane = &mut self.tabs.now.panes[p];
-        pane.remember();
+        pane.leaving();
         pane.history.go(visit);
+        pane.arrived();
         self.load(p);
     }
 
@@ -1334,6 +1593,7 @@ impl App {
         let p = self.tabs.now.active;
         self.tabs.now.panes[p].remember();
         if self.tabs.now.panes[p].history.back() {
+            self.tabs.now.panes[p].arrived();
             self.load(p);
         }
     }
@@ -1342,6 +1602,7 @@ impl App {
         let p = self.tabs.now.active;
         self.tabs.now.panes[p].remember();
         if self.tabs.now.panes[p].history.forward() {
+            self.tabs.now.panes[p].arrived();
             self.load(p);
         }
     }
@@ -1362,6 +1623,7 @@ impl App {
         self.ask_drives();
         let active = self.tabs.now.active;
         self.tabs.now.panes[active].remember();
+        self.tabs.now.panes[active].forget_results();
         self.load(active);
     }
 
@@ -1369,6 +1631,7 @@ impl App {
         for p in 0..self.tabs.now.panes.len() {
             if which(&self.tabs.now.panes[p]) {
                 self.tabs.now.panes[p].remember();
+                self.tabs.now.panes[p].forget_results();
                 self.load(p);
             }
         }
@@ -1440,6 +1703,9 @@ impl App {
             if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
                 return Some(buttons[n]);
             }
+            if frame.lens().contains(x, y) {
+                return Some(Hit::Lens);
+            }
             if frame.dual().contains(x, y) {
                 return Some(Hit::Dual);
             }
@@ -1462,7 +1728,17 @@ impl App {
         }
         let mut panes = self.tabs.now.panes.iter().enumerate();
         panes.find_map(|(p, pane)| {
-            let on = pane.hit(&self.area(p), x, y)?;
+            let area = self.area(p);
+            let mut on = pane.hit(&area, x, y)?;
+            if let On::Item(i) = on
+                && let Some(r) = &self.renderer
+            {
+                let tile = pane.view.grid.tile(i, pane.view.scroll);
+                let name = r.folder_place(p, i, &pane.view.grid, tile);
+                if name.is_some_and(|n| n.contains(x - area.items.x, y - area.items.y)) {
+                    on = On::Folder(i);
+                }
+            }
             Some(Hit::Pane(p, on))
         })
     }
@@ -1476,7 +1752,10 @@ impl App {
                 let _ = ScreenToClient(self.hwnd, &mut p);
             }
             let (x, y) = self.to_view(p);
-            let on_item = |hit: &Hit| matches!(hit, Hit::Pane(_, On::Item(_) | On::Star(_)));
+            let on_item = |hit: &Hit| {
+                let Hit::Pane(_, on) = hit else { return false };
+                matches!(on, On::Item(_) | On::Star(_) | On::Folder(_))
+            };
             let hit = self.hit(x, y);
             let hit = hit.filter(|hit| !(self.scrolling && on_item(hit)));
             if self.hover != hit {
@@ -1552,6 +1831,10 @@ impl App {
             self.edit_mouse(x, true);
             return;
         }
+        if self.typing.as_ref().is_some_and(|t| t.selecting) {
+            self.place_caret(self.tabs.now.active, x, true);
+            return;
+        }
         if let Some((p, grab)) = self.grab {
             let area = self.area(p);
             let pane = &mut self.tabs.now.panes[p];
@@ -1585,6 +1868,20 @@ impl App {
                 return;
             }
             self.stop_editing();
+        }
+        match hit {
+            Some(Hit::Pane(p, On::SearchBox)) => {
+                self.activate(p);
+                self.place_caret(p, x, held(VK_SHIFT));
+                if let Some(t) = &mut self.typing {
+                    t.selecting = true;
+                }
+                unsafe { SetCapture(self.hwnd) };
+                return;
+            }
+            Some(Hit::Pane(_, On::Search | On::SearchCross | On::SearchButton)) => {}
+            _ if self.typing.take().is_some() => self.redraw(),
+            _ => {}
         }
         match hit {
             Some(Hit::Pane(p, on)) => {
@@ -1662,7 +1959,7 @@ impl App {
                     unsafe { SetCapture(self.hwnd) };
                 }
             }
-            On::Item(i) => {
+            On::Item(i) | On::Folder(i) => {
                 pane.view.selected = Some(i);
                 self.selection_changed(p, true);
             }
@@ -1671,18 +1968,18 @@ impl App {
                 self.selection_changed(p, true);
             }
             On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Start(_) => {}
+            On::Search | On::SearchBox | On::SearchCross | On::SearchButton => {}
         }
     }
 
     fn mouse_up(&mut self, p: POINT) {
-        let selecting = self.edit.as_ref().is_some_and(|e| e.selecting);
+        let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
+            || self.typing.as_ref().is_some_and(|t| t.selecting);
         let dragging = self.tab_drag.take().is_some() || self.divider_drag.take().is_some();
         if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
-            if let Some(e) = &mut self.edit {
-                e.selecting = false;
-            }
+            self.stop_selecting();
             self.pressed = None;
             self.redraw();
             return;
@@ -1695,7 +1992,11 @@ impl App {
                 Some(Hit::Forward) => self.forward(),
                 Some(Hit::Up) => self.up(),
                 Some(Hit::Switch) => self.switch_view(),
+                Some(Hit::Lens) => self.open_search(),
                 Some(Hit::Dual) => self.switch_dual(),
+                Some(Hit::Pane(p, On::SearchCross)) => self.close_search(p),
+                Some(Hit::Pane(p, On::SearchButton)) => self.search_button(p),
+                Some(Hit::Pane(p, On::Folder(i))) => self.open_folder_of(p, i),
                 Some(Hit::Path) => self.edit_path(),
                 Some(Hit::Pane(p, On::Column(c))) => self.sort_by(p, c),
                 Some(Hit::Pane(p, On::Star(i))) => self.pin(p, i),
@@ -1716,8 +2017,9 @@ impl App {
     /// Goes somewhere, or reads it again when already there. Going up selects where we were.
     fn go_to(&mut self, place: Option<Location>) {
         let Some(place) = place else { return };
+        let results = self.tabs.now.pane().shows_results();
         let here = self.tabs.now.pane().here();
-        if *here == place {
+        if *here == place && !results {
             return self.refresh();
         }
         let mut below = here.clone();
@@ -1779,6 +2081,10 @@ impl App {
                 };
                 Some(text.encode_utf16().collect())
             }
+            Hit::Pane(p, On::Folder(i)) => {
+                let folder = self.tabs.now.panes[p].folder_of(i)?;
+                Some(path::full(&folder.location))
+            }
             Hit::Pane(p, On::Title) => Some(path::full(self.tabs.now.panes[p].here())),
             Hit::Title(Part::Tab(i)) => {
                 let panes = &self.tabs.get(i)?.panes;
@@ -1829,7 +2135,7 @@ impl App {
         let (x, y) = self.to_view(p);
         if let Some(Hit::Pane(p, on)) = self.hit(x, y).filter(|_| steps != 0) {
             let at = match on {
-                On::Item(i) | On::Star(i) => Some(i),
+                On::Item(i) | On::Star(i) | On::Folder(i) => Some(i),
                 _ => None,
             };
             self.zoom(p, steps, at);
@@ -1843,6 +2149,7 @@ impl App {
     // Typing a path ---------------------------------------------------------
 
     fn edit_path(&mut self) {
+        self.typing = None;
         let text = match self.tabs.now.pane().here() {
             Location::Home | Location::Drives => Vec::new(),
             Location::Folder(p) => listing::wide(p.as_os_str()),
@@ -1867,32 +2174,39 @@ impl App {
     fn edited(&mut self) {
         if let Some(e) = &mut self.edit {
             e.caret = true;
-            // Windows gives INFINITE when blinking is turned off.
-            let time = unsafe { GetCaretBlinkTime() };
-            if time != 0 && time != u32::MAX {
-                unsafe { SetTimer(Some(self.hwnd), TIMER_CARET, time, None) };
-            }
+            self.blink();
         }
         self.redraw();
     }
 
+    fn blink(&self) {
+        // Windows gives INFINITE when blinking is turned off.
+        let time = unsafe { GetCaretBlinkTime() };
+        if time != 0 && time != u32::MAX {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_CARET, time, None) };
+        }
+    }
+
+    /// The mouse no longer selects text.
+    fn stop_selecting(&mut self) {
+        if let Some(e) = &mut self.edit {
+            e.selecting = false;
+        }
+        if let Some(t) = &mut self.typing {
+            t.selecting = false;
+        }
+    }
+
     fn edit_mouse(&mut self, x: f32, select: bool) {
         if let (Some(e), Some(r)) = (&mut self.edit, &self.renderer) {
-            let at = r.edit_hit(self.path_box, &e.field, x);
+            let at = r.edit_hit(PATH_BAR, self.path_box.x + EDIT_PAD, &e.field, x);
             e.field.place(at, select);
         }
         self.edited();
     }
 
     fn edit_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) {
-        let shift = held(VK_SHIFT);
-        let hwnd = self.hwnd;
         let Some(e) = &mut self.edit else { return };
-        let (left, right) = if ctrl {
-            (Go::WordLeft, Go::WordRight)
-        } else {
-            (Go::Left, Go::Right)
-        };
         let before = e.field.text().to_vec();
         match key {
             VK_ESCAPE => return self.stop_editing(),
@@ -1903,26 +2217,8 @@ impl App {
                 shell::find(before, here, self.post.clone(), e.ticket);
                 return;
             }
-            VK_LEFT => e.field.go(left, shift),
-            VK_RIGHT => e.field.go(right, shift),
-            VK_HOME => e.field.go(Go::Start, shift),
-            VK_END => e.field.go(Go::End, shift),
-            VK_BACK => e.field.delete(left),
-            VK_DELETE => e.field.delete(right),
-            VK_A | VK_L if ctrl => e.field.select_all(),
-            VK_C | VK_X if ctrl => {
-                if !e.field.selected().is_empty() {
-                    system::copy(hwnd, e.field.selected());
-                    if key == VK_X {
-                        e.field.insert(&[]);
-                    }
-                }
-            }
-            VK_V if ctrl => {
-                if let Some(text) = system::paste(hwnd) {
-                    e.field.insert(&text);
-                }
-            }
+            VK_L if ctrl => e.field.select_all(),
+            _ if field_key(self.hwnd, &mut e.field, key, ctrl) => {}
             _ => return,
         }
         if e.field.text() != before {
@@ -2063,12 +2359,22 @@ impl App {
             return true;
         }
         if key == VK_F6 || (key == VK_TAB && self.edit.is_none()) {
+            if self.typing.take().is_some() {
+                self.redraw();
+            }
             self.activate(1 - self.tabs.now.active);
             return true;
         }
         let info = key == VK_F12 || (ctrl && key == VK_I);
         if self.edit.is_some() && !info && key != VK_F5 {
             self.edit_key(key, ctrl);
+            return true;
+        }
+        if ctrl && key == VK_F {
+            self.open_search();
+            return true;
+        }
+        if self.typing.is_some() && self.search_key(key, ctrl) {
             return true;
         }
         let step = match key {
@@ -2082,6 +2388,13 @@ impl App {
             VK_END => Move::Last,
             _ => {
                 match key {
+                    VK_RETURN if ctrl => {
+                        let p = self.tabs.now.active;
+                        let pane = self.tabs.now.pane();
+                        if let Some(i) = pane.view.selected.filter(|_| pane.view.grid.below) {
+                            self.open_folder_of(p, i);
+                        }
+                    }
                     VK_RETURN => self.open_selected(),
                     VK_BACK => self.up(),
                     VK_F5 => self.refresh(),
@@ -2103,6 +2416,9 @@ impl App {
                     _ if info => {
                         self.stats.shown = !self.stats.shown;
                         self.redraw();
+                    }
+                    VK_ESCAPE if self.tabs.now.pane().search.is_some() => {
+                        self.end_search(self.tabs.now.active)
                     }
                     VK_ESCAPE => {
                         let p = self.tabs.now.active;
@@ -2134,7 +2450,16 @@ impl App {
             }
             return;
         }
-        // A space can continue a search but not start one.
+        if self.typing.is_some() {
+            let pane = &mut self.tabs.now.panes[self.tabs.now.active];
+            if let Some(s) = pane.search.as_mut().filter(|_| c >= 0x20 && c != 0x7F) {
+                s.field.insert(&[c]);
+                self.type_search();
+                self.search_typed();
+            }
+            return;
+        }
+        // A space can continue a name but not start one.
         if self.tabs.now.pane().loading || c < 0x20 || c == 0x7F || held(VK_CONTROL) {
             return;
         }
@@ -2206,6 +2531,11 @@ impl App {
     fn area(&self, p: usize) -> Area {
         let area = self.frame().pane(p);
         let pane = &self.tabs.now.panes[p];
+        let area = if pane.search.is_some() {
+            area.with_search()
+        } else {
+            area
+        };
         match pane.here() {
             Location::Home if pane.view.grid.list => area.with_footer(),
             Location::Home => area.without_header().with_footer(),
@@ -2322,8 +2652,10 @@ impl App {
 
     fn draw(&mut self, size: (u32, u32), dpi: f32) -> Result<bool> {
         let started = Instant::now();
+        let all = self.tabs.now.pane().whole().len();
         let count = match self.tabs.now.pane().view.items.len() {
             _ if self.tabs.now.pane().loading => String::new(),
+            n if n != all => format!("{} of {} items", format::grouped(n), format::grouped(all)),
             0 => String::new(),
             1 => "1 item".into(),
             n => format!("{} items", format::grouped(n)),
@@ -2371,12 +2703,12 @@ impl App {
         let frame = self.frame();
         let panes = self.tabs.now.panes.iter().enumerate();
         let panes = panes.map(|(p, pane)| PaneScene {
-            title: path::label(pane.here()),
+            title: pane.label(),
             active: p == self.tabs.now.active,
             area: self.area(p),
             view: &pane.view,
             shown: &pane.shown,
-            order: pane.order(),
+            order: pane.visible_order(),
             hover: match self.hover {
                 Some(Hit::Pane(q, on)) if p == q => Some(on),
                 _ => None,
@@ -2385,6 +2717,16 @@ impl App {
             thumb: pane.thumb(&self.area(p)),
             widths: &pane.widths,
             start: (*pane.here() == Location::Home).then_some(self.restore),
+            search: pane.search.as_ref().map(|s| {
+                let typing = self.typing.as_ref().filter(|_| p == self.tabs.now.active);
+                SearchScene {
+                    field: &s.field,
+                    typing: typing.is_some(),
+                    caret: typing.is_some_and(|t| t.caret),
+                    button: pane.button(),
+                    status: pane.status(),
+                }
+            }),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });
         let scene = Scene {
@@ -2677,6 +3019,40 @@ impl App {
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         false
     }
+}
+
+/// A key that moves in a text being edited or changes it. Returns false for all others.
+fn field_key(hwnd: HWND, field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
+    let shift = held(VK_SHIFT);
+    let (left, right) = if ctrl {
+        (Go::WordLeft, Go::WordRight)
+    } else {
+        (Go::Left, Go::Right)
+    };
+    match key {
+        VK_LEFT => field.go(left, shift),
+        VK_RIGHT => field.go(right, shift),
+        VK_HOME => field.go(Go::Start, shift),
+        VK_END => field.go(Go::End, shift),
+        VK_BACK => field.delete(left),
+        VK_DELETE => field.delete(right),
+        VK_A if ctrl => field.select_all(),
+        VK_C | VK_X if ctrl => {
+            if !field.selected().is_empty() {
+                system::copy(hwnd, field.selected());
+                if key == VK_X {
+                    field.insert(&[]);
+                }
+            }
+        }
+        VK_V if ctrl => {
+            if let Some(text) = system::paste(hwnd) {
+                field.insert(&text);
+            }
+        }
+        _ => return false,
+    }
+    true
 }
 
 fn restore(session: &Session, asked: Option<Location>) -> Tabs<Tab> {

@@ -3,7 +3,7 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,9 +16,12 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result};
 
+use super::search::{self, Disk};
 use super::shell;
 use super::{News, Post};
 use file_explorer::listing::{self, Column, Listing, Location, Order};
+use file_explorer::query::Query;
+use file_explorer::walk::{self, Counts, End};
 
 pub struct Loaded {
     pub generation: u64,
@@ -29,12 +32,30 @@ pub struct Loaded {
     pub took: Duration,
 }
 
+/// What a search found since the last time.
+pub struct Results {
+    pub generation: u64,
+    /// `None` when these are not in any order.
+    pub order: Option<Order>,
+    pub items: Listing,
+    pub counts: Counts,
+    pub end: Option<End>,
+    pub query: Query,
+    /// They were found before and kept since.
+    pub kept: bool,
+}
+
 pub struct Request {
     pub generation: u64,
     pub location: Location,
     pub show_hidden: bool,
     pub order: Arc<Mutex<Order>>,
+    /// Looks for this in the folder and everything below it, instead of showing the folder.
+    pub query: Option<Query>,
 }
+
+/// More than one, because most of the time goes into waiting for the drive.
+const SEARCHERS: usize = 4;
 
 /// Changes closer together than this are shown together.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -107,11 +128,17 @@ impl Folder {
         self.shared.handle.load(Ordering::Relaxed) == handle.0 as usize
     }
 
-    /// Lets go of the folder right now, because its drive is about to be taken out.
-    pub fn let_go(self) {
+    /// Stops, and says whether everything has really ended within this time.
+    pub fn ends_within(self, time: Duration) -> bool {
+        let ended = &self.ended;
         self.shared.stopped.store(true, Ordering::Relaxed);
         self.shared.stop.set();
-        let _ = self.ended.recv_timeout(Duration::from_millis(500));
+        ended.recv_timeout(time) != Err(RecvTimeoutError::Timeout)
+    }
+
+    /// Lets go of the folder right now, because its drive is about to be taken out.
+    pub fn let_go(self) {
+        self.ends_within(Duration::from_millis(500));
     }
 }
 
@@ -133,6 +160,31 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         }));
         return;
     };
+    if let Some(query) = &request.query {
+        // Not to see changes, but to be told when someone wants to take out the drive.
+        let root = Watch::open(path, post.window()).ok();
+        if let Some(w) = &root {
+            shared.handle.store(w.folder.0 as usize, Ordering::Relaxed);
+        }
+        let disk = Disk::new(path, request.show_hidden);
+        walk::run(&disk, query, SEARCHERS, &cancelled, &mut |mut part| {
+            let order = *request.order.lock().unwrap();
+            if !part.items.is_empty() {
+                sort(&mut part.items, order);
+            }
+            post.send(News::Results(Results {
+                generation: request.generation,
+                order: Some(order),
+                items: part.items,
+                counts: part.counts,
+                end: part.end,
+                query: query.clone(),
+                kept: false,
+            }));
+        });
+        unsafe { WaitForSingleObject(stop.0, INFINITE) };
+        return;
+    }
     // Listening starts before reading, so that no change falls in between.
     let mut watch = Watch::open(path, post.window()).ok();
     if let Some(w) = &watch {
@@ -186,7 +238,11 @@ struct Watch {
 
 impl Watch {
     fn open(path: &Path, window: HWND) -> Result<Self> {
-        let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        let mut path: Vec<u16> = path.as_os_str().encode_wide().collect();
+        if path.len() >= search::LONG {
+            path = search::without_limit(&path);
+        }
+        path.push(0);
         let changed = Event::new(false)?;
         unsafe {
             // Sharing everything means nobody is kept from changing or deleting the folder.

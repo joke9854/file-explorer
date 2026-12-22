@@ -8,7 +8,17 @@ pub struct Visit {
     pub location: Location,
     /// What was at the top; `None` when we have not been there yet.
     pub place: Option<Place>,
+    /// Its path from here, which is just its name unless it is a result.
     pub selected: Option<Vec<u16>>,
+    /// When this is not the folder itself but what was found in and below it.
+    pub search: Option<Search>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Search {
+    pub text: Vec<u16>,
+    /// Tells whether results that were kept are the ones of this search.
+    pub id: u64,
 }
 
 impl Visit {
@@ -17,6 +27,7 @@ impl Visit {
             location,
             place: None,
             selected: None,
+            search: None,
         }
     }
 }
@@ -44,6 +55,11 @@ impl History {
         &mut self.visits[self.at]
     }
 
+    /// Where `back` leads.
+    pub fn before(&self) -> Option<&Visit> {
+        self.visits.get(self.at.checked_sub(1)?)
+    }
+
     pub fn go(&mut self, visit: Visit) {
         self.visits.truncate(self.at + 1);
         self.visits.push(visit);
@@ -60,7 +76,8 @@ impl History {
         let mut kept: Vec<Visit> = Vec::with_capacity(self.visits.len());
         let mut at = 0;
         for (i, visit) in self.visits.drain(..).enumerate() {
-            let again = kept.last().is_some_and(|v| v.location == visit.location);
+            let same = |v: &Visit| v.location == visit.location && v.search == visit.search;
+            let again = kept.last().is_some_and(same);
             if !again && !gone(&visit.location) {
                 kept.push(visit);
             }

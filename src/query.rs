@@ -51,10 +51,18 @@ static FOLDED: LazyLock<Vec<u16>> = LazyLock::new(|| {
 fn fold_into(text: &[u16], out: &mut Vec<u16>) {
     let table = &**FOLDED;
     out.clear();
-    out.extend(text.iter().filter_map(|&c| {
-        let folded = table.get(c as usize).copied();
-        Some(folded.unwrap_or_else(|| sort::fold(c))).filter(|&c| c != NOTHING)
-    }));
+    out.resize(text.len(), 0);
+    let mut kept = 0;
+    for &c in text {
+        let folded = match table.get(c as usize) {
+            Some(&folded) => folded,
+            None => sort::fold(c),
+        };
+        // Written over by the next one if it is nothing.
+        out[kept] = folded;
+        kept += (folded != NOTHING) as usize;
+    }
+    out.truncate(kept);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +134,10 @@ fn contains(text: &[u16], part: &[u16]) -> bool {
     let Some(last) = text.len().checked_sub(part.len()) else {
         return false;
     };
-    (0..=last).any(|i| text[i] == *first && text[i + 1..].starts_with(rest))
+    let starts = text[..=last].iter().enumerate();
+    starts
+        .filter(|(_, c)| *c == first)
+        .any(|(i, _)| text[i + 1..].starts_with(rest))
 }
 
 /// How many units the character at the start takes.

@@ -1,26 +1,35 @@
 //! One pane: a folder with its own history, selection, order and columns.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::folder::{self, Folder, Loaded};
-use super::render::{LINE_BEFORE, On};
+use super::folder::{self, Folder, Loaded, Results};
+use super::render::{self, LINE_BEFORE, On};
 use super::{News, Post, explain};
+use file_explorer::field::Field;
 use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
-use file_explorer::history::{History, Visit};
+use file_explorer::history::{self, History, Visit};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
+use file_explorer::path;
+use file_explorer::query::{Query, Scratch};
 use file_explorer::session;
-use file_explorer::view::View;
+use file_explorer::sidebar::Sidebar;
+use file_explorer::view::{Place, View};
+use file_explorer::walk::{self, Counts, End};
+
+/// Results of a search this large are only kept while they are one step away.
+const LARGE: usize = 4 << 20;
 
 pub struct Pane {
     pub view: View,
     pub history: History,
     pub order: Arc<Mutex<Order>>,
-    /// The order of the items on screen, until they are sorted anew.
-    shown_order: Order,
+    /// The order of the items on screen, until they are sorted anew. `None` while they are only in
+    /// the order in which a search found them.
+    shown_order: Option<Order>,
     /// Changes when the items are replaced.
     version: u64,
     /// The folder the items came from, and its number. While loading that is still the last one.
@@ -36,6 +45,99 @@ pub struct Pane {
     pub widths: Widths,
     /// How long reading the folder took, in milliseconds.
     pub took: f64,
+    /// While its search box is open.
+    pub search: Option<Search>,
+    /// Results found while the others were being sorted.
+    late: Vec<Listing>,
+    /// The last results, for coming back to them.
+    kept: Option<Kept>,
+}
+
+/// The search box of a pane: either it only shows part of the folder, or it searches the
+/// subfolders too, and the results have taken the place of the folder.
+pub struct Search {
+    pub field: Field,
+    /// Whether results are shown instead of the folder.
+    pub results: bool,
+    /// All items of the folder, or all results, while only some of them are shown.
+    whole: Option<Listing>,
+    /// Where the folder was before anything was typed.
+    before: (Option<Place>, Option<Vec<u16>>),
+    filter: Option<Filter>,
+    /// A search of the subfolders starts as soon as nothing has been typed for a moment.
+    pub due: bool,
+    /// What the results were found with.
+    query: Option<Query>,
+    counts: Counts,
+    /// `None` while it is running.
+    pub end: Option<End>,
+    /// Someone asked for an order while results were still coming.
+    sorts: bool,
+    /// Where these results were the last time.
+    again: Option<(Place, Option<Vec<u16>>)>,
+}
+
+/// Picking the items that match, on a worker. Ends when dropped.
+struct Filter {
+    ticket: u64,
+    how: How,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Drop for Filter {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Why other items are shown. The most important is last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum How {
+    /// Something in the folder changed.
+    Updated,
+    /// Something else was typed.
+    Typed,
+    /// The folder was opened.
+    Opened,
+}
+
+struct Kept {
+    id: u64,
+    order: Option<Order>,
+    items: Listing,
+    counts: Counts,
+    end: End,
+    query: Query,
+}
+
+impl Search {
+    fn new(text: &[u16], results: bool) -> Self {
+        let mut field = Field::default();
+        field.insert(text);
+        Search {
+            field,
+            results,
+            whole: None,
+            before: (None, None),
+            filter: None,
+            due: false,
+            query: None,
+            counts: Counts::default(),
+            end: None,
+            sorts: false,
+            again: None,
+        }
+    }
+
+    pub fn running(&self) -> bool {
+        self.results && (self.end.is_none() || self.due)
+    }
+
+    /// The part of the items to show: `None` means all.
+    fn wanted(&self) -> Option<Query> {
+        let query = Query::new(self.field.text())?;
+        (!self.results || self.query.as_ref() != Some(&query)).then_some(query)
+    }
 }
 
 /// What new contents mean for the window.
@@ -43,6 +145,8 @@ pub enum Change {
     Nothing,
     /// The same folder, with changes in it.
     Updated,
+    /// More results behind the others.
+    More,
     /// Another folder. Says whether to bring the selected item into view.
     Opened {
         reveal: bool,
@@ -74,7 +178,7 @@ impl Pane {
             view: View::default(),
             history: History::new(first),
             order: Default::default(),
-            shown_order: Order::default(),
+            shown_order: Some(Order::default()),
             version: 0,
             shown: (0, Location::Drives),
             sorting: false,
@@ -84,6 +188,9 @@ impl Pane {
             message: None,
             widths: Widths::default(),
             took: 0.0,
+            search: None,
+            late: Vec::new(),
+            kept: None,
         }
     }
 
@@ -101,7 +208,10 @@ impl Pane {
             place: self.here().clone(),
             list: self.view.grid.list,
             level: self.view.grid.level,
-            order: self.order(),
+            // Folders have no order by folder.
+            order: Some(self.order())
+                .filter(|o| o.by != Column::Folder)
+                .unwrap_or_default(),
             widths: self.widths,
         }
     }
@@ -138,6 +248,11 @@ impl Pane {
         self.generation = number();
         self.loading = false;
         self.sorting = false;
+        self.late = Vec::new();
+        self.kept = None;
+        if let Some(s) = &mut self.search {
+            (s.whole, s.filter, s.due) = (None, None, false);
+        }
         self.message = None;
         self.shown = (0, Location::Drives);
         self.view.show(Listing::default(), None, None);
@@ -151,19 +266,89 @@ impl Pane {
         *self.order.lock().unwrap()
     }
 
-    /// Starts reading the current folder. The last one stays on screen meanwhile.
-    pub fn load(&mut self, post: &Post, show_hidden: bool) {
+    /// The short name of what it shows.
+    pub fn label(&self) -> String {
+        let folder = path::label(self.here());
+        match self.shows_results() {
+            true => format!("Results in {folder}"),
+            false => folder,
+        }
+    }
+
+    /// Whether it shows what was found in subfolders too, instead of a folder.
+    pub fn shows_results(&self) -> bool {
+        self.history.current().search.is_some()
+    }
+
+    /// Whether nobody tells when its folder changes, although that is of interest.
+    pub fn unwatched(&self) -> bool {
+        self.folder.is_none() && !self.shows_results()
+    }
+
+    /// Starts reading the current folder, or the search in it. The last one stays on screen
+    /// meanwhile. Returns results that are here already.
+    pub fn load(&mut self, post: &Post, show_hidden: bool) -> Option<Results> {
         self.generation = number();
         self.loading = true;
         self.sorting = false;
+        self.late = Vec::new();
+        let visit = self.history.current();
+        let mut query = None;
+        if let Some(wanted) = &visit.search {
+            query = Query::new(&wanted.text);
+            let again = visit.place.map(|p| (p, visit.selected.clone()));
+            let search = self
+                .search
+                .get_or_insert_with(|| Search::new(&wanted.text, true));
+            if search.field.text() != wanted.text {
+                *search = Search::new(&wanted.text, true);
+            }
+            (search.end, search.again) = (None, again);
+            (search.whole, search.filter, search.due) = (None, None, false);
+            (search.counts, search.sorts) = (Counts::default(), false);
+            search.query.clone_from(&query);
+            if let Some(kept) = self.kept.take_if(|k| k.id == wanted.id) {
+                self.folder = None;
+                return Some(Results {
+                    generation: self.generation,
+                    order: kept.order,
+                    items: kept.items,
+                    counts: kept.counts,
+                    end: Some(kept.end),
+                    query: kept.query,
+                    kept: true,
+                });
+            }
+        }
         let request = folder::Request {
             generation: self.generation,
             location: self.here().clone(),
             show_hidden,
             order: self.order.clone(),
+            query,
         };
         // Replacing the old one stops it.
         self.folder = Folder::open(post.clone(), request).ok();
+        None
+    }
+
+    /// Call after going somewhere else, before loading it. The search box closes, unless one comes
+    /// back to results.
+    pub fn arrived(&mut self) {
+        let search = self.history.current().search.as_ref();
+        self.search = search.map(|s| Search::new(&s.text, true));
+        let mut order = self.order.lock().unwrap();
+        if order.by == Column::Folder && self.search.is_none() {
+            *order = Order::default();
+        }
+    }
+
+    /// Call before going on to somewhere new. Large results are not kept any further than that.
+    pub fn leaving(&mut self) {
+        if !self.shows_results() {
+            self.kept.take_if(|k| k.items.bytes() > LARGE);
+        }
+        self.remember();
     }
 
     /// Notes where we are in this folder, for coming back to it.
@@ -172,18 +357,51 @@ impl Pane {
         if self.loading {
             return;
         }
-        let selected = self.selected_name();
-        let place = self.view.place();
+        let selected = self.selected_path();
+        let mut there = (Some(self.view.place()), selected);
+        if let Some(s) = self.search.as_ref().filter(|s| !s.results) {
+            // The place is about the whole folder. Coming back shows the item that was picked.
+            if s.whole.is_some() {
+                there = match there.1 {
+                    Some(picked) => (None, Some(picked)),
+                    None => s.before.clone(),
+                };
+            }
+        }
         let visit = self.history.current_mut();
-        (visit.place, visit.selected) = (Some(place), selected);
+        (visit.place, visit.selected) = there;
+        if let (Some(wanted), Some(s)) = (&visit.search, &self.search)
+            && let (Some(end), Some(query)) = (&s.end, &s.query)
+        {
+            // Of a sorted list and a part of it, the part is easily made again.
+            self.kept = Some(Kept {
+                id: wanted.id,
+                order: self.shown_order,
+                items: s.whole.as_ref().unwrap_or(&self.view.items).clone(),
+                counts: s.counts,
+                end: end.clone(),
+                query: query.clone(),
+            });
+        }
     }
 
-    fn selected_name(&self) -> Option<Vec<u16>> {
-        self.view.selected.map(|i| self.view.items.name(i).to_vec())
+    pub fn forget_results(&mut self) {
+        self.kept = None;
+    }
+
+    fn selected_path(&self) -> Option<Vec<u16>> {
+        let i = self.view.selected?;
+        Some(self.view.items.path(i).into_owned())
+    }
+
+    /// Everything there is, also what the search box leaves out.
+    pub fn whole(&self) -> &Listing {
+        let whole = self.search.as_ref().and_then(|s| s.whole.as_ref());
+        whole.unwrap_or(&self.view.items)
     }
 
     /// Takes what a worker read for this pane.
-    pub fn loaded(&mut self, loaded: Loaded) -> Change {
+    pub fn loaded(&mut self, loaded: Loaded, post: &Post, sidebar: &Sidebar) -> Change {
         self.took = loaded.took.as_secs_f64() * 1000.0;
         let (items, message) = match loaded.result {
             Ok(items) if items.is_empty() && *self.here() != Location::Home => {
@@ -192,12 +410,30 @@ impl Pane {
             Ok(items) => (items, None),
             Err(e) => (Listing::default(), Some(explain(&e))),
         };
+        let filtered = self.search.as_mut().filter(|s| s.wanted().is_some());
+        if let Some(s) = filtered.filter(|_| !items.is_empty()) {
+            if loaded.update && s.whole.as_ref() == Some(&items) {
+                return Change::Nothing;
+            }
+            s.whole = Some(items);
+            self.shown_order = Some(loaded.order);
+            self.version = number();
+            let how = if loaded.update {
+                How::Updated
+            } else {
+                How::Opened
+            };
+            return self.filter(how, post, sidebar);
+        }
         if loaded.update && items == self.view.items && message == self.message {
             return Change::Nothing;
         }
+        if let Some(s) = &mut self.search {
+            (s.whole, s.filter) = (None, None);
+        }
         self.loading = false;
         self.message = message;
-        self.shown_order = loaded.order;
+        self.shown_order = Some(loaded.order);
         self.version = number();
         if loaded.update {
             self.view.update(items);
@@ -205,6 +441,7 @@ impl Pane {
         }
         let visit = self.history.current();
         self.shown = (loaded.generation, visit.location.clone());
+        self.view.grid.below = false;
         self.view
             .show(items, visit.place, visit.selected.as_deref());
         Change::Opened {
@@ -217,13 +454,377 @@ impl Pane {
         if self.loading || i >= self.view.items.len() {
             return None;
         }
-        let name = PathBuf::from(listing::os_string(self.view.items.name(i)));
+        let name = PathBuf::from(listing::os_string(&self.view.items.path(i)));
         let path = match self.here() {
             // There the names are whole paths.
             Location::Home | Location::Drives => name,
             Location::Folder(p) => p.join(name),
         };
         Some((self.view.items.kind(i), path))
+    }
+
+    /// The folder that a result is in, with the name of the result.
+    pub fn folder_of(&self, i: usize) -> Option<Visit> {
+        let Location::Folder(here) = self.here() else {
+            return None;
+        };
+        if self.loading || i >= self.view.items.len() {
+            return None;
+        }
+        let items = &self.view.items;
+        let place = match items.folder(i) {
+            [] => here.clone(),
+            folder => here.join(listing::os_string(folder)),
+        };
+        Some(Visit {
+            selected: Some(items.name(i).to_vec()),
+            ..Visit::new(Location::Folder(place))
+        })
+    }
+
+    // Searching -------------------------------------------------------------
+
+    /// Opens the search box, if it is not open yet.
+    pub fn open_search(&mut self) {
+        if self.search.is_none() {
+            let mut search = Search::new(&[], false);
+            if !self.loading {
+                search.before = (Some(self.view.place()), self.selected_path());
+            }
+            self.search = Some(search);
+        }
+    }
+
+    /// Shows what matches the text in the box now. Returns whether the subfolders have to be
+    /// searched again for it.
+    pub fn typed(&mut self, post: &Post, sidebar: &Sidebar) -> (Change, bool) {
+        let Some(s) = &mut self.search else {
+            return (Change::Nothing, false);
+        };
+        if s.results {
+            let Some(query) = Query::new(s.field.text()) else {
+                // The results stay until there is something else to look for.
+                s.due = false;
+                return (self.stop_search(), false);
+            };
+            let enough = matches!(s.end, Some(End::Complete))
+                && s.query.as_ref().is_some_and(|old| query.narrows(old));
+            if !enough {
+                if s.end.is_none() {
+                    self.folder = None;
+                    s.end = Some(End::Stopped);
+                }
+                s.due = true;
+                return (Change::Nothing, true);
+            }
+            s.due = false;
+            if let Some(visit) = &mut self.history.current_mut().search {
+                visit.text = s.field.text().to_vec();
+            }
+        }
+        (self.filter(How::Typed, post, sidebar), false)
+    }
+
+    /// Picks the items to show, on a worker if there may be many.
+    fn filter(&mut self, how: How, post: &Post, sidebar: &Sidebar) -> Change {
+        let on_disk = matches!(self.here(), Location::Folder(_));
+        let Some(s) = &mut self.search else {
+            return Change::Nothing;
+        };
+        if s.whole.is_none() {
+            // Nothing is here yet, or nothing at all, which has a message of its own.
+            if self.loading || self.view.items.is_empty() {
+                return Change::Nothing;
+            }
+            if !s.results && s.wanted().is_some() {
+                let i = self.view.selected;
+                let selected = i.map(|i| self.view.items.path(i).into_owned());
+                s.before = (Some(self.view.place()), selected);
+            }
+        }
+        let Some(s) = &mut self.search else {
+            return Change::Nothing;
+        };
+        let how = s.filter.take().map_or(how, |f| f.how.max(how));
+        let Some(query) = s.wanted() else {
+            let Some(whole) = s.whole.take() else {
+                return Change::Nothing;
+            };
+            if how == How::Typed && !s.results {
+                return self.all_again(whole);
+            }
+            return self.show(whole, how);
+        };
+        let whole = s.whole.get_or_insert_with(|| self.view.items.clone());
+        let mut scratch = Scratch::default();
+        if !on_disk {
+            // Only a few, and they are known by their titles.
+            let keep = |i| query.matches(&render::title_of(whole, sidebar, i), &mut scratch);
+            let items = whole.filter(keep, || false).unwrap_or_default();
+            return self.show(items, how);
+        }
+        let filter = Filter {
+            ticket: number(),
+            how,
+            stopped: Arc::new(AtomicBool::new(false)),
+        };
+        let (whole, post) = (whole.clone(), post.clone());
+        let (ticket, stopped) = (filter.ticket, filter.stopped.clone());
+        s.filter = Some(filter);
+        std::thread::spawn(move || {
+            let keep = |i| query.matches(whole.name(i), &mut scratch);
+            if let Some(items) = whole.filter(keep, || stopped.load(Ordering::Relaxed)) {
+                post.send(News::Filtered { ticket, items });
+            }
+        });
+        Change::Nothing
+    }
+
+    /// Whether this pane still waits for these picked items.
+    pub fn waits_for(&self, ticket: u64) -> bool {
+        let filter = self.search.as_ref().and_then(|s| s.filter.as_ref());
+        filter.is_some_and(|f| f.ticket == ticket)
+    }
+
+    pub fn filtered(&mut self, items: Listing) -> Change {
+        let filter = self.search.as_mut().and_then(|s| s.filter.take());
+        match filter {
+            Some(f) => self.show(items, f.how),
+            None => Change::Nothing,
+        }
+    }
+
+    fn show(&mut self, items: Listing, how: How) -> Change {
+        let empty = items.is_empty();
+        let change = match how {
+            How::Updated => {
+                self.view.update(items);
+                Change::Updated
+            }
+            How::Typed => {
+                let old = self.view.selected;
+                let selected = old.and_then(|i| items.find_from(&self.view.items, i));
+                self.view.show(items, None, None);
+                self.view.selected = selected;
+                Change::Opened { reveal: true }
+            }
+            How::Opened => {
+                let visit = self.history.current();
+                let (place, selected) = (visit.place, visit.selected.clone());
+                self.back_to(items, place, selected)
+            }
+        };
+        self.message = empty.then(|| NOTHING_MATCHES.into());
+        change
+    }
+
+    /// Shows the whole folder as it was before something was typed. Whoever picked another item
+    /// meanwhile was looking for that one, so it stays selected and comes into view.
+    fn all_again(&mut self, whole: Listing) -> Change {
+        let before = self.search.as_mut().map(|s| std::mem::take(&mut s.before));
+        let (place, selected) = before.unwrap_or_default();
+        match self.selected_path() {
+            Some(picked) if selected.as_ref() != Some(&picked) => {
+                self.back_to(whole, None, Some(picked))
+            }
+            _ => self.back_to(whole, place, selected),
+        }
+    }
+
+    /// Shows items at the place where they were.
+    fn back_to(
+        &mut self,
+        items: Listing,
+        place: Option<Place>,
+        selected: Option<Vec<u16>>,
+    ) -> Change {
+        self.loading = false;
+        self.message = None;
+        self.shown = (self.generation, self.here().clone());
+        self.view.grid.below = self.shows_results();
+        self.view.show(items, place, selected.as_deref());
+        Change::Opened {
+            reveal: place.is_none(),
+        }
+    }
+
+    /// Gets ready to search the subfolders too, for what is in the box. Returns false if there is
+    /// nothing to look for or nowhere to look.
+    pub fn search_below(&mut self) -> bool {
+        let on_disk = matches!(self.here(), Location::Folder(_));
+        let Some(s) = self.search.as_mut().filter(|_| on_disk) else {
+            return false;
+        };
+        let text = s.field.text().to_vec();
+        if Query::new(&text).is_none() {
+            return false;
+        }
+        let search = Some(history::Search { text, id: number() });
+        if s.results {
+            *self.history.current_mut() = Visit {
+                search,
+                ..Visit::new(self.here().clone())
+            };
+        } else {
+            s.results = true;
+            let visit = self.history.current_mut();
+            if !self.loading {
+                (visit.place, visit.selected) = s.before.clone();
+            }
+            let location = visit.location.clone();
+            self.history.go(Visit {
+                search,
+                ..Visit::new(location)
+            });
+        }
+        self.kept = None;
+        true
+    }
+
+    /// Takes results of the search that is running.
+    pub fn results(&mut self, new: Results, post: &Post, sidebar: &Sidebar) -> Change {
+        let Some(s) = self.search.as_mut().filter(|s| s.end.is_none()) else {
+            return Change::Nothing;
+        };
+        s.counts = new.counts;
+        s.end = new.end;
+        s.query = Some(new.query);
+        let first = self.loading;
+        if first && s.end.is_some() && s.wanted().is_some() {
+            // These are more than what was on screen the last time.
+            (s.whole, s.again) = (Some(new.items), None);
+            self.shown_order = new.order;
+            self.version = number();
+            return self.filter(How::Opened, post, sidebar);
+        }
+        let any = !new.items.is_empty();
+        if first || (any && self.view.items.is_empty() && !self.sorting) {
+            self.shown_order = new.order;
+            self.version = number();
+            self.back_to(new.items, None, None);
+        } else if any {
+            self.shown_order = None;
+            if self.sorting {
+                self.late.push(new.items);
+            } else {
+                self.view.append(&new.items);
+            }
+        }
+        let Some(s) = &mut self.search else {
+            return Change::Nothing;
+        };
+        match &s.end {
+            Some(End::Failed(e)) => self.message = Some(explain(e)),
+            Some(_) if self.view.items.is_empty() => self.message = Some(NOTHING_FOUND.into()),
+            _ => {}
+        }
+        if s.end.is_some()
+            && (self.shown_order.is_some() || new.kept)
+            && let Some((place, selected)) = s.again.take()
+        {
+            return self.back_to_results(place, selected);
+        }
+        if first {
+            Change::Opened { reveal: false }
+        } else {
+            Change::More
+        }
+    }
+
+    /// Puts all results in order once there are no more to come. Unless nobody has done anything
+    /// with them yet, that is only done when it was asked for, because it moves them.
+    pub fn sort_results(&mut self, untouched: bool, post: &Post) {
+        let ended = self.search.as_ref().filter(|s| !s.running());
+        if ended.is_some_and(|s| untouched || s.sorts || s.again.is_some()) {
+            self.sort_if_needed(post, true);
+        }
+    }
+
+    fn back_to_results(&mut self, place: Place, selected: Option<Vec<u16>>) -> Change {
+        let (items, message) = (self.view.items.clone(), self.message.take());
+        let change = self.back_to(items, Some(place), selected);
+        self.message = message;
+        change
+    }
+
+    /// Stops searching the subfolders. What was found stays.
+    pub fn stop_search(&mut self) -> Change {
+        let waiting = |s: &&mut Search| s.running() || (s.results && self.loading);
+        let Some(s) = self.search.as_mut().filter(waiting) else {
+            return Change::Nothing;
+        };
+        (s.end, s.due) = (Some(End::Stopped), false);
+        self.folder = None;
+        if self.loading {
+            // The page still shows what was there before.
+            self.back_to(Listing::default(), None, None);
+            self.message = Some(NOTHING_FOUND.into());
+            return Change::Opened { reveal: false };
+        }
+        Change::More
+    }
+
+    /// Closes the box, and brings back everything as it was. Returns whether the folder has to be
+    /// loaded for that.
+    pub fn close_search(&mut self) -> (Change, bool) {
+        if self.shows_results() {
+            let here = self.here();
+            let folder = |v: &Visit| v.location == *here && v.search.is_none();
+            if self.history.before().is_some_and(folder) {
+                // Going forward leads to the results again.
+                self.leaving();
+                self.history.back();
+            } else {
+                *self.history.current_mut() = Visit::new(here.clone());
+            }
+            self.arrived();
+            return (Change::Nothing, true);
+        }
+        let Some(mut s) = self.search.take() else {
+            return (Change::Nothing, false);
+        };
+        match s.whole.take() {
+            Some(whole) if self.loading => (self.show(whole, How::Opened), false),
+            Some(whole) => {
+                self.search = Some(s);
+                let change = self.all_again(whole);
+                self.search = None;
+                (change, false)
+            }
+            None => (Change::More, false),
+        }
+    }
+
+    /// From results back to only the folder, with the same text in the box.
+    pub fn only_here(&mut self) {
+        let text = self.search.as_ref().map(|s| s.field.text().to_vec());
+        self.close_search();
+        let visit = self.history.current();
+        let mut search = Search::new(&text.unwrap_or_default(), false);
+        search.before = (visit.place, visit.selected.clone());
+        self.search = Some(search);
+    }
+
+    /// One quiet line about how the search goes.
+    pub fn status(&self) -> String {
+        match &self.search {
+            Some(s) if s.due => walk::describe(&Counts::default(), None),
+            Some(s) if s.results => walk::describe(&s.counts, s.end.as_ref()),
+            Some(s) if self.button().is_some() && !s.field.text().is_empty() => ENTER_HINT.into(),
+            _ => String::new(),
+        }
+    }
+
+    /// What the button beside the box does. Home and This PC have no subfolders to search.
+    pub fn button(&self) -> Option<&'static str> {
+        let s = self.search.as_ref()?;
+        matches!(self.here(), Location::Folder(_)).then_some(if s.running() {
+            STOP
+        } else if s.results {
+            ONLY_HERE
+        } else {
+            SUBFOLDERS
+        })
     }
 
     // Sorting ---------------------------------------------------------------
@@ -239,20 +840,33 @@ impl Pane {
         }
         {
             let mut order = self.order.lock().unwrap();
-            *order = order.click(column);
+            // The first click on results that are in no order sorts them in the usual one.
+            if self.shown_order.is_some() || self.sorting || order.by != column {
+                *order = order.click(column);
+            }
         }
-        self.sort_if_needed(post);
+        if let Some(s) = &mut self.search {
+            s.sorts = true;
+        }
+        self.sort_if_needed(post, true);
     }
 
-    /// Sorts in the background if the items are not in the order that was asked for.
-    pub fn sort_if_needed(&mut self, post: &Post) {
+    /// The order that the items on screen are in.
+    pub fn visible_order(&self) -> Option<Order> {
+        self.shown_order.map(|_| self.order())
+    }
+
+    /// Sorts in the background if the items are not in the order that was asked for. Those that are
+    /// in no order are only sorted when `all` is true, because more may come behind them.
+    pub fn sort_if_needed(&mut self, post: &Post, all: bool) {
         let order = self.order();
-        if self.loading || self.sorting || !self.sortable() || order == self.shown_order {
+        let needed = self.shown_order.map_or(all, |shown| shown != order);
+        if self.loading || self.sorting || !self.sortable() || !needed {
             return;
         }
         self.sorting = true;
         let (generation, version) = (self.generation, self.version);
-        let (mut items, post) = (self.view.items.clone(), post.clone());
+        let (mut items, post) = (self.whole().clone(), post.clone());
         std::thread::spawn(move || {
             folder::sort(&mut items, order);
             post.send(News::Sorted {
@@ -266,28 +880,64 @@ impl Pane {
 
     /// Takes sorted items. Returns false if the items changed meanwhile, so that these are
     /// about the past.
-    pub fn sorted(&mut self, version: u64, order: Order, items: Listing) -> bool {
+    pub fn sorted(
+        &mut self,
+        version: u64,
+        order: Order,
+        items: Listing,
+        post: &Post,
+        sidebar: &Sidebar,
+    ) -> Change {
         self.sorting = false;
         if version != self.version || self.loading {
-            return false;
+            return Change::Nothing;
         }
         self.version = number();
-        self.shown_order = order;
-        let selected = self.selected_name();
-        self.view.show(items, None, selected.as_deref());
-        true
+        self.shown_order = Some(order);
+        if let Some(s) = self.search.as_mut().filter(|s| s.whole.is_some()) {
+            s.whole = Some(items);
+            return self.filter(How::Typed, post, sidebar);
+        }
+        let selected = self.view.selected;
+        let selected = selected.and_then(|i| items.find_from(&self.view.items, i));
+        self.view.show(items, None, None);
+        self.view.selected = selected;
+        for more in std::mem::take(&mut self.late) {
+            self.view.append(&more);
+            self.shown_order = None;
+        }
+        if self.shown_order.is_some()
+            && let Some(s) = self.search.as_mut().filter(|s| s.end.is_some())
+            && let Some((place, selected)) = s.again.take()
+        {
+            return self.back_to_results(place, selected);
+        }
+        Change::Opened { reveal: true }
     }
 
     // Places on screen ------------------------------------------------------
 
     /// The columns with their places from the left edge of the items.
     pub fn columns(&self) -> Vec<Shown> {
-        frame::columns(self.view.grid.list, self.view.grid.width, &self.widths)
+        let grid = &self.view.grid;
+        frame::columns(grid.list, grid.width, &self.widths, grid.below)
     }
 
     pub fn hit(&self, area: &Area, x: f32, y: f32) -> Option<On> {
         if area.title.contains(x, y) {
             return Some(On::Title);
+        }
+        if area.search.contains(x, y) {
+            let parts = area.search_parts()?;
+            return Some(if parts.cross.contains(x, y) {
+                On::SearchCross
+            } else if parts.field.contains(x, y) {
+                On::SearchBox
+            } else if parts.button.contains(x, y) && self.button().is_some() {
+                On::SearchButton
+            } else {
+                On::Search
+            });
         }
         if area.header.contains(x, y) {
             let x = x - area.header.x;
@@ -347,3 +997,10 @@ impl Pane {
         })
     }
 }
+
+const NOTHING_MATCHES: &str = "Nothing here matches.";
+const NOTHING_FOUND: &str = "Nothing was found.";
+const ENTER_HINT: &str = "Enter searches the subfolders.";
+const SUBFOLDERS: &str = "Subfolders";
+const ONLY_HERE: &str = "This folder";
+const STOP: &str = "Stop";

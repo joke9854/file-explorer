@@ -33,6 +33,9 @@ pub enum Below {
 }
 
 pub trait Reader: Sync {
+    /// Called once on every thread before it reads.
+    fn begin(&self) {}
+
     /// Reads the folder at this path from where the search began, and calls `each` for what is in
     /// it until that returns false.
     fn read(
@@ -51,7 +54,7 @@ pub struct Counts {
     pub online: usize,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum End {
     Complete,
     /// There were too many results.
@@ -59,7 +62,7 @@ pub enum End {
     /// Someone stopped it.
     Stopped,
     /// The very first folder could not be read.
-    Failed(io::Error),
+    Failed(Arc<io::Error>),
 }
 
 /// What was found since the last time.
@@ -176,6 +179,7 @@ impl Shared {
 
     fn work(&self, reader: &dyn Reader, query: &Query, stopped: &(dyn Fn() -> bool + Sync)) {
         let mut scratch = Scratch::default();
+        reader.begin();
         while let Some(folder) = self.next(stopped) {
             let mut found = Listing::default();
             let (mut names, mut ends) = (Vec::new(), Vec::new());
@@ -271,7 +275,7 @@ pub fn run(
             }
             let end = (s.ended == threads).then(|| match s.failed.take() {
                 _ if stopped() => End::Stopped,
-                Some(e) => End::Failed(e),
+                Some(e) => End::Failed(Arc::new(e)),
                 None if shared.full.load(Ordering::Relaxed) => End::Full,
                 None => End::Complete,
             });
@@ -453,7 +457,7 @@ mod tests {
         });
         assert!(matches!(end, Some(End::Full)));
         assert!(
-            bytes >= MOST_BYTES && bytes < MOST_BYTES * 11 / 10,
+            (MOST_BYTES..MOST_BYTES * 11 / 10).contains(&bytes),
             "{bytes}"
         );
     }
