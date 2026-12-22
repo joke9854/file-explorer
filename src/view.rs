@@ -57,6 +57,12 @@ impl View {
         self.items = items;
     }
 
+    /// Adds items at the end, so that nothing on screen moves.
+    pub fn append(&mut self, more: &Listing) {
+        self.items.append(more);
+        self.grid.count = self.items.len();
+    }
+
     pub fn resize(&mut self, width: f32, height: f32) {
         if (self.grid.width, self.grid.height) == (width, height) {
             return;
@@ -78,7 +84,7 @@ impl View {
     /// Replaces the items with newer or reordered ones, disturbing as little as possible:
     /// the same item stays selected, and what was on screen stays where it was.
     pub fn update(&mut self, items: Listing) {
-        let find = |i: usize| Some((i, items.find(self.items.name(i))?));
+        let find = |i: usize| Some((i, items.find_from(&self.items, i)?));
         let visible = self.grid.visible(self.scroll);
         let selected = self.selected.and_then(find);
         // At the very top, new items should appear rather than push the rest up out of sight.
@@ -433,6 +439,23 @@ mod tests {
             v.update(Listing::default());
             assert_eq!((v.scroll, v.moving()), (0.0, false));
         }
+    }
+
+    #[test]
+    fn more_results_move_nothing() {
+        let mut v = view(1000);
+        v.selected = Some(500);
+        v.reveal(0.0, false);
+        v.glide_by(5000.0);
+        let (scroll, target) = (v.scroll, v.target);
+        let more = v.items.clone();
+        v.append(&more);
+        assert_eq!((v.items.len(), v.grid.count), (2000, 2000));
+        assert_eq!(
+            (v.selected, v.scroll, v.target),
+            (Some(500), scroll, target)
+        );
+        assert_eq!(v.items.name(1500), v.items.name(500));
     }
 
     #[test]

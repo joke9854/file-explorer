@@ -256,7 +256,8 @@ impl Pane {
         let by = by.map_or("name", |c| c.1);
         let way = if self.order.descending { "down" } else { "up" };
         let _ = write!(out, "pane {view} {by} {way}");
-        for width in self.widths.0 {
+        // The last one is only for results of a search, which are not kept.
+        for width in &self.widths.0[..COLUMNS.len()] {
             let _ = match width {
                 Some(w) => write!(out, " {w}"),
                 None => write!(out, " -"),
@@ -283,7 +284,7 @@ impl Pane {
         let by = COLUMNS.iter().find(|c| c.1 == by)?.0;
         let descending = words.next()? == "down";
         let mut widths = Widths::default();
-        for width in &mut widths.0 {
+        for width in &mut widths.0[..COLUMNS.len()] {
             *width = number(words.next()?, 20.0, 10_000.0);
         }
         let place = match words.next()? {
@@ -387,7 +388,7 @@ mod tests {
                                 by: Column::Date,
                                 descending: true,
                             },
-                            widths: Widths([None, Some(133.25), None, Some(61.0)]),
+                            widths: Widths([None, Some(133.25), None, Some(61.0), None]),
                         },
                     ],
                 },

@@ -1,5 +1,6 @@
 //! Reading a folder into a compact list.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -87,6 +88,8 @@ pub enum Column {
     Date,
     Type,
     Size,
+    /// Where something was found. Only results of a search have it.
+    Folder,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -148,6 +151,19 @@ struct Entry {
 pub struct Listing {
     names: Arc<Vec<u16>>,
     entries: Arc<Vec<Entry>>,
+    /// Only for results of a search, which are from many folders. The names of one folder follow
+    /// each other, so it is enough to know where they start, and an entry needs no more room.
+    origins: Arc<Vec<Origin>>,
+    /// The paths of those folders.
+    paths: Arc<Vec<u16>>,
+}
+
+/// From here on in the names, they are of items in this folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Origin {
+    names_from: u32,
+    path_start: u32,
+    path_len: u16,
 }
 
 /// The part after the last dot, unless the name starts with that dot.
@@ -189,6 +205,95 @@ impl Listing {
             own_icon: facts.own_icon,
         });
         names.extend_from_slice(name);
+    }
+
+    /// What is pushed next was found in this folder, a path from where the search began.
+    pub fn start_folder(&mut self, path: &[u16]) {
+        let origins = Arc::make_mut(&mut self.origins);
+        let paths = Arc::make_mut(&mut self.paths);
+        let names_from = self.names.len() as u32;
+        // One in which nothing was found makes way for the next.
+        if let Some(last) = origins.pop_if(|o| o.names_from == names_from) {
+            paths.truncate(last.path_start as usize);
+        }
+        origins.push(Origin {
+            names_from,
+            path_start: paths.len() as u32,
+            path_len: path.len() as u16,
+        });
+        paths.extend_from_slice(path);
+    }
+
+    /// Adds more results behind the ones that are there.
+    pub fn append(&mut self, more: &Listing) {
+        let (names, paths) = (self.names.len() as u32, self.paths.len() as u32);
+        Arc::make_mut(&mut self.names).extend_from_slice(&more.names);
+        Arc::make_mut(&mut self.paths).extend_from_slice(&more.paths);
+        Arc::make_mut(&mut self.entries).extend(more.entries.iter().map(|e| Entry {
+            name_start: e.name_start + names,
+            ..*e
+        }));
+        Arc::make_mut(&mut self.origins).extend(more.origins.iter().map(|o| Origin {
+            names_from: o.names_from + names,
+            path_start: o.path_start + paths,
+            ..*o
+        }));
+    }
+
+    /// How much memory it takes, about.
+    pub fn bytes(&self) -> usize {
+        size_of_val(&**self.names)
+            + size_of_val(&**self.entries)
+            + size_of_val(&**self.origins)
+            + size_of_val(&**self.paths)
+    }
+
+    /// The items for which `keep` says yes. They share their names with this list.
+    /// `None` if `cancelled` became true on the way.
+    pub fn filter(
+        &self,
+        mut keep: impl FnMut(usize) -> bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<Listing> {
+        let mut entries = Vec::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if i % 1024 == 0 && cancelled() {
+                return None;
+            }
+            if keep(i) {
+                entries.push(*e);
+            }
+        }
+        Some(Listing {
+            entries: Arc::new(entries),
+            ..self.clone()
+        })
+    }
+
+    fn origin(&self, e: &Entry) -> &[u16] {
+        let after = self
+            .origins
+            .partition_point(|o| o.names_from <= e.name_start);
+        after.checked_sub(1).map_or(&[], |i| {
+            let o = &self.origins[i];
+            &self.paths[o.path_start as usize..][..o.path_len as usize]
+        })
+    }
+
+    /// The folder a result was found in, a path from where the search began. Empty for that
+    /// folder itself, and for everything that is no result.
+    pub fn folder(&self, i: usize) -> &[u16] {
+        self.origin(&self.entries[i])
+    }
+
+    /// The path of an item from the folder that is shown: its name, unless it is a result.
+    pub fn path(&self, i: usize) -> Cow<'_, [u16]> {
+        let (folder, name) = (self.folder(i), self.name(i));
+        if folder.is_empty() {
+            name.into()
+        } else {
+            [folder, name].join(&(b'\\' as u16)).into()
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -236,8 +341,23 @@ impl Listing {
         !self.is_empty() && self.groups()[0] == self.len()
     }
 
-    pub fn find(&self, name: &[u16]) -> Option<usize> {
-        (0..self.len()).find(|&i| self.name(i) == name)
+    /// The item with this path from the folder that is shown.
+    pub fn find(&self, path: &[u16]) -> Option<usize> {
+        if self.origins.is_empty() {
+            return (0..self.len()).find(|&i| self.name(i) == path);
+        }
+        let name = last_part(path);
+        let folder = &path[..(path.len() - name.len()).saturating_sub(1)];
+        (0..self.len()).find(|&i| self.name(i) == name && self.folder(i) == folder)
+    }
+
+    /// Where an item of another version of this list is now.
+    pub fn find_from(&self, other: &Listing, i: usize) -> Option<usize> {
+        if Arc::ptr_eq(&self.names, &other.names) {
+            let start = other.entries[i].name_start;
+            return self.entries.iter().position(|e| e.name_start == start);
+        }
+        self.find(&other.path(i))
     }
 
     /// The items with the most characters in their names, in no particular order.
@@ -275,6 +395,7 @@ impl Listing {
                 Column::Date => a.modified.cmp(&b.modified),
                 Column::Type => rank(a).cmp(&rank(b)),
                 Column::Size => a.size.cmp(&b.size),
+                Column::Folder => self.origin(a).cmp(self.origin(b)),
             };
             (a.kind == Kind::File)
                 .cmp(&(b.kind == Kind::File))
@@ -287,6 +408,8 @@ impl Listing {
                     Column::Name => Ordering::Equal,
                     _ => by_name(),
                 })
+                // The same name in several folders.
+                .then_with(|| self.origin(a).cmp(self.origin(b)))
         });
         self.entries = entries;
     }
@@ -386,24 +509,33 @@ pub fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
     }
 }
 
+/// What Windows says about an item in the list of a folder.
+pub fn facts_from(attributes: u32, modified: u64, size: u64, name: &[u16]) -> Facts {
+    const DIRECTORY: u32 = 0x10;
+    let folder = attributes & DIRECTORY != 0;
+    Facts {
+        kind: if folder { Kind::Folder } else { Kind::File },
+        own_icon: has_own_icon(attributes, name),
+        modified,
+        size: if folder { 0 } else { size },
+    }
+}
+
+/// Whether someone has to ask for it to be shown.
+pub fn hidden(attributes: u32) -> bool {
+    attributes & 0x2 != 0
+}
+
 #[cfg(windows)]
 fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
     use std::os::windows::fs::MetadataExt;
-    const HIDDEN: u32 = 0x2;
-    const DIRECTORY: u32 = 0x10;
     // On Windows this comes with the listing and costs no extra disk access.
     let Ok(m) = e.metadata() else {
         return (Facts::new(Kind::File), false);
     };
-    let has = |bits| m.file_attributes() & bits != 0;
-    let folder = has(DIRECTORY);
-    let facts = Facts {
-        kind: if folder { Kind::Folder } else { Kind::File },
-        own_icon: has_own_icon(m.file_attributes(), name),
-        modified: m.last_write_time(),
-        size: if folder { 0 } else { m.file_size() },
-    };
-    (facts, has(HIDDEN))
+    let attributes = m.file_attributes();
+    let facts = facts_from(attributes, m.last_write_time(), m.file_size(), name);
+    (facts, hidden(attributes))
 }
 
 #[cfg(not(windows))]
@@ -541,6 +673,48 @@ mod tests {
             assert!(!has_own_icon(0x20 | online, &file));
             assert!(!has_own_icon(0x11 | online, &folder));
         }
+    }
+
+    #[test]
+    fn results_know_their_folder() {
+        let found = |parts: &[(&str, &[&str])]| {
+            let mut l = Listing::default();
+            for (folder, names) in parts {
+                l.start_folder(&w(folder));
+                for n in *names {
+                    l.push(&w(n), Facts::new(Kind::File));
+                }
+            }
+            l
+        };
+        let paths = |l: &Listing| -> Vec<String> {
+            let path = |i| String::from_utf16_lossy(&l.path(i));
+            (0..l.len()).map(path).collect()
+        };
+        let mut l = found(&[("", &["b", "a"]), ("none", &[]), (r"x\y", &["b"])]);
+        assert_eq!((l.origins.len(), l.paths.len()), (2, 3));
+        l.append(&found(&[("a", &["b"]), (r"x\y", &["c"])]));
+        assert_eq!(paths(&l), ["b", "a", r"x\y\b", r"a\b", r"x\y\c"]);
+
+        let before = l.clone();
+        by(&mut l, Column::Name, false);
+        assert_eq!(paths(&l), ["a", "b", r"a\b", r"x\y\b", r"x\y\c"]);
+        by(&mut l, Column::Folder, false);
+        assert_eq!(paths(&l), ["a", "b", r"a\b", r"x\y\b", r"x\y\c"]);
+        assert_eq!(l.find(&w(r"x\y\b")), Some(3));
+        assert_eq!(l.find(&w("b")), Some(1));
+        assert_eq!(l.find(&w(r"y\b")), None);
+
+        // Sorted, filtered, or found again: it is the same item.
+        assert_eq!(l.find_from(&before, 4), Some(4));
+        assert_eq!(before.find_from(&l, 3), Some(2));
+        let bs = l.filter(|i| l.name(i) == w("b"), || false).unwrap();
+        assert_eq!(paths(&bs), ["b", r"a\b", r"x\y\b"]);
+        assert_eq!((bs.find_from(&l, 3), bs.find_from(&l, 0)), (Some(2), None));
+        let again = found(&[(r"x\y", &["b"])]);
+        assert_eq!(again.find_from(&l, 3), Some(0));
+        assert!(l.filter(|_| true, || true).is_none());
+        assert!(l.bytes() >= 5 * 24);
     }
 
     #[test]

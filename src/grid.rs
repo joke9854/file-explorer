@@ -61,6 +61,8 @@ pub struct Grid {
     pub height: f32,
     /// Extra room below the last row, for a selected name that needs more lines.
     pub extra: f32,
+    /// Whether tiles have another line below the name, for the folder of a result.
+    pub below: bool,
     /// Whether there is a hint below everything else.
     pub hint: bool,
 }
@@ -70,7 +72,8 @@ impl Grid {
         if self.list {
             ROW_HEIGHT
         } else {
-            ICON_TOP + self.icon() + BELOW_ICON
+            let below = if self.below { LINE_HEIGHT } else { 0.0 };
+            ICON_TOP + self.icon() + BELOW_ICON + below
         }
     }
 

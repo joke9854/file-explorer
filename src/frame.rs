@@ -15,6 +15,7 @@ const SIDEBAR_FROM: f32 = 620.0;
 /// How much wider it must be for two panes.
 const SECOND_PANE: f32 = 220.0;
 const PANE_TITLE: f32 = 28.0;
+const SEARCH: f32 = 38.0;
 const DIVIDER: f32 = 7.0;
 const NARROWEST_PANE: f32 = 150.0;
 const BUTTON: f32 = 32.0;
@@ -42,6 +43,8 @@ pub struct Frame {
 pub struct Area {
     /// The name of the folder; without height when there is a single pane.
     pub title: Rect,
+    /// The box to search from and what belongs to it; without height until it is opened.
+    pub search: Rect,
     /// The titles of the columns.
     pub header: Rect,
     /// The items, without the scrollbar at their right.
@@ -57,6 +60,42 @@ impl Area {
         self.items.h += self.header.h;
         self.header.h = 0.0;
         self
+    }
+
+    /// Makes room for the search box.
+    pub fn with_search(mut self) -> Area {
+        let h = SEARCH.min(self.items.h);
+        self.search = Rect { h, ..self.header };
+        self.header.y += h;
+        self.items.y += h;
+        self.items.h -= h;
+        self
+    }
+
+    /// Where the parts of the search are, or `None` where there is no search.
+    pub fn search_parts(&self) -> Option<SearchParts> {
+        const GAP: f32 = 6.0;
+        const BUTTON: f32 = 86.0;
+        const CROSS: f32 = 24.0;
+        let s = self.search;
+        if s.h < SEARCH {
+            return None;
+        }
+        let row = |x: f32, w: f32| rect(x, s.y + 4.0, w, s.h - 8.0);
+        let room = s.w - 2.0 * GAP;
+        // In a narrow pane the box is what matters; Enter does the same as the button.
+        let button_w = if room >= BUTTON + 130.0 { BUTTON } else { 0.0 };
+        let w = (room - button_w - GAP).clamp(0.0, 280.0);
+        let field = row(s.x + GAP, w);
+        let button = row(field.x + field.w + GAP, button_w);
+        let after = button.x + button.w + if button_w > 0.0 { 2.0 * GAP } else { 0.0 };
+        Some(SearchParts {
+            field,
+            text: rect(field.x + 26.0, field.y, w - 26.0 - CROSS, field.h),
+            cross: rect(field.x + w - CROSS, field.y, CROSS, field.h),
+            button,
+            status: row(after, s.x + s.w - GAP - after),
+        })
     }
 
     /// Makes room for the question, unless the items need it more.
@@ -91,6 +130,19 @@ impl Area {
             ..self.items
         }
     }
+}
+
+/// The parts of the search in a pane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SearchParts {
+    /// All of the box.
+    pub field: Rect,
+    /// The text in it, between the picture of a lens and the cross that ends the search.
+    pub text: Rect,
+    pub cross: Rect,
+    /// Searches the subfolders too, or stops that. Without width where there is no room.
+    pub button: Rect,
+    pub status: Rect,
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -165,6 +217,7 @@ impl Frame {
         let y = room.y + title + HEADER;
         Area {
             title: rect(x, room.y, w, title),
+            search: rect(x, room.y + title, w, 0.0),
             header: rect(x, room.y + title, w, HEADER),
             items: rect(x, y, w - SCROLLBAR, self.height - y),
             footer: Rect::default(),
@@ -190,16 +243,25 @@ impl Frame {
         }
     }
 
+    /// Opens the search box of the active pane.
+    pub fn lens(&self) -> Rect {
+        let next = self.dual();
+        Rect {
+            x: next.x - BUTTON - 4.0,
+            ..next
+        }
+    }
+
     /// The path bar, with room for the number of items beside it.
     pub fn path(&self, count_width: f32) -> Rect {
-        let right = self.dual().x - 12.0 - count_width;
+        let right = self.lens().x - 12.0 - count_width;
         rect(PATH_LEFT, TITLE + 7.0, right - 12.0 - PATH_LEFT, 30.0)
     }
 }
 
 /// Widths someone chose for the columns of the list. The others are automatic.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Widths(pub(crate) [Option<f32>; 4]);
+pub struct Widths(pub(crate) [Option<f32>; 5]);
 
 /// A column that is shown, with its place from the left edge of the items.
 pub type Shown = (Column, f32, f32);
@@ -207,14 +269,15 @@ pub type Shown = (Column, f32, f32);
 fn at_least(column: Column) -> f32 {
     match column {
         Column::Name => 120.0,
+        Column::Folder => 80.0,
         Column::Date | Column::Type => 60.0,
         Column::Size => 50.0,
     }
 }
 
 /// The columns that fit. In the grid they are only titles to sort by, so they stand close
-/// together.
-pub fn columns(list: bool, width: f32, chosen: &Widths) -> Vec<Shown> {
+/// together. Only `results` of a search have a column for the folder.
+pub fn columns(list: bool, width: f32, chosen: &Widths, results: bool) -> Vec<Shown> {
     if !list {
         let mut x = LIST_MARGIN;
         return [
@@ -222,8 +285,10 @@ pub fn columns(list: bool, width: f32, chosen: &Widths) -> Vec<Shown> {
             (Column::Date, 130.0),
             (Column::Type, 80.0),
             (Column::Size, 80.0),
+            (Column::Folder, 80.0),
         ]
         .into_iter()
+        .filter(|c| results || c.0 != Column::Folder)
         .map(|(column, w)| {
             x += w;
             (column, x - w, w)
@@ -243,8 +308,11 @@ pub fn columns(list: bool, width: f32, chosen: &Widths) -> Vec<Shown> {
     // The longest texts are here, so this one grows with the window.
     let kind = of(Column::Type, (width * 0.22).clamp(110.0, 200.0));
     // Half a unit of tolerance, because sums of fractions are not exact.
-    let left = width - name_at_least + 0.5;
+    let folder = of(Column::Folder, (width * 0.28).clamp(110.0, 320.0));
+    let used = if results { folder } else { 0.0 };
+    let left = width - name_at_least + 0.5 - used;
     let shown = [
+        (Column::Folder, folder, results && left >= 0.0),
         (Column::Date, date, left >= size + date),
         (Column::Type, kind, left >= size + date + kind),
         (Column::Size, size, left >= size),
@@ -371,7 +439,7 @@ mod tests {
             (100.0, 1),
             (0.0, 1),
         ] {
-            let c = columns(true, width, &Widths::default());
+            let c = columns(true, width, &Widths::default(), false);
             assert_eq!(c.len(), count, "{width}");
             let last = c[c.len() - 1];
             assert!((last.1 + last.2 - (width - LIST_MARGIN).max(LIST_MARGIN)).abs() < 0.01);
@@ -381,7 +449,7 @@ mod tests {
             );
             assert!(list_name_width(&c) > 0.0);
         }
-        assert_eq!(columns(false, 100.0, &Widths::default()).len(), 4);
+        assert_eq!(columns(false, 100.0, &Widths::default(), false).len(), 4);
     }
 
     fn end(c: &[Shown]) -> f32 {
@@ -391,22 +459,22 @@ mod tests {
     #[test]
     fn dragging_a_line_moves_what_is_behind_it() {
         let auto = Widths::default();
-        let now = columns(true, 1008.0, &auto);
+        let now = columns(true, 1008.0, &auto, false);
         let name = now[0].2;
 
         // Narrower: the others keep their width, and room is left at the end.
         let w = auto.drag(&now, Column::Name, name - 200.0, 1008.0);
-        let c = columns(true, 1008.0, &w);
+        let c = columns(true, 1008.0, &w, false);
         assert!((c[0].2 - (name - 200.0)).abs() < 0.1 && (c[1].2 - now[1].2).abs() < 0.1);
         assert!((end(&now) - end(&c) - 200.0).abs() < 0.1);
         // A smaller window takes that from the name, a larger one does not stretch it.
-        assert!((end(&columns(true, 708.0, &w)) - 704.0).abs() < 0.1);
-        assert!((columns(true, 1500.0, &w)[0].2 - c[0].2).abs() < 0.1);
+        assert!((end(&columns(true, 708.0, &w, false)) - 704.0).abs() < 0.1);
+        assert!((columns(true, 1500.0, &w, false)[0].2 - c[0].2).abs() < 0.1);
 
         // Wider: the others give room, but never disappear or go past the edge.
         for extra in [50.0, 5000.0] {
             let w = auto.drag(&now, Column::Name, name + extra, 1008.0);
-            let c = columns(true, 1008.0, &w);
+            let c = columns(true, 1008.0, &w, false);
             assert_eq!(c.len(), 4);
             assert!((end(&c) - 1004.0).abs() < 0.6);
             assert!(c[0].2 > name && c.iter().all(|c| c.2 >= at_least(c.0) - 0.1));
@@ -414,7 +482,7 @@ mod tests {
 
         // Dragged to nothing, a column stays wide enough to grab again.
         for column in [Column::Name, Column::Date, Column::Type, Column::Size] {
-            let c = columns(true, 1008.0, &auto.drag(&now, column, -50.0, 1008.0));
+            let c = columns(true, 1008.0, &auto.drag(&now, column, -50.0, 1008.0), false);
             let own = c.iter().find(|c| c.0 == column).unwrap();
             assert!((own.2 - at_least(column)).abs() < 0.1);
         }
@@ -424,9 +492,9 @@ mod tests {
     #[test]
     fn fitting_a_column_to_its_contents() {
         let auto = Widths::default();
-        let now = columns(true, 808.0, &auto);
+        let now = columns(true, 808.0, &auto, false);
         let fit = |column, contents| {
-            let c = columns(true, 808.0, &auto.fit(&now, column, contents, 808.0));
+            let c = columns(true, 808.0, &auto.fit(&now, column, contents, 808.0), false);
             assert!(c.len() == 4 && end(&c) < 804.6);
             c.into_iter().find(|c| c.0 == column).unwrap().2
         };
@@ -438,6 +506,50 @@ mod tests {
         assert_eq!(fit(Column::Type, 260.0), 260.0);
         assert!(fit(Column::Type, 5000.0) > 260.0);
         assert_eq!(fit(Column::Size, 1.0), 50.0);
+    }
+
+    #[test]
+    fn results_have_a_column_for_the_folder() {
+        for (width, count) in [(1200.0, 5), (620.0, 4), (450.0, 3), (320.0, 2), (150.0, 1)] {
+            let c = columns(true, width, &Widths::default(), true);
+            assert_eq!(c.len(), count, "{width}");
+            assert!((end(&c) - (width - LIST_MARGIN)).abs() < 0.01);
+            assert_eq!(count > 1, c.get(1).is_some_and(|c| c.0 == Column::Folder));
+        }
+        assert_eq!(columns(false, 100.0, &Widths::default(), true).len(), 5);
+    }
+
+    #[test]
+    fn the_search_box_has_its_place() {
+        for (width, height) in [
+            (1200.0, 700.0),
+            (900.0, 700.0),
+            (400.0, 300.0),
+            (90.0, 130.0),
+        ] {
+            for split in [None, Some(0.5)] {
+                let f = Frame {
+                    width,
+                    height,
+                    split,
+                };
+                let before = f.pane(0);
+                assert_eq!(before.search_parts(), None);
+                let a = before.with_search();
+                assert_eq!(a.header.y, a.search.y + a.search.h);
+                assert_eq!(a.items.y + a.items.h, before.items.y + before.items.h);
+                let Some(p) = a.search_parts() else {
+                    assert!(height < 200.0);
+                    continue;
+                };
+                for r in [p.field, p.text, p.cross, p.button, p.status] {
+                    assert!(r.w >= 0.0 && r.h > 0.0);
+                    assert!(r.w == 0.0 || r.x + r.w <= a.search.x + a.search.w);
+                }
+                assert!(p.field.x + p.field.w <= p.button.x);
+                assert!(p.button.x + p.button.w <= p.status.x);
+            }
+        }
     }
 
     #[test]
