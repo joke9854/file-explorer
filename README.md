@@ -17,13 +17,20 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Backspace or Alt+Up | Parent folder |
 | Alt+Left, Alt+Right, or the mouse side buttons | Back, forward |
 | Any letters | Jump to a name |
-| F5 | Refresh |
+| Ctrl+G, or the button at the top right | Switch between grid and list |
+| Alt+1, 2, 3, 4, or a click on a column title | Sort by name, date, type or size; again to reverse |
+| Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
+| F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
 | F12 | Show speed and memory use |
+
+A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
+a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
 
 ## For development
 
 - `cargo run --release` on Windows. `cargo test` works on any system.
-- `file-explorer.exe --bench report.txt C:\some\folder` scrolls through a folder and writes down what it measured.
+- `file-explorer.exe --bench report.txt C:\some\folder` scrolls through a folder, in the grid and then in the list, and writes down what it measured.
+  `--no-icons` leaves out Windows' icons, to see what they cost; `--list` starts in the list.
 - `src/` holds the logic, which does not depend on Windows. `src/win/` is everything that does.
 - Every push is built and tried on real Windows (`scripts/try.ps1`).

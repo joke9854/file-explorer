@@ -858,7 +858,10 @@ impl Renderer {
                 h: area.h - 4.0,
             };
             if scene.hover == Some(Hit::Column(column)) {
-                self.round(r, 4.0, HOVER);
+                // Titles start where their text does, so leave them some air.
+                let air = if column == Column::Name { 0.0 } else { 6.0 };
+                let around = Rect { x: r.x - air, ..r };
+                self.round(around, 4.0, HOVER);
             }
             let title = match column {
                 Column::Name => "Name",
