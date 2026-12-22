@@ -194,7 +194,7 @@ fn image(item: &IShellItem, px: u32) -> Option<Picture> {
         if picture.pixels.iter().skip(3).step_by(4).all(|&a| a == 0) {
             return None;
         }
-        for p in picture.pixels.chunks_exact_mut(4) {
+        for p in picture.pixels.as_chunks_mut::<4>().0 {
             // No colour can be stronger than its alpha; some icons get this wrong and glow.
             let a = p[3];
             p[..3].iter_mut().for_each(|v| *v = (*v).min(a));
@@ -282,8 +282,10 @@ fn from_icon(icon: HICON) -> Option<Picture> {
         let no_alpha = colour.pixels.iter().skip(3).step_by(4).all(|&a| a == 0);
         for (c, m) in colour
             .pixels
-            .chunks_exact_mut(4)
-            .zip(mask.pixels.chunks_exact(4))
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(mask.pixels.as_chunks::<4>().0)
         {
             if no_alpha {
                 // Old icons say what is see-through in a separate black and white picture.

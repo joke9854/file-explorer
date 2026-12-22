@@ -102,6 +102,8 @@ struct App {
     shown_order: Order,
     /// Counts replacements of the items.
     version: u64,
+    /// The folder the items came from, and its number. While loading that is still the last one.
+    shown: (u64, Location),
     sorting: bool,
     sidebar: Sidebar,
     drives_asked: Option<Instant>,
@@ -249,6 +251,7 @@ fn start_window(start: Location, options: Options) -> Result<()> {
             order: Default::default(),
             shown_order: Order::default(),
             version: 0,
+            shown: (0, Location::Drives),
             sorting: false,
             sidebar: Sidebar::default(),
             drives_asked: None,
@@ -398,6 +401,8 @@ impl App {
                 if let Some(e) = &mut self.edit {
                     e.caret = !e.caret;
                     self.redraw();
+                } else {
+                    let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_CARET) };
                 }
             }
             WM_TIMER => {
@@ -469,9 +474,6 @@ impl App {
         self.edit = None;
         self.parts = path::parts(&self.history.current().location);
         self.part_widths.clear();
-        if let Some(r) = &mut self.renderer {
-            r.forget_icons(generation);
-        }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
         self.update_title();
         let request = folder::Request {
@@ -542,6 +544,10 @@ impl App {
             self.rehover();
         } else {
             let visit = self.history.current();
+            self.shown = (loaded.generation, visit.location.clone());
+            if let Some(r) = &mut self.renderer {
+                r.forget_icons(loaded.generation);
+            }
             self.view
                 .show(items, visit.scroll, visit.selected.as_deref());
             self.items_replaced();
@@ -1329,7 +1335,7 @@ impl App {
             frame: self.frame(),
             view: &self.view,
             here,
-            visit: self.generation.load(Ordering::Relaxed),
+            shown: &self.shown,
             order: *self.order.lock().unwrap(),
             sidebar: &self.sidebar,
             hover: self.hover,

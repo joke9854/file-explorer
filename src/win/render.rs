@@ -84,8 +84,8 @@ pub struct Scene<'a> {
     pub frame: Frame,
     pub view: &'a View,
     pub here: &'a Location,
-    /// Changes with every folder opened.
-    pub visit: u64,
+    /// The folder the items came from and its number, which changes with every folder opened.
+    pub shown: &'a (u64, Location),
     pub order: Order,
     pub sidebar: &'a Sidebar,
     pub hover: Option<Hit>,
@@ -461,7 +461,7 @@ impl Renderer {
                     .drive(name)
                     .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
             ),
-            _ if facts.own_icon => What::Own(scene.visit, name.to_vec()),
+            _ if facts.own_icon => What::Own(scene.shown.0, name.to_vec()),
             Kind::Folder => What::Folder,
             Kind::File => What::Type(folded_extension(name)),
         };
@@ -639,7 +639,7 @@ impl Renderer {
         let ready = match self.icons.get(&icon) {
             Some(ready) => ready.clone(),
             None => {
-                let path = match (what, scene.here) {
+                let path = match (what, &scene.shown.1) {
                     (What::Place(p), _) => Some(p.clone()),
                     (What::Own(_, name), Location::Folder(p)) => {
                         Some(p.join(listing::os_string(name)))
