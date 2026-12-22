@@ -1511,6 +1511,7 @@ impl App {
         let (x, y) = self.to_view(p);
         let hit = self.hit(x, y);
         self.hide_tip();
+        self.typed.clear();
         self.pressed = hit;
         if self.edit.is_some() {
             if hit == Some(Hit::Path) {
@@ -1954,6 +1955,10 @@ impl App {
         // AltGr counts as Ctrl and Alt together, but it is for typing.
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
+        // What is typed after a shortcut is a new name. AltGr arrives as Ctrl first, hence the check.
+        if ctrl && key != VK_CONTROL {
+            self.typed.clear();
+        }
         if ctrl && self.tab_key(key) {
             return true;
         }
@@ -2000,6 +2005,7 @@ impl App {
                         self.redraw();
                     }
                     VK_ESCAPE => {
+                        self.typed.clear();
                         let p = self.tabs.now.active;
                         self.tabs.now.panes[p].view.selected = None;
                         self.selection_changed(p, false);
@@ -2009,6 +2015,7 @@ impl App {
                 return true;
             }
         };
+        self.typed.clear();
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
         if !pane.loading {
