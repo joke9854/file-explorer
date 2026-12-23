@@ -3,6 +3,13 @@ name: Build
 on:
   push:
     branches: ["**"]
+    # Notes alone need no build.
+    paths-ignore: ["**.md"]
+
+# A newer version stops the build of the older one, because machines with Windows are expensive.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -46,14 +53,19 @@ jobs:
           path: out/
           if-no-files-found: ignore
 
-  # Changing files, on its own because it takes another path through Windows and need not wait.
+  # Changing files. Only when the commit message asks for it: [files] for both parts, or
+  # [files module] or [files window] for one.
   files:
+    if: contains(github.event.head_commit.message, '[files')
     runs-on: windows-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [module, window]
+        part: >-
+          ${{ fromJSON(contains(github.event.head_commit.message, '[files module]') && '["module"]'
+          || contains(github.event.head_commit.message, '[files window]') && '["window"]'
+          || '["module", "window"]') }}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.part == 'window'

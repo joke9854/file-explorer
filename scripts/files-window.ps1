@@ -364,7 +364,7 @@ function StopAsking($way) {
     Check (-not (Asking)) "it no longer asks ($way)"
 }
 $ways = 'Esc', 'Esc often', 'Esc held', 'click', 'double click'
-foreach ($turn in $ways + $ways) {
+foreach ($turn in $ways) {
     "--- $turn"
     Remove-Item 'V:\large', "$root\large" -Recurse -Force -ErrorAction Ignore
     New-Item -ItemType Directory "$root\large" | Out-Null

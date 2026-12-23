@@ -86,9 +86,13 @@ safety rules. Read it first, and keep it up to date when something is decided or
 
 1. `cargo test`.
 2. `scripts/wine.sh` runs the program here and takes pictures; look at them.
-3. Whatever changes files is tested by `scripts/files.ps1`, in two jobs of its own (`module` and `window`). These tests may only work in the
+3. Builds cost the person: they once used up all minutes of a month. Collect several changes before pushing, never push only to see
+   what happens while a build is running, and test here first what can be tested here. A new push stops the build of the one before,
+   and changes of only `.md` files start none.
+4. Whatever changes files is tested by `scripts/files.ps1`, in two jobs of its own that run only when the commit message says `[files]`, or
+   `[files module]` or `[files window]` for one. A version for the person needs both, and `[compare]` once at the end. These tests may only work in the
    new temporary folder they make, and never empty the Recycle Bin.
-4. Every push to any branch is built, tested, photographed and measured on real Windows by
+5. Every push that changes more than notes is built, tested, photographed and measured on real Windows by
    `scripts/try.ps1`. Extend that script for new features. To read the result:
 
    ```sh
