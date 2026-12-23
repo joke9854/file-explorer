@@ -1,19 +1,15 @@
 # Compares this version with an earlier one, by taking turns on the same machine, because the
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
-# main, or [compare <commit>], with all 40 characters.
+# main, or [compare <commit>], with all 40 characters. [compare photos <commit>] compares thumbnails.
 $ErrorActionPreference = 'Stop'
-$other = if ((git log -1 --format=%B | Out-String) -match '\[compare ([0-9a-f]{40})\]') { $Matches[1] } else { 'main' }
+$message = git log -1 --format=%B | Out-String
+$other = if ($message -match '\[compare( photos)? ([0-9a-f]{40})\]') { $Matches[2] } else { 'main' }
 git fetch --depth 1 origin $other
 git worktree add old FETCH_HEAD
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
 $folder = Join-Path ([IO.Path]::GetTempPath()) 'compare'
 New-Item -ItemType Directory $folder, out -Force | Out-Null
-1..50000 | ForEach-Object { [IO.File]::Create("$folder/file number $_ with a fairly long name.txt").Dispose() }
-# As it is after the first time: the usual folders are known. Older versions skip those lines.
-$known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
-"file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
@@ -24,6 +20,59 @@ foreach ($name in 'before', 'now', 'before again', 'now again') {
     Copy-Item "$from/release/file-explorer.exe" $programs[$name]
 }
 $names = @($programs.Keys)
+function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
+if ($message -match '\[compare photos') {
+    ./scripts/scenes.ps1
+    $jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
+    foreach ($n in 0..19) {
+        [Scenes]::Page("$folder/page$n.jpg", $jpeg, 1600 + $n, 1200)
+        [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 1600 + $n, 1200)
+    }
+    $base = Get-ChildItem $folder
+    foreach ($size in 72, 128) {
+        $found = @{}
+        foreach ($turn in 0..2) {
+            foreach ($place in 0..3) {
+                $name = $names[($turn + $place) % 4]
+                # A folder of its own, which Windows has no thumbnails of yet.
+                $own = "$folder/$size $turn $place"
+                New-Item -ItemType Directory $own | Out-Null
+                foreach ($n in 1..800) { [IO.File]::Copy($base[$n % 40].FullName, "$own/IMG_$n.jpg") }
+                "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
+                foreach ($time in 'first', 'again') {
+                    $file = "$PWD/out/turn.txt"
+                    $p = Start-Process $programs[$name] "--bench `"$file`" --photos --settings `"$folder/photos.txt`"" -PassThru
+                    if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "$name did not finish" }
+                    $text = Get-Content $file -Raw
+                    $numbers = [ordered]@{
+                        'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
+                        'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: giving'
+                    }
+                    foreach ($what in $numbers.Keys) {
+                        if ($text -notmatch $numbers[$what]) { throw "No '$what' in $text" }
+                        $found["$time, $what|$name"] += , [double]$Matches[1]
+                    }
+                }
+                Remove-Item $own -Recurse -Force
+            }
+        }
+        $lines = foreach ($time in 'first', 'again') {
+            foreach ($what in $numbers.Keys) {
+                "$time, ${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$time, $what|$_"])" }) -join ', ')
+            }
+        }
+        "::notice title=Photos in tiles of $size compared with $other, middle of 3 turns, in ms and MB::$($lines -join '%0A')"
+        foreach ($key in $found.Keys | Sort-Object) { "all of $size, ${key}: $($found[$key] -join ' ')" }
+    }
+    Remove-Item $folder -Recurse -Force
+    Remove-Item out/turn.txt
+    exit 0
+}
+1..50000 | ForEach-Object { [IO.File]::Create("$folder/file number $_ with a fairly long name.txt").Dispose() }
+# As it is after the first time: the usual folders are known. Older versions skip those lines.
+$known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
+"file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
+$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 $found = @{}
 foreach ($turn in 0..12) {
     # Another one goes first each time, since the place in the row matters too.
@@ -43,7 +92,6 @@ foreach ($turn in 0..12) {
         }
     }
 }
-function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
 foreach ($scene in $scenes.Keys) {
     $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: memory', 'list: memory') {
         "${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$scene|$what|$_"])" }) -join ', ')

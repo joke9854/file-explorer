@@ -53,54 +53,11 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out System.Drawing.Rectangle edges);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref System.Drawing.Point point);' -ReferencedAssemblies System.Drawing.Primitives, System.Drawing
 
-# PROBE
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.Core, System.Private.Windows.GdiPlus -IgnoreWarnings -WarningAction Ignore -TypeDefinition '
-using System; using System.Drawing; using System.Drawing.Imaging;
-public static class Scenes {
-  public static void Page(string file, ImageFormat f, int w, int h) {
-    var b = new Bitmap(w, h, PixelFormat.Format24bppRgb); var g = Graphics.FromImage(b);
-    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
-    g.Clear(Color.White); g.FillRectangle(Brushes.MidnightBlue, 0, 0, w, h / 14); g.FillRectangle(Brushes.WhiteSmoke, 0, h / 14, w / 5, h);
-    float u = h / 1080f;
-    using (var big = new Font("Segoe UI", 44 * u, GraphicsUnit.Pixel)) using (var mid = new Font("Segoe UI", 28 * u, GraphicsUnit.Pixel)) using (var small = new Font("Segoe UI", 16 * u, GraphicsUnit.Pixel)) {
-      g.DrawString("Quarterly report 2026", big, Brushes.White, 30 * u, 10 * u);
-      for (int i = 0; i < 14; i++) g.DrawString("Menu item " + i, mid, Brushes.Black, 30 * u, (110 + i * 64) * u);
-      g.DrawString("The kitchen renovation", big, Brushes.Black, w / 5f + 40 * u, 100 * u);
-      for (int i = 0; i < 24; i++) g.DrawString("Line " + i + " of the story about the sea and the wind, with small words", i < 10 ? mid : small, i % 5 == 4 ? Brushes.Firebrick : Brushes.Black, w / 5f + 40 * u, (170 + (i < 10 ? i * 40 : 400 + (i - 10) * 26)) * u);
-    }
-    for (int i = 0; i < 40; i++) g.DrawLine(new Pen(Color.Black, 1 + 2 * u), w * 0.7f + i * w * 0.007f, h * 0.15f, w * 0.7f + i * w * 0.007f, h * 0.35f);
-    for (int i = 0; i < 16; i++) g.DrawLine(new Pen(Color.Teal, 3 * u), w * 0.7f, h * 0.9f, w * 0.7f + i * w * 0.018f, h * 0.45f);
-    g.DrawEllipse(new Pen(Color.OrangeRed, 5 * u), w * 0.75f, h * 0.55f, h * 0.3f, h * 0.3f);
-    b.Save(file, f); b.Dispose();
-  }
-  // Something like a landscape: sky, hills with rough edges, and grass.
-  public static void Nature(string file, ImageFormat f, int w, int h) {
-    var b = new Bitmap(w, h, PixelFormat.Format24bppRgb); var d = b.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, b.PixelFormat);
-    var row = new byte[d.Stride]; var hill = new double[4, w]; var r = new Random(5);
-    for (int k = 0; k < 4; k++) for (int o = 1; o < 400; o = o * 3 / 2 + 1) { double p = r.NextDouble() * 6, a = 0.12 / o; for (int x = 0; x < w; x++) hill[k, x] += a * Math.Sin(p + x * 6.283 * o / w); }
-    var n = new double[256, 256]; for (int i = 0; i < 65536; i++) n[i / 256, i % 256] = r.NextDouble();
-    for (int y = 0; y < h; y++) { for (int x = 0; x < w; x++) {
-      double t = (double)y / h, R = 110 + 110 * t, G = 160 + 60 * t, B = 230;
-      for (int k = 0; k < 4; k++) if (t > 0.35 + 0.15 * k + hill[k, x]) { double v = 0; for (int s = 1; s < 200; s *= 3) v += n[(y / s) & 255, (x * 3 / (s * 2)) & 255]; v = 0.5 + v / 5; R = (90 - 12 * k) * v * 1.2; G = (120 + 8 * k) * v; B = (110 - 26 * k) * v; }
-      row[x * 3] = (byte)Math.Min(255, B); row[x * 3 + 1] = (byte)Math.Min(255, G); row[x * 3 + 2] = (byte)Math.Min(255, R); }
-      System.Runtime.InteropServices.Marshal.Copy(row, 0, d.Scan0 + y * d.Stride, d.Stride); }
-    b.UnlockBits(d); b.Save(file, f); b.Dispose();
-  }
-}'
-New-Item -ItemType Directory "$root/probe" | Out-Null
-$jpg = [Drawing.Imaging.ImageFormat]::Jpeg
-[Scenes]::Page("$root/page.png", [Drawing.Imaging.ImageFormat]::Png, 1920, 1080)
-[Scenes]::Page("$root/page.jpg", $jpg, 4000, 3000)
-[Scenes]::Nature("$root/nature.jpg", $jpg, 4000, 3000)
-[Scenes]::Page("$root/little.png", [Drawing.Imaging.ImageFormat]::Png, 200, 150)
-foreach ($n in 48, 60, 72, 90, 96, 120, 160, 180, 192, 256, 320, 512, 768, 1024) {
-    foreach ($f in 'page.png', 'page.jpg', 'nature.jpg', 'little.png') { Copy-Item "$root/$f" "$root/probe/$n $f" }
-}
-Copy-Item "$root/page.png", "$root/page.jpg", "$root/nature.jpg" out
-$p = Start-Process $exe "--probe `"$root/probe`" `"$PWD/out`"" -PassThru
-if (-not $p.WaitForExit(300000)) { $p.Kill(); throw 'hangs' }
-Get-Content out/probe.txt
-throw 'probe done'
+Add-Type -Namespace Native -Name Screen -MemberDefinition '
+[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint what, int number, IntPtr nothing, uint how);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);'
+
 # Should a step hang, this tells whether the program or this script is to blame, and ends it.
 $pulse = [hashtable]::Synchronized(@{ at = [DateTime]::UtcNow; step = 'start'; out = "$PWD/out" })
 Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
@@ -875,6 +832,23 @@ foreach ($n in 0..39) { Paint "$root/base$n.jpg" 1600 1200 ((60 + 4 * $n), (200 
 foreach ($n in 1..4000) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/many/IMG_20261222_$n.jpg") }
 $pulse.at = [DateTime]::UtcNow
 
+# What shows whether thumbnails are sharp: small text, fine lines, nature, and round edges on nothing.
+. ./scripts/scenes.ps1
+New-Item -ItemType Directory "$root/sharp" | Out-Null
+[Scenes]::Page("$root/sharp/a screenshot.png", $png, 1920, 1080)
+[Scenes]::Page("$root/sharp/a page.jpg", $jpeg, 2400, 1800)
+[Scenes]::Page("$root/sharp/a small page.png", $png, 400, 300)
+[Scenes]::Nature("$root/sharp/nature.jpg", $jpeg, 2400, 1800)
+$round = [Drawing.Bitmap]::new(600, 600, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$g = [Drawing.Graphics]::FromImage($round)
+$g.SmoothingMode = 'AntiAlias'
+$g.FillEllipse([Drawing.Brushes]::White, 30, 30, 260, 260)
+$g.FillEllipse([Drawing.Brushes]::Black, 310, 310, 260, 260)
+$g.DrawEllipse([Drawing.Pen]::new([Drawing.Color]::Orange, 12), 320, 40, 240, 240)
+$g.Dispose()
+$round.Save("$root/sharp/round.png", $png)
+$round.Dispose()
+
 # Whether a colour is on the screen, waiting for it a while.
 function Seen($colour, $seconds = 10) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = "colour $colour"
@@ -1014,6 +988,32 @@ Send '^i'
 GoTo $photos 'photos'
 Check (Seen $colours.landscape) 'thumbnails come back after their memory was given back'
 Stop-App 'after thumbnails'
+# Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
+# older settings of Windows used, in steps from the usual scaling. Not every machine has it.
+Remove-Item $settings
+Start-App "`"$root/sharp`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Start-Sleep 3
+Shot 'sharp-100'
+foreach ($i in 1..3) { Send '^{+}' }
+Start-Sleep 2
+Shot 'sharp-100-large'
+foreach ($i in 1..3) { Send '^{-}' }
+[Native.Screen]::SetThreadDpiAwarenessContext(-4) | Out-Null
+[Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
+Start-Sleep 3
+$dpi = [Native.Screen]::GetDpiForWindow($app.MainWindowHandle)
+"the window has $dpi dpi"
+if ($dpi -ne 96) {
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    Start-Sleep 2
+    Shot 'sharp-125'
+    [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
+    Start-Sleep 3
+    Check ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 96) 'back at the usual scaling'
+}
+Stop-App 'after looking at sharpness'
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
 
@@ -1042,6 +1042,12 @@ $many = "pane grid name up - - - - $((Get-Item "$root/many").FullName)`nsize 128
 "${start}tab 0.5 0`n$many" | Set-Content "$root/photos.txt"
 Bench 'bench-photos' '' "--photos --settings `"$root/photos.txt`""
 Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
+# The usual size, 72, in a folder that is new to Windows.
+New-Item -ItemType Directory "$root/more" | Out-Null
+foreach ($n in 1..4000) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/more/IMG_20261223_$n.jpg") }
+"${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/more").FullName)`nsize 72`n" | Set-Content "$root/photos-usual.txt"
+Bench 'bench-photos-usual' '' "--photos --settings `"$root/photos-usual.txt`""
+Bench 'bench-photos-usual-again' '' "--photos --settings `"$root/photos-usual.txt`""
 "${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 foreach ($folder in 'big', 'many') {

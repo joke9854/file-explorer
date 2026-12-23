@@ -3,7 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.5.0: milestone 5, search
+## 0.5.1: sharper thumbnails
+
+- Thumbnails in the grid show more detail: small text is easier to make out, and fine lines are clearer. They are now made from the
+  larger picture that Windows keeps, in one step and slightly sharpened. Memory use stays the same.
+- The first visit to a folder of photos with the usual tile size may make Windows prepare that larger picture once.
+
+## 0.5.0 (008b0ee): milestone 5, search
 
 - Ctrl+F, or the new button with a lens at the top right, opens a search box in the active pane. What you type narrows the
   folder at once. Esc or the cross brings everything back as it was.

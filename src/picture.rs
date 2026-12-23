@@ -15,38 +15,88 @@ pub fn fit(width: u32, height: u32, most: u32) -> (u32, u32) {
 }
 
 /// How much each old pixel along one side adds to a new one: the first old one, and the parts.
+/// These are the weights of Lanczos, which keeps far more detail than an average of what is covered.
 fn spans(old: u32, new: u32) -> Vec<(usize, Vec<f32>)> {
+    const LOBES: f64 = 3.0;
     let step = old as f64 / new as f64;
+    let sinc = |x: f64| {
+        let x = x * std::f64::consts::PI;
+        if x == 0.0 { 1.0 } else { x.sin() / x }
+    };
     let span = |n: u32| {
-        let (from, to) = (n as f64 * step, ((n + 1) as f64 * step).min(old as f64));
-        let first = from as usize;
-        let last = (to.ceil() as usize).min(old as usize);
-        let part = |i: usize| (to.min(i as f64 + 1.0) - from.max(i as f64)) / step;
-        (first, (first..last).map(|i| part(i) as f32).collect())
+        let middle = (n as f64 + 0.5) * step;
+        let first = (middle - LOBES * step).max(0.0) as usize;
+        let last = ((middle + LOBES * step).ceil() as usize).min(old as usize);
+        let part = |i: usize| {
+            let x = (i as f64 + 0.5 - middle) / step;
+            if x.abs() < LOBES {
+                sinc(x) * sinc(x / LOBES)
+            } else {
+                0.0
+            }
+        };
+        let parts: Vec<f64> = (first..last).map(part).collect();
+        // Fewer reach beyond the edge, so they have to be made whole again.
+        let sum: f64 = parts.iter().sum();
+        (first, parts.iter().map(|p| (p / sum) as f32).collect())
     };
     (0..new).map(span).collect()
 }
 
-/// Every new pixel is the average of the old ones it covers, so nothing flickers or gets lost.
+/// Makes a picture smaller in one go, and a little sharper, since small ones look soft.
 pub fn shrink(pixels: &[u8], old: (u32, u32), new: (u32, u32)) -> Vec<u8> {
     let columns = spans(old.0, new.0);
     let row_bytes = old.0 as usize * 4;
-    let mut out = Vec::with_capacity(new.0 as usize * new.1 as usize * 4);
-    let mut sums = vec![0f32; new.0 as usize * 4];
+    let mut small = Vec::with_capacity(new.0 as usize * new.1 as usize);
+    let mut sums = vec![0f32; row_bytes];
     for (first, parts) in spans(old.1, new.1) {
         sums.fill(0.0);
         let rows = pixels.chunks_exact(row_bytes).skip(first);
         for (row, down) in rows.zip(&parts) {
-            let row = row.as_chunks::<4>().0;
-            for (sum, (first, parts)) in sums.as_chunks_mut::<4>().0.iter_mut().zip(&columns) {
-                for (pixel, across) in row[*first..].iter().zip(parts) {
-                    for c in 0..4 {
-                        sum[c] += pixel[c] as f32 * across * down;
-                    }
-                }
+            for (sum, v) in sums.iter_mut().zip(row) {
+                *sum += *v as f32 * down;
             }
         }
-        out.extend(sums.iter().map(|s| (s + 0.5) as u8));
+        let sums = sums.as_chunks::<4>().0;
+        small.extend(columns.iter().map(|(first, parts)| {
+            let mut out = [0f32; 4];
+            for (pixel, across) in sums[*first..].iter().zip(parts) {
+                for c in 0..4 {
+                    out[c] += pixel[c] * across;
+                }
+            }
+            out
+        }));
+    }
+    sharpen(&small, new.0 as usize)
+}
+
+/// Adds a part of the difference to a slightly blurred copy. More than this looks grainy, and
+/// leaves bright lines beside dark edges.
+fn sharpen(pixels: &[[f32; 4]], width: usize) -> Vec<u8> {
+    const AMOUNT: f32 = 0.4;
+    /// What a neighbour adds to the blurred copy, along each side: a bell curve of radius 0.6.
+    const BESIDE: f32 = 0.166;
+    const MIDDLE: f32 = 1.0 - 2.0 * BESIDE;
+    let height = pixels.len() / width;
+    let mut out = Vec::with_capacity(pixels.len() * 4);
+    for y in 0..height {
+        let row = |y: usize| &pixels[y * width..][..width];
+        let (above, here, below) = (
+            row(y.saturating_sub(1)),
+            row(y),
+            row((y + 1).min(height - 1)),
+        );
+        for x in 0..width {
+            let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
+            for c in 0..4 {
+                let down = |x: usize| (above[x][c] + below[x][c]) * BESIDE + here[x][c] * MIDDLE;
+                let blurred = (down(left) + down(right)) * BESIDE + down(x) * MIDDLE;
+                let v = here[x][c];
+                // This also cuts off what is below 0 or above 255.
+                out.push((v + AMOUNT * (v - blurred) + 0.5) as u8);
+            }
+        }
     }
     out
 }
@@ -64,18 +114,88 @@ mod tests {
         assert_eq!(fit(256, 256, 256), (256, 256));
     }
 
+    fn grey(width: usize, height: usize, at: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+        let all = (0..width * height).map(|i| at(i % width, i / width));
+        all.flat_map(|v| [v, v, v, 255]).collect()
+    }
+
     #[test]
-    fn averages_what_it_covers() {
-        // Black and white columns become grey.
-        let picture: Vec<u8> = (0..16).flat_map(|i| [(i % 2 * 200) as u8; 4]).collect();
-        assert_eq!(shrink(&picture, (4, 4), (2, 2)), [100; 16]);
-        assert_eq!(shrink(&picture, (4, 4), (4, 4)), picture);
-        // A single colour stays exactly that at any size.
-        for (old, new) in [((7, 5), (3, 2)), ((1024, 3), (333, 1)), ((9, 9), (8, 8))] {
+    fn keeps_single_colours() {
+        for (old, new) in [
+            ((7, 5), (3, 2)),
+            ((1024, 3), (333, 1)),
+            ((9, 9), (8, 8)),
+            ((256, 1), (90, 1)),
+        ] {
             let picture = [10, 20, 255, 255].repeat((old.0 * old.1) as usize);
             let small = shrink(&picture, old, new);
             assert_eq!(small.len(), (new.0 * new.1 * 4) as usize);
             assert!(small.chunks(4).all(|p| p == [10, 20, 255, 255]), "{old:?}");
+        }
+    }
+
+    #[test]
+    fn edges_stay_sharp_and_in_place() {
+        // Dark on the left, bright on the right, and the same from top to bottom.
+        for sideways in [true, false] {
+            let picture = grey(256, 256, |x, y| {
+                if (if sideways { x } else { y }) < 128 {
+                    50
+                } else {
+                    200
+                }
+            });
+            let small = shrink(&picture, (256, 256), (90, 90));
+            let at =
+                |i: usize| small[(if sideways { 40 * 90 + i } else { i * 90 + 40 }) * 4] as i32;
+            // From dark to bright from one pixel to the next.
+            assert!(at(44) < 60 && at(45) > 190, "{} {}", at(44), at(45));
+            // The line beside the edge that comes with sharpening is faint, and nothing else changes.
+            assert!((0..90).all(|i| (28..=222).contains(&at(i))));
+            assert!((0..39).all(|i| (48..=52).contains(&at(i))));
+            assert!((51..90).all(|i| (198..=202).contains(&at(i))));
+        }
+    }
+
+    #[test]
+    fn keeps_more_detail_than_an_average() {
+        // Lines two of the new pixels apart are still clear, and those too fine to be shown
+        // become an even grey instead of a false pattern.
+        let lines = |every: usize| {
+            let picture = grey(256, 8, |x, _| if x % every < every / 2 { 0 } else { 200 });
+            let small = shrink(&picture, (256, 8), (96, 3));
+            let row: Vec<i32> = small[96 * 4..][..96 * 4]
+                .chunks(4)
+                .map(|p| p[0] as i32)
+                .collect();
+            let steps = row[10..86].windows(2).map(|w| (w[0] - w[1]).abs());
+            steps.sum::<i32>() / 75
+        };
+        assert!(lines(8) > 90, "{}", lines(8));
+        assert!(lines(2) <= 1, "{}", lines(2));
+    }
+
+    #[test]
+    fn see_through_edges_get_no_other_colour() {
+        // A single colour on nothing: every pixel stays that colour, only more or less of it.
+        let picture: Vec<u8> = (0..200 * 200)
+            .flat_map(|i| {
+                if (i % 200usize).abs_diff(100).pow(2) + (i / 200usize).abs_diff(100).pow(2) < 6000
+                {
+                    [200, 100, 50, 255]
+                } else {
+                    [0; 4]
+                }
+            })
+            .collect();
+        for p in shrink(&picture, (200, 200), (72, 72)).as_chunks::<4>().0 {
+            // Cut off where it is solid; elsewhere the parts stay the same.
+            if p[3] < 255 {
+                let part = |c: u32| (p[3] as u32 * c / 255) as u8;
+                assert!(p[0].abs_diff(part(200)) <= 1, "{p:?}");
+                assert!(p[1].abs_diff(part(100)) <= 1, "{p:?}");
+                assert!(p[2].abs_diff(part(50)) <= 1, "{p:?}");
+            }
         }
     }
 }

@@ -389,11 +389,6 @@ pub fn run() {
     let mut options = Options::default();
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
-        if a == "--probe" {
-            let (from, to) = (args.next().unwrap(), args.next().unwrap());
-            thumbs::probe(from.as_ref(), to.as_ref());
-            std::process::exit(0);
-        }
         if a == "--bench" {
             options.bench = args.next().map(PathBuf::from);
         } else if a == "--settings" {

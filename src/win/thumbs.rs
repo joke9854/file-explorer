@@ -74,6 +74,12 @@ pub fn find_type(ext: &[u16]) {
     types.insert(ext.to_vec(), found);
 }
 
+/// Windows keeps thumbnails of 48, 96, 256, 768 and more pixels, and gives the next larger one it has.
+/// Those below 256 were made small already, so making them a little smaller again blurs them.
+/// Larger ones than 768 would only be needed for the largest tiles at more than 300%.
+const LEAST: u32 = 256;
+const MOST: u32 = 768;
+
 /// Windows' cache, opened when it is needed first. Every worker has its own.
 #[derive(Default)]
 pub struct Source(Option<IThumbnailCache>);
@@ -96,7 +102,14 @@ impl Source {
         let (found, see_through) = unsafe {
             let mut shared: Option<ISharedBitmap> = None;
             cache
-                .GetThumbnail(&item, pixels, how, Some(&mut shared), None, None)
+                .GetThumbnail(
+                    &item,
+                    pixels.clamp(LEAST, MOST),
+                    how,
+                    Some(&mut shared),
+                    None,
+                    None,
+                )
                 .ok()?;
             let shared = shared?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.
@@ -104,7 +117,6 @@ impl Source {
             (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))
         };
         let old = (found.width, found.height);
-        // Windows gives the next larger size it has.
         let new = picture::fit(old.0, old.1, pixels);
         let mut small = Picture {
             width: new.0,
@@ -137,83 +149,4 @@ pub fn types_with_thumbnails() -> String {
         .collect();
     names.sort();
     names.join(" ")
-}
-
-// PROBE, only to find out what Windows gives. To be removed.
-pub fn probe(folder: &Path, out: &Path) {
-    let _com = super::shell::Com::start();
-    let cache: IThumbnailCache =
-        unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) }.unwrap();
-    let mut report = String::new();
-    let mut files: Vec<_> = std::fs::read_dir(std::path::absolute(folder).unwrap())
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    files.sort();
-    let ask = |path: &Path, px: u32, how: WTS_FLAGS| unsafe {
-        let item = shell::item(path).ok()?;
-        let started = std::time::Instant::now();
-        let mut shared: Option<ISharedBitmap> = None;
-        let mut flags = WTS_CACHEFLAGS::default();
-        let result = cache.GetThumbnail(&item, px, how, Some(&mut shared), Some(&mut flags), None);
-        let took = started.elapsed().as_secs_f64() * 1000.0;
-        if let Err(e) = result {
-            return Some((format!("{px}: {e} {took:.0} ms"), None));
-        }
-        let p = icons::pixels(shared?.GetSharedBitmap().ok()?)?;
-        Some((
-            format!(
-                "{px}: {}x{} flags {} {took:.1} ms",
-                p.width, p.height, flags.0
-            ),
-            Some(p),
-        ))
-    };
-    for path in files {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // A name like "72 something.jpg" is asked for that size first, when nothing is stored.
-        let first: u32 = name.split(' ').next().unwrap().parse().unwrap();
-        report += &format!("== {name}\n");
-        for (what, px, how) in [("cold", first, WTS_EXTRACT), ("again", first, WTS_EXTRACT)]
-            .into_iter()
-            .chain(
-                [
-                    48, 72, 90, 96, 97, 128, 160, 192, 256, 257, 320, 512, 768, 1024,
-                ]
-                .map(|p| ("stored", p, WTS_INCACHEONLY)),
-            )
-            .chain(
-                [48, 90, 96, 97, 160, 192, 256, 257, 512, 768, 1024]
-                    .map(|p| ("then", p, WTS_EXTRACT)),
-            )
-        {
-            let Some((text, picture)) = ask(&path, px, how) else {
-                continue;
-            };
-            report += &format!("{what} {text}\n");
-            if let Some(p) = picture.filter(|_| what == "cold") {
-                let mut bmp = b"BM".to_vec();
-                for v in [
-                    54 + p.pixels.len() as u32,
-                    0,
-                    54,
-                    40,
-                    p.width,
-                    (p.height as i32).wrapping_neg() as u32,
-                    1 | 32 << 16,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ] {
-                    bmp.extend(v.to_le_bytes());
-                }
-                bmp.extend(&p.pixels);
-                std::fs::write(out.join(format!("{name}.bmp")), bmp).unwrap();
-            }
-        }
-    }
-    std::fs::write(out.join("probe.txt"), report).unwrap();
 }
