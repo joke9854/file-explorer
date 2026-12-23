@@ -988,6 +988,8 @@ Send '^i'
 GoTo $photos 'photos'
 Check (Seen $colours.landscape) 'thumbnails come back after their memory was given back'
 Stop-App 'after thumbnails'
+Get-Content $settings
+Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
 # Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
 # older settings of Windows used, in steps from the usual scaling. Not every machine has it.
 Remove-Item $settings
@@ -996,10 +998,13 @@ Start-App "`"$root/sharp`""
 [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 Start-Sleep 3
 Shot 'sharp-100'
-foreach ($i in 1..3) { Send '^{+}' }
+Send '^{+}'
+Start-Sleep 2
+Shot 'sharp-100-72'
+foreach ($i in 1..2) { Send '^{+}' }
 Start-Sleep 2
 Shot 'sharp-100-large'
-foreach ($i in 1..3) { Send '^{-}' }
+foreach ($i in 1..2) { Send '^{-}' }
 [Native.Screen]::SetThreadDpiAwarenessContext(-4) | Out-Null
 [Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
 Start-Sleep 3
@@ -1014,8 +1019,6 @@ if ($dpi -ne 96) {
     Check ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 96) 'back at the usual scaling'
 }
 Stop-App 'after looking at sharpness'
-Get-Content $settings
-Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
 
 function Bench($name, $folder, $options) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
@@ -1042,12 +1045,12 @@ $many = "pane grid name up - - - - $((Get-Item "$root/many").FullName)`nsize 128
 "${start}tab 0.5 0`n$many" | Set-Content "$root/photos.txt"
 Bench 'bench-photos' '' "--photos --settings `"$root/photos.txt`""
 Bench 'bench-photos-again' '' "--photos --settings `"$root/photos.txt`""
-# The usual size, 72, in a folder that is new to Windows.
+# Tiles of 72, in a folder that is new to Windows.
 New-Item -ItemType Directory "$root/more" | Out-Null
 foreach ($n in 1..4000) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/more/IMG_20261223_$n.jpg") }
-"${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/more").FullName)`nsize 72`n" | Set-Content "$root/photos-usual.txt"
-Bench 'bench-photos-usual' '' "--photos --settings `"$root/photos-usual.txt`""
-Bench 'bench-photos-usual-again' '' "--photos --settings `"$root/photos-usual.txt`""
+"${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/more").FullName)`nsize 72`n" | Set-Content "$root/photos-72.txt"
+Bench 'bench-photos-72' '' "--photos --settings `"$root/photos-72.txt`""
+Bench 'bench-photos-72-again' '' "--photos --settings `"$root/photos-72.txt`""
 "${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 foreach ($folder in 'big', 'many') {

@@ -89,13 +89,17 @@ fn sharpen(pixels: &[[f32; 4]], width: usize) -> Vec<u8> {
         );
         for x in 0..width {
             let (left, right) = (x.saturating_sub(1), (x + 1).min(width - 1));
-            for c in 0..4 {
+            let sharp = |c: usize| {
                 let down = |x: usize| (above[x][c] + below[x][c]) * BESIDE + here[x][c] * MIDDLE;
                 let blurred = (down(left) + down(right)) * BESIDE + down(x) * MIDDLE;
                 let v = here[x][c];
-                // This also cuts off what is below 0 or above 255.
-                out.push((v + AMOUNT * (v - blurred) + 0.5) as u8);
-            }
+                v + AMOUNT * (v - blurred)
+            };
+            // Nothing can be more than solid. Cutting off only the alpha would change the colour.
+            let alpha = sharp(3);
+            let part = if alpha > 255.0 { 255.0 / alpha } else { 1.0 };
+            // This also cuts off what is below 0 or above 255.
+            out.extend([0, 1, 2, 3].map(|c| (sharp(c) * part + 0.5) as u8));
         }
     }
     out
@@ -189,13 +193,10 @@ mod tests {
             })
             .collect();
         for p in shrink(&picture, (200, 200), (72, 72)).as_chunks::<4>().0 {
-            // Cut off where it is solid; elsewhere the parts stay the same.
-            if p[3] < 255 {
-                let part = |c: u32| (p[3] as u32 * c / 255) as u8;
-                assert!(p[0].abs_diff(part(200)) <= 1, "{p:?}");
-                assert!(p[1].abs_diff(part(100)) <= 1, "{p:?}");
-                assert!(p[2].abs_diff(part(50)) <= 1, "{p:?}");
-            }
+            let part = |c: u32| (p[3] as u32 * c / 255) as u8;
+            assert!(p[0].abs_diff(part(200)) <= 1, "{p:?}");
+            assert!(p[1].abs_diff(part(100)) <= 1, "{p:?}");
+            assert!(p[2].abs_diff(part(50)) <= 1, "{p:?}");
         }
     }
 }

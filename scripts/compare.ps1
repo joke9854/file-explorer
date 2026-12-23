@@ -29,7 +29,7 @@ if ($message -match '\[compare photos') {
         [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 1600 + $n, 1200)
     }
     $base = Get-ChildItem $folder
-    foreach ($size in 72, 128) {
+    foreach ($size in 48, 72, 128) {
         $found = @{}
         foreach ($turn in 0..2) {
             foreach ($place in 0..3) {
