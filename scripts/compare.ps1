@@ -1,9 +1,10 @@
 # Compares this version with an earlier one, by taking turns on the same machine, because the
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
-# main, or [compare <commit>], with all 40 characters. [compare photos <commit>] compares thumbnails.
+# main, or [compare <commit>], with all 40 characters. [compare photos 72 <commit>] compares
+# thumbnails in tiles of that size, which takes about 15 minutes.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
-$other = if ($message -match '\[compare( photos)? ([0-9a-f]{40})\]') { $Matches[2] } else { 'main' }
+$other = if ($message -match '\[compare( photos \d+)? ([0-9a-f]{40})\]') { $Matches[2] } else { 'main' }
 git fetch --depth 1 origin $other
 git worktree add old FETCH_HEAD
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
@@ -21,7 +22,8 @@ foreach ($name in 'before', 'now', 'before again', 'now again') {
 }
 $names = @($programs.Keys)
 function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
-if ($message -match '\[compare photos') {
+if ($message -match '\[compare photos (\d+)') {
+    $size = $Matches[1]
     ./scripts/scenes.ps1
     $jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
     foreach ($n in 0..19) {
@@ -29,7 +31,7 @@ if ($message -match '\[compare photos') {
         [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 1600 + $n, 1200)
     }
     $base = Get-ChildItem $folder
-    foreach ($size in 48, 72, 128) {
+    & {
         $found = @{}
         foreach ($turn in 0..2) {
             foreach ($place in 0..3) {
@@ -37,7 +39,7 @@ if ($message -match '\[compare photos') {
                 # A folder of its own, which Windows has no thumbnails of yet.
                 $own = "$folder/$size $turn $place"
                 New-Item -ItemType Directory $own | Out-Null
-                foreach ($n in 1..800) { [IO.File]::Copy($base[$n % 40].FullName, "$own/IMG_$n.jpg") }
+                foreach ($n in 1..500) { [IO.File]::Copy($base[$n % 40].FullName, "$own/IMG_$n.jpg") }
                 "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
                 foreach ($time in 'first', 'again') {
                     $file = "$PWD/out/turn.txt"

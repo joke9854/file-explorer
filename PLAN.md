@@ -80,7 +80,14 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
 Status: milestones 1 to 4 are done and in `main` (0.4.1). All were tried on the test PC. Milestone 5
-is being built, as 0.5.0.
+has been tried there as 0.5.0. Version 0.5.1 has sharper thumbnails, as asked for after that.
+
+Version 0.5.0 on the test PC:
+
+- The first results of a search in subfolders come quickly, right after starting the PC, in a big folder and on all of D:.
+- Results in the order in which they are found, and sorted only when untouched: "its fine", not messy. Thumbnails and scrolling in results
+  are good, and with two panes it is clear which one is searched. So all of this stays.
+- "file pilot seems to have a more sharp or better quality thumbnails". The same screenshots in both had 40 to 50% more fine detail there.
 
 Version 0.4.1 on the test PC, in a folder of 254 screenshots, with the mouse wheel:
 
@@ -362,6 +369,32 @@ characters, a name that is not valid text, and a drive that disappears.
 Still to be seen on the test PC: the first search of a disk that was not read yet, a slow USB stick and "Safely remove" during a search, and a
 dead network drive. Real OneDrive folders cannot be checked there. Files with a path of more than 260 characters are found, but Windows
 may refuse to open them or to give a thumbnail.
+
+Sharper thumbnails (0.5.1):
+
+- **The cause:** Windows keeps thumbnails of 48, 96, 256 and 768 pixels (measured; its documentation does not say) and gives the next larger
+  one. Tiles of 72 at 125% need 90, so they got 96, already made small once, and going from 96 to 90 mostly blurs.
+- **Now at least the one of 256 is asked for.** Making it takes hardly longer than one of 96 (43 instead of 41 ms for a photo of 12 megapixels),
+  since reading the photo is most of the work. Having it already, it takes 0.6 instead of 0.2 ms. From 768 the tiles of 128 and 176
+  look nearly the same, so that is only used above 256, as before.
+- **It is reduced in one step with Lanczos, and sharpened by 40%** (radius 0.6). For 90 pixels this gives 1.35 to 1.6 times the detail of 0.5.0,
+  measured on pictures from Windows itself. 80% looks grainy. Beside a dark shape on grey a faint line one pixel wide remains; avoiding it
+  altogether costs a third of the gain. A see-through picture keeps its colours. What needs no reducing is left as it is.
+- **At 48 pixels**, the size at the start, photos gain about a quarter, but small text is about the same as before.
+- Photos of which Windows only has a smaller one have to be read once more. Files that are only online show what Windows has.
+
+By turns against 0.5.0, each measured twice, middle of 3, in new folders of 800 detailed photos:
+
+| | 0.5.0 | 0.5.1 |
+|---|---|---|
+| Tiles of 72: a new screen filled in, first time | 251 and 238 ms | 268 and 285 ms |
+| The same, again | 96 and 81 ms | 112 and 104 ms |
+| Tiles of 48: first time | 253 and 239 ms | 300 and 301 ms |
+| The same, again | 110 and 95 ms | 110 and 110 ms |
+| Slow scrolling: frames lacking a thumbnail | 0 of 400 | 0 of 400 |
+| Memory with tiles of 72, at most / after leaving | 21 / 10 MB | 23 / 10 MB |
+
+This is one to three refreshes of the screen for a whole page of new photos, so there is no second, quicker thumbnail to show in the meantime.
 
 ### Safety rules for milestone 7
 
