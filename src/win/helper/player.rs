@@ -252,6 +252,9 @@ impl Playing {
         let paused = unsafe { self.engine.IsPaused() }.as_bool();
         if self.size.0 > 0 && self.taken && (!paused || self.again) {
             LOOKS
+        } else if paused && self.told.elapsed() > Duration::from_secs(2) {
+            // Nothing happens until someone asks for it.
+            Duration::from_secs(1)
         } else if paused && !self.news {
             // A frame may still come after going somewhere while paused.
             Duration::from_millis(40)
