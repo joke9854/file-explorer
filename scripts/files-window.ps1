@@ -271,7 +271,7 @@ foreach ($way in 'Esc', 'Skip', 'Replace') {
 }
 In $other
 $front = [Native.Mouse]::GetForegroundWindow()
-Check ($front -eq $window) 'afterwards our window is in front again'
+Check ($front -eq (Window)) 'afterwards our window is in front again'
 Send '^z'
 Start-Sleep 1
 Shot 'files-no-undo'
@@ -303,8 +303,8 @@ In $other
 Send '^v'
 Start-Sleep 2
 $front = [Native.Mouse]::GetForegroundWindow()
-"While copying: our window takes input: $([Native.Mouse]::IsWindowEnabled($window)), is in front: $($front -eq $window)"
-Check ([Native.Mouse]::IsWindowEnabled($window)) 'Windows does not lock the window meanwhile'
+"While copying: our window takes input: $([Native.Mouse]::IsWindowEnabled((Window))), is in front: $($front -eq (Window))"
+Check ([Native.Mouse]::IsWindowEnabled((Window))) 'Windows does not lock the window meanwhile'
 # The window with the progress may be in front, so first a click beside the items.
 Shot 'files-copying'
 Click 700 420

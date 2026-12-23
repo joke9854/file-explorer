@@ -422,7 +422,7 @@ pane list name up - - - - C:\this\is\gone
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $app = Start-Process $exe "--settings `"$settings`"" -PassThru
 while ($app.MainWindowHandle -eq 0 -and $clock.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 20; $app.Refresh() }
-$window = $app.MainWindowHandle
+$windows[$app.Id] = $app.MainWindowHandle
 Check ($clock.ElapsedMilliseconds -lt 2000) "a server that is gone does not delay the start ($($clock.ElapsedMilliseconds) ms)"
 Start-Sleep 1
 Expect 'folder' 'the tab is still about the server'

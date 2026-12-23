@@ -42,7 +42,7 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
 function Send($keys) { $pulse.at = [DateTime]::UtcNow; $pulse.step = $keys; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
 function Point($x, $y) {
     $p = [Drawing.Point]::new($x, $y)
-    [Native.Mouse]::ClientToScreen($window, [ref]$p) | Out-Null
+    [Native.Mouse]::ClientToScreen((Window), [ref]$p) | Out-Null
     [Native.Mouse]::SetCursorPos($p.X, $p.Y) | Out-Null
     Start-Sleep -Milliseconds 50
 }
@@ -73,9 +73,11 @@ function Shot($name) {
 }
 # The title of the window that was there first. The windows in which Windows shows how far it is with
 # copying belong to the program too.
+$windows = @{}
+function Window { $windows[$app.Id] }
 function Title {
     $text = [Text.StringBuilder]::new(300)
-    [Native.Mouse]::GetWindowTextW($window, $text, 300) | Out-Null
+    [Native.Mouse]::GetWindowTextW((Window), $text, 300) | Out-Null
     "$text"
 }
 function Expect($title, $what) {
@@ -95,10 +97,10 @@ $usual = Test-Path "$env:LOCALAPPDATA/file-explorer"
 function Start-App($more) {
     $script:app = Start-Process $exe "--settings `"$settings`" $more" -PassThru
     foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
-    $script:window = $app.MainWindowHandle
+    $windows[$app.Id] = $app.MainWindowHandle
     Start-Sleep 1
 }
-function Close { [Native.Mouse]::PostMessageW($window, 0x10, 0, 0) | Out-Null }
+function Close { [Native.Mouse]::PostMessageW((Window), 0x10, 0, 0) | Out-Null }
 function Stop-App($what) {
     Close
     if (-not $app.WaitForExit(5000)) { $app.Kill(); throw "It did not close: $what" }
