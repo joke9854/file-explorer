@@ -58,6 +58,22 @@ pub fn moved(path: &[u16], from: &[u16], to: &[u16]) -> Option<Vec<u16>> {
     same(start, end).then(|| [to, rest].concat())
 }
 
+/// Which of these paths are neither in another one of them nor there twice. Whatever happens to a
+/// folder happens to what is in it, so nothing may be done to that a second time.
+pub fn outermost(paths: &[Vec<u16>]) -> Vec<usize> {
+    let folded: Vec<_> = paths.iter().map(|p| folded(p)).collect();
+    let mut all = std::collections::HashMap::new();
+    for (i, path) in folded.iter().enumerate() {
+        all.entry(&path[..]).or_insert(i);
+    }
+    let alone = |&i: &usize| {
+        let path = &folded[i][..];
+        let mut above = (0..path.len()).filter(|&end| path[end] == BACKSLASH);
+        all[path] == i && !above.any(|end| all.contains_key(&path[..end]))
+    };
+    (0..paths.len()).filter(alone).collect()
+}
+
 // Names ---------------------------------------------------------------------
 
 pub const NAME_EMPTY: &str = "A name needs at least one character.";
@@ -203,6 +219,20 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn nothing_twice() {
+        let paths = [
+            r"C:\a\b.txt",
+            r"C:\A",
+            r"C:\ab",
+            r"C:\a\",
+            r"C:\ab c",
+            r"D:\a\b",
+        ];
+        let paths = paths.map(|p| p.encode_utf16().collect());
+        assert_eq!(outermost(&paths), [1, 2, 4, 5]);
     }
 
     #[test]

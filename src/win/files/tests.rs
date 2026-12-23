@@ -334,6 +334,29 @@ fn to_the_bin_and_back() {
     assert_eq!(room.all("in"), before);
 }
 
+/// As when search results from many folders are selected.
+#[test]
+fn a_folder_and_what_is_in_it() {
+    let room = Room::new("nested");
+    room.write("in/folder/x/a.txt", "one");
+    room.write("in/b.txt", "two");
+    let before = room.all("in");
+    let items = || {
+        let paths = ["in/folder/x/a.txt", "in/folder", "in/folder/x", "in/b.txt"];
+        paths.map(|p| room.item(p)).to_vec()
+    };
+    for task in [
+        Task::Recycle(items()),
+        Task::Move(items(), room.path("out")),
+    ] {
+        let done = run(task, &quiet());
+        good(&done);
+        assert!(room.names("in").is_empty() && done.changes.len() == 2);
+        good(&undo(done));
+        assert_eq!(room.all("in"), before);
+    }
+}
+
 #[test]
 fn coming_back_replaces_nothing() {
     let room = Room::new("back");

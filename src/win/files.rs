@@ -308,6 +308,13 @@ fn look(item: &Item) -> std::result::Result<Metadata, String> {
     }
 }
 
+/// Without those that are in another one of them or there twice.
+fn outermost(items: &[Item]) -> Vec<Item> {
+    let paths: Vec<_> = items.iter().map(|i| wide(i.path.as_os_str())).collect();
+    let alone = guard::outermost(&paths).into_iter();
+    alone.map(|i| items[i].clone()).collect()
+}
+
 fn look_at_all(items: &[Item]) -> std::result::Result<(), String> {
     items.iter().try_for_each(|i| look(i).map(|_| ()))
 }
@@ -756,6 +763,7 @@ fn delete_now(items: &[&Item], desk: &Desk) -> std::result::Result<Report, Strin
 }
 
 fn destroy(items: &[Item], desk: &Desk) -> Outcome {
+    let items = &outermost(items)[..];
     look_at_all(items)?;
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
@@ -849,6 +857,7 @@ fn to_bin<'a>(
 }
 
 fn recycle(items: &[Item], desk: &Desk) -> Outcome {
+    let items = &outermost(items)[..];
     look_at_all(items)?;
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
@@ -883,6 +892,8 @@ fn recycle(items: &[Item], desk: &Desk) -> Outcome {
 // Copying and moving --------------------------------------------------------
 
 fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
+    let alone = outermost(items);
+    let items = if moving { &alone[..] } else { items };
     let real_to = real(to);
     let to_id = id_of(Path::new(&os_string(&real_to)));
     if !to.is_dir() || !guard::exact(&wide(to.as_os_str())) {
