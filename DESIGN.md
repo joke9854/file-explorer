@@ -128,7 +128,8 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   before the ending of the name. Tags are dots before the name.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.
-- **Folder sizes:** only the number, no bar beside it, neither in the list nor in the preview (the person asked for that). Drives keep the bar of their free
+- **Folder sizes:** only the number, no bar beside it in the list (the person asked for that). Bars under "What takes the most space" in the preview are
+  an option in Settings, off by default. Drives keep the bar of their free
   space. While a size is counted: a small ring and "2.56 GB so far", the same in the
   list, the preview and the status line.
 - **Details of a file:** after the mouse has rested on a file for 1 second. Whole name, type, dimensions or length, size, date, tags; for a folder also how
@@ -138,6 +139,8 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Settings:** a window of its own, 740 by 520, with four pages: Look, Files, Start and Home, Mouse and preview. It stays in front of the main window, which
   goes on working. Changes show at once; there is no OK button. Only one can be open; Esc closes it. In the program it is a real window of Windows that can
   also be moved outside the main one.
+- **Counts at the bottom left:** a folder with its number, a sheet with its number, then what is selected and its size. "12/13" means 12 in view of 13: the
+  rest is hidden, or left out by the kind chosen in a search. With nothing left out it is one number. The tip says it in words.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Menus:** icon, words, key at the right. Our own entries first, then "From other programs".
