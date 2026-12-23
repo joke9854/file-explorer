@@ -41,11 +41,15 @@ function Until($condition, $what, $seconds = 10) {
 function Same($folder, $was, $what) { Until { (Look $folder) -eq $was } $what }
 # The windows of Windows itself, which ask what to do. They belong to the program, or are its own.
 function Dialogs {
-    $mine = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
-    $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine)
+    $A = [Windows.Automation.AutomationElement]
+    $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $app.Id)
+    $kind = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::Window)
+    # They may close while they are looked at.
+    try { $all = @($A::RootElement.FindAll('Children', $mine)) } catch { return }
     foreach ($w in $all) {
-        if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w }
-        foreach ($c in $w.FindAll('Children', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window))) { $c }
+        try {
+            if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w } else { @($w.FindAll('Children', $kind)) }
+        } catch { }
     }
 }
 function Asked($what) {
@@ -57,18 +61,21 @@ function Answer($text, $what) {
     $end = (Get-Date).AddSeconds(8)
     $any = [Windows.Automation.Condition]::TrueCondition
     while ((Get-Date) -lt $end) {
-        $seen = foreach ($d in Dialogs) {
-            foreach ($e in $d.FindAll('Descendants', $any)) {
-                $pattern = $null
-                if ($e.Current.Name -like "$text*" -and $e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-                    $pattern.Invoke()
-                    Start-Sleep -Milliseconds 500
-                    "ok: $what"
-                    return
+        $seen = [Collections.Generic.List[string]]::new()
+        try {
+            foreach ($d in Dialogs) {
+                foreach ($e in $d.FindAll('Descendants', $any)) {
+                    $pattern = $null
+                    if ($e.Current.Name -like "$text*" -and $e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                        $pattern.Invoke()
+                        Start-Sleep -Milliseconds 500
+                        "ok: $what"
+                        return
+                    }
+                    $seen.Add("$($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'")
                 }
-                "$($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'"
             }
-        }
+        } catch { $seen.Add("$_") }
         Start-Sleep -Milliseconds 200
     }
     Check $false "$what, among: $($seen -join ', ')"
