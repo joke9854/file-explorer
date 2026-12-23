@@ -38,17 +38,22 @@ pub fn terminated(s: &OsStr) -> Vec<u16> {
 
 /// Memory only this program uses, in bytes: the number Task Manager shows.
 pub fn memory() -> usize {
+    memory_of(unsafe { GetCurrentProcess() })
+}
+
+/// The same for another process.
+pub fn memory_of(process: HANDLE) -> usize {
     unsafe {
         let mut new = PROCESS_MEMORY_COUNTERS_EX2::default();
         let size = size_of_val(&new) as u32;
-        if GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut new).cast(), size).is_ok()
+        if GetProcessMemoryInfo(process, (&raw mut new).cast(), size).is_ok()
             && new.PrivateWorkingSetSize > 0
         {
             return new.PrivateWorkingSetSize;
         }
         let mut old = PROCESS_MEMORY_COUNTERS_EX::default();
         let size = size_of_val(&old) as u32;
-        let _ = GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut old).cast(), size);
+        let _ = GetProcessMemoryInfo(process, (&raw mut old).cast(), size);
         old.PrivateUsage
     }
 }

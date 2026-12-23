@@ -79,6 +79,8 @@ pub fn find_type(ext: &[u16]) {
 /// Larger ones than 768 would only be needed for the largest tiles at more than 300%.
 const LEAST: u32 = 256;
 const MOST: u32 = 768;
+/// What lists of Windows itself ask for.
+const SMALL: u32 = 96;
 
 /// Windows' cache, opened when it is needed first. Every worker has its own.
 #[derive(Default)]
@@ -88,11 +90,13 @@ impl Source {
     pub fn load(&mut self, path: &Path, pixels: u32) -> Option<Picture> {
         // Asked now, since a file may have moved online after the folder was read. Making a
         // thumbnail reads the file, which would download it.
-        let how = if listing::only_online(attributes(path)?) {
-            WTS_INCACHEONLY
-        } else {
-            WTS_EXTRACT
-        };
+        let online = listing::only_online(attributes(path)?);
+        let how = if online { WTS_INCACHEONLY } else { WTS_EXTRACT };
+        // Of a file that is only online, Windows may have nothing but a smaller one, which is
+        // still better than an icon.
+        let size = pixels.clamp(LEAST, MOST);
+        let sizes = [size, LEAST, SMALL];
+        let sizes = if online { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path).ok()?;
         if self.0.is_none() {
             let new = unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) };
@@ -100,18 +104,12 @@ impl Source {
         }
         let cache = self.0.as_ref()?;
         let (mut found, see_through) = unsafe {
-            let mut shared: Option<ISharedBitmap> = None;
-            cache
-                .GetThumbnail(
-                    &item,
-                    pixels.clamp(LEAST, MOST),
-                    how,
-                    Some(&mut shared),
-                    None,
-                    None,
-                )
-                .ok()?;
-            let shared = shared?;
+            let get = |&size: &u32| {
+                let mut shared: Option<ISharedBitmap> = None;
+                let got = cache.GetThumbnail(&item, size, how, Some(&mut shared), None, None);
+                got.ok().and(shared)
+            };
+            let shared = sizes.iter().find_map(get)?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.
             let found = icons::pixels(shared.GetSharedBitmap().ok()?)?;
             (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))

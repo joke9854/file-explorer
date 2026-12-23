@@ -1,0 +1,258 @@
+//! The helper: another process of this program, without a window, that opens pictures, documents,
+//! videos and sounds for the preview pane. Whatever a file does to it, the window goes on, and all
+//! memory is given back when it ends. It only reads.
+
+mod documents;
+mod files;
+mod images;
+mod player;
+
+use std::collections::VecDeque;
+use std::io::{BufReader, Stdout};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Condvar, Mutex};
+
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Diagnostics::Debug::*;
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
+use windows::core::{PCSTR, PCWSTR};
+
+use documents::Document;
+use file_explorer::listing;
+use file_explorer::messages::{Ask, Message, Tell, Why};
+use player::Input;
+
+/// The first word on the command line of the helper.
+pub const HELPER: &str = "--preview-helper";
+
+/// How many page sizes are told at once. A long document has thousands.
+const SHAPES: u32 = 200;
+
+/// Sends answers to the window.
+#[derive(Clone)]
+struct Out(Arc<Mutex<Stdout>>);
+
+impl Out {
+    fn tell(&self, tell: Tell) {
+        let mut out = self.0.lock().unwrap();
+        if tell.send(&mut *out).is_err() {
+            // Nobody listens any more.
+            std::process::exit(0);
+        }
+    }
+}
+
+/// What the worker has to do. Something newer takes the place of what is waiting.
+#[derive(Default)]
+struct Work {
+    job: Option<Ask>,
+    pages: VecDeque<u32>,
+    width: u32,
+}
+
+struct Shared {
+    work: Mutex<Work>,
+    more: Condvar,
+    /// The file that the window wants now. Whatever is made for another one stops.
+    wanted: AtomicU64,
+}
+
+pub fn run() {
+    // When a codec crashes, Windows must not show a message about it.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    }
+    let out = Out(Arc::new(Mutex::new(std::io::stdout())));
+    out.tell(Tell::Ready);
+    let shared = Arc::new(Shared {
+        work: Default::default(),
+        more: Condvar::new(),
+        wanted: AtomicU64::new(0),
+    });
+    let (worker, tells) = (shared.clone(), out.clone());
+    std::thread::spawn(move || work(&worker, &tells));
+    let mut player: Option<Sender<Input>> = None;
+    let mut from = BufReader::new(std::io::stdin());
+    while let Ok(ask) = Ask::receive(&mut from) {
+        match &ask {
+            Ask::Picture { ticket, .. }
+            | Ask::Facts { ticket, .. }
+            | Ask::Document { ticket, .. } => {
+                shared.wanted.store(*ticket, Ordering::Relaxed);
+                if let Some(player) = &player {
+                    let _ = player.send(Input::Ask(Ask::Stop));
+                }
+                shared.give(ask);
+            }
+            Ask::Pages {
+                ticket,
+                width,
+                pages,
+            } => {
+                if shared.wanted.load(Ordering::Relaxed) == *ticket {
+                    let mut work = shared.work.lock().unwrap();
+                    work.pages = pages.iter().copied().collect();
+                    work.width = *width;
+                    shared.more.notify_one();
+                }
+            }
+            Ask::Stop => {
+                shared.wanted.store(0, Ordering::Relaxed);
+                if let Some(player) = &player {
+                    let _ = player.send(Input::Ask(Ask::Stop));
+                }
+                shared.give(ask);
+            }
+            _ => {
+                let player = player.get_or_insert_with(|| {
+                    let (sender, asks) = channel();
+                    let (back, tells) = (sender.clone(), out.clone());
+                    std::thread::spawn(move || player::run(asks, back, &tells));
+                    sender
+                });
+                let _ = player.send(Input::Ask(ask));
+            }
+        }
+    }
+    // The window is gone, or wants no more. Not even a codec that hangs may keep this alive.
+    std::process::exit(0);
+}
+
+impl Shared {
+    fn give(&self, job: Ask) {
+        let mut work = self.work.lock().unwrap();
+        work.pages.clear();
+        work.job = Some(job);
+        self.more.notify_one();
+    }
+
+    fn wants(&self, ticket: u64) -> bool {
+        self.wanted.load(Ordering::Relaxed) == ticket
+    }
+}
+
+enum Next {
+    Job(Ask),
+    Page(u32, u32),
+    Shapes,
+}
+
+fn work(shared: &Shared, out: &Out) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    // The open document, its ticket, and up to where the sizes of its pages were told.
+    let mut open: Option<(Document, u64, u32)> = None;
+    loop {
+        let next = {
+            let mut work = shared.work.lock().unwrap();
+            loop {
+                if let Some(job) = work.job.take() {
+                    break Next::Job(job);
+                }
+                if let Some(page) = work.pages.pop_front() {
+                    break Next::Page(page, work.width);
+                }
+                if open.as_ref().is_some_and(|(d, _, told)| *told < d.pages()) {
+                    break Next::Shapes;
+                }
+                work = shared.more.wait(work).unwrap();
+            }
+        };
+        match next {
+            Next::Job(job) => {
+                open = None;
+                let Err((ticket, why)) = begin(job, shared, out, &mut open) else {
+                    continue;
+                };
+                if shared.wants(ticket) {
+                    out.tell(Tell::Failed { ticket, why });
+                }
+            }
+            Next::Page(page, width) => {
+                if let Some((document, ticket, _)) = &open
+                    && let Ok(pixels) = document.page(page, width)
+                    && shared.wants(*ticket)
+                {
+                    out.tell(Tell::Page {
+                        ticket: *ticket,
+                        page,
+                        pixels,
+                    });
+                }
+            }
+            Next::Shapes => {
+                if let Some((document, ticket, told)) = &mut open {
+                    let to = document.pages().min(*told + SHAPES);
+                    let shapes = (*told..to).map(|n| document.shape(n)).collect();
+                    out.tell(Tell::Shapes {
+                        ticket: *ticket,
+                        from: *told,
+                        shapes,
+                    });
+                    *told = to;
+                }
+            }
+        }
+    }
+}
+
+fn begin(
+    job: Ask,
+    shared: &Shared,
+    out: &Out,
+    open: &mut Option<(Document, u64, u32)>,
+) -> Result<(), (u64, Why)> {
+    match job {
+        Ask::Picture { ticket, path, room } => {
+            out.tell(Tell::Began(ticket));
+            let wanted = || shared.wants(ticket);
+            let made = images::open(&to_path(&path), room, &wanted);
+            if let Some((full, pixels)) = made.map_err(|why| (ticket, why))? {
+                out.tell(Tell::Picture {
+                    ticket,
+                    full,
+                    pixels,
+                });
+            }
+        }
+        Ask::Facts { ticket, path } => {
+            out.tell(Tell::Began(ticket));
+            let (size, seconds) = player::facts(&to_path(&path)).map_err(|why| (ticket, why))?;
+            out.tell(Tell::Facts {
+                ticket,
+                size,
+                seconds,
+            });
+        }
+        Ask::Document { ticket, path } => {
+            out.tell(Tell::Began(ticket));
+            let document = Document::open(&to_path(&path)).map_err(|why| (ticket, why))?;
+            let pages = document.pages();
+            let first = if pages > 0 { document.shape(0) } else { 1.0 };
+            *open = Some((document, ticket, 0));
+            out.tell(Tell::Document {
+                ticket,
+                pages,
+                first,
+            });
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn to_path(units: &[u16]) -> PathBuf {
+    PathBuf::from(listing::os_string(units))
+}
+
+/// A function of Windows that only the helper needs. Naming it the usual way would make the window
+/// load its library too, every time the program starts.
+fn function(library: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    unsafe {
+        let library = LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        GetProcAddress(library, name)
+    }
+}

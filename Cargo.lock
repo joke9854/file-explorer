@@ -7,6 +7,7 @@ name = "file-explorer"
 version = "0.5.1"
 dependencies = [
  "windows",
+ "windows-core",
  "windows-numerics",
 ]
 

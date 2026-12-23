@@ -813,7 +813,7 @@ function Paint($file, $w, $h, $colour, $format, $alpha = 255, $text = '') {
     $picture.Save($file, $format)
     $picture.Dispose()
 }
-$colours = @{ landscape = 200, 30, 120; portrait = 30, 160, 60; panorama = 220, 150, 20; tiny = 40, 90, 230; online = 30, 200, 200; huge = 150, 60, 220 }
+$colours = @{ landscape = 200, 30, 120; portrait = 30, 160, 60; panorama = 220, 150, 20; tiny = 40, 90, 230; online = 30, 200, 200; huge = 150, 60, 220; small = 120, 200, 40 }
 $pulse.at = [DateTime]::UtcNow; $pulse.step = 'making pictures'
 Paint "$photos/landscape.jpg" 3000 2000 $colours.landscape $jpeg
 Paint "$photos/portrait.jpg" 2000 3000 $colours.portrait $jpeg
@@ -823,6 +823,11 @@ Paint "$photos/half see-through.png" 400 400 (255, 0, 0) $png 128
 Paint "$photos/huge.jpg" 12000 9000 $colours.huge $jpeg
 Paint "$photos/online only.jpg" 800 600 $colours.online $jpeg
 [IO.File]::SetAttributes("$photos/online only.jpg", 'Offline')
+# Of this one Windows has a small thumbnail from before.
+Paint "$photos/online with a small thumbnail.jpg" 800 600 $colours.small $jpeg
+Add-Type -Path ./scripts/thumbnail.cs
+"a thumbnail of $([Thumbnail]::Make((Get-Item "$photos/online with a small thumbnail.jpg").FullName, 96)) pixels was made"
+[IO.File]::SetAttributes("$photos/online with a small thumbnail.jpg", 'Offline')
 [IO.File]::WriteAllBytes("$photos/damaged.jpg", [byte[]](1..255))
 [IO.File]::WriteAllBytes("$photos/cut off.jpg", [IO.File]::ReadAllBytes("$photos/portrait.jpg")[0..4000])
 [IO.File]::WriteAllBytes("$photos/empty.png", @())
@@ -850,7 +855,7 @@ $round.Save("$root/sharp/round.png", $png)
 $round.Dispose()
 
 # Whether a colour is on the screen, waiting for it a while.
-function Seen($colour, $seconds = 10) {
+function Seen($colour, $seconds = 10, $from = 210) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = "colour $colour"
     $until = [DateTime]::UtcNow.AddSeconds($seconds)
     do {
@@ -858,7 +863,7 @@ function Seen($colour, $seconds = 10) {
         [Drawing.Graphics]::FromImage($picture).CopyFromScreen(4, 4, 0, 0, $picture.Size)
         # Larger than the steps, so that nothing on screen is missed.
         for ($y = 130; $y -lt 690; $y += 6) {
-            for ($x = 210; $x -lt 980; $x += 6) {
+            for ($x = $from; $x -lt 980; $x += 6) {
                 $c = $picture.GetPixel($x, $y)
                 if ([Math]::Abs($c.R - $colour[0]) -lt 9 -and [Math]::Abs($c.G - $colour[1]) -lt 9 -and [Math]::Abs($c.B - $colour[2]) -lt 9) { return $true }
             }
@@ -938,6 +943,7 @@ Check (Seen (141, 14, 16)) 'half see-through lets the background through'
 Shot 'photos-small'
 Check (Seen $colours.huge 60) 'a thumbnail of a huge picture'
 Check (-not (Seen $colours.online 1)) 'a file that is only online is not opened for its thumbnail'
+Check (Seen $colours.small) 'but a small thumbnail that Windows has is shown'
 Send '^i'
 Zoom 400 200 120
 Zoom 400 200 120
@@ -990,6 +996,215 @@ Check (Seen $colours.landscape) 'thumbnails come back after their memory was giv
 Stop-App 'after thumbnails'
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
+# The preview pane. It is 320 wide, so that its contents start at 692.
+$pane = "$root/pane"
+New-Item -ItemType Directory $pane, "$pane/a folder" | Out-Null
+$pulse.at = [DateTime]::UtcNow; $pulse.step = 'making files for the preview pane'
+function Picture($file, $w, $h, $first, $second, $turned) {
+    $picture = [Drawing.Bitmap]::new($w, $h, [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [Drawing.Graphics]::FromImage($picture)
+    $g.Clear([Drawing.Color]::FromArgb($second[0], $second[1], $second[2]))
+    $g.FillRectangle([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb($first[0], $first[1], $first[2])), 0, 0, $w / 2, $h)
+    $g.Dispose()
+    if ($turned) {
+        $note = [Activator]::CreateInstance([Drawing.Imaging.PropertyItem], $true)
+        $note.Id = 0x112; $note.Type = 3; $note.Len = 2; $note.Value = [byte[]]($turned, 0)
+        $picture.SetPropertyItem($note)
+    }
+    $picture.Save($file, $jpeg)
+    $picture.Dispose()
+}
+# Pages of a colour each, with a number and small text.
+function Pdf($file, $colours) {
+    $parts = [Collections.Generic.List[string]]::new()
+    $parts.Add('<</Type/Catalog/Pages 2 0 R>>')
+    $kids = foreach ($n in 0..($colours.Count - 1)) { "$(4 + 2 * $n) 0 R" }
+    $parts.Add("<</Type/Pages/Count $($colours.Count)/Kids[$($kids -join ' ')]>>")
+    $parts.Add('<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>')
+    foreach ($n in 0..($colours.Count - 1)) {
+        $c = $colours[$n] | ForEach-Object { ($_ / 255).ToString('0.0000', [cultureinfo]::InvariantCulture) }
+        $lines = foreach ($l in 1..30) { "(Line $l of the page, in the size of an ordinary letter.) Tj T*" }
+        $draw = "$c rg 0 0 595 842 re f 0 g BT /F 60 Tf 60 740 Td (Page $($n + 1)) Tj ET BT /F 11 Tf 14 TL 60 700 Td $($lines -join ' ') ET"
+        $parts.Add("<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F 3 0 R>>>>/Contents $(5 + 2 * $n) 0 R>>")
+        $parts.Add("<</Length $($draw.Length)>>stream`n$draw`nendstream")
+    }
+    $text = "%PDF-1.4`n"
+    $places = foreach ($n in 1..$parts.Count) { $text.Length.ToString('0000000000'); $text += "$n 0 obj`n$($parts[$n - 1])`nendobj`n" }
+    $start = $text.Length
+    $text += "xref`n0 $($parts.Count + 1)`n0000000000 65535 f `n$(($places | ForEach-Object { "$_ 00000 n `n" }) -join '')"
+    $text += "trailer<</Size $($parts.Count + 1)/Root 1 0 R>>`nstartxref`n$start`n%%EOF`n"
+    [IO.File]::WriteAllText($file, $text, [Text.Encoding]::ASCII)
+}
+$left, $right = (200, 40, 60), (40, 70, 200)
+Picture "$pane/photo.jpg" 4000 3000 $left $right 0
+# The camera was turned: what is left in the file is at the top, and right is at the bottom.
+Picture "$pane/upright.jpg" 4000 3000 (210, 120, 20) (20, 130, 130) 6
+Picture "$pane/little.png" 40 30 (170, 20, 170) (170, 20, 170) 0
+Picture "$pane/online.jpg" 800 600 (90, 180, 20) (90, 180, 20) 0
+[IO.File]::SetAttributes("$pane/online.jpg", 'Offline')
+[IO.File]::WriteAllBytes("$pane/broken.jpg", [byte[]](1..255))
+$whole = [IO.File]::ReadAllBytes("$pane/photo.jpg")
+[IO.File]::WriteAllBytes("$pane/cut.jpg", $whole[0..($whole.Length / 2)])
+$sheets = (230, 190, 90), (90, 190, 230), (190, 230, 90), (230, 120, 190)
+Pdf "$pane/document.pdf" ($sheets + (1..36 | ForEach-Object { , (250, 250, 250) }) + , (120, 90, 200))
+[IO.File]::WriteAllBytes("$pane/nonsense.pdf", [byte[]](1..255))
+Copy-Item scripts/files/* $pane
+"First line`tof a text`r`n" + ((1..6000 | ForEach-Object { "$_. A line that is long enough to need more than one row in the pane, with Citt$([char]0xE0)." }) -join "`r`n") | Set-Content "$pane/text.txt"
+[IO.File]::WriteAllText("$pane/old.txt", "Citt$([char]0xE0) pi$([char]0xF9) bella", [Text.Encoding]::Latin1)
+[IO.File]::Create("$pane/empty.txt").Dispose()
+[IO.File]::WriteAllBytes("$pane/data.xyz", [byte[]](0..255))
+$sound = [IO.BinaryWriter]::new([IO.File]::Create("$pane/sound.wav"))
+$sound.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $sound.Write(36 + 64000); $sound.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
+$sound.Write(16); $sound.Write([int16]1); $sound.Write([int16]1); $sound.Write(8000); $sound.Write(16000); $sound.Write([int16]2); $sound.Write([int16]16)
+$sound.Write([Text.Encoding]::ASCII.GetBytes('data')); $sound.Write(64000)
+foreach ($n in 0..31999) { $sound.Write([int16](3000 * [Math]::Sin($n / 3))) }
+$sound.Dispose()
+$paneBefore = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+
+function InPane($colour, $seconds = 10) { Seen $colour $seconds 694 }
+function Helpers { @(Get-Process file-explorer -ErrorAction Ignore).Count - 1 }
+# Whether another program could rename, replace or delete it: nobody may have it open.
+function Free($file, $what) {
+    foreach ($i in 1..40) {
+        try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); "ok: $what"; return } catch { Start-Sleep -Milliseconds 100 }
+    }
+    throw "Wrong: $what"
+}
+function Pick($name) { Send '{ESC}'; Start-Sleep -Milliseconds 700; Send $name }
+Remove-Item $settings
+Start-App "`"$pane`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(640, 680) | Out-Null
+Check ((Helpers) -eq 0) 'no helper runs while the pane is closed'
+Pick 'photo'
+Send '%p'
+Check ((InPane $left) -and (InPane $right)) 'a photo in the preview pane'
+Shot 'pane-photo'
+Free "$pane/photo.jpg" 'the photo in the pane is not held on to'
+Pick 'upright'
+Check (InPane (210, 120, 20)) 'a photo of a turned camera'
+Shot 'pane-upright'
+$picture = [Drawing.Bitmap]::new("$PWD/out/pane-upright.png")
+$rows = foreach ($y in 130..690) { $c = $picture.GetPixel(840, $y); if ($c.R -gt 195 -and $c.B -lt 40) { $y } }
+$others = foreach ($y in 130..690) { $c = $picture.GetPixel(840, $y); if ($c.R -lt 40 -and $c.G -gt 115 -and $c.B -gt 115) { $y } }
+$picture.Dispose()
+Check ($rows.Count -gt 150 -and [Math]::Abs($rows.Count - $others.Count) -lt 6 -and $rows[-1] -lt $others[0]) "it is upright: rows $($rows[0]) to $($rows[-1]), then $($others[0]) to $($others[-1])"
+Pick 'little'
+Check (InPane (170, 20, 170)) 'a small picture'
+Shot 'pane-little'
+Pick 'online'
+Check (-not (InPane (90, 180, 20) 2)) 'a picture that is only online is not opened'
+Shot 'pane-online'
+Pick 'broken'
+Start-Sleep 1
+Shot 'pane-broken'
+Pick 'cut'
+Check (InPane $left) 'the part of a picture that is there'
+Shot 'pane-cut'
+Pick 'text'
+Start-Sleep 1
+Shot 'pane-text'
+Send '%{PGDN}'
+Send '%{PGDN}'
+Drag 700 200 @(@(760, 230), @(900, 300))
+Shot 'pane-text-marked'
+Send '^c'
+$copied = "$(Get-Clipboard -Raw)"
+Check ($copied.Length -gt 60 -and $copied -match 'A line that is long') "marked text can be copied: $($copied.Length) characters"
+foreach ($n in 'empty', 'old', 'data', 'a folder', 'password') { Pick $n; Start-Sleep 1; Shot "pane-$($n -replace ' ', '-')" }
+Pick 'document'
+Check (InPane $sheets[0] 20) 'the first page of a PDF'
+Shot 'pane-pdf'
+Point 840 400
+foreach ($i in 1..6) { Wheel -120; Start-Sleep -Milliseconds 40 }
+Check (InPane $sheets[1]) 'its second page after scrolling'
+Start-Sleep 1
+Shot 'pane-pdf-scrolled'
+$bar = (Width) - 7
+Drag $bar 175 @(@($bar, 500), @($bar, 695))
+Check (InPane (120, 90, 200)) 'its last page after dragging the scrollbar'
+Shot 'pane-pdf-end'
+Free "$pane/document.pdf" 'a document in the pane is not held on to'
+[Native.Mouse]::SetCursorPos(640, 680) | Out-Null
+# Wide and narrow.
+$edge = (Width) - 320
+Drag $edge 400 @(@(($edge - 80), 400), @(($edge - 200), 400))
+Start-Sleep 1
+Shot 'pane-wide'
+Stop-App 'with a document in the pane'
+Check (Select-String -Path $settings -Pattern '^preview open \d+$') 'that the pane is open and its width are remembered'
+Start-Sleep 1
+Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the helper ends with the window'
+Start-App ''
+[Native.Mouse]::SetCursorPos(400, 680) | Out-Null
+Check ((Helpers) -eq 0) 'no helper runs while nothing is selected'
+GoTo $pane 'pane'
+Drag ($edge - 200) 400 @(@(($edge - 80), 400), @($edge, 400))
+# A video plays only when asked to.
+Pick 'video'
+Start-Sleep 2
+Shot 'pane-video'
+Send ' '
+Start-Sleep 2
+Shot 'pane-video-plays'
+Send ' '
+Start-Sleep 1
+Shot 'pane-video-paused'
+Free "$pane/video.mp4" 'a paused video is not held on to'
+Pick 'turned'
+Start-Sleep 1
+Send ' '
+Start-Sleep 1
+Shot 'pane-video-turned'
+Pick 'sound'
+Start-Sleep 1
+Send ' '
+Start-Sleep 1
+Shot 'pane-sound'
+# Something else happens to what is shown.
+Pick 'little'
+Check (InPane (170, 20, 170)) 'a small picture after a sound'
+Picture "$pane/little.png" 200 150 (20, 220, 130) (20, 220, 130) 0
+Check (InPane (20, 220, 130)) 'a picture that changes on disk changes in the pane'
+Remove-Item "$pane/little.png"
+Start-Sleep 2
+Check (-not (InPane (20, 220, 130) 0)) 'a deleted picture leaves the pane'
+$paneNow = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+if (Compare-Object ($paneBefore -notmatch '^little') $paneNow) { throw 'The files shown in the pane were changed' }
+'ok: the files shown in the pane were not changed'
+# A drive that is taken away while its video plays.
+subst X: (Get-Item $pane).FullName
+GoTo 'X:\' 'X:'
+Pick 'video'
+Start-Sleep 1
+Send ' '
+Start-Sleep 1
+subst X: /D
+Expect 'This PC' 'a drive that disappears while its video plays'
+GoTo $pane 'pane'
+Pick 'photo'
+Check (InPane $left) 'a photo after that'
+# Two panes, a tab, and a narrow window.
+Send '^p'
+Start-Sleep 1
+Shot 'pane-two-panes'
+Send '^p'
+Send '^t'
+Start-Sleep 1
+Check (-not (InPane $left 0)) 'the pane follows the tab'
+Send '^w'
+Check (InPane $left) 'and comes back'
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 420, 700, $true) | Out-Null
+Start-Sleep 1
+Shot 'pane-narrow'
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Check (InPane $left) 'the pane after the window was narrow'
+Send '%p'
+Start-Sleep 1
+Check ((Helpers) -eq 0) 'closing the pane ends the helper'
+Check (-not (Seen $left 0 694)) 'and leaves its place'
+Stop-App 'after the preview pane'
+
 # Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
 # older settings of Windows used, in steps from the usual scaling. Not every machine has it.
 Remove-Item $settings
@@ -1016,6 +1231,10 @@ foreach ($i in 1..2) { Send '^{+}' }
 Start-Sleep 2
 Shot 'sharp-100-large'
 foreach ($i in 1..2) { Send '^{-}' }
+Send 'a page'
+Send '%p'
+Start-Sleep 2
+Shot 'sharp-pane-100'
 [Native.Screen]::SetThreadDpiAwarenessContext(-4) | Out-Null
 [Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
 Start-Sleep 3
@@ -1071,6 +1290,12 @@ foreach ($folder in 'big', 'many') {
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'
 Bench 'bench-find-all' "$root/deep" '--find *'
+# Every kind of file in the preview pane, one after the other.
+Remove-Item "$pane/online.jpg", "$pane/data.xyz", "$pane/empty.txt", "$pane/a folder", "$pane/broken.jpg"
+Bench 'bench-preview' $pane '--preview' | Tee-Object -Variable report
+foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 3000 x 4000', 'document.pdf: document of 41 pages', 'text.txt: text of', 'password.pdf: icon') {
+    if ("$report" -notmatch $line) { throw "The pane did not show '$line'" }
+}
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue

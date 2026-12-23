@@ -1,5 +1,7 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
+mod preview;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
@@ -35,6 +37,8 @@ use file_explorer::sidebar::{Drive, Sidebar, Spot};
 use file_explorer::sort;
 use file_explorer::tabs::{Part, Strip, TITLE};
 use file_explorer::view::View;
+
+pub use preview::{InPreview, PreviewScene, STILL};
 
 const BACKGROUND: u32 = 0x1B1C20;
 const BEHIND_TABS: u32 = 0x15161A;
@@ -87,6 +91,11 @@ pub enum Hit {
     Side(Spot),
     /// Something in the pane with this number.
     Pane(usize, On),
+    /// Opens and closes the preview pane.
+    Eye,
+    /// The line at the left of the preview pane.
+    PreviewEdge,
+    Preview(InPreview),
 }
 
 /// The parts of a pane.
@@ -137,6 +146,9 @@ pub struct Scene<'a> {
     /// Whether the window is the one being used.
     pub focused: bool,
     pub panes: Vec<PaneScene<'a>>,
+    pub preview: Option<PreviewScene<'a>>,
+    /// Whether the preview pane is open, even if there is no room for it.
+    pub preview_open: bool,
     /// The view of the pane that the toolbar is about, and its folder.
     pub list: bool,
     pub here: &'a Location,
@@ -260,6 +272,7 @@ pub struct Renderer {
     pub wants: Vec<Want>,
     /// How far the text in the path bar and in the two search boxes is scrolled.
     edit_scroll: [f32; 3],
+    preview: preview::Kept,
 }
 
 /// The path bar for `edit_hit`, and the search box of a pane.
@@ -420,6 +433,7 @@ impl Renderer {
                 missing: (0, 0),
                 wants: Vec::new(),
                 edit_scroll: [0.0; 3],
+                preview: Default::default(),
             };
             renderer.attach()?;
             Ok(renderer)
@@ -791,21 +805,7 @@ impl Renderer {
         let facts = view.items.facts(i);
         let name = view.items.name(i);
         let (shown, below) = shown_name(view, scene.sidebar, i);
-        let icon = match facts.kind {
-            Kind::Drive => What::Drive(
-                scene
-                    .sidebar
-                    .drive(name)
-                    .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
-            ),
-            Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
-            Kind::Computer => What::Computer,
-            Kind::PinnedFolder => What::Folder,
-            Kind::PinnedFile => What::Type(folded_extension(listing::last_part(name))),
-            _ if facts.own_icon => What::Own(pane.shown.0, view.items.path(i).into_owned()),
-            Kind::Folder => What::Folder,
-            Kind::File => What::Type(folded_extension(name)),
-        };
+        let (icon, own_icon) = icon_of(pane.shown, &view.items, scene.sidebar, i);
         let mut out = Prepared {
             name: if view.grid.list {
                 self.list_name(&shown, &columns)?
@@ -813,9 +813,7 @@ impl Renderer {
                 self.name_layout(&shown, &below, view.grid.text_width(), grid::MAX_LINES)?
             },
             icon,
-            own_icon: (facts.kind == Kind::PinnedFolder
-                || facts.kind == Kind::PinnedFile && listing::carries_icon(name))
-            .then(|| What::Pinned(PathBuf::from(listing::os_string(name)))),
+            own_icon,
             starred: can_be_pinned(facts.kind).then(|| {
                 let all = &scene.sidebar.favourites;
                 facts.kind.pinned()
@@ -955,15 +953,9 @@ impl Renderer {
                 items = items.and(self.pane(scene, p));
             }
             if let Some(space) = scene.frame.divider() {
-                self.fill(space, SIDE);
-                let line = Rect {
-                    x: self.snap(space.x + space.w / 2.0),
-                    w: 1.0,
-                    ..space
-                };
-                let hot = scene.hover == Some(Hit::Divider);
-                self.fill(line, if hot { ACCENT } else { FAINT });
+                self.edge(space, scene.hover == Some(Hit::Divider));
             }
+            items = items.and(self.preview(scene));
             self.sidebar(scene);
             self.toolbar(scene);
             self.title(scene);
@@ -995,6 +987,17 @@ impl Renderer {
             self.context.EndDraw(None, None)?;
             items.and(tip)
         }
+    }
+
+    /// A line between two parts of the window that can be dragged.
+    fn edge(&self, space: Rect, hot: bool) {
+        self.fill(space, SIDE);
+        let line = Rect {
+            x: self.snap(space.x + space.w / 2.0),
+            w: 1.0,
+            ..space
+        };
+        self.fill(line, if hot { ACCENT } else { FAINT });
     }
 
     /// The number of the last frame that was handed to the screen.
@@ -1954,6 +1957,22 @@ impl Renderer {
             }
         }
 
+        let r = frame.eye();
+        if scene.hover == Some(Hit::Eye) {
+            self.round(r, 5.0, HOVER_BAR);
+        }
+        // A window with a pane at its right.
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        let rgb = if scene.preview_open { ACCENT } else { TEXT };
+        square(&|p| self.line(p, rgb), x - 7.0, y - 5.5, 14.0, 11.0);
+        let right = Rect {
+            x: x + 1.5,
+            y: y - 3.0,
+            w: 3.5,
+            h: 6.0,
+        };
+        self.fill(right, rgb);
+
         let r = frame.lens();
         if scene.hover == Some(Hit::Lens) {
             self.round(r, 5.0, HOVER_BAR);
@@ -2238,6 +2257,35 @@ pub fn title_of<'a>(items: &'a Listing, sidebar: &Sidebar, i: usize) -> Cow<'a, 
         _ => None,
     };
     title.map_or(name.into(), Cow::Owned)
+}
+
+/// The icon of an item, and a better one to show as soon as it is there.
+pub fn icon_of(
+    shown: &(u64, Location),
+    items: &Listing,
+    sidebar: &Sidebar,
+    i: usize,
+) -> (What, Option<What>) {
+    let facts = items.facts(i);
+    let name = items.name(i);
+    let icon = match facts.kind {
+        Kind::Drive => What::Drive(
+            sidebar
+                .drive(name)
+                .map_or(file_explorer::sidebar::DriveKind::Fixed, |d| d.kind),
+        ),
+        Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
+        Kind::Computer => What::Computer,
+        Kind::PinnedFolder => What::Folder,
+        Kind::PinnedFile => What::Type(folded_extension(listing::last_part(name))),
+        _ if facts.own_icon => What::Own(shown.0, items.path(i).into_owned()),
+        Kind::Folder => What::Folder,
+        Kind::File => What::Type(folded_extension(name)),
+    };
+    let own = facts.kind == Kind::PinnedFolder
+        || facts.kind == Kind::PinnedFile && listing::carries_icon(name);
+    let own = own.then(|| What::Pinned(PathBuf::from(listing::os_string(name))));
+    (icon, own)
 }
 
 fn square(line: &impl Fn(&[(f32, f32)]), x: f32, y: f32, w: f32, h: f32) {

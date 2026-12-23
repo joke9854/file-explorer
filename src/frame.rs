@@ -17,6 +17,16 @@ const SECOND_PANE: f32 = 220.0;
 const PANE_TITLE: f32 = 28.0;
 const SEARCH: f32 = 38.0;
 const DIVIDER: f32 = 7.0;
+/// The preview pane when nobody has changed its width.
+pub const PREVIEW: f32 = 320.0;
+const NARROWEST_PREVIEW: f32 = 180.0;
+/// How much wider the window must be for the sidebar with a preview beside the items. The items may
+/// get narrower than they are without one.
+const WITH_PREVIEW: f32 = 260.0;
+/// The items get this much at least; with less, there is no preview.
+const LEAST_ITEMS: f32 = 220.0;
+/// The icon in the preview pane.
+pub const PREVIEW_ICON: f32 = 96.0;
 const NARROWEST_PANE: f32 = 150.0;
 const BUTTON: f32 = 32.0;
 const PATH_LEFT: f32 = 124.0;
@@ -36,6 +46,8 @@ pub struct Frame {
     pub height: f32,
     /// The part of the room that the left one of two panes gets; `None` with a single pane.
     pub split: Option<f32>,
+    /// The width someone wants for the preview pane, while that is open.
+    pub preview: Option<f32>,
 }
 
 /// Where the parts of one pane are.
@@ -156,11 +168,14 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 
 impl Frame {
     pub fn sidebar(&self) -> Rect {
-        let more = if self.split.is_some() {
+        let mut more = if self.split.is_some() {
             SECOND_PANE
         } else {
             0.0
         };
+        if self.preview.is_some() {
+            more += WITH_PREVIEW;
+        }
         let w = if self.width >= SIDEBAR_FROM + more {
             SIDEBAR
         } else {
@@ -172,7 +187,39 @@ impl Frame {
     /// Everything the panes share.
     fn room(&self) -> Rect {
         let x = self.sidebar().w;
-        rect(x, TOP, self.width - x, self.height - TOP)
+        let end = self.preview_edge().map_or(self.width, |r| r.x);
+        rect(x, TOP, end - x, self.height - TOP)
+    }
+
+    fn preview_width(&self) -> Option<f32> {
+        let least = match self.split {
+            Some(_) => 2.0 * NARROWEST_PANE + DIVIDER,
+            None => LEAST_ITEMS,
+        };
+        let most = self.width - self.sidebar().w - least - DIVIDER;
+        let wanted = self.preview?;
+        (most >= NARROWEST_PREVIEW).then(|| wanted.round().clamp(NARROWEST_PREVIEW, most))
+    }
+
+    /// The preview pane, if it is open and there is room for it.
+    pub fn preview(&self) -> Option<Rect> {
+        let w = self.preview_width()?;
+        Some(rect(self.width - w, TOP, w, self.height - TOP))
+    }
+
+    /// The line at the left of the preview pane, which can be dragged.
+    pub fn preview_edge(&self) -> Option<Rect> {
+        let x = self.width - self.preview_width()? - DIVIDER;
+        Some(rect(x, TOP, DIVIDER, self.height - TOP))
+    }
+
+    /// The width of the preview pane when its left edge is dragged to `x`.
+    pub fn preview_at(&self, x: f32) -> f32 {
+        let wanted = Frame {
+            preview: Some(self.width - x - DIVIDER),
+            ..*self
+        };
+        wanted.preview_width().unwrap_or(PREVIEW)
     }
 
     /// The width for both panes together, without the line between them.
@@ -252,9 +299,18 @@ impl Frame {
         }
     }
 
+    /// Opens and closes the preview pane.
+    pub fn eye(&self) -> Rect {
+        let next = self.lens();
+        Rect {
+            x: next.x - BUTTON - 4.0,
+            ..next
+        }
+    }
+
     /// The path bar, with room for the number of items beside it.
     pub fn path(&self, count_width: f32) -> Rect {
-        let right = self.lens().x - 12.0 - count_width;
+        let right = self.eye().x - 12.0 - count_width;
         rect(PATH_LEFT, TITLE + 7.0, right - 12.0 - PATH_LEFT, 30.0)
     }
 }
@@ -413,6 +469,7 @@ mod tests {
                 width: 900.0,
                 height,
                 split: Some(0.2),
+                preview: None,
             };
             frame.pane(0).without_header().with_footer()
         };
@@ -532,6 +589,7 @@ mod tests {
                     width,
                     height,
                     split,
+                    preview: None,
                 };
                 let before = f.pane(0);
                 assert_eq!(before.search_parts(), None);
@@ -560,6 +618,7 @@ mod tests {
                     width,
                     height,
                     split,
+                    preview: None,
                 };
                 let (a, b) = (f.pane(0), f.pane(1));
                 for r in [
@@ -585,6 +644,7 @@ mod tests {
             width: 1200.0,
             height: 700.0,
             split: Some(0.5),
+            preview: None,
         };
         for x in [-100.0, 420.0, 700.0, 5000.0] {
             f.split = Some(f.split_at(x));
@@ -599,5 +659,35 @@ mod tests {
         assert_eq!(f.divider().unwrap().x, 700.0);
         f.split = None;
         assert_eq!((f.divider(), f.pane(0).title.h), (None, 0.0));
+    }
+
+    #[test]
+    fn the_preview_takes_its_room_from_the_items() {
+        let of = |width, split, preview| Frame {
+            width,
+            height: 700.0,
+            split,
+            preview,
+        };
+        for split in [None, Some(0.5)] {
+            for width in [400.0, 560.0, 900.0, 1536.0] {
+                for wanted in [0.0, 320.0, 5000.0] {
+                    let f = of(width, split, Some(wanted));
+                    let last = f.pane(split.is_some() as usize);
+                    let end = last.header.x + last.header.w;
+                    let Some(r) = f.preview() else {
+                        assert!(width < 560.0 && end == width);
+                        continue;
+                    };
+                    let edge = f.preview_edge().unwrap();
+                    assert_eq!((end, edge.x + edge.w, r.x + r.w), (edge.x, r.x, width));
+                    assert!(r.w >= NARROWEST_PREVIEW && f.pane(0).header.w >= NARROWEST_PANE);
+                    assert_eq!(f.preview_at(edge.x), r.w);
+                }
+            }
+        }
+        assert_eq!(of(1536.0, None, Some(320.0)).preview().unwrap().w, 320.0);
+        assert_eq!(of(1536.0, None, None).preview(), None);
+        assert_eq!(of(1536.0, None, Some(320.0)).sidebar().w, SIDEBAR);
     }
 }

@@ -62,30 +62,182 @@ fn spans(old: u32, new: u32) -> Vec<(usize, Vec<f32>)> {
 
 /// Makes a picture smaller in one go, and a little sharper, since small ones look soft.
 pub fn shrink(pixels: &[u8], old: (u32, u32), new: (u32, u32)) -> Vec<u8> {
-    let columns = spans(old.0, new.0);
-    let row_bytes = old.0 as usize * 4;
-    let mut small = Vec::with_capacity(new.0 as usize * new.1 as usize);
-    let mut sums = vec![0f32; row_bytes];
-    for (first, parts) in spans(old.1, new.1) {
-        sums.fill(0.0);
-        let rows = pixels.chunks_exact(row_bytes).skip(first);
-        for (row, down) in rows.zip(&parts) {
-            for (sum, v) in sums.iter_mut().zip(row) {
-                *sum += *v as f32 * down;
+    let mut shrinker = Shrinker::new(old, new);
+    let rows = pixels.chunks_exact(old.0 as usize * 4);
+    rows.for_each(|row| shrinker.row(row));
+    shrinker.finish()
+}
+
+/// The same for a picture that arrives row by row, so that a huge one never has to be in memory.
+pub struct Shrinker {
+    /// So many pixels to each side are averaged first where there are far more than needed. This
+    /// takes a fraction of the time and looks the same.
+    block: usize,
+    width: usize,
+    /// The sums of the rows of a block so far, and how many rows that were.
+    sums: Vec<[u32; 4]>,
+    summed: usize,
+    columns: Vec<(usize, Vec<f32>)>,
+    /// The parts of the new rows, and which old row comes next.
+    rows: Vec<(usize, Vec<f32>)>,
+    next: usize,
+    /// The new rows as far as they are known. Those before `done` are complete.
+    small: Vec<[f32; 4]>,
+    done: usize,
+}
+
+impl Shrinker {
+    pub fn new(old: (u32, u32), new: (u32, u32)) -> Self {
+        /// How many pixels for each new one are left for Lanczos.
+        const SPARE: u32 = 4;
+        let block = (old.0 / new.0).min(old.1 / new.1) / SPARE;
+        let block = block.max(1);
+        let (w, h) = (old.0.div_ceil(block), old.1.div_ceil(block));
+        Shrinker {
+            block: block as usize,
+            width: old.0 as usize,
+            sums: vec![[0; 4]; if block > 1 { w as usize } else { 0 }],
+            summed: 0,
+            columns: spans(w, new.0),
+            rows: spans(h, new.1),
+            next: 0,
+            small: vec![[0.0; 4]; new.0 as usize * new.1 as usize],
+            done: 0,
+        }
+    }
+
+    /// Takes the next row.
+    pub fn row(&mut self, row: &[u8]) {
+        let pixels = row.as_chunks::<4>().0;
+        if self.block == 1 {
+            let columns = std::mem::take(&mut self.columns);
+            let reduced = columns.iter().map(|(first, parts)| {
+                let mut out = [0f32; 4];
+                for (pixel, part) in pixels[*first..].iter().zip(parts) {
+                    for c in 0..4 {
+                        out[c] += pixel[c] as f32 * part;
+                    }
+                }
+                out
+            });
+            let reduced: Vec<[f32; 4]> = reduced.collect();
+            self.columns = columns;
+            return self.add(&reduced);
+        }
+        for (sum, block) in self.sums.iter_mut().zip(pixels.chunks(self.block)) {
+            for pixel in block {
+                for c in 0..4 {
+                    sum[c] += pixel[c] as u32;
+                }
             }
         }
-        let sums = sums.as_chunks::<4>().0;
-        small.extend(columns.iter().map(|(first, parts)| {
+        self.summed += 1;
+        if self.summed == self.block {
+            self.end_block();
+        }
+    }
+
+    fn end_block(&mut self) {
+        let mut row = Vec::with_capacity(self.sums.len());
+        for (n, sum) in self.sums.iter_mut().enumerate() {
+            let across = self.block.min(self.width - n * self.block);
+            let count = (across * self.summed) as f32;
+            row.push(sum.map(|s| s as f32 / count));
+            *sum = [0; 4];
+        }
+        self.summed = 0;
+        let reduced = self.columns.iter().map(|(first, parts)| {
             let mut out = [0f32; 4];
-            for (pixel, across) in sums[*first..].iter().zip(parts) {
+            for (pixel, part) in row[*first..].iter().zip(parts) {
                 for c in 0..4 {
-                    out[c] += pixel[c] * across;
+                    out[c] += pixel[c] * part;
                 }
             }
             out
-        }));
+        });
+        let reduced: Vec<[f32; 4]> = reduced.collect();
+        self.add(&reduced);
     }
-    sharpen(&small, new.0 as usize)
+
+    /// Adds a row that has its new width already to the new rows it is part of.
+    fn add(&mut self, reduced: &[[f32; 4]]) {
+        let at = self.next;
+        self.next += 1;
+        let width = reduced.len();
+        for (n, (first, parts)) in self.rows.iter().enumerate().skip(self.done) {
+            if *first > at {
+                break;
+            }
+            let Some(part) = parts.get(at - first) else {
+                self.done = n + 1;
+                continue;
+            };
+            let row = &mut self.small[n * width..][..width];
+            for (sum, v) in row.iter_mut().zip(reduced) {
+                for c in 0..4 {
+                    sum[c] += v[c] * part;
+                }
+            }
+        }
+    }
+
+    pub fn finish(mut self) -> Vec<u8> {
+        if self.summed > 0 {
+            self.end_block();
+        }
+        sharpen(&self.small, self.columns.len())
+    }
+}
+
+/// The largest size that fits in a box with the same proportions. Small pictures keep their size.
+pub fn fit_box(width: u32, height: u32, room: (u32, u32)) -> (u32, u32) {
+    if width <= room.0 && height <= room.1 {
+        return (width, height);
+    }
+    let (w, h) = (width as u64, height as u64);
+    let (rw, rh) = (room.0.max(1) as u64, room.1.max(1) as u64);
+    let part = |n: u64, by: u64, of: u64| ((n * by + of / 2) / of).max(1) as u32;
+    if w * rh >= h * rw {
+        (rw as u32, part(h, rw, w).min(rh as u32))
+    } else {
+        (part(w, rh, h).min(rw as u32), rh as u32)
+    }
+}
+
+/// Whether width and height change places for a picture to be upright. The number from 1 to 8 is what
+/// a camera writes about how it was held.
+pub fn is_on_its_side(orientation: u16) -> bool {
+    (5..=8).contains(&orientation)
+}
+
+/// Turns and mirrors a picture so that it is upright.
+pub fn upright(pixels: Vec<u8>, width: u32, height: u32, orientation: u16) -> (Vec<u8>, u32, u32) {
+    if !(2..=8).contains(&orientation) {
+        return (pixels, width, height);
+    }
+    let (w, h) = (width as usize, height as usize);
+    let old = pixels.as_chunks::<4>().0;
+    let (new_w, new_h) = if is_on_its_side(orientation) {
+        (h, w)
+    } else {
+        (w, h)
+    };
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..new_h {
+        for x in 0..new_w {
+            let (from_x, from_y) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            out.extend(old[from_y * w + from_x]);
+        }
+    }
+    (out, new_w as u32, new_h as u32)
 }
 
 /// Adds a part of the difference to a slightly blurred copy. More than this looks grainy, and
@@ -133,6 +285,57 @@ mod tests {
         assert_eq!(fit(100, 50, 256), (100, 50));
         assert_eq!(fit(1024, 1, 256), (256, 1));
         assert_eq!(fit(256, 256, 256), (256, 256));
+    }
+
+    #[test]
+    fn fits_in_a_box() {
+        assert_eq!(fit_box(4000, 3000, (400, 400)), (400, 300));
+        assert_eq!(fit_box(3000, 4000, (400, 400)), (300, 400));
+        assert_eq!(fit_box(4000, 3000, (1000, 300)), (400, 300));
+        assert_eq!(fit_box(300, 200, (400, 400)), (300, 200));
+        assert_eq!(fit_box(100_000, 1, (400, 10)), (400, 1));
+        assert_eq!(fit_box(u32::MAX, u32::MAX, (0, 0)), (1, 1));
+    }
+
+    #[test]
+    fn turns_pictures_upright() {
+        // A picture of 3 by 2, whose pixels are numbered in the order they should be seen in, as
+        // a camera held in each of the eight ways stores it.
+        let stored: [(&[u8], u32); 8] = [
+            (&[1, 2, 3, 4, 5, 6], 3),
+            (&[3, 2, 1, 6, 5, 4], 3),
+            (&[6, 5, 4, 3, 2, 1], 3),
+            (&[4, 5, 6, 1, 2, 3], 3),
+            (&[1, 4, 2, 5, 3, 6], 2),
+            (&[3, 6, 2, 5, 1, 4], 2),
+            (&[6, 3, 5, 2, 4, 1], 2),
+            (&[4, 1, 5, 2, 6, 3], 2),
+        ];
+        for (n, (pixels, width)) in stored.into_iter().enumerate() {
+            let height = 6 / width;
+            let four: Vec<u8> = pixels.iter().flat_map(|&v| [v; 4]).collect();
+            let (out, w, h) = upright(four, width, height, n as u16 + 1);
+            let seen: Vec<u8> = out.iter().step_by(4).copied().collect();
+            assert_eq!((w, h, seen), (3, 2, vec![1, 2, 3, 4, 5, 6]), "{}", n + 1);
+        }
+    }
+
+    #[test]
+    fn huge_pictures_are_averaged_first() {
+        // Dark on the left and bright on the right, with sizes that no block fits exactly.
+        let (w, h) = (4001, 1003);
+        let mut shrinker = Shrinker::new((w, h), (100, 25));
+        assert!(shrinker.block == 10 && shrinker.sums.len() == 401);
+        let row: Vec<u8> = (0..w)
+            .flat_map(|x| [if x < w / 2 { 50 } else { 200 }, 0, 0, 255])
+            .collect();
+        (0..h).for_each(|_| shrinker.row(&row));
+        let small = shrinker.finish();
+        assert_eq!(small.len(), 100 * 25 * 4);
+        for row in small.chunks(400) {
+            assert!(row[47 * 4] < 60 && row[52 * 4] > 190);
+            assert!(row.chunks(4).all(|p| p[3] == 255 && p[1] == 0));
+        }
     }
 
     #[test]

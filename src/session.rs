@@ -23,6 +23,9 @@ pub struct Session {
     pub show_hidden: bool,
     /// Whether to start with these tabs instead of the Home page.
     pub restore: bool,
+    /// Whether the preview pane is open, and its width if someone changed it.
+    pub preview: bool,
+    pub preview_width: Option<f32>,
     /// The usual folders as Windows named them the last time. Asking again takes a while, and
     /// the first picture does not wait for it.
     pub places: Vec<Place>,
@@ -121,6 +124,14 @@ impl Session {
         let hidden = if self.show_hidden { "yes" } else { "no" };
         let start = if self.restore { "tabs" } else { "home" };
         let _ = writeln!(out, "hidden {hidden}\nstart {start}");
+        if self.preview || self.preview_width.is_some() {
+            let how = if self.preview { "open" } else { "closed" };
+            let _ = write!(out, "preview {how}");
+            let _ = match self.preview_width {
+                Some(w) => writeln!(out, " {w}"),
+                None => writeln!(out),
+            };
+        }
         for p in &self.places {
             let name: Vec<u16> = p.name.encode_utf16().collect();
             let path = wide(p.path.as_os_str());
@@ -157,6 +168,11 @@ impl Session {
                 "window" => out.window = Window::read(rest),
                 "hidden" => out.show_hidden = rest == "yes",
                 "start" => out.restore = rest == "tabs",
+                "preview" => {
+                    let (how, width) = rest.split_once(' ').unwrap_or((rest, ""));
+                    out.preview = how == "open";
+                    out.preview_width = number(width, 50.0, 10_000.0);
+                }
                 "place" if out.places.len() < MOST_PLACES => {
                     if let Some((name, path)) = rest.split_once('\t').filter(|p| !p.1.is_empty()) {
                         out.places.push(Place {
@@ -359,6 +375,8 @@ mod tests {
             }),
             show_hidden: true,
             restore: true,
+            preview: true,
+            preview_width: Some(412.5),
             places: vec![Place {
                 name: "Documenti è".into(),
                 path: r"C:\Users\a b\Documents".into(),

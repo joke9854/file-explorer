@@ -1,0 +1,513 @@
+//! Videos and sounds, played by the Media Engine of Windows. Sound goes straight to the speakers,
+//! and frames go to the window one at a time, already as small as they are shown.
+
+use std::ffi::c_void;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{E_FAIL, HMODULE, RECT, S_OK};
+use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Imaging::*;
+use windows::Win32::Media::MediaFoundation::*;
+use windows::Win32::Storage::EnhancedStorage::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::PropertiesSystem::*;
+use windows::core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Result, implement, s, w};
+
+use super::Out;
+use super::files;
+use crate::win::system::{attributes, terminated};
+use file_explorer::listing;
+use file_explorer::messages::{Ask, Pixels, Tell, Why};
+use file_explorer::picture;
+
+/// How often the time is told.
+const TELLS: Duration = Duration::from_millis(200);
+/// How often to look for a new frame. Windows waits a little longer than it is told to.
+const LOOKS: Duration = Duration::from_millis(4);
+
+type Facts = ((u32, u32), f64);
+
+/// Dimensions and length, as Windows knows them without playing. Zero if it does not.
+pub fn facts(path: &Path) -> std::result::Result<Facts, Why> {
+    if listing::only_online(attributes(path).ok_or(Why::Unreadable)?) {
+        return Err(Why::Online);
+    }
+    let name = terminated(path.as_os_str());
+    let store: Result<IPropertyStore> =
+        unsafe { SHGetPropertyStoreFromParsingName(PCWSTR(name.as_ptr()), None, GPS_BESTEFFORT) };
+    let Ok(store) = store else {
+        return Ok(((0, 0), 0.0));
+    };
+    let get = |key| unsafe { store.GetValue(key) }.unwrap_or_default();
+    let number = |key| u32::try_from(&get(key)).unwrap_or(0);
+    let ticks = u64::try_from(&get(&PKEY_Media_Duration)).unwrap_or(0);
+    let size = (
+        number(&PKEY_Video_FrameWidth),
+        number(&PKEY_Video_FrameHeight),
+    );
+    let turned = matches!(number(&PKEY_Video_Orientation), 90 | 270);
+    let size = if turned { (size.1, size.0) } else { size };
+    Ok((size, ticks as f64 / 1e7))
+}
+
+pub enum Input {
+    Ask(Ask),
+    /// What the engine has to say: the event and its first value.
+    Event(u64, u32, usize),
+}
+
+#[implement(IMFMediaEngineNotify)]
+struct Notify(u64, Sender<Input>);
+
+impl IMFMediaEngineNotify_Impl for Notify_Impl {
+    fn EventNotify(&self, event: u32, param1: usize, _: u32) -> Result<()> {
+        let _ = self.1.send(Input::Event(self.0, event, param1));
+        Ok(())
+    }
+}
+
+/// Runs until the helper ends.
+pub fn run(asks: Receiver<Input>, back: Sender<Input>, out: &Out) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let mut playing: Option<Playing> = None;
+    loop {
+        let wait = playing
+            .as_ref()
+            .map_or(Duration::from_secs(3600), |p| p.wait());
+        let first = match asks.recv_timeout(wait) {
+            Ok(first) => Some(first),
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // Of many places to go to, while the mouse drags, only the last one counts.
+        let mut seek = None;
+        for input in first.into_iter().chain(asks.try_iter()) {
+            match input {
+                Input::Ask(Ask::Play {
+                    ticket,
+                    path,
+                    room,
+                    volume,
+                    video,
+                }) => {
+                    seek = None;
+                    // The old one first, so that there is never more than one.
+                    drop(playing.take());
+                    out.tell(Tell::Began(ticket));
+                    let path = super::to_path(&path);
+                    match Playing::start(ticket, &path, room, volume, video, &back) {
+                        Ok(new) => playing = Some(new),
+                        Err(why) => out.tell(Tell::Failed { ticket, why }),
+                    }
+                }
+                Input::Ask(Ask::Stop) => playing = None,
+                Input::Ask(Ask::Seek(to)) => seek = Some(to),
+                Input::Ask(ask) => {
+                    if let Some(p) = &mut playing {
+                        p.asked(ask);
+                    }
+                }
+                Input::Event(ticket, event, value) => {
+                    if let Some(p) = playing.as_mut().filter(|p| p.ticket == ticket)
+                        && let Err(why) = p.happened(event, value)
+                    {
+                        playing = None;
+                        out.tell(Tell::Failed { ticket, why });
+                    }
+                }
+            }
+        }
+        if let Some(p) = &mut playing {
+            if let Some(to) = seek {
+                p.seek(to);
+            }
+            p.step(out);
+        }
+    }
+}
+
+struct Playing {
+    ticket: u64,
+    engine: IMFMediaEngine,
+    graphics: Graphics,
+    room: (u32, u32),
+    /// Of the video, once it is known.
+    size: (u32, u32),
+    /// Where to go as soon as that is possible.
+    first: Option<f64>,
+    ready: bool,
+    /// Whether the window has shown the last frame.
+    taken: bool,
+    /// Whether to send the frame again, for another size.
+    again: bool,
+    /// The state changed, or the time was told so long ago.
+    news: bool,
+    told: Instant,
+}
+
+impl Drop for Playing {
+    fn drop(&mut self) {
+        let _ = unsafe { self.engine.Shutdown() };
+    }
+}
+
+/// Media Foundation is only loaded when something is played for the first time.
+fn start_up() -> Result<()> {
+    type Start = unsafe extern "system" fn(u32, u32) -> HRESULT;
+    let start = super::function(w!("mfplat.dll"), s!("MFStartup")).ok_or(E_FAIL)?;
+    // It counts how often it was called, and the helper ends without counting down.
+    unsafe {
+        let start: Start = std::mem::transmute(start);
+        start(MF_VERSION, MFSTARTUP_FULL).ok()
+    }
+}
+
+fn new_attributes() -> Result<IMFAttributes> {
+    type Create = unsafe extern "system" fn(*mut *mut c_void, u32) -> HRESULT;
+    let create = super::function(w!("mfplat.dll"), s!("MFCreateAttributes")).ok_or(E_FAIL)?;
+    let mut out = std::ptr::null_mut();
+    unsafe {
+        let create: Create = std::mem::transmute(create);
+        create(&mut out, 4).ok()?;
+        Ok(IMFAttributes::from_raw(out))
+    }
+}
+
+fn byte_stream(stream: &IStream) -> Result<IMFByteStream> {
+    type Create = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> HRESULT;
+    let create = super::function(w!("mfplat.dll"), s!("MFCreateMFByteStreamOnStream"));
+    let mut out = std::ptr::null_mut();
+    unsafe {
+        let create: Create = std::mem::transmute(create.ok_or(E_FAIL)?);
+        create(stream.as_raw(), &mut out).ok()?;
+        Ok(IMFByteStream::from_raw(out))
+    }
+}
+
+impl Playing {
+    fn start(
+        ticket: u64,
+        path: &Path,
+        room: (u32, u32),
+        volume: f32,
+        video: bool,
+        back: &Sender<Input>,
+    ) -> std::result::Result<Playing, Why> {
+        let stream = files::open(path)?;
+        let make = |graphics: Graphics| unsafe {
+            start_up()?;
+            let wishes = new_attributes()?;
+            let notify: IMFMediaEngineNotify = Notify(ticket, back.clone()).into();
+            wishes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
+            let format = DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32;
+            wishes.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, format)?;
+            if let Graphics::Card { manager, .. } = &graphics {
+                wishes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, manager)?;
+            }
+            let class: IMFMediaEngineClassFactory =
+                CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
+            let how = if video {
+                0
+            } else {
+                MF_MEDIA_ENGINE_AUDIOONLY.0 as u32
+            };
+            let engine = class.CreateInstance(how, &wishes)?;
+            let playing = Playing {
+                ticket,
+                engine,
+                graphics,
+                room,
+                size: (0, 0),
+                first: None,
+                ready: false,
+                taken: true,
+                again: false,
+                news: true,
+                told: Instant::now(),
+            };
+            let engine = &playing.engine;
+            engine.SetVolume(volume.clamp(0.0, 1.0) as f64)?;
+            // The name only helps to recognise the kind of file.
+            let name = BSTR::from(path.to_string_lossy().as_ref());
+            engine
+                .cast::<IMFMediaEngineEx>()?
+                .SetSourceFromByteStream(&byte_stream(&stream)?, &name)?;
+            engine.Play()?;
+            Ok::<_, windows::core::Error>(playing)
+        };
+        let graphics = if video {
+            Graphics::card().unwrap_or(Graphics::None)
+        } else {
+            Graphics::None
+        };
+        // Editions of Windows without media features do not have the engine.
+        make(graphics).map_err(|_| Why::Unknown)
+    }
+
+    fn wait(&self) -> Duration {
+        let paused = unsafe { self.engine.IsPaused() }.as_bool();
+        if self.size.0 > 0 && self.taken && (!paused || self.again) {
+            LOOKS
+        } else if paused && !self.news {
+            // A frame may still come after going somewhere while paused.
+            Duration::from_millis(40)
+        } else {
+            TELLS / 4
+        }
+    }
+
+    fn asked(&mut self, ask: Ask) {
+        unsafe {
+            let _ = match ask {
+                Ask::Room(w, h) => {
+                    self.room = (w, h);
+                    self.again = true;
+                    Ok(())
+                }
+                Ask::Pause(true) => self.engine.Pause(),
+                Ask::Pause(false) => {
+                    if self.engine.IsEnded().as_bool() {
+                        let _ = self.engine.SetCurrentTime(0.0);
+                    }
+                    self.engine.Play()
+                }
+                Ask::Volume(v) => self.engine.SetVolume(v.clamp(0.0, 1.0) as f64),
+                Ask::Taken => {
+                    self.taken = true;
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
+        }
+        self.news = true;
+    }
+
+    fn seek(&mut self, to: f64) {
+        if self.ready {
+            let _ = unsafe { self.engine.SetCurrentTime(to.max(0.0)) };
+        } else {
+            self.first = Some(to);
+        }
+        self.news = true;
+    }
+
+    fn happened(&mut self, event: u32, value: usize) -> std::result::Result<(), Why> {
+        match MF_MEDIA_ENGINE_EVENT(event as _) {
+            MF_MEDIA_ENGINE_EVENT_ERROR => {
+                let unknown = value == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
+                return Err(if unknown { Why::Unknown } else { Why::Damaged });
+            }
+            MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA => {
+                self.ready = true;
+                let (mut w, mut h) = (0, 0);
+                unsafe {
+                    if self.engine.HasVideo().as_bool() {
+                        let _ = self.engine.GetNativeVideoSize(Some(&mut w), Some(&mut h));
+                    }
+                }
+                self.size = if h > 0 { (w, h) } else { (0, 0) };
+                if let Some(to) = self.first.take() {
+                    self.seek(to);
+                }
+            }
+            MF_MEDIA_ENGINE_EVENT_TIMEUPDATE => return Ok(()),
+            _ => {}
+        }
+        self.news = true;
+        Ok(())
+    }
+
+    /// Sends what is new: a frame, and the time now and then.
+    fn step(&mut self, out: &Out) {
+        if self.size.0 > 0 && self.taken {
+            let mut time = 0i64;
+            // The usual way does not tell whether there is a new frame.
+            let new = unsafe {
+                (self.engine.vtable().OnVideoStreamTick)(self.engine.as_raw(), &mut time) == S_OK
+            };
+            if new || self.again {
+                let size = picture::fit_box(self.size.0, self.size.1, self.room);
+                if let Ok(pixels) = self.graphics.frame(&self.engine, size) {
+                    let ticket = self.ticket;
+                    out.tell(Tell::Frame { ticket, pixels });
+                    self.taken = false;
+                }
+                self.again = false;
+            }
+        }
+        let playing =
+            unsafe { !self.engine.IsPaused().as_bool() && !self.engine.IsEnded().as_bool() };
+        if self.news || (playing && self.told.elapsed() >= TELLS) {
+            self.news = false;
+            self.told = Instant::now();
+            let number = |v: f64| if v.is_finite() { v } else { 0.0 };
+            out.tell(Tell::Playing {
+                ticket: self.ticket,
+                at: number(unsafe { self.engine.GetCurrentTime() }),
+                seconds: number(unsafe { self.engine.GetDuration() }),
+                playing,
+                video: self.size.0 > 0,
+            });
+        }
+    }
+}
+
+/// How frames are made.
+enum Graphics {
+    /// The graphics card decodes and shrinks them.
+    Card {
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        manager: IMFDXGIDeviceManager,
+        /// Where a frame is drawn, and a copy that can be read, with their size.
+        kept: Option<(ID3D11Texture2D, ID3D11Texture2D, (u32, u32))>,
+    },
+    /// Without one that can do that, Windows does it in ordinary memory.
+    None,
+}
+
+impl Graphics {
+    fn card() -> Result<Graphics> {
+        type Create = unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> HRESULT;
+        unsafe {
+            let (mut device, mut context) = (None, None);
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )?;
+            let device: ID3D11Device = device.ok_or(E_FAIL)?;
+            let context: ID3D11DeviceContext = context.ok_or(E_FAIL)?;
+            // The engine uses it from threads of its own.
+            let _ = context
+                .cast::<ID3D11Multithread>()?
+                .SetMultithreadProtected(true);
+            let create = super::function(w!("mfplat.dll"), s!("MFCreateDXGIDeviceManager"));
+            let create: Create = std::mem::transmute(create.ok_or(E_FAIL)?);
+            let (mut token, mut manager) = (0, std::ptr::null_mut());
+            create(&mut token, &mut manager).ok()?;
+            let manager = IMFDXGIDeviceManager::from_raw(manager);
+            manager.ResetDevice(&device, token)?;
+            Ok(Graphics::Card {
+                device,
+                context,
+                manager,
+                kept: None,
+            })
+        }
+    }
+
+    fn frame(&mut self, engine: &IMFMediaEngine, size: (u32, u32)) -> Result<Pixels> {
+        let (width, height) = size;
+        let whole = RECT {
+            right: width as i32,
+            bottom: height as i32,
+            ..Default::default()
+        };
+        let row = width as usize * 4;
+        let mut bytes = Vec::with_capacity(row * height as usize);
+        let black = MFARGB {
+            rgbAlpha: 255,
+            ..Default::default()
+        };
+        unsafe {
+            match self {
+                Graphics::Card {
+                    device,
+                    context,
+                    kept,
+                    ..
+                } => {
+                    if kept.as_ref().is_none_or(|k| k.2 != size) {
+                        *kept = Some((
+                            texture(device, size, false)?,
+                            texture(device, size, true)?,
+                            size,
+                        ));
+                    }
+                    let Some((drawn, copy, _)) = kept else {
+                        return Err(E_FAIL.into());
+                    };
+                    let to: IUnknown = drawn.cast()?;
+                    engine.TransferVideoFrame(&to, None, &whole, Some(&black))?;
+                    context.CopyResource(&*copy, &*drawn);
+                    let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                    context.Map(&*copy, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                    for y in 0..height as usize {
+                        let start = map.pData.cast::<u8>().add(y * map.RowPitch as usize);
+                        bytes.extend_from_slice(std::slice::from_raw_parts(start, row));
+                    }
+                    context.Unmap(&*copy, 0);
+                }
+                Graphics::None => {
+                    let factory: IWICImagingFactory =
+                        CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+                    let bitmap = factory.CreateBitmap(
+                        width,
+                        height,
+                        &GUID_WICPixelFormat32bppPBGRA,
+                        WICBitmapCacheOnDemand,
+                    )?;
+                    let to: IUnknown = bitmap.cast()?;
+                    engine.TransferVideoFrame(&to, None, &whole, Some(&black))?;
+                    bytes.resize(row * height as usize, 0);
+                    bitmap.CopyPixels(std::ptr::null(), width * 4, &mut bytes)?;
+                }
+            }
+        }
+        // Videos are never see-through, whatever the frame says.
+        bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p[3] = 255);
+        Ok(Pixels {
+            width,
+            height,
+            bytes,
+        })
+    }
+}
+
+fn texture(device: &ID3D11Device, size: (u32, u32), copy: bool) -> Result<ID3D11Texture2D> {
+    let shape = D3D11_TEXTURE2D_DESC {
+        Width: size.0,
+        Height: size.1,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: if copy {
+            D3D11_USAGE_STAGING
+        } else {
+            D3D11_USAGE_DEFAULT
+        },
+        BindFlags: if copy {
+            0
+        } else {
+            (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32
+        },
+        CPUAccessFlags: if copy {
+            D3D11_CPU_ACCESS_READ.0 as u32
+        } else {
+            0
+        },
+        MiscFlags: 0,
+    };
+    let mut out = None;
+    unsafe { device.CreateTexture2D(&shape, None, Some(&mut out))? };
+    out.ok_or_else(|| E_FAIL.into())
+}

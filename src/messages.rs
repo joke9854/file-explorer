@@ -1,0 +1,576 @@
+//! What the window and its helper say to each other. The helper is another process of this program,
+//! which opens pictures, documents and videos for the preview pane, so that a damaged file or a bad
+//! codec can at worst end the helper. Nothing it says is trusted: whatever does not add up is `None`.
+
+use std::io::{self, Read, Write};
+
+/// Pixels of four bytes: blue, green, red and alpha, already multiplied by alpha.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: Vec<u8>,
+}
+
+/// What the window asks for. `ticket` comes back with the answer. A new file replaces the last one.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// A picture that fits in this room, in real pixels, but is never enlarged.
+    Picture {
+        ticket: u64,
+        path: Vec<u16>,
+        room: (u32, u32),
+    },
+    /// The size and length of a video or sound.
+    Facts {
+        ticket: u64,
+        path: Vec<u16>,
+    },
+    Document {
+        ticket: u64,
+        path: Vec<u16>,
+    },
+    /// Pages of the open document with this width, the most urgent first. Replaces the last list.
+    Pages {
+        ticket: u64,
+        width: u32,
+        pages: Vec<u32>,
+    },
+    Play {
+        ticket: u64,
+        path: Vec<u16>,
+        room: (u32, u32),
+        volume: f32,
+        /// Whether it is a video, and not only sound.
+        video: bool,
+    },
+    /// The room for the video has changed.
+    Room(u32, u32),
+    Pause(bool),
+    Seek(f64),
+    Volume(f32),
+    /// The last frame is on screen, and the next one may come.
+    Taken,
+    /// Nothing is needed any more: let go of all files.
+    Stop,
+}
+
+/// Why something cannot be shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Why {
+    Damaged,
+    Password,
+    /// Windows has nothing that understands it.
+    Unknown,
+    TooLarge,
+    /// It is only online, and opening it would download it.
+    Online,
+    /// It is gone, or may not be read.
+    Unreadable,
+}
+
+/// What the helper answers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tell {
+    /// It is there and listens.
+    Ready,
+    /// It has begun with this.
+    Began(u64),
+    Picture {
+        ticket: u64,
+        /// The real size, upright.
+        full: (u32, u32),
+        pixels: Pixels,
+    },
+    /// Zero for whatever is not known.
+    Facts {
+        ticket: u64,
+        size: (u32, u32),
+        seconds: f64,
+    },
+    /// The document is open. The shape of a page is its height divided by its width.
+    Document {
+        ticket: u64,
+        pages: u32,
+        first: f32,
+    },
+    Shapes {
+        ticket: u64,
+        from: u32,
+        shapes: Vec<f32>,
+    },
+    Page {
+        ticket: u64,
+        page: u32,
+        pixels: Pixels,
+    },
+    Frame {
+        ticket: u64,
+        pixels: Pixels,
+    },
+    Playing {
+        ticket: u64,
+        at: f64,
+        seconds: f64,
+        playing: bool,
+        video: bool,
+    },
+    Failed {
+        ticket: u64,
+        why: Why,
+    },
+}
+
+/// No message is longer. A picture that fills a screen of 8K has 130 MB, but no pane is that large.
+const MOST: usize = 96 << 20;
+
+struct Out(Vec<u8>);
+
+impl Out {
+    fn u8(mut self, v: u8) -> Self {
+        self.0.push(v);
+        self
+    }
+    fn u32(mut self, v: u32) -> Self {
+        self.0.extend(v.to_le_bytes());
+        self
+    }
+    fn u64(mut self, v: u64) -> Self {
+        self.0.extend(v.to_le_bytes());
+        self
+    }
+    fn f32(self, v: f32) -> Self {
+        self.u32(v.to_bits())
+    }
+    fn f64(self, v: f64) -> Self {
+        self.u64(v.to_bits())
+    }
+    fn pair(self, v: (u32, u32)) -> Self {
+        self.u32(v.0).u32(v.1)
+    }
+    fn path(mut self, v: &[u16]) -> Self {
+        self = self.u32(v.len() as u32);
+        self.0.extend(v.iter().flat_map(|u| u.to_le_bytes()));
+        self
+    }
+    fn numbers(mut self, v: impl ExactSizeIterator<Item = u32>) -> Self {
+        self = self.u32(v.len() as u32);
+        self.0.extend(v.flat_map(|u| u.to_le_bytes()));
+        self
+    }
+    fn pixels(mut self, v: &Pixels) -> Self {
+        self = self.u32(v.width).u32(v.height);
+        self.0.extend(&v.bytes);
+        self
+    }
+}
+
+struct In<'a>(&'a [u8]);
+
+impl In<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (first, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*first)
+    }
+    fn u8(&mut self) -> Option<u8> {
+        self.take::<1>().map(|b| b[0])
+    }
+    fn flag(&mut self) -> Option<bool> {
+        self.u8().map(|b| b != 0)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
+    fn u64(&mut self) -> Option<u64> {
+        self.take().map(u64::from_le_bytes)
+    }
+    fn f32(&mut self) -> Option<f32> {
+        let v = f32::from_bits(self.u32()?);
+        v.is_finite().then_some(v)
+    }
+    fn f64(&mut self) -> Option<f64> {
+        let v = f64::from_bits(self.u64()?);
+        v.is_finite().then_some(v)
+    }
+    fn pair(&mut self) -> Option<(u32, u32)> {
+        Some((self.u32()?, self.u32()?))
+    }
+    fn path(&mut self) -> Option<Vec<u16>> {
+        let bytes = self.u32()? as usize * 2;
+        let (units, rest) = self.0.split_at_checked(bytes)?;
+        self.0 = rest;
+        let units = units.as_chunks::<2>().0.iter();
+        Some(units.map(|u| u16::from_le_bytes(*u)).collect())
+    }
+    fn numbers(&mut self) -> Option<Vec<u32>> {
+        let count = self.u32()? as usize;
+        if count > self.0.len() / 4 {
+            return None;
+        }
+        (0..count).map(|_| self.u32()).collect()
+    }
+    /// Always the last part of a message.
+    fn pixels(&mut self) -> Option<Pixels> {
+        let (width, height) = self.pair()?;
+        let bytes = std::mem::take(&mut self.0);
+        // No graphics card takes more than this.
+        let sides = 1..=16_384;
+        let sound = sides.contains(&width)
+            && sides.contains(&height)
+            && width as usize * height as usize * 4 == bytes.len();
+        sound.then(|| Pixels {
+            width,
+            height,
+            bytes: bytes.to_vec(),
+        })
+    }
+}
+
+pub trait Message: Sized {
+    fn encode(&self) -> Vec<u8>;
+    fn decode(bytes: &[u8]) -> Option<Self>;
+
+    fn send(&self, to: &mut impl Write) -> io::Result<()> {
+        let bytes = self.encode();
+        to.write_all(&(bytes.len() as u32).to_le_bytes())?;
+        to.write_all(&bytes)?;
+        to.flush()
+    }
+
+    fn receive(from: &mut impl Read) -> io::Result<Self> {
+        let mut length = [0; 4];
+        from.read_exact(&mut length)?;
+        let length = u32::from_le_bytes(length) as usize;
+        let bad = || io::Error::from(io::ErrorKind::InvalidData);
+        if length > MOST {
+            return Err(bad());
+        }
+        let mut bytes = Vec::new();
+        from.take(length as u64).read_to_end(&mut bytes)?;
+        Self::decode(&bytes).ok_or_else(bad)
+    }
+}
+
+impl Message for Ask {
+    fn encode(&self) -> Vec<u8> {
+        let out = Out(Vec::new());
+        match self {
+            Ask::Picture { ticket, path, room } => out.u8(0).u64(*ticket).pair(*room).path(path),
+            Ask::Facts { ticket, path } => out.u8(1).u64(*ticket).path(path),
+            Ask::Document { ticket, path } => out.u8(2).u64(*ticket).path(path),
+            Ask::Pages {
+                ticket,
+                width,
+                pages,
+            } => {
+                let out = out.u8(3).u64(*ticket).u32(*width);
+                out.numbers(pages.iter().copied())
+            }
+            Ask::Play {
+                ticket,
+                path,
+                room,
+                volume,
+                video,
+            } => {
+                let out = out.u8(4).u64(*ticket).pair(*room).f32(*volume);
+                out.u8(*video as u8).path(path)
+            }
+            Ask::Room(w, h) => out.u8(5).pair((*w, *h)),
+            Ask::Pause(yes) => out.u8(6).u8(*yes as u8),
+            Ask::Seek(to) => out.u8(7).f64(*to),
+            Ask::Volume(v) => out.u8(8).f32(*v),
+            Ask::Taken => out.u8(9),
+            Ask::Stop => out.u8(10),
+        }
+        .0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(match b.u8()? {
+            0 => Ask::Picture {
+                ticket: b.u64()?,
+                room: b.pair()?,
+                path: b.path()?,
+            },
+            1 => Ask::Facts {
+                ticket: b.u64()?,
+                path: b.path()?,
+            },
+            2 => Ask::Document {
+                ticket: b.u64()?,
+                path: b.path()?,
+            },
+            3 => Ask::Pages {
+                ticket: b.u64()?,
+                width: b.u32()?,
+                pages: b.numbers()?,
+            },
+            4 => Ask::Play {
+                ticket: b.u64()?,
+                room: b.pair()?,
+                volume: b.f32()?,
+                video: b.flag()?,
+                path: b.path()?,
+            },
+            5 => Ask::Room(b.u32()?, b.u32()?),
+            6 => Ask::Pause(b.flag()?),
+            7 => Ask::Seek(b.f64()?),
+            8 => Ask::Volume(b.f32()?),
+            9 => Ask::Taken,
+            10 => Ask::Stop,
+            _ => return None,
+        })
+    }
+}
+
+const WHYS: [Why; 6] = [
+    Why::Damaged,
+    Why::Password,
+    Why::Unknown,
+    Why::TooLarge,
+    Why::Online,
+    Why::Unreadable,
+];
+
+impl Message for Tell {
+    fn encode(&self) -> Vec<u8> {
+        let out = Out(Vec::new());
+        match self {
+            Tell::Ready => out.u8(0),
+            Tell::Began(ticket) => out.u8(1).u64(*ticket),
+            Tell::Picture {
+                ticket,
+                full,
+                pixels,
+            } => out.u8(2).u64(*ticket).pair(*full).pixels(pixels),
+            Tell::Facts {
+                ticket,
+                size,
+                seconds,
+            } => out.u8(3).u64(*ticket).pair(*size).f64(*seconds),
+            Tell::Document {
+                ticket,
+                pages,
+                first,
+            } => out.u8(4).u64(*ticket).u32(*pages).f32(*first),
+            Tell::Shapes {
+                ticket,
+                from,
+                shapes,
+            } => {
+                let out = out.u8(5).u64(*ticket).u32(*from);
+                out.numbers(shapes.iter().map(|s| s.to_bits()))
+            }
+            Tell::Page {
+                ticket,
+                page,
+                pixels,
+            } => out.u8(6).u64(*ticket).u32(*page).pixels(pixels),
+            Tell::Frame { ticket, pixels } => out.u8(7).u64(*ticket).pixels(pixels),
+            Tell::Playing {
+                ticket,
+                at,
+                seconds,
+                playing,
+                video,
+            } => {
+                let out = out.u8(8).u64(*ticket).f64(*at).f64(*seconds);
+                out.u8(*playing as u8).u8(*video as u8)
+            }
+            Tell::Failed { ticket, why } => {
+                let why = WHYS.iter().position(|w| w == why).unwrap_or(0);
+                out.u8(9).u64(*ticket).u8(why as u8)
+            }
+        }
+        .0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(match b.u8()? {
+            0 => Tell::Ready,
+            1 => Tell::Began(b.u64()?),
+            2 => Tell::Picture {
+                ticket: b.u64()?,
+                full: b.pair()?,
+                pixels: b.pixels()?,
+            },
+            3 => Tell::Facts {
+                ticket: b.u64()?,
+                size: b.pair()?,
+                seconds: b.f64()?,
+            },
+            4 => Tell::Document {
+                ticket: b.u64()?,
+                pages: b.u32()?,
+                first: b.f32()?,
+            },
+            5 => Tell::Shapes {
+                ticket: b.u64()?,
+                from: b.u32()?,
+                shapes: b.numbers()?.into_iter().map(f32::from_bits).collect(),
+            },
+            6 => Tell::Page {
+                ticket: b.u64()?,
+                page: b.u32()?,
+                pixels: b.pixels()?,
+            },
+            7 => Tell::Frame {
+                ticket: b.u64()?,
+                pixels: b.pixels()?,
+            },
+            8 => Tell::Playing {
+                ticket: b.u64()?,
+                at: b.f64()?,
+                seconds: b.f64()?,
+                playing: b.flag()?,
+                video: b.flag()?,
+            },
+            9 => Tell::Failed {
+                ticket: b.u64()?,
+                why: *WHYS.get(b.u8()? as usize)?,
+            },
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn same<M: Message + PartialEq + std::fmt::Debug>(messages: Vec<M>) {
+        let mut pipe = Vec::new();
+        for m in &messages {
+            m.send(&mut pipe).unwrap();
+        }
+        let mut read = &pipe[..];
+        for m in &messages {
+            assert_eq!(&M::receive(&mut read).unwrap(), m);
+        }
+        assert!(M::receive(&mut read).is_err());
+        // Cut off or changed anywhere, a message is refused or means something else, no more.
+        for m in &messages {
+            let bytes = m.encode();
+            for n in 0..bytes.len() {
+                let _ = M::decode(&bytes[..n]);
+                for new in [0, 1, 127, 255] {
+                    let mut bad = bytes.clone();
+                    bad[n] = new;
+                    let _ = M::decode(&bad);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn everything_arrives_as_it_was_sent() {
+        let path: Vec<u16> = vec![67, 58, 92, 0xD800, 0x65E5];
+        let ticket = u64::MAX - 5;
+        same(vec![
+            Ask::Picture {
+                ticket,
+                path: path.clone(),
+                room: (400, 300),
+            },
+            Ask::Facts {
+                ticket,
+                path: path.clone(),
+            },
+            Ask::Document {
+                ticket,
+                path: path.clone(),
+            },
+            Ask::Pages {
+                ticket,
+                width: 400,
+                pages: vec![3, 4, 2],
+            },
+            Ask::Play {
+                ticket,
+                path: path.clone(),
+                room: (1, 2),
+                volume: 0.5,
+                video: true,
+            },
+            Ask::Room(5, 6),
+            Ask::Pause(true),
+            Ask::Seek(12.5),
+            Ask::Volume(0.25),
+            Ask::Taken,
+            Ask::Stop,
+        ]);
+        let pixels = Pixels {
+            width: 2,
+            height: 3,
+            bytes: (0..24).collect(),
+        };
+        let mut tells = vec![
+            Tell::Ready,
+            Tell::Began(ticket),
+            Tell::Picture {
+                ticket,
+                full: (4000, 3000),
+                pixels: pixels.clone(),
+            },
+            Tell::Facts {
+                ticket,
+                size: (1920, 1080),
+                seconds: 61.5,
+            },
+            Tell::Document {
+                ticket,
+                pages: 7,
+                first: 1.414,
+            },
+            Tell::Shapes {
+                ticket,
+                from: 1,
+                shapes: vec![1.0, 0.7],
+            },
+            Tell::Page {
+                ticket,
+                page: 3,
+                pixels: pixels.clone(),
+            },
+            Tell::Frame { ticket, pixels },
+            Tell::Playing {
+                ticket,
+                at: 1.5,
+                seconds: 9.0,
+                playing: true,
+                video: false,
+            },
+        ];
+        tells.extend(WHYS.map(|why| Tell::Failed { ticket, why }));
+        same(tells);
+    }
+
+    #[test]
+    fn lies_are_refused() {
+        let page = |width, height, bytes: usize| {
+            let pixels = Pixels {
+                width,
+                height,
+                bytes: vec![0; bytes],
+            };
+            Tell::decode(&Tell::Frame { ticket: 1, pixels }.encode())
+        };
+        assert!(page(10, 10, 400).is_some());
+        assert!(page(10, 11, 400).is_none() && page(0, 10, 0).is_none());
+        assert!(page(1 << 31, 1 << 31, 0).is_none() && page(100_000, 1, 400_000).is_none());
+        let nan = Tell::Facts {
+            ticket: 1,
+            size: (1, 1),
+            seconds: f64::NAN,
+        };
+        assert_eq!(Tell::decode(&nan.encode()), None);
+        assert!(Tell::receive(&mut &[255u8; 100][..]).is_err());
+        assert!(
+            Ask::decode(&[3, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 255, 255, 255, 255]).is_none()
+        );
+    }
+}

@@ -1,8 +1,10 @@
 //! The window: input, loading folders, and deciding when to draw.
 
 mod folder;
+mod helper;
 mod icons;
 mod pane;
+mod preview;
 mod render;
 mod search;
 mod shell;
@@ -40,6 +42,7 @@ use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
+use file_explorer::messages::Tell;
 use file_explorer::motion::{Clock, Pace};
 use file_explorer::path;
 use file_explorer::session::{self, Session};
@@ -51,9 +54,10 @@ use file_explorer::wheel;
 use folder::{Loaded, Results};
 use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
+use preview::Preview;
 use render::{
-    Bar, EDIT_PAD, Hit, On, PART_GAP, PART_PAD, PATH_BAR, PaneScene, Renderer, Scene, SearchScene,
-    search_box,
+    Bar, EDIT_PAD, Hit, InPreview, On, PART_GAP, PART_PAD, PATH_BAR, PaneScene, Renderer, Scene,
+    SearchScene, search_box,
 };
 use store::Store;
 use thumbs::{Stamp, Thumb};
@@ -122,6 +126,11 @@ enum News {
     Shortcut(u64, PathBuf),
     /// Where a typed path leads.
     Found(u64, shell::Target),
+    /// About the file in the preview pane.
+    Looked(u64, preview::Look),
+    /// From the helper with this number.
+    Helper(u64, Tell),
+    HelperEnded(u64),
 }
 
 /// Lets a worker send news and wake up the window.
@@ -224,6 +233,7 @@ struct App {
     divider_drag: Option<f32>,
     /// The picture of the last tab stays until the new one has its items.
     hold: bool,
+    preview: Preview,
     /// Whether the next start brings back the tabs instead of the Home page.
     restore: bool,
     /// `None` while measuring.
@@ -311,6 +321,8 @@ struct Bench {
     photos: Option<Photos>,
     /// Only when searching is what is measured.
     find: Option<Find>,
+    /// Only when the preview pane is what is measured.
+    preview: Option<preview::bench::Bench>,
     /// How many clicks of a mouse wheel are still to come, and when the next one is.
     clicks: Option<(usize, Instant)>,
 }
@@ -369,6 +381,8 @@ struct Options {
     photos: bool,
     /// Measure smooth scrolling as well.
     glide: bool,
+    /// Measure the preview pane, with the files in the folder.
+    preview: bool,
     /// Measure searching for this instead of everything else.
     find: Option<String>,
 }
@@ -385,6 +399,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 }
 
 pub fn run() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == helper::HELPER)
+    {
+        return helper::run();
+    }
     let mut start = None;
     let mut options = Options::default();
     let mut args = std::env::args_os().skip(1);
@@ -401,6 +421,8 @@ pub fn run() {
             options.photos = true;
         } else if a == "--find" {
             options.find = args.next().map(|a| a.to_string_lossy().into_owned());
+        } else if a == "--preview" {
+            options.preview = true;
         } else if a == "--glide" {
             options.glide = true;
         } else {
@@ -489,6 +511,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tab_drag: None,
             divider_drag: None,
             hold: false,
+            preview: Preview::new(session.preview, session.preview_width),
             restore: session.restore,
             store: store.filter(|_| !measuring),
             save_soon: false,
@@ -548,6 +571,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                     most: 0,
                     report: String::new(),
                 }),
+                preview: options.preview.then(preview::bench::Bench::new),
                 clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
@@ -756,7 +780,9 @@ impl App {
                 let shape = match self.hover {
                     _ if lp.0 as u32 & 0xFFFF != HTCLIENT => return None,
                     _ if self.drag.is_some() || self.divider_drag.is_some() => IDC_SIZEWE,
-                    Some(Hit::Pane(_, On::Line(_)) | Hit::Divider) => IDC_SIZEWE,
+                    Some(Hit::Pane(_, On::Line(_)) | Hit::Divider | Hit::PreviewEdge) => IDC_SIZEWE,
+                    _ if self.preview.dragging_edge() => IDC_SIZEWE,
+                    Some(Hit::Preview(InPreview::Contents)) if self.preview.is_text() => IDC_IBEAM,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
                     Some(Hit::Pane(_, On::SearchBox)) => IDC_IBEAM,
                     Some(Hit::Pane(_, On::Folder(_))) => IDC_HAND,
@@ -815,6 +841,7 @@ impl App {
                     self.redraw();
                 }
             }
+            WM_TIMER if preview::is_timer(wp.0) => self.preview_timed(wp.0),
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
                 if wp.0 == TIMER_HOLD {
@@ -850,6 +877,10 @@ impl App {
                         self.tabs.now.split = 0.5;
                         self.redraw();
                     }
+                    Some(Hit::PreviewEdge) => {
+                        self.preview.width = None;
+                        self.redraw();
+                    }
                     Some(Hit::Pane(p, On::Line(column))) => self.fit_column(p, column),
                     Some(Hit::Pane(p, On::Item(i)))
                         if p == self.tabs.now.active
@@ -867,6 +898,7 @@ impl App {
                 self.grab = None;
                 self.drag = None;
                 self.divider_drag = None;
+                self.preview_drag_ends();
                 if self.tab_drag.take().is_some() {
                     self.redraw();
                 }
@@ -902,6 +934,12 @@ impl App {
                 VK_UP => self.up(),
                 VK_HOME => self.go_to(Some(Location::Home)),
                 VK_D => self.edit_path(),
+                VK_P => self.toggle_preview(),
+                VK_PRIOR | VK_NEXT => {
+                    if !self.page_preview(wp.0 as u16 == VK_NEXT.0) {
+                        return None;
+                    }
+                }
                 VK_1 => self.sort_by(self.tabs.now.active, Column::Name),
                 VK_2 => self.sort_by(self.tabs.now.active, Column::Date),
                 VK_3 => self.sort_by(self.tabs.now.active, Column::Type),
@@ -909,7 +947,7 @@ impl App {
                 _ => return None,
             },
             // Windows would beep, since no menu has these letters.
-            WM_SYSCHAR if matches!(wp.0 as u8, b'1'..=b'4' | b'd' | b'D') => {}
+            WM_SYSCHAR if matches!(wp.0 as u8, b'1'..=b'4' | b'd' | b'D' | b'p' | b'P') => {}
             WM_CHAR => self.type_char(wp.0 as u16),
             _ => return None,
         }
@@ -928,6 +966,8 @@ impl App {
             window: title::place(self.hwnd),
             show_hidden: self.show_hidden,
             restore: self.restore,
+            preview: self.preview.open,
+            preview_width: self.preview.width,
             places: self.sidebar.places.clone(),
             favourites: self.sidebar.favourites.clone(),
             shown: self.tabs.at(),
@@ -1198,6 +1238,7 @@ impl App {
         if let Some(loader) = &mut self.loader {
             loader.resume();
         }
+        self.preview_resume();
         self.hover = None;
         if p == self.tabs.now.active {
             self.active_changed();
@@ -1263,7 +1304,8 @@ impl App {
             News::Thumb(thumb, stamp, picture) => {
                 // The folder may have been left, or its tab closed, while this was made.
                 let mut panes = self.tabs.now.panes.iter();
-                if panes.any(|p| p.shown.0 == thumb.folder)
+                let still = thumb.folder == render::STILL && self.preview.subject.is_some();
+                if (still || panes.any(|p| p.shown.0 == thumb.folder))
                     && let Some(r) = &mut self.renderer
                 {
                     let _ = r.add_thumb(thumb, stamp, picture.as_ref());
@@ -1292,6 +1334,9 @@ impl App {
                 }
             }
             News::Found(ticket, target) => self.found(ticket, target),
+            News::Looked(ticket, look) => self.looked(ticket, look),
+            News::Helper(id, tell) => self.helper_told(id, tell),
+            News::HelperEnded(id) => self.helper_ended(id),
         }
     }
 
@@ -1610,23 +1655,30 @@ impl App {
                     let pane = &mut self.tabs.now.panes[p];
                     if let Some(folder) = pane.folder.take_if(|f| f.is(handle)) {
                         folder.let_go();
-                        if let (Some(loader), Location::Folder(path)) =
-                            (&mut self.loader, pane.here())
-                        {
-                            loader.let_go(listing::volume(path));
-                        }
+                        let volume = match pane.here() {
+                            Location::Folder(path) => Some(listing::volume(path)),
+                            _ => None,
+                        };
                         let change = pane.stop_search();
+                        if let Some(volume) = volume {
+                            self.preview_let_go(volume.clone());
+                            if let Some(loader) = &mut self.loader {
+                                loader.let_go(volume);
+                            }
+                        }
                         self.changed(p, change);
                     }
                 }
             }
             DBT_DEVICEQUERYREMOVEFAILED if kind == DBT_DEVTYP_HANDLE => {
+                self.preview_resume();
                 self.refresh_where(Pane::unwatched);
             }
             DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE => {
                 if let Some(loader) = &mut self.loader {
                     loader.resume();
                 }
+                self.preview_resume();
                 self.drives_asked = None;
                 self.ask_drives();
                 self.refresh_where(|p| *p.here() == Location::Drives || p.unwatched());
@@ -1763,6 +1815,9 @@ impl App {
             if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
                 return Some(buttons[n]);
             }
+            if frame.eye().contains(x, y) {
+                return Some(Hit::Eye);
+            }
             if frame.lens().contains(x, y) {
                 return Some(Hit::Lens);
             }
@@ -1785,6 +1840,9 @@ impl App {
         }
         if frame.divider().is_some_and(|d| d.contains(x, y)) {
             return Some(Hit::Divider);
+        }
+        if let Some(hit) = self.hit_preview(x, y) {
+            return Some(hit);
         }
         let mut panes = self.tabs.now.panes.iter().enumerate();
         panes.find_map(|(p, pane)| {
@@ -1884,6 +1942,9 @@ impl App {
             self.redraw();
             return;
         }
+        if self.preview_moved(x, y) {
+            return;
+        }
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
@@ -1929,6 +1990,9 @@ impl App {
             }
             self.stop_editing();
         }
+        if !matches!(hit, Some(Hit::Preview(_) | Hit::PreviewEdge)) {
+            self.unmark_preview();
+        }
         match hit {
             Some(Hit::Pane(p, On::SearchBox)) => {
                 self.activate(p);
@@ -1952,6 +2016,7 @@ impl App {
                 self.divider_drag = self.frame().divider().map(|d| x - d.x);
                 unsafe { SetCapture(self.hwnd) };
             }
+            Some(hit @ (Hit::PreviewEdge | Hit::Preview(_))) => self.preview_down(hit, x, y),
             Some(Hit::Title(Part::Tab(i))) => self.tab_down(i, x),
             // A finger has no way to see first that it is on a cross.
             Some(Hit::Title(Part::Cross(i))) if i != self.tabs.at() && touched() => {
@@ -2033,6 +2098,10 @@ impl App {
     }
 
     fn mouse_up(&mut self, p: POINT) {
+        if self.preview_up() {
+            self.pressed = None;
+            return;
+        }
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
             || self.typing.as_ref().is_some_and(|t| t.selecting);
         let dragging = self.tab_drag.take().is_some() || self.divider_drag.take().is_some();
@@ -2054,6 +2123,8 @@ impl App {
                 Some(Hit::Switch) => self.switch_view(),
                 Some(Hit::Lens) => self.open_search(),
                 Some(Hit::Dual) => self.switch_dual(),
+                Some(Hit::Eye) => self.toggle_preview(),
+                Some(Hit::Preview(on)) => self.preview_click(on),
                 Some(Hit::Pane(p, On::SearchCross)) => self.close_search(p),
                 Some(Hit::Pane(p, On::SearchButton)) => self.search_button(p),
                 Some(Hit::Pane(p, On::Folder(i))) => self.open_folder_of(p, i),
@@ -2115,6 +2186,7 @@ impl App {
             || self.divider_drag.is_some()
             || self.drag.is_some()
             || self.grab.is_some()
+            || self.preview.dragging()
         {
             return;
         }
@@ -2361,6 +2433,15 @@ impl App {
             self.redraw();
             return;
         }
+        if self.over_preview(x, y) {
+            if step.touchpad {
+                self.preview.scroll.jump_by(distance);
+                self.redraw();
+            } else {
+                self.glide_preview(distance);
+            }
+            return;
+        }
         // The pane under the mouse, whichever is active.
         let p = match self.hit(x, y) {
             Some(Hit::Pane(p, _)) => p,
@@ -2391,7 +2472,7 @@ impl App {
     }
 
     fn gliding(&self) -> bool {
-        self.tabs.now.panes.iter().any(|p| p.view.moving())
+        self.preview.scroll.moving() || self.tabs.now.panes.iter().any(|p| p.view.moving())
     }
 
     /// Starts the clock of a movement, unless something was moving `before`.
@@ -2465,6 +2546,7 @@ impl App {
                     VK_F5 => self.refresh(),
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
+                    VK_C if ctrl => return self.copy_preview(),
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
                     VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom(self.tabs.now.active, -1, None),
@@ -2533,6 +2615,7 @@ impl App {
         }
         self.typed_at = Instant::now();
         if c == 0x20 && self.typed.is_empty() {
+            self.play_or_pause();
             return;
         }
         self.typed.push(c);
@@ -2589,6 +2672,7 @@ impl App {
             width: w as f32 * scale,
             height: h as f32 * scale,
             split: (self.tabs.now.panes.len() > 1).then_some(self.tabs.now.split),
+            preview: (self.preview.open).then(|| self.preview.width.unwrap_or(frame::PREVIEW)),
         }
     }
 
@@ -2671,10 +2755,12 @@ impl App {
         let passed = self.clock.next(now as f64 / rate, period);
         let panes = &mut self.tabs.now.panes;
         panes.iter_mut().for_each(|p| p.view.tick(passed));
+        self.preview.scroll.tick(passed);
         if !self.paint() {
             // Nobody can see it, so there is no screen refresh to wait for.
             let panes = &mut self.tabs.now.panes;
             panes.iter_mut().for_each(|p| p.view.finish());
+            self.preview.scroll.finish();
         } else if let Some(r) = &self.renderer {
             let now = system::ticks().0 as f64 / rate;
             self.pace.frame(now, r.shown(), rate, self.period);
@@ -2692,19 +2778,23 @@ impl App {
             self.sidebar_changed();
         }
         self.fit();
+        self.sync_preview();
         // The page may have moved, or the items on it, while the mouse stayed.
         if self.grab.is_none()
             && self.drag.is_none()
             && self.tab_drag.is_none()
             && self.divider_drag.is_none()
+            && !self.preview.dragging()
         {
             self.rehover();
         }
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
             self.renderer = Renderer::new(self.hwnd, size, dpi).ok();
+            self.preview_pictures_lost();
         }
         let result = self.draw(size, dpi);
+        self.preview_drawn();
         if self.stats.startup.is_none() && !self.tabs.now.loading() {
             self.stats.startup = Some(system::since_launch());
         }
@@ -2754,12 +2844,13 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
                 self.stats.frame,
                 system::memory() as f64 / 1_048_576.0,
+                self.preview.memory() as f64 / 1_048_576.0,
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
@@ -2804,6 +2895,8 @@ impl App {
             maximized: self.maximized(),
             focused: self.focused,
             panes: panes.collect(),
+            preview: self.preview.scene(&frame, self.hover),
+            preview_open: self.preview.open,
             list: active.view.grid.list,
             here,
             sidebar: &self.sidebar,
@@ -3092,6 +3185,15 @@ impl App {
     fn bench_step(&mut self) -> bool {
         if let Some(find) = self.bench.as_mut().and_then(|b| b.find.take()) {
             return self.bench_find(find);
+        }
+        if let Some(mut preview) = self.bench.as_mut().and_then(|b| b.preview.take()) {
+            let more = self.bench_preview(&mut preview);
+            if !more {
+                self.bench.as_mut().unwrap().report = preview.report;
+                return self.bench_end();
+            }
+            self.bench.as_mut().unwrap().preview = Some(preview);
+            return true;
         }
         let started = Instant::now();
         if let Some(b) = &self.bench
