@@ -79,8 +79,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 5 are done and in `main` (0.5.1). 0.5.0 was tried on the test PC; 0.5.1 answers what was found there (thumbnails less
-sharp than in File Pilot) and is with the person now. What they find goes into the next version. Milestone 6 is being built.
+Status: milestones 1 to 6 are done and in `main` (0.6.0). All were tried on the test PC. Milestone 7 is being built.
 
 Version 0.5.0 on the test PC:
 
@@ -457,7 +456,35 @@ after those; Office files later. A better way is welcome, with the reason.
 | Memory of the window | 7 to 8 MB before, 15 to 16 MB at most, 10 MB after closing the pane |
 | Memory of the helper | 9 to 13 MB for pictures and PDF, up to 32 MB while a video plays, nothing after closing |
 
-**Not tried anywhere yet:** sound that can be heard, a real graphics card with its memory, photos of phones in HEIC format, and two screens with different scaling.
+Version 0.6.0 on the test PC: photos, PDF, sound, holding an arrow key and moving between the two screens are all good. Memory while a screen recording of
+60 frames per second played: window 14.9 MB, helper 82.9 MB, graphics of the window 27.5 MB; after closing the pane 14.2, 0 and 24.7 MB. The start took 130 ms.
+The graphics memory of the helper is not measured yet.
+
+**Not known to be tried yet:** photos of phones in HEIC format, and taking out a real USB stick during a video.
+
+### Milestone 7 in detail
+
+Written by the hub. The person agreed to start with these: the safety rules below, the usual keys of File Explorer, and the full classic Windows
+menu on a right click. The rest are sensible defaults; a better way is welcome, with the reason.
+
+- **Selecting several items comes first**, since everything else works on them: Ctrl+click, Shift+click, Shift with the arrow keys, Ctrl+A, and a
+  frame drawn with the mouse from an empty place. The number and total size of what is selected are shown. The preview is about the last one.
+- **Keys as in File Explorer:** Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y, F2, Del, Shift+Del, Ctrl+Shift+N. Holding a key down never repeats a delete or paste.
+- **Copy, move and delete** go through `IFileOperation`, on a thread of their own. Windows asks its own questions and shows its own progress. The
+  explorer stays usable meanwhile, and closing it does not cut an operation off without asking.
+- **The clipboard is shared** with File Explorer and other programs in both directions, with the difference between copying and cutting. What was cut looks faded.
+- **Renaming happens in place**, on several lines like the name itself, with the part before the extension marked. A name that is taken or not allowed
+  is explained and never lost. Several items at once can wait.
+- **Dragging** works within a pane, to the other pane, tabs, folders, the sidebar and the path bar, and to and from other programs. As in Windows, it
+  moves on the same drive and copies to another; Ctrl and Shift change that. What will happen, and where, is written at the mouse before letting go. Esc
+  cancels, and a small slip of the mouse is not a drag.
+- **Undo** knows what this window did. It never deletes anything for good and never overwrites: undoing a copy moves the copies to the Recycle Bin,
+  undoing a delete brings the items back from there. When things have changed meanwhile, it says so and does nothing.
+- **The right-click menu** is the classic one with the entries of other programs, made by a helper process that is started on demand. Rename, delete,
+  cut, copy and paste in it go through our own way, so that the same rules and undo hold. If the helper fails or takes long, there is a basic menu of our own.
+- **On the Home page, Del never deletes files:** favourites there are only references. Drives and the folders of Windows cannot be deleted or renamed from it.
+- **Afterwards** the new or renamed item is selected and in sight, a favourite that was renamed or moved here follows, and the other pane is up to date.
+- **Before an operation** the preview and the thumbnails let go of the files it is about.
 
 ### Safety rules for milestone 7
 
@@ -466,6 +493,10 @@ after those; Office files later. A better way is welcome, with the reason.
 - We never write our own copy or delete code.
 - Undo needs our own history: Windows offers no public way to trigger File Explorer's undo.
 - Automated tests run on real Windows, only in temporary folders: name conflicts, locked files, very long paths, full disk, cancelling halfway.
+- Where there is no Recycle Bin (network drives, many USB sticks) or a file is too large for it, Windows deletes for good. This is always asked first, in words that say so.
+- What an operation is about is fixed when it starts, as full paths. A list that changes, a new selection or a changed folder never alters it.
+- Only one module may change files of the person, through Windows. A check in the build fails if another part of the program calls anything that can.
+- Every automated test counts and compares all files around it before and after, not only those it is about.
 - You try it on a test folder before using it on real files.
 
 ## Testing

@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.6.0: milestone 6, the preview pane
+## 0.6.0 (fb9d608): milestone 6, the preview pane
 
 - Alt+P, or the new button left of the lens, opens a pane at the right that shows the selected item: its full name on as many lines as
   needed, type, size and date, and below that what is in it. The line at its left edge can be dragged. The app remembers whether it is open and how wide.
