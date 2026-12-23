@@ -212,6 +212,7 @@ fn work(shared: &Shared, out: &Out) {
                     out.tell(Tell::Page {
                         ticket: *ticket,
                         page,
+                        width,
                         pixels,
                     });
                 }

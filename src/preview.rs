@@ -299,9 +299,65 @@ impl Pages {
         self.at(scroll)..self.at(scroll + height as f64 - 1.0) + 1
     }
 
+    /// Those on screen and one at each side, which are drawn before someone gets there.
+    pub fn near(&self, seen: &Range<usize>) -> Range<usize> {
+        seen.start.saturating_sub(1)..(seen.end + 1).min(self.len())
+    }
+
     /// Top and height of a page.
     pub fn place_of(&self, page: usize) -> (f64, f32) {
         (self.tops[page], self.width * self.shapes[page])
+    }
+}
+
+/// Which pages of a document are drawn, and which were asked for.
+#[derive(Default)]
+pub struct Drawn {
+    /// In real pixels.
+    width: u32,
+    here: Vec<u32>,
+    /// The last request, without what came of it. What stays in it could not be drawn, or is
+    /// still to come.
+    asked: Vec<u32>,
+}
+
+impl Drawn {
+    /// Forgets the pages that are not near any more, as whoever has their pictures must do too,
+    /// and says which to ask for now, instead of what was asked for before.
+    pub fn want(
+        &mut self,
+        seen: &Range<usize>,
+        near: &Range<usize>,
+        width: u32,
+    ) -> Option<Vec<u32>> {
+        if width == 0 || seen.is_empty() {
+            return None;
+        }
+        if self.width != width {
+            *self = Drawn {
+                width,
+                ..Drawn::default()
+            };
+        }
+        self.here.retain(|&n| near.contains(&(n as usize)));
+        let beside = near.clone().filter(|n| !seen.contains(n));
+        let wanted = seen.clone().chain(beside).map(|n| n as u32);
+        let wanted: Vec<u32> = wanted.filter(|n| !self.here.contains(n)).collect();
+        // A page that cannot be drawn is not asked for again and again.
+        if wanted.iter().all(|n| self.asked.contains(n)) {
+            return None;
+        }
+        self.asked = wanted.clone();
+        Some(wanted)
+    }
+
+    pub fn arrived(&mut self, page: u32, width: u32) {
+        if width == self.width {
+            self.asked.retain(|&n| n != page);
+            if !self.here.contains(&page) {
+                self.here.push(page);
+            }
+        }
     }
 }
 
@@ -320,6 +376,74 @@ mod tests {
 
     fn kind_of(name: &str) -> Kind {
         kind(&name.encode_utf16().collect::<Vec<_>>())
+    }
+
+    /// Scrolls to all places in turn, with a helper that draws `quick` pages between two of them,
+    /// and says whether in the end everything on screen is drawn.
+    fn scrolls(count: usize, room: (f32, f32), quick: usize, places: &[f64]) -> bool {
+        let mut pages = Pages::new(count, 1.414);
+        pages.set_width(room.0, 0.0);
+        let end = (pages.height() - room.1 as f64).max(0.0);
+        let (mut drawn, mut queue) = (Drawn::default(), Vec::new());
+        let mut pictures = std::collections::HashSet::new();
+        let mut seen = 0..0;
+        // It is drawn once more after the last answer.
+        let rest = places.last().into_iter().cycle().take(count + 6);
+        for part in places.iter().chain(rest) {
+            seen = pages.visible(part * end, room.1);
+            let near = pages.near(&seen);
+            pictures.retain(|&n| near.contains(&(n as usize)));
+            if let Some(wanted) = drawn.want(&seen, &near, 500) {
+                queue = wanted;
+            }
+            for page in queue.drain(..quick.min(queue.len())) {
+                drawn.arrived(page, 500);
+                pictures.insert(page);
+            }
+        }
+        seen.clone().all(|n| pictures.contains(&(n as u32)))
+    }
+
+    #[test]
+    fn pages_come_back_after_scrolling_to_and_fro() {
+        for count in [1, 3, 10, 41] {
+            for room in [
+                (296.0, 400.0),
+                (296.0, 600.0),
+                (296.0, 800.0),
+                (600.0, 700.0),
+            ] {
+                for quick in [1, 2, 9] {
+                    for step in 1..60 {
+                        // Away from an end by small steps, back a little, away again, and home.
+                        let s = step as f64 / 60.0;
+                        for end in [0.0, 1.0] {
+                            let at = |v: f64| (end - v).abs().clamp(0.0, 1.0);
+                            let places = [0.0, s / 2.0, s, s / 2.0, s * 0.7, s, 0.0].map(at);
+                            let whole = scrolls(count, room, quick, &places);
+                            assert!(
+                                whole,
+                                "{count} pages in {room:?}, {quick} at once, {places:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_drawn_is_asked_for_once() {
+        let mut drawn = Drawn::default();
+        assert_eq!(drawn.want(&(0..1), &(0..2), 500), Some(vec![0, 1]));
+        drawn.arrived(1, 500);
+        for _ in 0..3 {
+            assert_eq!(drawn.want(&(0..1), &(0..2), 500), None);
+        }
+        // Another width is another picture, and one of the old width does not count.
+        assert_eq!(drawn.want(&(0..1), &(0..2), 600), Some(vec![0, 1]));
+        drawn.arrived(0, 500);
+        assert_eq!(drawn.want(&(0..1), &(0..2), 600), None);
     }
 
     #[test]

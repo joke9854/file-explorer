@@ -441,6 +441,9 @@ after those; Office files later. A better way is welcome, with the reason.
 - **PDF and video parts of Windows** are loaded by the helper only, at the first use.
 - **If a video fails with the graphics card,** it is tried once more without. The machines of GitHub have no such card, so there that way runs on Windows' software one.
 
+- **Left for later:** "Safely remove" is announced to the window for the folders its panes show. A video on a stick that plays from a favourite on
+  the Home page keeps that stick busy until it is paused or left. Windows then says that the stick is in use; nothing is lost.
+
 **Measured on a GitHub machine** (no graphics card, no sound device)
 
 | What | Result |

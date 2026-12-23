@@ -22,7 +22,7 @@ use file_explorer::grid::{LINE_HEIGHT, Rect};
 use file_explorer::listing::{self, Facts, Kind, Location};
 use file_explorer::messages::{Ask, Pixels, Tell, Why};
 use file_explorer::picture;
-use file_explorer::preview::{self, Pages, Parts, Scroller};
+use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller};
 use file_explorer::text::{self, Page};
 use link::Link;
 
@@ -99,8 +99,7 @@ pub enum Contents {
 
 pub struct Document {
     pub pages: Pages,
-    /// The last request: the width in real pixels and which pages.
-    asked: (u32, Vec<u32>),
+    drawn: Drawn,
 }
 
 /// A video or sound.
@@ -648,22 +647,12 @@ impl App {
             return;
         };
         let seen = doc.pages.visible(p.scroll.at, p.parts.contents.h);
-        let near = seen.start.saturating_sub(1)..(seen.end + 1).min(doc.pages.len());
+        let near = doc.pages.near(&seen);
         r.keep_pages(&near);
         let width = (p.parts.contents.w * scale).round() as u32;
-        if p.parts.contents.h <= 0.0 || width == 0 {
+        let Some(wanted) = doc.drawn.want(&seen, &near, width) else {
             return;
-        }
-        let missing = |i: &usize| !r.has_page(*i, width);
-        let beside = near.clone().filter(|i| !seen.contains(i));
-        let wanted = seen.clone().chain(beside).filter(missing);
-        let wanted: Vec<u32> = wanted.map(|i| i as u32).collect();
-        // Those that were asked for and did not come are not asked for forever.
-        let known = doc.asked.0 == width && wanted.iter().all(|i| doc.asked.1.contains(i));
-        if wanted.is_empty() || known {
-            return;
-        }
-        doc.asked = (width, wanted.clone());
+        };
         let ticket = p.ticket;
         self.tell_helper(Ask::Pages {
             ticket,
@@ -676,7 +665,7 @@ impl App {
     pub fn preview_pictures_lost(&mut self) {
         match &mut self.preview.contents {
             Contents::Picture(_) => self.preview.asked = false,
-            Contents::Document(doc) => return doc.asked.1.clear(),
+            Contents::Document(doc) => return doc.drawn = Drawn::default(),
             Contents::Player(Player { started: true, .. }) => {
                 let (w, h) = self.preview.room;
                 return self.tell_helper(Ask::Room(w, h));
@@ -870,7 +859,7 @@ impl App {
                 let again = matches!(p.contents, Contents::Document(_));
                 p.contents = Contents::Document(Document {
                     pages: Pages::new(pages as usize, first),
-                    asked: (0, Vec::new()),
+                    drawn: Drawn::default(),
                 });
                 if !again {
                     p.scroll = Scroller::default();
@@ -892,11 +881,13 @@ impl App {
             Tell::Page {
                 ticket,
                 page,
+                width,
                 pixels,
             } if ticket == now => {
-                if let Contents::Document(doc) = &p.contents
+                if let Contents::Document(doc) = &mut p.contents
                     && (page as usize) < doc.pages.len()
                 {
+                    doc.drawn.arrived(page, width);
                     self.show_pixels(page as usize, pixels);
                 }
             }

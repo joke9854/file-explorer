@@ -104,6 +104,8 @@ pub enum Tell {
     Page {
         ticket: u64,
         page: u32,
+        /// The width that was asked for. The page has fewer pixels if it would be too large.
+        width: u32,
         pixels: Pixels,
     },
     Frame {
@@ -372,8 +374,12 @@ impl Message for Tell {
             Tell::Page {
                 ticket,
                 page,
+                width,
                 pixels,
-            } => out.u8(6).u64(*ticket).u32(*page).pixels(pixels),
+            } => {
+                let out = out.u8(6).u64(*ticket).u32(*page).u32(*width);
+                out.pixels(pixels)
+            }
             Tell::Frame { ticket, pixels } => out.u8(7).u64(*ticket).pixels(pixels),
             Tell::Playing {
                 ticket,
@@ -421,6 +427,7 @@ impl Message for Tell {
             6 => Tell::Page {
                 ticket: b.u64()?,
                 page: b.u32()?,
+                width: b.u32()?,
                 pixels: b.pixels()?,
             },
             7 => Tell::Frame {
@@ -540,6 +547,7 @@ mod tests {
             Tell::Page {
                 ticket,
                 page: 3,
+                width: 400,
                 pixels: pixels.clone(),
             },
             Tell::Frame { ticket, pixels },

@@ -151,10 +151,6 @@ impl Renderer {
         !self.preview.pictures.is_empty()
     }
 
-    pub fn has_page(&self, n: usize, width: u32) -> bool {
-        self.preview.pictures.get(&n).is_some_and(|p| p.1 == width)
-    }
-
     /// Takes a page, the picture itself, or the next frame of a video.
     pub fn add_preview(&mut self, n: usize, new: &Picture) -> Result<()> {
         if let Some((bitmap, w, h)) = self.preview.pictures.get(&n)

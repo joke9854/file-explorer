@@ -1070,6 +1070,19 @@ foreach ($n in 0..31999) { $sound.Write([int16](3000 * [Math]::Sin($n / 3))) }
 $sound.Dispose()
 $paneBefore = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 
+function Bench($name, $folder, $options) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
+    $where = if ($folder) { "`"$folder`"" }
+    $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
+    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
+    $report = Get-Content "out/$name.txt" -Raw
+    $report
+    "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"
+}
+# The very first PDF on this machine, with the start of the helper. Its password asks for the same part of Windows.
+New-Item -ItemType Directory "$root/first" | Out-Null
+Copy-Item "$pane/password.pdf" "$root/first"
+Bench 'bench-first-pdf' "$root/first" '--preview'
 function InPane($colour, $seconds = 10) { Seen $colour $seconds 694 }
 function Helpers { @(Get-Process file-explorer -ErrorAction Ignore).Count - 1 }
 # Whether another program could rename, replace or delete it: nobody may have it open.
@@ -1077,6 +1090,28 @@ function Free($file, $what) {
     foreach ($i in 1..40) {
         try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); "ok: $what"; return } catch { Start-Sleep -Milliseconds 100 }
     }
+    Check $false $what
+}
+# Waits for the line of text below an icon.
+function Message($what) {
+    $started = [DateTime]::UtcNow; $pulse.at = $started; $pulse.step = $what
+    do {
+        $picture = [Drawing.Bitmap]::new(200, 14)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(690, 296, 0, 0, $picture.Size)
+        foreach ($y in 0..13) { foreach ($x in 0..199) { if ($picture.GetPixel($x, $y).G -gt 110) { "ok: $what, $([int]([DateTime]::UtcNow - $started).TotalMilliseconds) ms after looking for it"; return } } }
+        Start-Sleep -Milliseconds 50
+    } while (([DateTime]::UtcNow - $started).TotalSeconds -lt 15)
+    Check $false $what
+}
+# Waits until the bar of the player has begun to fill.
+function Plays($what) {
+    $started = [DateTime]::UtcNow; $pulse.at = $started; $pulse.step = $what
+    do {
+        $picture = [Drawing.Bitmap]::new(1, 24)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(728, 664, 0, 0, $picture.Size)
+        foreach ($y in 0..23) { $c = $picture.GetPixel(0, $y); if ($c.B - $c.R -gt 80) { "ok: $what"; return } }
+        Start-Sleep -Milliseconds 50
+    } while (([DateTime]::UtcNow - $started).TotalSeconds -lt 15)
     Check $false $what
 }
 function Pick($name) { Send '{ESC}'; Start-Sleep -Milliseconds 700; Send $name }
@@ -1107,7 +1142,7 @@ Pick 'online'
 Check (-not (InPane (90, 180, 20) 2)) 'a picture that is only online is not opened'
 Shot 'pane-online'
 Pick 'broken'
-Start-Sleep 1
+Message 'a message for a damaged picture'
 Shot 'pane-broken'
 Pick 'cut'
 Check (InPane $left) 'the part of a picture that is there'
@@ -1122,7 +1157,10 @@ Shot 'pane-text-marked'
 Send '^c'
 $copied = "$(Get-Clipboard -Raw)"
 Check ($copied.Length -gt 60 -and $copied -match 'A line that is long') "marked text can be copied: $($copied.Length) characters"
-foreach ($n in 'empty', 'old', 'data', 'a folder', 'password') { Pick $n; Start-Sleep 1; Shot "pane-$($n -replace ' ', '-')" }
+foreach ($n in 'empty', 'old', 'data', 'a folder') { Pick $n; Start-Sleep 1; Shot "pane-$($n -replace ' ', '-')" }
+Pick 'password'
+Message 'a message for a PDF with a password'
+Shot 'pane-password'
 Pick 'document'
 Check (InPane $sheets[0] 20) 'the first page of a PDF'
 Shot 'pane-pdf'
@@ -1131,6 +1169,12 @@ foreach ($i in 1..6) { Wheel -120; Start-Sleep -Milliseconds 40 }
 Check (InPane $sheets[1]) 'its second page after scrolling'
 Start-Sleep 1
 Shot 'pane-pdf-scrolled'
+# To and fro, so that the first page is dropped twice before coming back.
+foreach ($way in 'DN', 'DN', 'UP', 'DN', 'UP', 'UP', 'UP', 'UP') { Send "%{PG$way}" }
+Check (InPane $sheets[0]) 'its first page again after scrolling to and fro'
+Shot 'pane-pdf-back'
+foreach ($i in 1..6) { Wheel -120; Start-Sleep -Milliseconds 40 }
+Start-Sleep 1
 $bar = (Width) - 7
 Drag $bar 205 @(@($bar, 500), @($bar, 695))
 Check (InPane (120, 90, 200)) 'its last page after dragging the scrollbar'
@@ -1156,7 +1200,7 @@ Pick 'video'
 Start-Sleep 2
 Shot 'pane-video'
 Send ' '
-Start-Sleep 2
+Plays 'a video plays'
 Shot 'pane-video-plays'
 Send ' '
 Start-Sleep 1
@@ -1192,7 +1236,7 @@ GoTo 'X:\' 'X:'
 Pick 'video'
 Start-Sleep 1
 Send ' '
-Start-Sleep 1
+Plays 'a video on another drive plays'
 subst X: /D
 Expect 'This PC' 'a drive that disappears while its video plays'
 GoTo $pane 'pane'
@@ -1279,15 +1323,6 @@ if ($dpi -ne 96) {
 }
 Stop-App 'after looking at sharpness'
 
-function Bench($name, $folder, $options) {
-    $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
-    $where = if ($folder) { "`"$folder`"" }
-    $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
-    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
-    $report = Get-Content "out/$name.txt" -Raw
-    $report
-    "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"
-}
 Bench 'bench' "$root/big" '' | Tee-Object -Variable report
 if ("$report" -notmatch 'items: 50000') { throw "Wrong number of items: $report" }
 Bench 'bench-no-icons' "$root/big" '--no-icons'
