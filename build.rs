@@ -1,10 +1,17 @@
-//! Puts the version from Cargo.toml in the program's file properties in Windows.
+//! Puts the version from Cargo.toml in the program's file properties in Windows, and says that it wants
+//! the controls of today in the dialogs that Windows shows for it, not those of the year 2000.
 //!
-//! This writes the small binary block Windows expects (`VS_VERSIONINFO` in a `.res` file), which
+//! This writes the small binary blocks Windows expects (`VS_VERSIONINFO` and a manifest in a `.res` file), which
 //! Microsoft's linker takes as it is. The linker used for Wine does not, so there it is left out.
 
 use std::path::PathBuf;
 use std::{env, fs};
+
+const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0"
+processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>
+</assembly>"#;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -111,6 +118,8 @@ fn resource(info: &[u8]) -> Vec<u8> {
     entry(&mut out, 0, 0, 0, 0, &[]);
     // Type 16 is a version, and it always has number 1.
     entry(&mut out, 16, 1, 0x30, 0x0409, info);
+    // Type 24 is a manifest, and that of a program has number 1.
+    entry(&mut out, 24, 1, 0x30, 0x0409, MANIFEST.as_bytes());
     out
 }
 
