@@ -145,7 +145,7 @@ pub fn probe(folder: &Path, out: &Path) {
     let cache: IThumbnailCache =
         unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) }.unwrap();
     let mut report = String::new();
-    let mut files: Vec<_> = std::fs::read_dir(folder)
+    let mut files: Vec<_> = std::fs::read_dir(std::path::absolute(folder).unwrap())
         .unwrap()
         .map(|e| e.unwrap().path())
         .collect();
