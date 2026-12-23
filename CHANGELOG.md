@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.5.1: sharper thumbnails
+## 0.5.1 (e8f327d): sharper thumbnails
 
 - Thumbnails in the grid show more detail: small text is easier to make out, and fine lines are clearer. They are now made from the
   larger picture that Windows keeps, in one step and slightly sharpened. Memory use stays almost the same.

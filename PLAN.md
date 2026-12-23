@@ -79,8 +79,8 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 4 are done and in `main` (0.4.1). All were tried on the test PC. Milestone 5
-has been tried there as 0.5.0. Version 0.5.1 has sharper thumbnails, as asked for after that.
+Status: milestones 1 to 5 are done and in `main` (0.5.1). 0.5.0 was tried on the test PC; 0.5.1 answers what was found there (thumbnails less
+sharp than in File Pilot) and is with the person now. What they find goes into the next version. Milestone 6 is being built.
 
 Version 0.5.0 on the test PC:
 
@@ -399,6 +399,31 @@ By turns against 0.5.0, each measured twice, middle of 3, in new folders of 800 
 | Memory with tiles of 72, at most / after leaving | 21 / 10 MB | 23 / 10 MB |
 
 This is one to three refreshes of the screen for a whole page of new photos, so there is no second, quicker thumbnail to show in the meantime.
+
+### Milestone 6 in detail
+
+Written by the hub as sensible defaults, apart from two decisions of the person: images and text first, then PDF and video, which matter most
+after those; Office files later. A better way is welcome, with the reason.
+
+- **One preview pane at the right of the window**, for the item selected in the active pane. Alt+P opens and closes it, as in File Explorer, and so
+  does a button. It is closed at first. Whether it is open, and its width, are remembered; the width can be dragged.
+- **The full name stands above or below the preview**, on as many lines as it needs, with type, size, date, and the dimensions of pictures or the length of videos.
+- **Images** fill the pane sharply without being enlarged beyond their real size, turned the way the camera held them. What can be shown at once
+  (the thumbnail) is there until the real one is ready.
+- **Text** shows the start of the file, also of a huge one, with the usual encodings recognised. It can be scrolled, and selected if that is cheap to add.
+  Files that are not text are never shown as gibberish.
+- **PDF** pages come from Windows itself. The first page appears first, the others while scrolling.
+- **Video** shows a still picture and starts only when someone clicks play, with pause, a bar to move in it, and the volume. Sound files too, if that comes for free.
+  Nothing ever plays by itself.
+- **Everything else** shows its icon and the facts about it. Folders too, without counting what is in them.
+- **Switching quickly never stutters:** only the item someone stays on is loaded, old work is cancelled, and the window waits for nothing.
+- **Memory:** nothing is loaded while the pane is closed, only one item is kept while it is open, pictures are read no larger than needed, and
+  everything is given back after closing. What the parts of Windows for PDF and video need is measured and loaded only at the first use.
+- **Damaged or hostile files must not bring the window down.** Where Windows' own readers run inside a program, weigh a helper process of our own,
+  as "Design" plans it for other programs' previews, against its cost in memory and time.
+- **Nothing holds on to a file longer than needed:** a previewed file can be renamed, deleted or replaced by other programs, and a USB stick can be removed.
+- **Nothing is downloaded:** files that exist only online show the icon, or the thumbnail that Windows already has.
+- **The app still only reads.** Nothing in the preview can change the file, and links in it do not open by themselves.
 
 ### Safety rules for milestone 7
 
