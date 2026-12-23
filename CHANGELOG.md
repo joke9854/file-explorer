@@ -3,6 +3,17 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.7.1: one after the other, and clearer messages
+
+- Copying, moving, deleting and undoing now go one after the other. What you ask for while one goes on waits, and a message says so. Esc cancels what waits.
+  Renaming and making a new folder still work at once. Later, several will run at the same time.
+- Ctrl+Z cancels the last thing you asked for if it still waits. If it is going on, it is undone as soon as it is finished.
+- Whatever waited is looked at again before it starts. If a file is no longer the same one, nothing is done and it says so.
+- If something fails halfway, what already went to the Recycle Bin or was copied can now always be undone.
+- Clearer messages: skipping is told as your choice ("1 of 6 items copied, 5 skipped."), stopping as stopping ("Stopped: 2 of 6 items were copied."),
+  and a real failure always with its reason.
+- In the grid, an ending like ".txt" no longer stands alone on the second line when the name can be broken earlier.
+
 ## 0.7.0 (05ea331): milestone 7, changing files (first part)
 
 **This is the first version that can change your files. Please try it in a folder of copies first.**

@@ -122,11 +122,17 @@ pub fn wrap(
                 shortened: true,
             };
         }
-        let to = (from + 1..=full)
+        let mut nice = (from + 1..=full)
             .rev()
             .take_while(|&c| text.width(from, c) >= max_width * MIN_FILL)
-            .find(|&c| text.nice_break(c))
-            .unwrap_or(full);
+            .filter(|&c| text.nice_break(c));
+        let mut to = nice.next().unwrap_or(full);
+        if text.extension == Some(to) {
+            // The ending should not stand alone when there is an earlier place to break, unless
+            // the last word would then not fit on the next line together with it.
+            let fits = |&c: &usize| text.width(c, n) <= max_width;
+            to = nice.next().filter(fits).unwrap_or(to);
+        }
         let mut end = to;
         while end > from + 1 && text.first(end - 1) == SPACE {
             end -= 1;
@@ -254,6 +260,24 @@ mod tests {
             lines("abcdefghijkl.jpeg", 13.0, 3),
             ["abcdefghijkl", ".jpeg"]
         );
+    }
+
+    #[test]
+    fn the_ending_does_not_stand_alone() {
+        let name = "Only in From here.txt";
+        assert_eq!(lines(name, 17.0, 3), ["Only in From", "here.txt"]);
+        assert_eq!(lines(name, 20.0, 3), ["Only in From", "here.txt"]);
+        assert_eq!(lines(name, 21.0, 3), [name]);
+        assert_eq!(
+            lines("IMG_2026_edited.jpg", 16.0, 3),
+            ["IMG_2026_", "edited.jpg"]
+        );
+        // With an earlier break, the first line would be almost empty.
+        assert_eq!(
+            lines("a verylongwordhere.txt", 18.0, 3),
+            ["a verylongwordhere", ".txt"]
+        );
+        assert_eq!(lines("onelongword.txt", 12.0, 3), ["onelongword", ".txt"]);
     }
 
     #[test]

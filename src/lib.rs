@@ -13,6 +13,7 @@ pub mod marks;
 pub mod messages;
 pub mod motion;
 pub mod names;
+pub mod outcome;
 pub mod path;
 pub mod picture;
 pub mod preview;

@@ -312,6 +312,36 @@ Send '^z'
 Same $play $all 'moved back'
 
 # The window can be used while many files are copied, and closes only afterwards.
+# Three items of which one is there already: skipping is not told like a failure.
+New-Item -ItemType Directory "$root\three", "$root\three\both", "$other\both" | Out-Null
+foreach ($n in 'first', 'second', 'apple') { "three $n" | Set-Content "$root\three\$n.txt" }
+foreach ($n in 'one', 'two', 'same') { "from $n" | Set-Content "$root\three\both\$n.txt" }
+'mine' | Set-Content "$other\both\same.txt"
+function Paste-These($names) {
+    $these = [Collections.Specialized.StringCollection]::new()
+    foreach ($n in $names) { [void]$these.Add("$root\three\$n") }
+    [Windows.Forms.Clipboard]::SetFileDropList($these)
+    In $other
+    Send '^v'
+    Asked "Windows asks about one of: $names"
+}
+Paste-These 'first.txt', 'second.txt', 'apple.txt'
+Answer 'Skip' 'one of three is skipped'
+Until { (Test-Path "$other\first.txt") -and (Test-Path "$other\second.txt") } 'the other two are copied'
+Check ((Get-Content "$other\apple.txt") -eq 'text of apple') 'the skipped one is as it was'
+Start-Sleep 1
+Shot 'files-skipped-item'
+Paste-These 'both'
+Answer 'Skip' 'a file in a folder is skipped'
+Until { (Test-Path "$other\both\one.txt") -and (Test-Path "$other\both\two.txt") } 'the rest of the folder is copied'
+Check ((Get-Content "$other\both\same.txt") -eq 'mine') 'the skipped file is as it was'
+Start-Sleep 1
+Shot 'files-skipped-inside'
+Paste-These 'first.txt', 'both'
+Send '{ESC}'
+Start-Sleep 1
+Shot 'files-stopped'
+Check ((Get-Content "$other\both\same.txt") -eq 'mine') 'stopping replaces nothing'
 foreach ($name in 'later', 'named', 'spared', 'undone') { "$name" | Set-Content "$other\$name.txt" }
 $many = "$root\many"
 New-Item -ItemType Directory $many | Out-Null

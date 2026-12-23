@@ -506,7 +506,10 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
   was pulled out during a move. `src/win/progress.rs` hides it as soon as nothing is going on any more. While two operations run at
   once it stays visible until both are done, so there the crash may still be possible.
 
-**Next version (after 0.7.0): one after the other, for now**
+**0.7.0 on the test PC:** all nine steps work, also name clashes, merging a folder, a real USB stick (it asked before deleting), and copying to and from
+File Explorer. Window 9.5 to 11.8 MB, graphics 13.6 to 15.1 MB, start to first picture 147 ms.
+
+**0.7.1: one after the other, for now**
 
 - **Decision of the person: "Yes, the second job can wait for now, later this will need to change."** So copying, moving, deleting and undoing go one
   after the other, which also keeps the crash above from happening. New names and new folders start at once. A message says that something waits.
@@ -518,13 +521,18 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 - **Fixed in deleting:** a file that takes the place of another while the program asks about a place without a Recycle Bin is not deleted; and what already went to the
   Recycle Bin can be undone whatever fails after that. The same holds for copies made in two steps.
 
+- **Messages about a part (`src/outcome.rs`):** skipped, stopped and failed are told apart, and a failure is never hidden behind the others. When Windows
+  only says that something was aborted after files in a folder were skipped, the message says that it can be either. What the person skipped in a window of
+  Windows that told the reason (a file in use, for example) counts as skipped.
+- **An ending does not stand alone on a line** (`names.rs`) when there is an earlier place to break. 200,000 names take as long as before.
+
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
 - Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.
 - Selecting all of 50,000 items: 0.2 ms, and drawn 16 to 18 ms later. Gathering their paths: 24 ms.
 - 1,000 small files: 6.2 s to the Recycle Bin, 6.8 s back, 6.7 s to copy. In earlier runs about half of this was Windows itself, and the machines differ a lot.
 
-**Not tested (0.7.0):** a real USB stick, a network drive of another computer, files that need an administrator, the dialogs in Italian, and two large operations at once.
+**Not tested (0.7.0):** a network drive of another computer, files that need an administrator, the dialogs in Italian, and two large operations at once.
 
 ### Safety rules for milestone 7
 

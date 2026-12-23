@@ -28,6 +28,7 @@ use super::search;
 use super::shell::{self, Com};
 use file_explorer::guard::{self, Protected};
 use file_explorer::listing::{os_string, wide};
+use file_explorer::outcome::{Tally, Verb};
 
 /// Something to act on, and what it was when the person saw it.
 #[derive(Clone, Debug)]
@@ -165,9 +166,6 @@ const NO_FOLDER: &str = "The folder to put it in is no longer there. Nothing was
 const NO_FILES: &str = "There are no files on the clipboard.";
 const ALREADY_HERE: &str = "It is already in this folder.";
 const FAILED: &str = "Windows could not do this: {}";
-const STOPPED: &str = "Not everything was done: {} of {} items.";
-const PART: &str =
-    "Not everything was done: some files were left out, or it was stopped on the way.";
 const NOT_DONE: &str = "Nothing was done.";
 const FOR_GOOD: &str = "Deleted permanently: {} of {} items. The others are in the Recycle Bin.";
 
@@ -522,8 +520,7 @@ struct Event {
 /// Whether Windows did what it was told to do with a file, and it was not left out. `None` for a
 /// folder that Windows takes apart into what is in it.
 fn done(result: HRESULT) -> Option<bool> {
-    let skipped = [COPYENGINE_S_USER_IGNORED, COPYENGINE_S_USER_RETRY];
-    (result != COPYENGINE_S_NOT_HANDLED).then(|| result.is_ok() && !skipped.contains(&result))
+    (result != COPYENGINE_S_NOT_HANDLED).then(|| result.is_ok() && !left_out(result))
 }
 
 #[derive(Debug, Default)]
@@ -535,8 +532,17 @@ struct Notes {
     events: Vec<Event>,
     /// This would have been deleted for good instead of going to the Recycle Bin.
     refused: Option<PathBuf>,
-    /// How many files in the folders among them were done, and how many were left out.
-    inside: (usize, usize),
+    files: Files,
+}
+
+/// What came of the files in the folders among the items.
+#[derive(Clone, Copy, Debug, Default)]
+struct Files {
+    done: usize,
+    skipped: usize,
+    cancelled: bool,
+    /// The first real failure.
+    failure: Option<HRESULT>,
 }
 
 /// Told by Windows about every single file, before and after.
@@ -558,8 +564,15 @@ impl Sink {
             let to = to.as_ref().and_then(path_of);
             notes.events.push(Event { from, to, result });
         } else if let Some(good) = done(result) {
-            notes.inside.0 += usize::from(good);
-            notes.inside.1 += usize::from(!good);
+            let files = &mut notes.files;
+            files.done += usize::from(good);
+            files.skipped += usize::from(left_out(result));
+            if result.is_err() {
+                match CANCELLED.contains(&result) {
+                    true => files.cancelled = true,
+                    false => files.failure = files.failure.or(Some(result)),
+                }
+            }
         }
     }
 }
@@ -697,7 +710,7 @@ struct Report {
     refused: Option<PathBuf>,
     /// Someone pressed Cancel, or it could not go on.
     stopped: bool,
-    inside: (usize, usize),
+    files: Files,
     error: Option<Error>,
 }
 
@@ -709,34 +722,56 @@ impl Report {
         self.events.iter().filter(good).filter_map(both).collect()
     }
 
-    /// What to tell the person when only some of it was done.
-    fn message(&self, done: usize, wanted: usize) -> Option<String> {
-        if done >= wanted {
-            // Windows calls a folder done even if it was stopped in the middle of it.
-            let whole = !self.stopped && self.error.is_none() && self.inside.1 == 0;
-            return (!whole).then(|| PART.into());
+    /// What came of so many items, for the message about it.
+    fn tally(&self, done: usize, wanted: usize) -> Tally {
+        let results = || self.events.iter().map(|e| e.result);
+        let error = self.error.as_ref().map(|e| e.code());
+        let mut bad = results().filter(|r| r.is_err()).chain(error);
+        let cancelled = self.files.cancelled || bad.clone().any(|r| CANCELLED.contains(&r));
+        let why = bad.find(|r| !CANCELLED.contains(r)).or(self.files.failure);
+        let skipped = results().filter(|r| left_out(*r)).count();
+        // Windows only says that something was aborted. That may be what was skipped, or more.
+        let unexplained = self.stopped && !cancelled && done + skipped < wanted
+            || self.stopped && !cancelled && skipped == 0;
+        let unsure = unexplained && self.files.skipped > 0;
+        Tally {
+            wanted,
+            done,
+            skipped,
+            files_done: self.files.done,
+            files_skipped: self.files.skipped,
+            stopped: cancelled || unexplained && !unsure,
+            unsure,
+            why: why.map(reason),
         }
-        if done == 0 && self.inside.0 > 0 {
-            return Some(PART.into());
-        }
-        let cancelled = [COPYENGINE_E_USER_CANCELLED, COPYENGINE_E_CANCELLED, E_ABORT];
-        let first = self.events.iter().find(|e| e.result.is_err());
-        let failed = first.map(|e| e.result);
-        let failed = failed.or(self.error.as_ref().map(|e| e.code()));
-        // After Cancel, nobody needs to be told that it was cancelled.
-        Some(match failed.filter(|e| !cancelled.contains(e)) {
-            Some(e) if done == 0 && !self.stopped => {
-                let why = e.message();
-                let why = match why.trim() {
-                    "" => format!("{:#010x}", e.0),
-                    why => why.to_owned(),
-                };
-                fill(FAILED, why)
-            }
-            _ if done == 0 => NOT_DONE.into(),
-            _ => fill(&fill(STOPPED, done), wanted),
-        })
     }
+
+    /// What to tell the person when only some of it was done.
+    fn message(&self, verb: Verb, done: usize, wanted: usize) -> Option<String> {
+        self.tally(done, wanted).message(verb)
+    }
+}
+
+/// What Windows says after Cancel or Esc.
+const CANCELLED: [HRESULT; 4] = [
+    COPYENGINE_E_USER_CANCELLED,
+    COPYENGINE_E_CANCELLED,
+    E_ABORT,
+    // ERROR_CANCELLED as an HRESULT.
+    HRESULT(0x800704C7_u32 as i32),
+];
+
+fn reason(why: HRESULT) -> String {
+    let text = why.message();
+    match text.trim() {
+        "" => format!("{:#010x}", why.0),
+        text => text.to_owned(),
+    }
+}
+
+/// Whether the person chose to leave a file out.
+fn left_out(result: HRESULT) -> bool {
+    [COPYENGINE_S_USER_IGNORED, COPYENGINE_S_USER_RETRY].contains(&result)
 }
 
 /// Lets Windows do what `fill` tells it. `given` are the items it is about.
@@ -792,20 +827,20 @@ fn perform(
     let mut notes = notes.lock().unwrap();
     #[cfg(test)]
     println!(
-        "    - {:?} inside {:?} refused {:?} stopped {stopped} {error:?}",
+        "    - {:?} files {:?} refused {:?} stopped {stopped} {error:?}",
         notes
             .events
             .iter()
             .take(3)
             .map(|e| (&e.from, &e.to, e.result))
             .collect::<Vec<_>>(),
-        notes.inside,
+        notes.files,
         notes.refused
     );
     Ok(Report {
         events: std::mem::take(&mut notes.events),
         refused: notes.refused.take(),
-        inside: notes.inside,
+        files: notes.files,
         stopped,
         error,
     })
@@ -856,7 +891,7 @@ fn destroy(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     let report = delete_now(&all, desk)?;
     let gone: Vec<_> = items.iter().filter(|i| !exists(&i.path)).collect();
     let mut done = Done {
-        message: report.message(gone.len(), items.len()),
+        message: report.message(Verb::Deleted, gone.len(), items.len()),
         ..Done::default()
     };
     done.changes = gone.iter().map(|i| (Some(i.path.clone()), None)).collect();
@@ -973,10 +1008,9 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
         mut report,
         mut trouble,
     } = to_bin(&all, desk, &mut bin)?;
-    if trouble.is_none()
-        && !cannot.is_empty()
-        && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot))
-    {
+    let asks = trouble.is_none() && !cannot.is_empty();
+    let agreed = asks && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot));
+    if agreed {
         // As in `destroy`, the question may have been there for an hour.
         let known: HashMap<&Path, Option<Id>> = asked
             .iter()
@@ -996,10 +1030,21 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     let gone = items.iter().filter(|i| !exists(&i.path));
     let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
     let mut done = Done::default();
-    let refused_all = changes.is_empty() && !cannot.is_empty();
-    done.message = report
-        .message(changes.len(), items.len())
-        .filter(|_| !refused_all);
+    let declined = asks && !agreed;
+    done.message = if declined && changes.is_empty() {
+        None
+    } else if declined && changes.len() + cannot.len() >= items.len() {
+        // Saying no to deleting them permanently is a choice too.
+        let tally = Tally {
+            wanted: items.len(),
+            done: changes.len(),
+            skipped: cannot.len(),
+            ..Tally::default()
+        };
+        tally.message(Verb::Deleted)
+    } else {
+        report.message(Verb::Deleted, changes.len(), items.len())
+    };
     if bin.lost > 0 && !bin.binned.is_empty() && done.message.is_none() {
         done.message = Some(fill(&fill(FOR_GOOD, bin.lost), items.len()));
     }
@@ -1070,7 +1115,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let wanted = twins.len() + others.len();
     let mut results = Vec::new();
     let mut last = None;
-    let mut failed = false;
+    let mut failed = None;
     let beside = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
     for (group, flags) in [(others, Default::default()), (twins, beside)] {
         if group.is_empty() || last.as_ref().is_some_and(|r: &Report| r.stopped) {
@@ -1096,8 +1141,8 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
             Ok(report) => report,
             Err(why) if results.is_empty() => return Err(why),
             // The first group is there already and can be undone.
-            Err(_) => {
-                failed = true;
+            Err(why) => {
+                failed = Some(why);
                 break;
             }
         };
@@ -1126,11 +1171,14 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         .into_iter()
         .filter(|(from, _)| !moving || !exists(from))
         .collect();
+    let verb = if moving { Verb::Moved } else { Verb::Copied };
+    let mut tally = last.map(|r| r.tally(results.len(), wanted));
+    if let (Some(tally), Some(why)) = (&mut tally, failed) {
+        let prefix = FAILED.trim_end_matches("{}");
+        tally.why = Some(why.strip_prefix(prefix).unwrap_or(&why).to_owned());
+    }
     let mut done = Done {
-        message: match failed {
-            true => Some(fill(&fill(STOPPED, results.len()), wanted)),
-            false => last.and_then(|r| r.message(results.len(), wanted)),
-        },
+        message: tally.and_then(|t| t.message(verb)),
         ..Done::default()
     };
     let mut places = HashSet::new();
@@ -1280,7 +1328,9 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     })?;
     let now = report.done().pop().and_then(|d| d.1);
     let Some(now) = now.filter(|now| exists(now)) else {
-        return Err(report.message(0, 1).unwrap_or_else(|| NOT_DONE.into()));
+        return Err(report
+            .message(Verb::Moved, 0, 1)
+            .unwrap_or_else(|| NOT_DONE.into()));
     };
     let mut done = Done::default();
     if folded(&now) != folded(&to) {
@@ -1304,7 +1354,9 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
     })?;
     let new = report.events.iter().find(|e| e.result.is_ok());
     let Some(new) = new.and_then(|e| e.to.clone()).filter(|n| n.is_dir()) else {
-        return Err(report.message(0, 1).unwrap_or_else(|| NOT_DONE.into()));
+        return Err(report
+            .message(Verb::Moved, 0, 1)
+            .unwrap_or_else(|| NOT_DONE.into()));
     };
     let mut done = Done::default();
     done.undo_by(made([new.as_path()].into_iter()));
@@ -1393,7 +1445,9 @@ fn back(step: Step, desk: &Desk) -> Outcome {
             let mut done = Done {
                 message: match trouble {
                     Some(why) => Some(stopped_by(why, changes.len(), items.len())),
-                    None if cannot.is_empty() => report.message(changes.len(), items.len()),
+                    None if cannot.is_empty() => {
+                        report.message(Verb::Deleted, changes.len(), items.len())
+                    }
                     None => Some(UNDO_NO_BIN.into()),
                 },
                 changes,
@@ -1443,7 +1497,7 @@ fn move_to(
         let wanted = wanted.get(&folded(from));
         wanted.is_some_and(|w| folded(w) != folded(to))
     });
-    let message = report.message(results.len(), pairs.len());
+    let message = report.message(Verb::Moved, results.len(), pairs.len());
     let message = message.or(other.map(|o| about(OTHER_NAME, &o.1)));
     Ok((results, message))
 }
