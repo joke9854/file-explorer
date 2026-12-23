@@ -269,6 +269,9 @@ foreach ($way in 'Esc', 'Skip', 'Replace') {
     }
     Check ((Look $play) -eq $all) "the original is still there ($way)"
 }
+In $other
+$front = [Native.Mouse]::GetForegroundWindow()
+Check ($front -eq $window) 'afterwards our window is in front again'
 Send '^z'
 Start-Sleep 1
 Shot 'files-no-undo'
@@ -293,12 +296,18 @@ Same $play $all 'moved back'
 # The window can be used while many files are copied, and closes only afterwards.
 $many = "$root\many"
 New-Item -ItemType Directory $many | Out-Null
-foreach ($n in 1..1500) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
+foreach ($n in 1..4000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
 $manyBefore = Look $many
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
 In $other
 Send '^v'
 Start-Sleep 2
+$front = [Native.Mouse]::GetForegroundWindow()
+"While copying: our window takes input: $([Native.Mouse]::IsWindowEnabled($window)), is in front: $($front -eq $window)"
+Check ([Native.Mouse]::IsWindowEnabled($window)) 'Windows does not lock the window meanwhile'
+# The window with the progress may be in front, so first a click beside the items.
+Shot 'files-copying'
+Click 700 420
 Send '%{UP}'
 $name = Split-Path $root -Leaf
 Expect $name 'the window works while files are copied'
