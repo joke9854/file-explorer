@@ -271,6 +271,42 @@ impl Listing {
         })
     }
 
+    /// The same list after files were moved, renamed or deleted: `new` says what the path of an item
+    /// has become, or `None` if it is gone, and answers nothing about those that stayed as they are.
+    /// Everything keeps its place. `None` if nothing in the list has changed.
+    #[allow(clippy::type_complexity)]
+    pub fn remade(
+        &self,
+        mut new: impl FnMut(&[u16]) -> Option<Option<Vec<u16>>>,
+    ) -> Option<Listing> {
+        let answers: Vec<_> = (0..self.len()).map(|i| new(&self.path(i))).collect();
+        if answers.iter().all(Option::is_none) {
+            return None;
+        }
+        let mut out = Listing::default();
+        let mut last = Vec::new();
+        for (i, answer) in answers.into_iter().enumerate() {
+            let path = match answer {
+                Some(None) => continue,
+                Some(Some(path)) => path,
+                None => self.path(i).into_owned(),
+            };
+            let name = last_part(&path);
+            let folder = &path[..(path.len() - name.len()).saturating_sub(1)];
+            // On Home and This PC the names are whole paths.
+            let (folder, name) = match self.origins.is_empty() {
+                true => (&[][..], &path[..]),
+                false => (folder, name),
+            };
+            if last != folder {
+                out.start_folder(folder);
+                last = folder.to_vec();
+            }
+            out.push(name, self.facts(i));
+        }
+        Some(out)
+    }
+
     fn origin(&self, e: &Entry) -> &[u16] {
         let after = self
             .origins
@@ -812,5 +848,25 @@ mod tests {
         assert_eq!(c.parent(), Some(Location::Drives));
         assert_eq!(c.name(), Some(w(r"C:\")));
         assert_eq!(Location::Folder(r"C:\Users".into()).parent(), Some(c));
+    }
+
+    #[test]
+    fn follows_what_was_done_to_files() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let mut list = Listing::default();
+        for (folder, name) in [("", "a"), ("", "x"), ("x", "b"), ("x", "gone"), ("y", "c")] {
+            list.start_folder(&w(folder));
+            list.push(&w(name), Facts::new(Kind::File));
+        }
+        assert!(list.remade(|_| None).is_none());
+        let new = list.remade(|path| match String::from_utf16_lossy(path).as_str() {
+            "x" => Some(Some(w("new"))),
+            r"x\b" => Some(Some(w(r"new\b"))),
+            r"x\gone" => Some(None),
+            _ => None,
+        });
+        let new = new.unwrap();
+        let paths: Vec<_> = (0..new.len()).map(|i| new.path(i).into_owned()).collect();
+        assert_eq!(paths, [w("a"), w("new"), w(r"new\b"), w(r"y\c")]);
     }
 }

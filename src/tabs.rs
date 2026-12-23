@@ -45,6 +45,14 @@ impl<T> Tabs<T> {
             .chain(self.after.iter())
     }
 
+    /// Does something with every tab except the one that is shown, also with those that were closed
+    /// and may come back.
+    pub fn for_others(&mut self, mut f: impl FnMut(&mut T)) {
+        let closed = self.closed.iter_mut().map(|c| &mut c.1);
+        let others = self.before.iter_mut().chain(&mut self.after);
+        others.chain(closed).for_each(&mut f);
+    }
+
     pub fn get(&self, i: usize) -> Option<&T> {
         self.iter().nth(i)
     }

@@ -452,6 +452,21 @@ impl Pane {
         }
     }
 
+    /// Shows what moving, renaming or deleting files has done to the list, before it is read again.
+    /// Everything stays in its place. `new` is as in `Listing::remade`.
+    pub fn remake(&mut self, mut new: impl FnMut(&[u16]) -> Option<Option<Vec<u16>>>) {
+        if let Some(s) = &mut self.search
+            && let Some(whole) = &s.whole
+            && let Some(whole) = whole.remade(&mut new)
+        {
+            s.whole = Some(whole);
+        }
+        if let Some(items) = self.view.items.remade(&mut new) {
+            self.view.update(items);
+            self.version = number();
+        }
+    }
+
     /// What an item is and where. Nothing while the items are still those of another folder.
     pub fn item(&self, i: usize) -> Option<(Kind, PathBuf)> {
         if self.loading || i >= self.view.items.len() {

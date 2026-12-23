@@ -144,6 +144,37 @@ pub fn wrap(
     }
 }
 
+/// The lines of a name while it is being edited: where each starts and ends. Unlike in `wrap`, every
+/// character belongs to one of them, since the caret can be at any.
+pub fn rows(name: &[u16], clusters: &[Cluster], max_width: f32) -> Vec<std::ops::Range<usize>> {
+    let (mut starts, mut before) = (vec![0], vec![0.0]);
+    for c in clusters {
+        starts.push(starts.last().unwrap() + c.units as usize);
+        before.push(before.last().unwrap() + c.width);
+    }
+    let text = Text {
+        units: name,
+        starts,
+        before,
+        extension: None,
+    };
+    let (n, mut from, mut out) = (text.count(), 0, Vec::new());
+    while from < n {
+        let full = text.fill(from, max_width);
+        let to = (from + 1..=full)
+            .rev()
+            .take_while(|&c| full < n && text.width(from, c) >= max_width * MIN_FILL)
+            .find(|&c| text.nice_break(c))
+            .unwrap_or(full);
+        out.push(text.starts[from]..text.starts[to]);
+        from = to;
+    }
+    if out.is_empty() {
+        out.push(0..0);
+    }
+    out
+}
+
 fn shorten(text: &Text, from: usize, max: f32, ellipsis: f32, out: &mut Vec<u16>) {
     let n = text.count();
     let mut tail = n;
@@ -250,6 +281,37 @@ mod tests {
                     let w = wrap(&units, &cl, width, max, 1.0);
                     assert!(w.lines <= max);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn rows_keep_every_character() {
+        for name in [
+            "",
+            "a",
+            "one  two three.txt",
+            "IMG_2026_edited_final.jpg",
+            "   ",
+            "ab  ",
+        ] {
+            let units: Vec<u16> = name.encode_utf16().collect();
+            let clusters = vec![
+                Cluster {
+                    units: 1,
+                    width: 1.0
+                };
+                units.len()
+            ];
+            for width in 1..12 {
+                let rows = rows(&units, &clusters, width as f32);
+                assert_eq!(rows[0].start, 0);
+                assert!(
+                    rows.windows(2)
+                        .all(|r| r[0].end == r[1].start && !r[0].is_empty())
+                );
+                assert_eq!(rows.last().unwrap().end, units.len());
+                assert!(rows.iter().all(|r| r.len() <= width));
             }
         }
     }

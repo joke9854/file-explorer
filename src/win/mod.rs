@@ -1,12 +1,14 @@
 //! The window: input, loading folders, and deciding when to draw.
 
 mod choose;
+mod clipboard;
 mod files;
 mod folder;
 mod helper;
 mod icons;
 mod pane;
 mod preview;
+mod renaming;
 mod render;
 mod search;
 mod shell;
@@ -14,6 +16,7 @@ mod store;
 mod system;
 mod thumbs;
 mod title;
+mod works;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -26,6 +29,7 @@ use windows::Win32::Graphics::Gdi::{
     HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
     ValidateRect,
 };
+use windows::Win32::System::DataExchange::AddClipboardFormatListener;
 use windows::Win32::System::Diagnostics::Debug::{SEM_FAILCRITICALERRORS, SetErrorMode};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -76,6 +80,7 @@ const TIMER_STILL: usize = 8;
 const TIMER_SEARCH: usize = 9;
 // 10 to 14 belong to the preview pane.
 const TIMER_FRAME: usize = 15;
+const TIMER_NOTICE: usize = 16;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -135,6 +140,8 @@ enum News {
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
+    /// A task that changes files is finished.
+    Done(u64, files::Done),
 }
 
 /// Lets a worker send news and wake up the window.
@@ -277,6 +284,12 @@ struct App {
     framing: Option<choose::Framing>,
     /// One of several selected items was pressed; it is selected alone if nothing else happens.
     only_this: Option<(usize, usize)>,
+    /// Changes to files that are under way, and what can be undone.
+    works: works::Works,
+    renaming: Option<renaming::Renaming>,
+    cut: Option<clipboard::Cut>,
+    /// The key that is being handled was held down, and this is not the first time it says so.
+    repeated: bool,
     /// The full text that is shown, and where the mouse was.
     tip: Option<(Vec<u16>, f32, f32)>,
     mouse: (f32, f32),
@@ -551,6 +564,10 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             drag: None,
             framing: None,
             only_this: None,
+            works: works::Works::default(),
+            renaming: None,
+            cut: None,
+            repeated: false,
             tip: None,
             mouse: (-1.0, -1.0),
             tracking: false,
@@ -611,6 +628,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         app.paint();
         // Waking up the shell takes a while, and the first picture does not wait for it.
         shell::ask_places(app.post.clone(), !app.sidebar.places.is_empty());
+        let _ = AddClipboardFormatListener(hwnd);
         APP.with(|a| *a.borrow_mut() = Some(app));
         let _ = ShowWindow(
             hwnd,
@@ -737,9 +755,14 @@ impl App {
                 self.stats.news = self.stats.news.max(took);
             }
             WM_CLOSE => {
+                if !self.may_close() {
+                    return Some(LRESULT(0));
+                }
                 self.last_words = Some(self.session());
                 return None;
             }
+            WM_QUERYENDSESSION => return Some(LRESULT(self.may_shut_down() as isize)),
+            WM_CLIPBOARDUPDATE => self.clipboard_changed(),
             WM_ENDSESSION => {
                 // Windows is shutting down and will not wait for the window to be destroyed.
                 let session = self.session();
@@ -795,6 +818,7 @@ impl App {
                     Some(Hit::Preview(InPreview::Contents)) if self.preview.is_text() => IDC_IBEAM,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
                     Some(Hit::Pane(_, On::SearchBox)) => IDC_IBEAM,
+                    _ if self.over_renaming(self.mouse.0, self.mouse.1) => IDC_IBEAM,
                     Some(Hit::Pane(_, On::Folder(_))) => IDC_HAND,
                     _ => return None,
                 };
@@ -804,6 +828,9 @@ impl App {
             WM_TIMER if wp.0 == TIMER_CARET => {
                 if let Some(e) = &mut self.edit {
                     e.caret = !e.caret;
+                    self.redraw();
+                } else if let Some(r) = &mut self.renaming {
+                    r.caret = !r.caret;
                     self.redraw();
                 } else if let Some(t) = &mut self.typing {
                     t.caret = !t.caret;
@@ -851,6 +878,7 @@ impl App {
                     self.redraw();
                 }
             }
+            WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == TIMER_FRAME => self.frame_timed(),
             WM_TIMER if preview::is_timer(wp.0) => self.preview_timed(wp.0),
             WM_TIMER => {
@@ -880,6 +908,7 @@ impl App {
             WM_LBUTTONDBLCLK => {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
+                    _ if self.over_renaming(x, y) => self.renaming_key(VK_A, true),
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
                     Some(Hit::Pane(p, On::SearchBox)) if p == self.tabs.now.active => {
                         self.search_key(VK_A, true);
@@ -939,6 +968,7 @@ impl App {
             }
             WM_MOUSEWHEEL => self.wheel((wp.0 >> 16) as i16, point(lp)),
             WM_KEYDOWN => {
+                self.repeated = lp.0 & 1 << 30 != 0;
                 if !self.key(VIRTUAL_KEY(wp.0 as u16)) {
                     return None;
                 }
@@ -1354,6 +1384,7 @@ impl App {
             News::Looked(ticket, look) => self.looked(ticket, look),
             News::Helper(id, tell) => self.helper_told(id, tell),
             News::HelperEnded(id) => self.helper_ended(id),
+            News::Done(id, done) => self.done(id, done),
         }
     }
 
@@ -1388,6 +1419,7 @@ impl App {
                 }
             }
         }
+        self.look_for_expected();
         self.tabs.now.panes[p].sort_if_needed(&self.post, false);
         if !self.tabs.now.loading() {
             self.hold = false;
@@ -1411,6 +1443,7 @@ impl App {
         // Both are about places in the list, which now mean other items.
         self.framing.take_if(|f| f.pane == p);
         self.only_this = None;
+        self.renaming_follows();
         if let Some(r) = &mut self.renderer {
             r.forget_names(p);
         }
@@ -1968,6 +2001,9 @@ impl App {
         if self.framing.is_some() {
             return self.frame_moved(x, y);
         }
+        if self.renaming_moved(x, y) {
+            return;
+        }
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
@@ -2001,6 +2037,11 @@ impl App {
         let hit = self.hit(x, y);
         self.hide_tip();
         self.typed.clear();
+        if self.renaming_down(x, y) {
+            self.pressed = None;
+            unsafe { SetCapture(self.hwnd) };
+            return;
+        }
         self.pressed = hit;
         if self.edit.is_some() {
             if hit == Some(Hit::Path) {
@@ -2136,6 +2177,7 @@ impl App {
             self.selection_changed(p, true);
         }
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
+            || self.renaming.as_ref().is_some_and(|r| r.selecting)
             || self.typing.as_ref().is_some_and(|t| t.selecting);
         let dragging = self.tab_drag.take().is_some() || self.divider_drag.take().is_some();
         if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
@@ -2366,6 +2408,9 @@ impl App {
         if let Some(t) = &mut self.typing {
             t.selecting = false;
         }
+        if let Some(r) = &mut self.renaming {
+            r.selecting = false;
+        }
     }
 
     fn edit_mouse(&mut self, x: f32, select: bool) {
@@ -2535,6 +2580,10 @@ impl App {
         // AltGr counts as Ctrl and Alt together, but it is for typing.
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
+        if self.renaming.is_some() && !(ctrl && matches!(key, VK_W | VK_T | VK_TAB)) {
+            self.renaming_key(key, ctrl);
+            return true;
+        }
         if ctrl && self.tab_key(key) {
             return true;
         }
@@ -2557,6 +2606,9 @@ impl App {
         if self.typing.is_some() && self.search_key(key, ctrl) {
             return true;
         }
+        if self.file_key(key, ctrl) {
+            return true;
+        }
         let step = match key {
             VK_LEFT => Move::Left,
             VK_RIGHT => Move::Right,
@@ -2575,12 +2627,12 @@ impl App {
                             self.open_folder_of(p, i);
                         }
                     }
+                    VK_RETURN if self.repeated || self.open_several() => {}
                     VK_RETURN => self.open_selected(),
                     VK_BACK => self.up(),
                     VK_F5 => self.refresh(),
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
-                    VK_C if ctrl => return self.copy_preview(),
                     VK_A if ctrl => self.select_all(),
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
@@ -2621,6 +2673,39 @@ impl App {
         true
     }
 
+    /// Keys that change files or the clipboard. Held down, they count only once. While something is
+    /// being typed they do nothing at all.
+    fn file_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) -> bool {
+        let shift = held(VK_SHIFT);
+        let ours = match key {
+            VK_DELETE | VK_F2 => !ctrl,
+            VK_N => ctrl && shift,
+            VK_C | VK_X | VK_V | VK_Z | VK_Y => ctrl,
+            VK_INSERT => ctrl != shift,
+            _ => false,
+        };
+        // Alt makes them something else, and AltGr is for typing.
+        if !ours || held(VK_MENU) {
+            return false;
+        }
+        if self.typing.is_some() || self.repeated {
+            return true;
+        }
+        match key {
+            VK_DELETE => self.delete_selected(shift),
+            VK_F2 => self.rename_selected(),
+            VK_N => self.new_folder(),
+            VK_C if self.copy_preview() => {}
+            VK_INSERT if ctrl => self.copy_selected(false),
+            VK_C => self.copy_selected(false),
+            VK_X => self.copy_selected(true),
+            VK_V | VK_INSERT => self.paste(),
+            VK_Z => self.undo(shift),
+            _ => self.undo(true),
+        }
+        true
+    }
+
     fn select_all(&mut self) {
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
@@ -2633,6 +2718,9 @@ impl App {
     }
 
     fn type_char(&mut self, c: u16) {
+        if self.renaming.is_some() {
+            return self.renaming_char(c);
+        }
         if let Some(e) = &mut self.edit {
             // Control characters are dropped by the field itself.
             if c >= 0x20 && c != 0x7F {
@@ -2908,6 +2996,7 @@ impl App {
             )
         });
         let frame = self.frame();
+        let (renaming, cut) = (self.renaming.as_ref(), self.cut.as_ref());
         let panes = self.tabs.now.panes.iter().enumerate();
         let panes = panes.map(|(p, pane)| PaneScene {
             title: pane.label(),
@@ -2923,6 +3012,8 @@ impl App {
             message: pane.message.as_deref(),
             thumb: pane.thumb(&self.area(p)),
             frame: self.frame_place(p),
+            rename: renaming.and_then(|r| r.scene(pane)),
+            cut,
             widths: &pane.widths,
             start: (*pane.here() == Location::Home).then_some(self.restore),
             search: pane.search.as_ref().map(|s| {
@@ -2960,6 +3051,7 @@ impl App {
             can_forward: active.history.can_forward(),
             can_up: here.parent().is_some(),
             tip: self.tip.as_ref().map(|t| (t.0.as_slice(), t.1, t.2)),
+            notice: self.works.notice.as_deref(),
         };
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);

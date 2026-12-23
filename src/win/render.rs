@@ -1,6 +1,7 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
 mod preview;
+mod works;
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -19,6 +20,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use super::clipboard::Cut;
 use super::icons::{Icon, Picture, Want, What};
 use super::pane::can_be_pinned;
 use super::thumbs::{self, Stamp, Thumb};
@@ -39,6 +41,7 @@ use file_explorer::tabs::{Part, Strip, TITLE};
 use file_explorer::view::View;
 
 pub use preview::{InPreview, PreviewScene, STILL};
+pub use works::RenameScene;
 
 const BACKGROUND: u32 = 0x1B1C20;
 const BEHIND_TABS: u32 = 0x15161A;
@@ -163,6 +166,8 @@ pub struct Scene<'a> {
     pub can_up: bool,
     /// A text to show in full, and where the mouse is.
     pub tip: Option<(&'a [u16], f32, f32)>,
+    /// A message to the person.
+    pub notice: Option<&'a str>,
 }
 
 pub struct PaneScene<'a> {
@@ -181,6 +186,9 @@ pub struct PaneScene<'a> {
     pub thumb: Option<Rect>,
     /// A frame being drawn around items.
     pub frame: Option<Rect>,
+    pub rename: Option<RenameScene<'a>>,
+    /// What was cut and waits to be put somewhere.
+    pub cut: Option<&'a Cut>,
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
@@ -231,6 +239,8 @@ struct Prepared {
     own_icon: Option<What>,
     /// Whether it is a favourite, or `None` if it cannot be one.
     starred: Option<bool>,
+    /// It was cut, so it looks as if it was half gone.
+    cut: bool,
     /// The other columns, in the list only. The type may still be missing.
     date: Option<IDWriteTextLayout>,
     kind: Option<IDWriteTextLayout>,
@@ -275,6 +285,8 @@ pub struct Renderer {
     /// How far the text in the path bar and in the two search boxes is scrolled.
     edit_scroll: [f32; 3],
     preview: preview::Kept,
+    /// The field for a new name, if there is one.
+    named: Option<works::NameField>,
 }
 
 /// The path bar for `edit_hit`, and the search box of a pane.
@@ -436,6 +448,7 @@ impl Renderer {
                 wants: Vec::new(),
                 edit_scroll: [0.0; 3],
                 preview: Default::default(),
+                named: None,
             };
             renderer.attach()?;
             Ok(renderer)
@@ -855,6 +868,13 @@ impl Renderer {
                             _ => false,
                         }
             }),
+            cut: match &pane.shown.1 {
+                Location::Folder(folder) if pane.cut.is_some() => {
+                    let path = folder.join(listing::os_string(&view.items.path(i)));
+                    pane.cut.is_some_and(|c| c.has(&path))
+                }
+                _ => false,
+            },
             date: None,
             kind: None,
             size: None,
@@ -977,6 +997,7 @@ impl Renderer {
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.missing = (0, 0);
+            self.named = None;
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
                 items = items.and(self.pane(scene, p));
@@ -989,6 +1010,7 @@ impl Renderer {
             self.toolbar(scene);
             self.title(scene);
             let tip = self.tip(scene);
+            let said = self.name_problem(scene).and(self.notice(scene));
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {
@@ -1014,7 +1036,7 @@ impl Renderer {
                 }
             }
             self.context.EndDraw(None, None)?;
-            items.and(tip)
+            items.and(tip).and(said)
         }
     }
 
@@ -1552,6 +1574,7 @@ impl Renderer {
             let (x, y) = self.item(p, pane, i, r);
             self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
             self.folder(p, pane, i, r);
+            self.fade(p, i, r);
             self.star(p, pane, i, r);
         }
         if view.grid.hint {
@@ -1581,9 +1604,24 @@ impl Renderer {
                 self.layout(&full.layout, x, y, TEXT);
             }
             self.folder(p, pane, i, place(i));
+            self.fade(p, i, r);
             self.star(p, pane, i, place(i));
         }
+        if let Some(rename) = &pane.rename {
+            self.name_field(pane, rename, place(rename.i))?;
+        }
         Ok(())
+    }
+
+    /// Lets an item that was cut look half gone.
+    fn fade(&self, p: usize, i: usize, r: Rect) {
+        if self.texts[p].items.get(&i).is_some_and(|item| item.cut) {
+            unsafe {
+                self.brush.SetOpacity(0.5);
+                self.round(r, 6.0, BACKGROUND);
+                self.brush.SetOpacity(1.0);
+            }
+        }
     }
 
     /// The star of an item: filled for favourites, and only an outline on others, where it

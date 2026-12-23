@@ -140,6 +140,25 @@ impl Loader {
         self.held = Some((volume, Instant::now()));
     }
 
+    /// Reads nothing more from a drive for a while, since something on it is about to be changed.
+    /// Returns what waits until the last of it is done, which a worker has to call.
+    pub fn pause(&mut self, volume: String) -> impl FnOnce() + Send + use<> {
+        let mut busy = Vec::new();
+        for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
+            lane.want(Vec::new(), &self.post);
+            busy.push(lane.shared.clone());
+        }
+        self.held = Some((volume, Instant::now()));
+        move || {
+            let until = Instant::now() + Duration::from_millis(500);
+            for shared in busy {
+                while !shared.0.lock().unwrap().busy.is_empty() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
     /// The drive stays after all, or the person went somewhere else.
     pub fn resume(&mut self) {
         self.held = None;

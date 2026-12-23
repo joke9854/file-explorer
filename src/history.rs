@@ -88,6 +88,15 @@ impl History {
         (self.visits, self.at) = (kept, at);
     }
 
+    /// Lets every place be another one: `new` says where it is now, if it has moved.
+    pub fn follow(&mut self, new: impl Fn(&Location) -> Option<Location>) {
+        for visit in &mut self.visits {
+            if let Some(location) = new(&visit.location) {
+                visit.location = location;
+            }
+        }
+    }
+
     pub fn can_back(&self) -> bool {
         self.at > 0
     }

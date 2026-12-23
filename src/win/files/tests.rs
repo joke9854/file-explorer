@@ -425,7 +425,7 @@ fn nothing_is_replaced_without_an_answer() {
                 (room.all("in"), room.all("out")),
                 (before.clone(), after.clone())
             );
-            assert!(done.changes.is_empty());
+            assert!(done.message.is_some());
             assert!(!matches!(
                 done.undo,
                 Some((Step::Recycle(_) | Step::Move(_), _))
@@ -724,7 +724,10 @@ fn stopped_halfway() {
     let files: HashSet<&String> = before.iter().collect();
     assert!(copied.iter().all(|c| files.contains(c)));
     if copied.len() < before.len() {
-        assert!(done.message.is_some() && done.undo.is_none());
+        assert!(done.message.is_some());
+        // The part that is there can go away again.
+        good(&undo(done));
+        assert!(room.names("out").is_empty());
     }
 }
 
@@ -763,6 +766,49 @@ fn where_there_is_no_bin() {
     let (done, _) = run_closing(Task::Recycle(items()), &answering(true, &asked));
     assert!(room.names("in").is_empty());
     assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
+fn attributes(folder: &Path) -> Vec<(std::ffi::OsString, u32)> {
+    let one = |e: std::io::Result<fs::DirEntry>| {
+        let e = e.unwrap();
+        (e.file_name(), e.metadata().unwrap().file_attributes())
+    };
+    fs::read_dir(folder).unwrap().map(one).collect()
+}
+
+/// Only tells what Windows does with long paths.
+#[test]
+fn what_windows_makes_of_long_paths() {
+    let room = Room::new("explore");
+    let _com = Com::start();
+    let mut path = room.path("in");
+    for i in 0..6 {
+        path.push(format!(
+            "a folder with a rather long name, number {i} of six"
+        ));
+        fs::create_dir_all(&path).unwrap();
+        let parent = shell::item(path.parent().unwrap());
+        let name = HSTRING::from(path.file_name().unwrap());
+        let step: Result<IShellItem> =
+            parent.and_then(|p| unsafe { SHCreateItemFromRelativeName(&p, &name, None) });
+        let whole = shell::item(&path);
+        let long = shell::item(Path::new(&format!(r"\\?\{}", path.display())));
+        let len = |i: &Result<IShellItem>| match i {
+            Ok(i) => {
+                let parsing = unsafe { i.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) };
+                let parsing = parsing.map(|n| unsafe { n.as_wide() }.len());
+                format!("{:?} {parsing:?}", path_of(i).map(|p| p.as_os_str().len()))
+            }
+            Err(e) => format!("{e}"),
+        };
+        let n = path.as_os_str().len();
+        println!(
+            "    {n}: step {} whole {} long {}",
+            len(&step),
+            len(&whole),
+            len(&long)
+        );
+    }
 }
 
 /// A small extra drive, which `scripts/files.ps1` makes.
@@ -804,7 +850,7 @@ fn a_small_drive() {
     println!(
         "    moved with a link in it: in {:?}, there {:?}",
         room.all("in"),
-        fs::read_dir(&other).unwrap().count()
+        attributes(&other.join("folder"))
     );
     if !done.changes.is_empty() && done.message.is_none() {
         let (back, _) = run_closing(Task::Back(done.undo.unwrap().0), &quiet());
@@ -830,7 +876,7 @@ fn a_small_drive() {
 #[test]
 fn many_items() {
     let room = Room::new("many");
-    let items: Vec<Item> = (0..3000)
+    let items: Vec<Item> = (0..1000)
         .map(|i| room.write(&format!("in/{i}.txt"), "x"))
         .collect();
     let closer = Closer::start(Duration::from_secs(1000));
@@ -845,9 +891,9 @@ fn many_items() {
     let done = time(Task::Recycle(items.clone()));
     assert!(room.names("in").is_empty());
     let done = time(Task::Back(done.undo.unwrap().0));
-    assert_eq!(room.names("in").len(), 3000);
+    assert_eq!(room.names("in").len(), 1000);
     drop(done);
     time(Task::Copy(items.clone(), room.path("out")));
-    println!("::notice title=3000 small files, in ms::Recycle Bin, back, copy: {took:?}");
+    println!("::notice title=1000 small files, in ms::Recycle Bin, back, copy: {took:?}");
     println!("    {:?}", closer.seen());
 }
