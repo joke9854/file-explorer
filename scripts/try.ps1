@@ -1001,6 +1001,17 @@ Shot 'sharp-100'
 Send '^{+}'
 Start-Sleep 2
 Shot 'sharp-100-72'
+# The orange ring on nothing must not turn yellow at its soft edges.
+$picture = [Drawing.Bitmap]::new("$PWD/out/sharp-100-72.png")
+$orange = $yellow = 0
+foreach ($y in 120..199) {
+    foreach ($x in 780..824) {
+        $c = $picture.GetPixel($x, $y)
+        if ($c.R -gt 100 -and $c.B -lt 40) { if ($c.G -gt 0.77 * $c.R) { $yellow++ } else { $orange++ } }
+    }
+}
+$picture.Dispose()
+Check ($orange -gt 40 -and $yellow -eq 0) "a see-through picture keeps its colours: $orange orange and $yellow yellow pixels"
 foreach ($i in 1..2) { Send '^{+}' }
 Start-Sleep 2
 Shot 'sharp-100-large'

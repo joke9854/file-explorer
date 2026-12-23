@@ -7,6 +7,7 @@ The code in brackets is the commit it was built from.
 
 - Thumbnails in the grid show more detail: small text is easier to make out, and fine lines are clearer. They are now made from the
   larger picture that Windows keeps, in one step and slightly sharpened. Memory use stays almost the same.
+- Pictures that are partly see-through keep their colours at soft edges.
 - The first visit to a folder of photos with small tiles may make Windows prepare that larger picture once.
 
 ## 0.5.0 (008b0ee): milestone 5, search

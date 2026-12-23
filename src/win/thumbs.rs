@@ -99,7 +99,7 @@ impl Source {
             self.0 = new.ok();
         }
         let cache = self.0.as_ref()?;
-        let (found, see_through) = unsafe {
+        let (mut found, see_through) = unsafe {
             let mut shared: Option<ISharedBitmap> = None;
             cache
                 .GetThumbnail(
@@ -116,6 +116,9 @@ impl Source {
             let found = icons::pixels(shared.GetSharedBitmap().ok()?)?;
             (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))
         };
+        if see_through {
+            picture::multiply_alpha(&mut found.pixels);
+        }
         let old = (found.width, found.height);
         let new = picture::fit(old.0, old.1, pixels);
         let mut small = Picture {

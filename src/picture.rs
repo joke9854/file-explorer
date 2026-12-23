@@ -14,6 +14,23 @@ pub fn fit(width: u32, height: u32, most: u32) -> (u32, u32) {
     (part(width), part(height))
 }
 
+/// Multiplies the colours by alpha, unless they are already. Windows gives thumbnails of see-through
+/// pictures without that, although other programs that make thumbnails may differ. Where a colour is
+/// stronger than its alpha, it cannot have been done.
+pub fn multiply_alpha(pixels: &mut [u8]) {
+    let pixels = pixels.as_chunks_mut::<4>().0;
+    // Rounding can make a difference of one.
+    let plain = |p: &[u8; 4]| p[..3].iter().any(|&c| c > p[3].saturating_add(1));
+    if pixels.iter().any(plain) {
+        for p in pixels {
+            let a = p[3] as u32;
+            p[..3]
+                .iter_mut()
+                .for_each(|c| *c = ((*c as u32 * a + 127) / 255) as u8);
+        }
+    }
+}
+
 /// How much each old pixel along one side adds to a new one: the first old one, and the parts.
 /// These are the weights of Lanczos, which keeps far more detail than an average of what is covered.
 fn spans(old: u32, new: u32) -> Vec<(usize, Vec<f32>)> {
@@ -116,6 +133,16 @@ mod tests {
         assert_eq!(fit(100, 50, 256), (100, 50));
         assert_eq!(fit(1024, 1, 256), (256, 1));
         assert_eq!(fit(256, 256, 256), (256, 256));
+    }
+
+    #[test]
+    fn multiplies_colours_by_alpha_once() {
+        let mut orange = [0, 165, 255, 255, 0, 165, 255, 128, 0, 165, 255, 0];
+        let done = [0, 165, 255, 255, 0, 83, 128, 128, 0, 0, 0, 0];
+        multiply_alpha(&mut orange);
+        assert_eq!(orange, done);
+        multiply_alpha(&mut orange);
+        assert_eq!(orange, done);
     }
 
     fn grey(width: usize, height: usize, at: impl Fn(usize, usize) -> u8) -> Vec<u8> {

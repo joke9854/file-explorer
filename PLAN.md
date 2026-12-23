@@ -379,11 +379,13 @@ Sharper thumbnails (0.5.1):
   look nearly the same, so that is only used above 256, as before.
 - **It is reduced in one step with Lanczos, and sharpened by 40%** (radius 0.6). For 90 pixels this gives 1.35 to 1.6 times the detail of 0.5.0,
   measured on pictures from Windows itself. 80% looks grainy. Beside a dark shape on grey a faint line one pixel wide remains; avoiding it
-  altogether costs a third of the gain. A see-through picture keeps its colours. What needs no reducing is left as it is.
+  altogether costs a third of the gain. What needs no reducing is left as it is.
+- **See-through pictures** come from Windows with colours that are not multiplied by alpha yet, which went unnoticed: soft edges
+  of an orange ring were yellow. Now that is done first, and sharpening keeps the colours too.
 - **At 48 pixels**, the size at the start, photos gain about a quarter, but small text is about the same as before.
 - Photos of which Windows only has a smaller one have to be read once more. Files that are only online show what Windows has.
 
-By turns against 0.5.0, each measured twice, middle of 3, in new folders of 800 detailed photos:
+By turns against 0.5.0, each measured twice, middle of 3, in new folders of 800 detailed photos (500 for tiles of 128, on another machine):
 
 | | 0.5.0 | 0.5.1 |
 |---|---|---|
@@ -392,6 +394,8 @@ By turns against 0.5.0, each measured twice, middle of 3, in new folders of 800 
 | Tiles of 48: first time | 253 and 239 ms | 300 and 301 ms |
 | The same, again | 110 and 95 ms | 110 and 110 ms |
 | Slow scrolling: frames lacking a thumbnail | 0 of 400 | 0 of 400 |
+| Tiles of 128: first time | 127 and 127 ms | 127 and 127 ms |
+| The same, again | 64 and 95 ms | 80 and 64 ms |
 | Memory with tiles of 72, at most / after leaving | 21 / 10 MB | 23 / 10 MB |
 
 This is one to three refreshes of the screen for a whole page of new photos, so there is no second, quicker thumbnail to show in the meantime.
