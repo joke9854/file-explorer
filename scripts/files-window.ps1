@@ -330,11 +330,29 @@ Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) '
 
 # A drive that is taken away in the middle of moving something to it.
 $crashes = @()
-foreach ($turn in 1..8) {
-    $looking = $turn -le 4
-    function Asking { if ($looking) { @(Dialogs).Count -gt 0 } else { [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value) -ne 0 } }
-    Start-App "V:\"
-    Expect 'V:' 'the small drive'
+# Which way of answering makes Windows' own window crash, and does it in other programs too?
+function Asking { [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value) -ne 0 }
+function StopAsking($way) {
+    if (-not (Asking)) { return }
+    if ($way -like '*mouse') {
+        $r = [Drawing.Rectangle]::Empty
+        [Native.Mouse]::GetWindowRect([Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value), [ref]$r) | Out-Null
+        # "Cancel" is the last button; the third and fourth number are the right and lower edge.
+        [Native.Mouse]::SetCursorPos($r.Width - 74, $r.Height - 72) | Out-Null
+        Start-Sleep -Milliseconds 200
+        Button 2; Button 4
+    } elseif ($way -like '*once') {
+        Send '{ESC}'
+    } else {
+        foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
+    }
+    foreach ($i in 1..50) { if (-not (Asking)) { break }; Start-Sleep -Milliseconds 100 }
+    "still asking: $(Asking)"
+}
+$ways = 'ours, Esc once', 'ours, Esc often', 'ours, mouse', 'other program, Esc once', 'other program, Esc often'
+foreach ($turn in $ways + $ways) {
+    "--- $turn"
+    $ours = $turn -like 'ours*'
     Remove-Item 'V:\large', "$root\large" -Recurse -Force -ErrorAction Ignore
     New-Item -ItemType Directory "$root\large" | Out-Null
     # Many small ones, so that it takes long enough.
@@ -344,14 +362,22 @@ foreach ($turn in 1..8) {
     $moving.SetFileDropList([Collections.Specialized.StringCollection]@("$root\large"))
     $moving.SetData('Preferred DropEffect', [IO.MemoryStream]::new([byte[]](2, 0, 0, 0)))
     [Windows.Forms.Clipboard]::SetDataObject($moving, $true)
-    Send '^v'
+    if ($ours) {
+        Start-App "V:\"
+        Expect 'V:' 'the small drive'
+        Send '^v'
+    } else {
+        $code = "Add-Type -AssemblyName Microsoft.VisualBasic; try { [Microsoft.VisualBasic.FileIO.FileSystem]::MoveDirectory('$root\large', 'V:\large', 'AllDialogs') } catch { exit 7 }"
+        $other_program = Start-Process pwsh '-NoProfile', '-Sta', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
+        $other_program.Handle | Out-Null
+    }
     Until { Test-Path 'V:\large\*' } 'the first files arrive'
     $pulse.at = [DateTime]::UtcNow.AddSeconds(30)
     Disk "select vdisk file=`"$disk`"", 'detach vdisk'
     $attached = $false
     Start-Sleep 3
-    Shot 'files-drive-gone'
-    foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
+    Shot "files-drive-gone-$($turn -replace '[ ,]+', '-')"
+    StopAsking $turn
     $left = [Collections.Generic.HashSet[string]]@(Get-ChildItem "$root\large" -Name -ErrorAction Ignore)
     "$($left.Count) of $count are still where they were"
     Check ($left.Count -gt 0) 'the drive went away in the middle'
@@ -364,8 +390,13 @@ foreach ($turn in 1..8) {
     }
     $lost = 1..$count | ForEach-Object { "$_.txt" } | Where-Object { -not $left.Contains($_) -and -not $whole.Contains($_) }
     Check (-not $lost) "no file is lost or cut short when the drive goes away: $($lost | Select-Object -First 10)"
-    foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
-    try { Stop-App 'after the drive went away' } catch { $crashes += $turn }
+    if ($ours) {
+        try { Stop-App 'after the drive went away'; 'it ended well' } catch { "crash: $_"; $crashes += $turn }
+    } else {
+        if (-not $other_program.WaitForExit(8000)) { 'the other program did not end'; $other_program.Kill() }
+        "the other program ended with code $($other_program.ExitCode)"
+        if ($other_program.ExitCode -lt 0) { $crashes += $turn }
+    }
 }
-Check (-not $crashes) "no crash; turns with one: $crashes"
+Check (-not $crashes) "no crash; turns with one: $($crashes -join '; ')"
 Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'
