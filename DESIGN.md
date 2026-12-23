@@ -80,7 +80,7 @@ The files lie on the darkest surface, so that pictures stand out. The bars aroun
 | selected, its line | in the active pane | 254250, 3982A8 | D9E7F4, 669FD4 |
 | selected elsewhere | in the pane that is not active | 363636 | E5E5E5 |
 | place | icons in the sidebar and on Home | 70CEFF | 005FB8 |
-| edge | 1 line inside every picture and document icon | white 12 % | black 10 % |
+| edge | 1 line inside every picture and document icon | white 20 % | black 14 % |
 | bad | almost full, wrong name | FF99A4 | C42B1C |
 
 - **The accent is the one set in Windows.** Selected is 24 % accent on the ground in dark and 15 % in light; its line is 62 % and 60 %.
@@ -90,7 +90,7 @@ The files lie on the darkest surface, so that pictures stand out. The bars aroun
 ## Typography
 
 Segoe UI in two sizes: 12 for files and facts, 13 for anything pressed or typed in. 14 semibold for the title in the preview and for groups. 18 for
-a question in a window, 22 for the title of Settings. Semibold marks rank; there are no capitals for effect. Numbers have equal widths.
+a question in a window, 18 for the title of a page in Settings. Semibold marks rank; there are no capitals for effect. Numbers have equal widths.
 "Text size" in Settings adds 1 or 2 to both sizes, and the sidebar grows 16 for each.
 
 ## Layout
@@ -118,7 +118,8 @@ Menus and messages appear in 150 to 200 ms, moving 4; with animations turned off
 
 ## Shapes
 
-5 for buttons, files and fields, 7 for the top corners of tabs, 8 for what floats, 2 to 3 for pictures. Icons are Fluent's regular line icons, 20 and 16, one colour.
+5 for buttons, files and fields, 7 for the top corners of tabs, 8 for what floats and for tiles. Pictures and video frames: 6 in the grid, 8 in the preview, 3 and 4 where they are as small as an icon. In a selected tile
+the line around the picture is the text colour at 72 %. Icons are Fluent's regular line icons, 20 and 16, one colour.
 In the program they come from the font Segoe Fluent Icons, which is part of Windows 11.
 
 ## Components
@@ -127,8 +128,16 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   before the ending of the name. Tags are dots before the name.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.
-- **Folder sizes:** a bar beside the size compares it with the largest in the folder. While it is counted: a small ring and "2.56 GB so far", the same in the
+- **Folder sizes:** only the number, no bar beside it, neither in the list nor in the preview (the person asked for that). Drives keep the bar of their free
+  space. While a size is counted: a small ring and "2.56 GB so far", the same in the
   list, the preview and the status line.
+- **Details of a file:** after the mouse has rested on a file for 1 second. Whole name, type, dimensions or length, size, date, tags; for a folder also how
+  many items it has and how to open it in a new tab. Above the file (below it where there is no room, and in the list), so that the file stays in sight. It
+  goes with the first click, key, turn of the wheel, or when the mouse leaves the file, and never comes over a menu or while dragging. In the program it must
+  only show what is already known or comes from a worker: it may never wait for the disk or open an online file.
+- **Settings:** a window of its own, 740 by 520, with four pages: Look, Files, Start and Home, Mouse and preview. It stays in front of the main window, which
+  goes on working. Changes show at once; there is no OK button. Only one can be open; Esc closes it. In the program it is a real window of Windows that can
+  also be moved outside the main one.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Menus:** icon, words, key at the right. Our own entries first, then "From other programs".
@@ -159,7 +168,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 | Step | Parts |
 |---|---|
 | Milestone 7 | Behaviour only: selection, renaming, deleting, undo, dragging. Windows shows its own questions, progress and right-click menu for now |
-| Milestone 8 | This look in dark and light: colours, toolbar, status line, menus of our own buttons, states, Settings, recent files |
+| Milestone 8 | This look in dark and light: colours, toolbar, status line, menus of our own buttons, states, Settings, recent files, details under the mouse |
 | After that | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress; our own right-click menu |
 
 Different from 0.6.0: a second row for the toolbar and a status line (together 62 more in height), Windows' greys and accent instead of the present blue greys, the
