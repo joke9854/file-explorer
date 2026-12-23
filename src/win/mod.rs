@@ -1,5 +1,6 @@
 //! The window: input, loading folders, and deciding when to draw.
 
+mod choose;
 mod folder;
 mod helper;
 mod icons;
@@ -48,7 +49,7 @@ use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
-use file_explorer::view::Move;
+use file_explorer::view::{Move, Total};
 use file_explorer::walk::End;
 use file_explorer::wheel;
 use folder::{Loaded, Results};
@@ -72,6 +73,8 @@ const TIMER_SAVE: usize = 6;
 const TIMER_TIDY: usize = 7;
 const TIMER_STILL: usize = 8;
 const TIMER_SEARCH: usize = 9;
+// 10 to 14 belong to the preview pane.
+const TIMER_FRAME: usize = 15;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -269,6 +272,10 @@ struct App {
     /// it was grabbed.
     grab: Option<(usize, f32)>,
     drag: Option<Drag>,
+    /// A frame being drawn around items.
+    framing: Option<choose::Framing>,
+    /// One of several selected items was pressed; it is selected alone if nothing else happens.
+    only_this: Option<(usize, usize)>,
     /// The full text that is shown, and where the mouse was.
     tip: Option<(Vec<u16>, f32, f32)>,
     mouse: (f32, f32),
@@ -541,6 +548,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             pressed_middle: None,
             grab: None,
             drag: None,
+            framing: None,
+            only_this: None,
             tip: None,
             mouse: (-1.0, -1.0),
             tracking: false,
@@ -841,6 +850,7 @@ impl App {
                     self.redraw();
                 }
             }
+            WM_TIMER if wp.0 == TIMER_FRAME => self.frame_timed(),
             WM_TIMER if preview::is_timer(wp.0) => self.preview_timed(wp.0),
             WM_TIMER => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), wp.0) };
@@ -884,8 +894,12 @@ impl App {
                     Some(Hit::Pane(p, On::Line(column))) => self.fit_column(p, column),
                     Some(Hit::Pane(p, On::Item(i)))
                         if p == self.tabs.now.active
-                            && self.tabs.now.pane().view.selected == Some(i) =>
+                            && !held(VK_CONTROL)
+                            && !held(VK_SHIFT)
+                            && self.tabs.now.pane().view.is_selected(i) =>
                     {
+                        self.tabs.now.panes[p].view.select(Some(i));
+                        self.selection_changed(p, false);
                         self.open_selected()
                     }
                     // Twice in a row would undo it, or take off the favourite that moved here.
@@ -899,6 +913,8 @@ impl App {
                 self.drag = None;
                 self.divider_drag = None;
                 self.preview_drag_ends();
+                self.only_this = None;
+                self.frame_ends();
                 if self.tab_drag.take().is_some() {
                     self.redraw();
                 }
@@ -1391,6 +1407,9 @@ impl App {
 
     fn items_replaced(&mut self, p: usize) {
         self.hide_tip();
+        // Both are about places in the list, which now mean other items.
+        self.framing.take_if(|f| f.pane == p);
+        self.only_this = None;
         if let Some(r) = &mut self.renderer {
             r.forget_names(p);
         }
@@ -1538,7 +1557,7 @@ impl App {
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
         if pane.view.selected.is_none() && !pane.loading {
-            pane.view.step(Move::First);
+            pane.view.go(Move::First, false);
         }
         self.selection_changed(p, true);
     }
@@ -1945,6 +1964,9 @@ impl App {
         if self.preview_moved(x, y) {
             return;
         }
+        if self.framing.is_some() {
+            return self.frame_moved(x, y);
+        }
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
@@ -2085,12 +2107,10 @@ impl App {
                 }
             }
             On::Item(i) | On::Folder(i) => {
-                pane.view.selected = Some(i);
-                self.selection_changed(p, true);
+                self.press_item(p, i, x, y);
             }
             On::Empty if !pane.loading => {
-                pane.view.selected = None;
-                self.selection_changed(p, true);
+                self.press_empty(p, x, y);
             }
             On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Start(_) => {}
             On::Search | On::SearchBox | On::SearchCross | On::SearchButton => {}
@@ -2101,6 +2121,18 @@ impl App {
         if self.preview_up() {
             self.pressed = None;
             return;
+        }
+        if self.framing.is_some() {
+            let framed = self.frame_ends();
+            let _ = unsafe { ReleaseCapture() };
+            if framed {
+                self.pressed = None;
+                return;
+            }
+        }
+        if let Some((p, i)) = self.only_this.take() {
+            self.tabs.now.panes[p].view.select(Some(i));
+            self.selection_changed(p, true);
         }
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
             || self.typing.as_ref().is_some_and(|t| t.selecting);
@@ -2186,6 +2218,7 @@ impl App {
             || self.divider_drag.is_some()
             || self.drag.is_some()
             || self.grab.is_some()
+            || self.framing.is_some()
             || self.preview.dragging()
         {
             return;
@@ -2547,6 +2580,7 @@ impl App {
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
                     VK_C if ctrl => return self.copy_preview(),
+                    VK_A if ctrl => self.select_all(),
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
                     VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom(self.tabs.now.active, -1, None),
@@ -2569,7 +2603,7 @@ impl App {
                     }
                     VK_ESCAPE => {
                         let p = self.tabs.now.active;
-                        self.tabs.now.panes[p].view.selected = None;
+                        self.tabs.now.panes[p].view.select(None);
                         self.selection_changed(p, false);
                     }
                     _ => return false,
@@ -2580,10 +2614,21 @@ impl App {
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
         if !pane.loading {
-            pane.view.step(step);
+            pane.view.go(step, held(VK_SHIFT));
             self.selection_changed(p, true);
         }
         true
+    }
+
+    fn select_all(&mut self) {
+        let p = self.tabs.now.active;
+        let pane = &mut self.tabs.now.panes[p];
+        if !pane.loading {
+            pane.view.select_all();
+            // The page stays where it is.
+            self.measure_selection(p);
+            self.redraw();
+        }
     }
 
     fn type_char(&mut self, c: u16) {
@@ -2784,6 +2829,7 @@ impl App {
             && self.drag.is_none()
             && self.tab_drag.is_none()
             && self.divider_drag.is_none()
+            && self.framing.is_none()
             && !self.preview.dragging()
         {
             self.rehover();
@@ -2811,6 +2857,9 @@ impl App {
         let all = self.tabs.now.pane().whole().len();
         let count = match self.tabs.now.pane().view.items.len() {
             _ if self.tabs.now.pane().loading => String::new(),
+            _ if self.tabs.now.pane().view.count_selected() > 1 => {
+                selected_text(self.tabs.now.pane().view.total())
+            }
             n if n != all => format!("{} of {} items", format::grouped(n), format::grouped(all)),
             0 => String::new(),
             1 => "1 item".into(),
@@ -2872,6 +2921,7 @@ impl App {
             },
             message: pane.message.as_deref(),
             thumb: pane.thumb(&self.area(p)),
+            frame: self.frame_place(p),
             widths: &pane.widths,
             start: (*pane.here() == Location::Home).then_some(self.restore),
             search: pane.search.as_ref().map(|s| {
@@ -3344,6 +3394,19 @@ fn field_key(hwnd: HWND, field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> boo
         _ => return false,
     }
     true
+}
+
+/// How many items are selected and how large the files among them are.
+fn selected_text(total: Total) -> String {
+    let items = format::grouped(total.items);
+    let size = format::bytes(total.bytes);
+    if total.folders == total.items {
+        format!("{items} selected")
+    } else if total.folders > 0 {
+        format!("{items} selected, {size} in files")
+    } else {
+        format!("{items} selected, {size}")
+    }
 }
 
 fn restore(session: &Session, asked: Option<Location>) -> Tabs<Tab> {

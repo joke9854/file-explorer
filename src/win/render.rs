@@ -179,6 +179,8 @@ pub struct PaneScene<'a> {
     pub hover: Option<On>,
     pub message: Option<&'a str>,
     pub thumb: Option<Rect>,
+    /// A frame being drawn around items.
+    pub frame: Option<Rect>,
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
@@ -774,6 +776,33 @@ impl Renderer {
         })
     }
 
+    /// Whether a place in the items is on the icon or the name of one of them, and not on the empty
+    /// room beside those.
+    pub fn on_contents(&self, p: usize, i: usize, grid: &Grid, tile: Rect, at: (f32, f32)) -> bool {
+        let texts = &self.texts[p];
+        let Some(item) = texts.items.get(&i) else {
+            return true;
+        };
+        let full = texts.full.as_ref().filter(|f| f.0 == i && !grid.list);
+        let name = full.map_or(&item.name, |f| &f.1);
+        let mut m = DWRITE_TEXT_METRICS::default();
+        if unsafe { name.layout.GetMetrics(&mut m) }.is_err() {
+            return true;
+        }
+        const AIR: f32 = 4.0;
+        if grid.list {
+            return at.0 < tile.x + ICON_LEFT + SMALL_ICON + 8.0 + m.width + AIR;
+        }
+        let (middle, icon) = (tile.x + tile.w / 2.0, grid.icon());
+        let beside = (at.0 - middle).abs() - AIR;
+        let y = at.1 - tile.y;
+        if y < grid.text_top() {
+            y >= grid::ICON_TOP - AIR && beside < icon / 2.0
+        } else {
+            beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * LINE_HEIGHT + AIR
+        }
+    }
+
     /// Draws that name, as something that can be clicked when the mouse is on it.
     fn folder(&self, p: usize, pane: &PaneScene, i: usize, tile: Rect) {
         let place = self.folder_place(p, i, &pane.view.grid, tile);
@@ -1311,6 +1340,17 @@ impl Renderer {
                 .PushAxisAlignedClip(&d2d(whole), D2D1_ANTIALIAS_MODE_ALIASED);
         }
         let items = self.items(scene, p);
+        if let Some(frame) = pane.frame {
+            unsafe {
+                self.context
+                    .PushAxisAlignedClip(&d2d(area.items), D2D1_ANTIALIAS_MODE_ALIASED);
+                self.brush.SetOpacity(0.18);
+                self.fill(frame, ACCENT);
+                self.brush.SetOpacity(1.0);
+            }
+            self.outline_square(frame, ACCENT);
+            unsafe { self.context.PopAxisAlignedClip() };
+        }
         self.header(pane);
         self.search(pane, p);
         self.pane_title(pane);
@@ -1494,9 +1534,9 @@ impl Renderer {
                 self.texts[p].items.insert(i, prepared);
             }
             let r = place(i);
-            let selected = view.selected == Some(i);
+            let selected = view.is_selected(i);
             let texts = &self.texts[p];
-            if selected
+            if view.selected == Some(i)
                 && texts.items[&i].name.shortened
                 && texts.full.as_ref().is_some_and(|f| f.0 == i)
             {
@@ -2187,6 +2227,19 @@ impl Renderer {
             stops.push((at, x));
         }
         Ok(stops)
+    }
+
+    fn outline_square(&self, r: Rect, rgb: u32) {
+        let (x, y) = (self.snap(r.x), self.snap(r.y));
+        let (right, below) = (self.snap(r.x + r.w), self.snap(r.y + r.h));
+        for (x, y, w, h) in [
+            (x, y, right - x, 1.0),
+            (x, below - 1.0, right - x, 1.0),
+            (x, y, 1.0, below - y),
+            (right - 1.0, y, 1.0, below - y),
+        ] {
+            self.fill(Rect { x, y, w, h }, rgb);
+        }
     }
 
     fn outline(&self, r: Rect, rgb: u32) {

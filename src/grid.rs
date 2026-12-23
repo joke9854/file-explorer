@@ -228,6 +228,26 @@ impl Grid {
             .find(|&i| self.tile(i, scroll).contains(x, y))
     }
 
+    /// The items that a frame covers at least a little of. Its place is relative to the top left of
+    /// all contents, not of what is on screen, so it can be higher than the window.
+    pub fn under(&self, x: Range<f32>, y: Range<f64>) -> impl Iterator<Item = usize> + '_ {
+        // Tiles have some air around their contents.
+        let air = if self.list { 1.0 } else { 8.0 };
+        let height = self.row_height() as f64;
+        let row = move |y: f64| ((y - self.margin() as f64) / height).max(0.0) as usize;
+        let columns = self.columns();
+        let from = self.around(row(y.start).min(self.rows()) * columns).0;
+        let to = self.around((row(y.end) + 1).min(self.rows()) * columns).0;
+        (from..to.min(self.count)).filter(move |&i| {
+            let r = self.tile(i, 0.0);
+            let top = self.row_top(i);
+            x.start < r.x + r.w - air
+                && x.end > r.x + air
+                && y.start < top + height - air as f64
+                && y.end > top + air as f64
+        })
+    }
+
     pub fn page_rows(&self) -> usize {
         ((self.height / self.row_height()) as usize).max(1)
     }
@@ -264,6 +284,34 @@ mod tests {
             }
         }
         assert_eq!((nearest_level(0.0), nearest_level(1e9)), (0, 5));
+    }
+
+    #[test]
+    fn a_frame_covers_items() {
+        let mut g = Grid {
+            count: 1000,
+            width: 660.0,
+            height: 400.0,
+            ..Grid::default()
+        };
+        assert_eq!(g.columns(), 5);
+        let all = |g: &Grid, x, y| g.under(x, y).collect::<Vec<_>>();
+        let (first, last) = (g.tile(0, 0.0), g.tile(6, 0.0));
+        let (x, y) = (first.x + 20.0..last.x + 20.0, 20.0..last.y as f64 + 20.0);
+        assert_eq!(all(&g, x.clone(), y), [0, 1, 5, 6]);
+        assert_eq!(all(&g, 0.0..660.0, 0.0..1e9).len(), 1000);
+        assert_eq!(all(&g, 0.0..660.0, -50.0..1.0).len(), 0);
+        assert_eq!(
+            all(&g, first.x + first.w - 1.0..first.x + first.w, 0.0..90.0).len(),
+            0
+        );
+        g.groups = [7, 7];
+        assert_eq!(all(&g, x, 20.0..g.row_top(7) + 20.0), [0, 1, 5, 6, 7, 8]);
+        g.list = true;
+        assert_eq!(all(&g, 5.0..6.0, 5.0..70.0), [0, 1, 2]);
+        g.count = 2;
+        g.groups = [0, 0];
+        assert_eq!(all(&g, 5.0..6.0, 5.0..1e6), [0, 1]);
     }
 
     #[test]

@@ -620,10 +620,7 @@ impl Pane {
                 Change::Updated
             }
             How::Typed => {
-                let old = self.view.selected;
-                let selected = old.and_then(|i| items.find_from(&self.view.items, i));
-                self.view.show(items, None, None);
-                self.view.selected = selected;
+                self.view.show_same(items);
                 Change::Opened { reveal: true }
             }
             How::Opened => {
@@ -919,10 +916,7 @@ impl Pane {
             s.whole = Some(items);
             return self.filter(How::Typed, post, sidebar);
         }
-        let selected = self.view.selected;
-        let selected = selected.and_then(|i| items.find_from(&self.view.items, i));
-        self.view.show(items, None, None);
-        self.view.selected = selected;
+        self.view.show_same(items);
         for more in std::mem::take(&mut self.late) {
             self.view.append(&more);
             self.shown_order = None;

@@ -1,7 +1,8 @@
 //! What the folder view shows: items, selection and scrolling.
 
 use crate::grid::{Grid, ICONS};
-use crate::listing::Listing;
+use crate::listing::{Kind, Listing};
+use crate::marks::Marks;
 use crate::motion;
 use crate::sort;
 
@@ -31,7 +32,21 @@ pub struct View {
     pub grid: Grid,
     pub scroll: f64,
     target: f64,
+    /// The selected item, or the last one of several. The preview is about it.
     pub selected: Option<usize>,
+    /// All selected items, but only while there are several; empty otherwise.
+    marks: Marks,
+    /// Where a range begins when Shift is held.
+    anchor: Option<usize>,
+}
+
+/// What is selected, for people to read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Total {
+    pub items: usize,
+    pub folders: usize,
+    /// Of the files; what is in folders is not known.
+    pub bytes: u64,
 }
 
 impl View {
@@ -44,7 +59,7 @@ impl View {
     }
 
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
-        self.selected = selected.and_then(|n| items.find(n));
+        self.select(selected.and_then(|n| items.find(n)));
         self.grid.extra = 0.0;
         self.take(items);
         self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
@@ -55,6 +70,16 @@ impl View {
         self.grid.groups = items.groups();
         self.grid.hint = items.lacks_favourites();
         self.items = items;
+    }
+
+    /// Shows other items from the top, with those selected that were and are still there.
+    pub fn show_same(&mut self, items: Listing) {
+        let selected = self.selected.and_then(|i| items.find_from(&self.items, i));
+        let anchor = self.anchor.and_then(|i| items.find_from(&self.items, i));
+        let marks = items.find_all(&self.items, &self.marks);
+        self.show(items, None, None);
+        (self.selected, self.marks, self.anchor) = (selected, marks, anchor);
+        self.tidy();
     }
 
     /// Adds items at the end, so that nothing on screen moves.
@@ -96,7 +121,11 @@ impl View {
                 .or_else(|| visible.clone().take(50).find_map(find))
         };
         let before = anchor.map(|(old, _)| self.grid.row_top(old));
+        let marks = items.find_all(&self.items, &self.marks);
+        self.anchor = self.anchor.and_then(|i| items.find_from(&self.items, i));
         self.selected = selected.map(|(_, new)| new);
+        self.marks = marks;
+        self.tidy();
         self.take(items);
         let moved = match (anchor, before) {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
@@ -201,7 +230,127 @@ impl View {
         }
     }
 
-    pub fn step(&mut self, m: Move) {
+    // Selecting -------------------------------------------------------------
+
+    /// Selects one item or nothing.
+    pub fn select(&mut self, i: Option<usize>) {
+        self.selected = i;
+        self.anchor = i;
+        self.marks.clear();
+    }
+
+    pub fn is_selected(&self, i: usize) -> bool {
+        self.selected == Some(i) || self.marks.contains(i)
+    }
+
+    /// How many items are selected.
+    pub fn count_selected(&self) -> usize {
+        self.marks.len().max(self.selected.is_some() as usize)
+    }
+
+    /// All selected items, in the order in which they are shown.
+    pub fn all_selected(&self) -> Marks {
+        if self.marks.is_empty() {
+            self.selected.into_iter().collect()
+        } else {
+            self.marks.clone()
+        }
+    }
+
+    /// Selects one more item, or takes it out of the selection.
+    pub fn toggle(&mut self, i: usize) {
+        self.marks = self.all_selected();
+        let on = !self.marks.contains(i);
+        self.marks.set(i, on);
+        self.selected = if on { Some(i) } else { self.marks.nearest(i) };
+        self.anchor = Some(i);
+        self.tidy();
+    }
+
+    /// Selects everything from where the selection began up to this item. What else was selected
+    /// stays so only when asked for.
+    pub fn select_to(&mut self, i: usize, more: bool) {
+        let from = self.anchor.or(self.selected).unwrap_or(0);
+        let from = from.min(self.items.len().saturating_sub(1));
+        self.marks = if more {
+            self.all_selected()
+        } else {
+            Marks::default()
+        };
+        self.marks.add(from.min(i)..=from.max(i));
+        self.anchor = Some(from);
+        self.selected = Some(i);
+        self.tidy();
+    }
+
+    pub fn select_all(&mut self) {
+        let Some(last) = self.items.len().checked_sub(1) else {
+            return;
+        };
+        self.marks.add(0..=last);
+        self.selected = self.selected.or(Some(0));
+        self.anchor = self.anchor.or(self.selected);
+        self.tidy();
+    }
+
+    /// Selects exactly these. The last one is the one nearest to `near`.
+    pub fn select_these(&mut self, marks: Marks, near: usize) {
+        self.selected = marks.nearest(near);
+        self.anchor = self.selected;
+        self.marks = marks;
+        self.tidy();
+    }
+
+    /// Sees to it that the last item is one of the selected ones, and that nothing is kept for a
+    /// selection of one.
+    fn tidy(&mut self) {
+        if self.marks.is_empty() {
+            return;
+        }
+        if self.selected.is_none_or(|i| !self.marks.contains(i)) {
+            self.selected = self.marks.iter().next();
+        }
+        if self.marks.len() == 1 {
+            self.marks.clear();
+        }
+    }
+
+    /// Adds up what is selected.
+    pub fn total(&self) -> Total {
+        let mut total = Total::default();
+        let mut add = |i: usize| {
+            let facts = self.items.facts(i);
+            total.items += 1;
+            total.folders += (facts.kind != Kind::File) as usize;
+            total.bytes += if facts.kind == Kind::File {
+                facts.size
+            } else {
+                0
+            };
+        };
+        if self.marks.is_empty() {
+            self.selected.into_iter().for_each(&mut add);
+        } else {
+            self.marks.iter().for_each(&mut add);
+        }
+        total
+    }
+
+    /// Goes to another item, or with `extend` selects everything on the way too.
+    pub fn go(&mut self, m: Move, extend: bool) {
+        self.marks.clear();
+        let before = self.selected;
+        self.step(m);
+        if extend && before.is_some() {
+            if let Some(i) = self.selected {
+                self.select_to(i, false);
+            }
+        } else {
+            self.anchor = self.selected;
+        }
+    }
+
+    fn step(&mut self, m: Move) {
         let count = self.items.len();
         if count == 0 {
             return;
@@ -267,7 +416,9 @@ impl View {
         } else {
             search(from, typed).or_else(|| repeated.then(|| search(after, &typed[..1])).flatten())
         };
-        self.selected = found.or(self.selected);
+        if found.is_some() {
+            self.select(found);
+        }
         found.is_some()
     }
 }
@@ -352,6 +503,53 @@ mod tests {
         v.reveal(100.0, false);
         let r = v.grid.tile(999, v.scroll);
         assert!(r.y + r.h + 100.0 <= 400.0, "{r:?}");
+    }
+
+    #[test]
+    fn several_items() {
+        let mut v = view(20);
+        let all = |v: &View| v.all_selected().iter().collect::<Vec<_>>();
+        assert_eq!((all(&v).len(), v.count_selected()), (0, 0));
+        v.select(Some(3));
+        assert_eq!((all(&v), v.count_selected()), (vec![3], 1));
+        v.toggle(7);
+        v.toggle(5);
+        assert_eq!((all(&v), v.selected), (vec![3, 5, 7], Some(5)));
+        v.toggle(5);
+        assert_eq!((all(&v), v.selected), (vec![3, 7], Some(3)));
+        // From the item touched last, also when it was taken out.
+        v.select_to(8, true);
+        assert_eq!((all(&v), v.selected), (vec![3, 5, 6, 7, 8], Some(8)));
+        v.select_to(4, false);
+        assert_eq!((all(&v), v.selected), (vec![4, 5], Some(4)));
+        v.toggle(5);
+        assert_eq!((all(&v), v.selected), (vec![4], Some(4)));
+        v.toggle(4);
+        assert_eq!((all(&v), v.selected), (vec![], None));
+        v.select(Some(6));
+        v.go(Move::Right, true);
+        v.go(Move::Right, true);
+        assert_eq!((all(&v), v.selected), (vec![6, 7, 8], Some(8)));
+        v.go(Move::First, true);
+        assert_eq!(all(&v), (0..=6).collect::<Vec<_>>());
+        v.go(Move::Down, false);
+        assert_eq!((all(&v), v.selected), (vec![5], Some(5)));
+        v.select_all();
+        assert_eq!((v.count_selected(), v.selected), (20, Some(5)));
+        assert_eq!(v.total().items, 20);
+        // Fewer items: only what is still there stays selected.
+        v.select_these([2, 4, 6].into_iter().collect(), 5);
+        assert_eq!(v.selected, Some(4));
+        v.update(without(&v, 0..5));
+        assert_eq!((all(&v), v.selected), (vec![1], Some(1)));
+        v.select_these([1, 2].into_iter().collect(), 2);
+        let part = v.items.filter(|i| i != 1, || false).unwrap();
+        v.show_same(part);
+        assert_eq!((all(&v), v.selected), (vec![1], Some(1)));
+        v.type_ahead(&w("file 9"), &[]);
+        assert_eq!(v.count_selected(), 1);
+        view(0).select_all();
+        view(0).go(Move::Down, true);
     }
 
     #[test]

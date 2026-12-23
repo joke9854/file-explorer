@@ -192,7 +192,7 @@ impl App {
     }
 
     fn preview_select(&mut self, i: usize) {
-        self.tabs.now.panes[0].view.selected = Some(i);
+        self.tabs.now.panes[0].view.select(Some(i));
         self.selection_changed(0, false);
         self.paint();
     }

@@ -2,12 +2,13 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::marks::Marks;
 use crate::sort;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,6 +359,22 @@ impl Listing {
             return self.entries.iter().position(|e| e.name_start == start);
         }
         self.find(&other.path(i))
+    }
+
+    /// Where these items of another version of this list are now. Those that are gone are left out.
+    pub fn find_all(&self, other: &Listing, marks: &Marks) -> Marks {
+        if marks.is_empty() {
+            return Marks::default();
+        }
+        if Arc::ptr_eq(&self.names, &other.names) {
+            let starts: HashSet<u32> = marks.iter().map(|i| other.entries[i].name_start).collect();
+            let entries = self.entries.iter().enumerate();
+            let there = entries.filter(|(_, e)| starts.contains(&e.name_start));
+            return there.map(|(i, _)| i).collect();
+        }
+        let paths: HashSet<Cow<[u16]>> = marks.iter().map(|i| other.path(i)).collect();
+        let there = (0..self.len()).filter(|&i| paths.contains(&self.path(i)));
+        there.collect()
     }
 
     /// The items with the most characters in their names, in no particular order.
