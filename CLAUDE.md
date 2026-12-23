@@ -75,6 +75,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - While a video is paused, Media Foundation does not announce the new frame after moving in it. `SEEKED` is the sign to fetch it.
 - GitHub machines have no sound device and no graphics card. `FILE_EXPLORER_TEST_CARD=1` tries the way of videos with a card.
 - `IFileOperation` often says that all went well after Cancel, and tells of a folder it stopped in the middle of as done. Look at what is where afterwards.
+- The window in which Windows shows copying and asks about it stays for a moment after the answer. Another key in it then crashes the
+  whole program, so `progress.rs` hides it as soon as the operation is over.
 - The shell writes paths of more than 260 characters with short names (`AFOLDE~1`). `path_of` in `files.rs` gives the real ones.
 - Moving a folder to another drive, Windows puts empty folders in the place of the links in it. That is refused.
 - Names of functions in PowerShell do not care about capitals: a function `DiskPart` that calls `diskpart` calls itself.

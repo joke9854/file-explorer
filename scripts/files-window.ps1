@@ -101,8 +101,11 @@ Until { -not (Test-Path "$play\banana.txt") } 'Del takes a file away'
 Shot 'files-deleted'
 Send '^z'
 Same $play $all 'Ctrl+Z brings it back'
+Start-Sleep 1
 Send '^y'
 Until { -not (Test-Path "$play\banana.txt") } 'Ctrl+Y takes it away again'
+# The file is gone a little before the program knows, and until then it says no to Ctrl+Z.
+Start-Sleep 1
 Send '^z'
 Same $play $all 'and back'
 Start-Sleep 1
@@ -268,7 +271,14 @@ foreach ($way in 'Esc', 'Skip', 'Replace') {
     Send '^v'
     Asked "a name that is taken: Windows asks ($way)"
     Shot "files-conflict-$way"
-    if ($way -eq 'Esc') { Send '{ESC}' } else { Answer $way "the answer '$way'" }
+    if ($way -eq 'Esc') {
+        # The window of the first question is hidden then, and that must not hide the second.
+        Send '{ESC}'
+        Send '^v'
+        Asked 'Windows can ask again at once'
+        Shot 'files-conflict-again'
+        Send '{ESC}'
+    } else { Answer $way "the answer '$way'" }
     Start-Sleep 1
     if ($way -eq 'Replace') {
         Until { (Get-Content "$other\apple.txt") -eq 'text of apple' } 'replaced when told to'
@@ -330,29 +340,32 @@ Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) '
 
 # A drive that is taken away in the middle of moving something to it.
 $crashes = @()
-# Which way of answering makes Windows' own window crash, and does it in other programs too?
-function Asking { [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value) -ne 0 }
+# Windows' window crashed the program when it got another key after the answer, so all of these are tried.
+function Asking {
+    $w = [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value)
+    $w -ne 0 -and [Native.Mouse]::IsWindowVisible($w)
+}
 function StopAsking($way) {
-    if (-not (Asking)) { return }
-    if ($way -like '*mouse') {
+    Check (Asking) "Windows tells that the drive is gone ($way)"
+    if ($way -like '*click') {
         $r = [Drawing.Rectangle]::Empty
         [Native.Mouse]::GetWindowRect([Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value), [ref]$r) | Out-Null
         # "Cancel" is the last button; the third and fourth number are the right and lower edge.
         [Native.Mouse]::SetCursorPos($r.Width - 74, $r.Height - 72) | Out-Null
         Start-Sleep -Milliseconds 200
         Button 2; Button 4
-    } elseif ($way -like '*once') {
-        Send '{ESC}'
-    } else {
-        foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
-    }
-    foreach ($i in 1..50) { if (-not (Asking)) { break }; Start-Sleep -Milliseconds 100 }
-    "still asking: $(Asking)"
+        if ($way -eq 'double click') { Button 2; Button 4; Start-Sleep -Milliseconds 300; Button 2; Button 4 }
+    } elseif ($way -eq 'Esc held') {
+        Send '{ESC 15}'
+    } elseif ($way -eq 'Esc often') {
+        foreach ($i in 1..5) { Send '{ESC}' }
+    } else { Send '{ESC}' }
+    Start-Sleep -Milliseconds 300
+    Check (-not (Asking)) "it no longer asks ($way)"
 }
-$ways = 'ours, Esc once', 'ours, Esc often', 'ours, mouse', 'other program, Esc once', 'other program, Esc often'
+$ways = 'Esc', 'Esc often', 'Esc held', 'click', 'double click'
 foreach ($turn in $ways + $ways) {
     "--- $turn"
-    $ours = $turn -like 'ours*'
     Remove-Item 'V:\large', "$root\large" -Recurse -Force -ErrorAction Ignore
     New-Item -ItemType Directory "$root\large" | Out-Null
     # Many small ones, so that it takes long enough.
@@ -362,21 +375,15 @@ foreach ($turn in $ways + $ways) {
     $moving.SetFileDropList([Collections.Specialized.StringCollection]@("$root\large"))
     $moving.SetData('Preferred DropEffect', [IO.MemoryStream]::new([byte[]](2, 0, 0, 0)))
     [Windows.Forms.Clipboard]::SetDataObject($moving, $true)
-    if ($ours) {
-        Start-App "V:\"
-        Expect 'V:' 'the small drive'
-        Send '^v'
-    } else {
-        $code = "Add-Type -AssemblyName Microsoft.VisualBasic; try { [Microsoft.VisualBasic.FileIO.FileSystem]::MoveDirectory('$root\large', 'V:\large', 'AllDialogs') } catch { exit 7 }"
-        $other_program = Start-Process pwsh '-NoProfile', '-Sta', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))) -PassThru -WindowStyle Hidden
-        $other_program.Handle | Out-Null
-    }
+    Start-App "V:\"
+    Expect 'V:' 'the small drive'
+    Send '^v'
     Until { Test-Path 'V:\large\*' } 'the first files arrive'
     $pulse.at = [DateTime]::UtcNow.AddSeconds(30)
     Disk "select vdisk file=`"$disk`"", 'detach vdisk'
     $attached = $false
     Start-Sleep 3
-    Shot "files-drive-gone-$($turn -replace '[ ,]+', '-')"
+    Shot "files-drive-gone-$($turn -replace ' ', '-')"
     StopAsking $turn
     $left = [Collections.Generic.HashSet[string]]@(Get-ChildItem "$root\large" -Name -ErrorAction Ignore)
     "$($left.Count) of $count are still where they were"
@@ -390,13 +397,7 @@ foreach ($turn in $ways + $ways) {
     }
     $lost = 1..$count | ForEach-Object { "$_.txt" } | Where-Object { -not $left.Contains($_) -and -not $whole.Contains($_) }
     Check (-not $lost) "no file is lost or cut short when the drive goes away: $($lost | Select-Object -First 10)"
-    if ($ours) {
-        try { Stop-App 'after the drive went away'; 'it ended well' } catch { "crash: $_"; $crashes += $turn }
-    } else {
-        if (-not $other_program.WaitForExit(8000)) { 'the other program did not end'; $other_program.Kill() }
-        "the other program ended with code $($other_program.ExitCode)"
-        if ($other_program.ExitCode -lt 0) { $crashes += $turn }
-    }
+    try { Stop-App 'after the drive went away'; 'it ended well' } catch { "crash: $_"; $crashes += $turn }
 }
 Check (-not $crashes) "no crash; turns with one: $($crashes -join '; ')"
 Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'

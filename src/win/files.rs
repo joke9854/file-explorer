@@ -23,6 +23,7 @@ use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
 use super::clipboard;
+use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
 use file_explorer::guard::{self, Protected};
@@ -685,6 +686,8 @@ fn perform(
         only_bin: flags.contains(FOFX_RECYCLEONDELETE),
     }
     .into();
+    // After `op` is let go of, which happens at the end of the block below, its window is hidden.
+    let progress = Progress::start();
     let (error, stopped) = unsafe {
         let op: IFileOperation =
             CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(failed)?;
@@ -708,6 +711,7 @@ fn perform(
         let _ = op.Unadvise(cookie);
         (error, stopped)
     };
+    drop(progress);
     let mut notes = notes.lock().unwrap();
     #[cfg(test)]
     println!(

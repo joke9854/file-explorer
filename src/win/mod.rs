@@ -8,6 +8,7 @@ mod helper;
 mod icons;
 mod pane;
 mod preview;
+mod progress;
 mod renaming;
 mod render;
 mod search;
