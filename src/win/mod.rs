@@ -1,6 +1,7 @@
 //! The window: input, loading folders, and deciding when to draw.
 
 mod choose;
+mod files;
 mod folder;
 mod helper;
 mod icons;

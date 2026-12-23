@@ -1,0 +1,1123 @@
+//! The only place in the program that changes files of the person. It never copies, moves or deletes
+//! anything itself: Windows does all of it (`IFileOperation`), asks its own questions and shows its
+//! own progress. This module decides what Windows is asked to do, checks what really happened, and
+//! keeps what is needed to undo it.
+//!
+//! The rules it follows:
+//! - What to act on is fixed before it starts, as whole paths, and looked at again right before.
+//! - If anything about it is not as expected, nothing is done and the person is told why.
+//! - Nothing is deleted for good without a question, and nothing is replaced without one of Windows.
+//! - Undoing never deletes for good and never replaces anything.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::Metadata;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use windows::Win32::Foundation::{CloseHandle, E_ABORT, HWND};
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::UI::Shell::*;
+use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
+
+use super::search;
+use super::shell::{self, Com};
+use file_explorer::guard::{self, Protected};
+use file_explorer::listing::{os_string, wide};
+
+/// Something to act on, and what it was when the person saw it.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub path: PathBuf,
+    pub folder: bool,
+}
+
+#[derive(Debug)]
+pub enum Task {
+    /// To the Recycle Bin.
+    Recycle(Vec<Item>),
+    /// For good. Always asks first.
+    Destroy(Vec<Item>),
+    Copy(Vec<Item>, PathBuf),
+    Move(Vec<Item>, PathBuf),
+    Rename(Item, Vec<u16>),
+    NewFolder(PathBuf),
+    /// Undoes something, or does it again.
+    Back(Step),
+}
+
+/// How to undo something.
+#[derive(Clone, Debug)]
+pub enum Step {
+    Move(Vec<Moved>),
+    /// Copies and new folders go to the Recycle Bin.
+    Recycle(Vec<Made>),
+    Restore(Vec<Binned>),
+    /// It cannot be undone, for this reason.
+    Never(&'static str),
+}
+
+#[derive(Clone, Debug)]
+pub struct Moved {
+    now: PathBuf,
+    was: PathBuf,
+    id: Id,
+}
+
+#[derive(Clone, Debug)]
+pub struct Made {
+    path: PathBuf,
+    id: Id,
+    /// Tells whether anything in it has changed since.
+    print: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Binned {
+    was: PathBuf,
+    /// The file in the Recycle Bin, which has a made-up name there.
+    bin: PathBuf,
+    id: Id,
+}
+
+impl Step {
+    fn len(&self) -> usize {
+        match self {
+            Step::Move(all) => all.len(),
+            Step::Recycle(all) => all.len(),
+            Step::Restore(all) => all.len(),
+            Step::Never(_) => 1,
+        }
+    }
+}
+
+/// What came of a task.
+#[derive(Debug, Default)]
+pub struct Done {
+    /// Where things were and where they are now. Nothing on the left means it is new, and nothing on
+    /// the right that it is gone.
+    pub changes: Vec<(Option<PathBuf>, Option<PathBuf>)>,
+    /// What to tell the person, if not all went as they asked.
+    pub message: Option<String>,
+    /// How to undo it, and about how many items that is.
+    pub undo: Option<(Step, usize)>,
+}
+
+impl Done {
+    fn nothing(message: impl Into<String>) -> Done {
+        Done {
+            message: Some(message.into()),
+            ..Done::default()
+        }
+    }
+
+    fn undo_by(&mut self, step: Step) {
+        let len = step.len();
+        self.undo = (len > 0).then_some((step, len));
+    }
+}
+
+/// What the work needs from the window.
+pub struct Desk {
+    /// Questions of Windows appear in front of it.
+    pub owner: HWND,
+    /// Asks the person something that only counts when they say yes.
+    pub ask: Box<dyn Fn(&str) -> bool>,
+}
+
+const GONE: &str = "“{}” is no longer there. Nothing was done.";
+const CHANGED: &str = "“{}” has changed meanwhile. Nothing was done.";
+const NOT_EXACT: &str =
+    "“{}” has a name that Windows cannot handle exactly. To be safe, nothing was done.";
+const NOT_FOUND: &str = "Windows finds something else at “{}”. To be safe, nothing was done.";
+const PROTECTED: &str =
+    "“{}” belongs to Windows or is one of its usual folders, so it stays as it is.";
+const INTO_ITSELF: &str = "“{}” cannot be put into itself. Nothing was done.";
+const LINK: &str = "“{}” only leads to a folder somewhere else. Such links can be renamed, deleted or moved on \
+the same drive, but not copied. Nothing was done.";
+const NO_FOLDER: &str = "The folder to put it in is no longer there. Nothing was done.";
+const ALREADY_HERE: &str = "It is already in this folder.";
+const FAILED: &str = "Windows could not do this: {}";
+const STOPPED: &str = "Not everything was done: {} of {} items.";
+const NOT_DONE: &str = "Nothing was done.";
+const FOR_GOOD: &str = "Deleted permanently: {} of {} items. The others are in the Recycle Bin.";
+
+const DESTROY_ONE: &str =
+    "Delete “{}” permanently?\n\nIt will not go to the Recycle Bin and cannot be brought back.";
+const DESTROY_MANY: &str = "Delete these {} items permanently?\n\nThey will not go to the Recycle Bin and cannot be brought back.";
+const NO_BIN_ONE: &str = "“{}” cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\n\
+Delete it permanently instead? It cannot be brought back.";
+const NO_BIN_MANY: &str = "{} items cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\n\
+Delete them permanently instead? They cannot be brought back.";
+
+const NEVER_DESTROYED: &str = "Deleting permanently cannot be undone.";
+const NEVER_REPLACED: &str =
+    "This cannot be undone here, because files were replaced or folders merged.";
+const NEVER_UNKNOWN: &str = "This cannot be undone here.";
+const UNDO_CHANGED: &str = "“{}” has changed or is no longer there, so nothing was undone.";
+const UNDO_TAKEN: &str = "There is something else at “{}” now, so nothing was undone.";
+const UNDO_NO_FOLDER: &str = "The folder of “{}” is no longer there, so nothing was undone.";
+const UNDO_NO_BIN: &str = "This place has no Recycle Bin, so nothing more was undone.";
+const OTHER_NAME: &str = "Something else had this name, so it is now called “{}”.";
+pub const NEW_FOLDER: &str = "New folder";
+
+/// Puts something in the place of `{}`.
+fn fill(text: &str, with: impl std::fmt::Display) -> String {
+    text.replacen("{}", &with.to_string(), 1)
+}
+
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    name.to_string_lossy().into_owned()
+}
+
+fn about(text: &str, path: &Path) -> String {
+    fill(text, name_of(path))
+}
+
+/// Does a task. Takes as long as it takes, so only a worker may call this.
+pub fn run(task: Task, desk: &Desk) -> Done {
+    let _com = Com::start();
+    let result = match task {
+        Task::Recycle(items) => recycle(&items, desk),
+        Task::Destroy(items) => destroy(&items, desk),
+        Task::Copy(items, to) => transfer(&items, &to, false, desk),
+        Task::Move(items, to) => transfer(&items, &to, true, desk),
+        Task::Rename(item, name) => rename(&item, &name, desk),
+        Task::NewFolder(at) => new_folder(&at, desk),
+        Task::Back(step) => back(step, desk),
+    };
+    result.unwrap_or_else(Done::nothing)
+}
+
+/// The error is what to tell the person.
+type Outcome = std::result::Result<Done, String>;
+
+// Looking before acting -----------------------------------------------------
+
+/// A file whatever its name is. The number stays the same when it is renamed or moved on a drive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Id {
+    volume: u64,
+    file: u128,
+}
+
+/// Paths of any length, as the functions that are not of the shell want them.
+fn plain(path: &Path) -> Vec<u16> {
+    let mut path = wide(path.as_os_str());
+    if path.len() >= search::LONG {
+        path = search::without_limit(&path);
+    }
+    path.push(0);
+    path
+}
+
+/// Asks for the number without opening the contents, and without following links.
+fn id_of(path: &Path) -> Option<Id> {
+    let name = plain(path);
+    unsafe {
+        let file = CreateFileW(
+            PCWSTR(name.as_ptr()),
+            FILE_READ_ATTRIBUTES.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+        .ok()?;
+        let mut info = FILE_ID_INFO::default();
+        let size = size_of_val(&info) as u32;
+        let known =
+            GetFileInformationByHandleEx(file, FileIdInfo, (&raw mut info).cast(), size).is_ok();
+        let id = if known {
+            Some(Id {
+                volume: info.VolumeSerialNumber,
+                file: u128::from_le_bytes(info.FileId.Identifier),
+            })
+        } else {
+            let mut old = BY_HANDLE_FILE_INFORMATION::default();
+            GetFileInformationByHandle(file, &mut old).ok().map(|_| Id {
+                volume: old.dwVolumeSerialNumber as u64,
+                file: (old.nFileIndexHigh as u128) << 32 | old.nFileIndexLow as u128,
+            })
+        };
+        let _ = CloseHandle(file);
+        // Some servers answer with zeros, which would make all files look the same.
+        id.filter(|id| id.file != 0)
+    }
+}
+
+fn is_folder(m: &Metadata) -> bool {
+    m.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0
+}
+
+fn exists(path: &Path) -> bool {
+    match path.symlink_metadata() {
+        Ok(_) => true,
+        // Whatever cannot be looked at may be there.
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Where a folder really is, whatever links and extra letters of drives lead to it.
+fn real(path: &Path) -> Vec<u16> {
+    let real = std::fs::canonicalize(path);
+    wide(real.as_deref().unwrap_or(path).as_os_str())
+}
+
+/// Makes sure that an item is still what the person saw. The error says why nothing may be done.
+fn look(item: &Item) -> std::result::Result<Metadata, String> {
+    if !guard::exact(&wide(item.path.as_os_str())) || !item.path.is_absolute() {
+        return Err(about(NOT_EXACT, &item.path));
+    }
+    match item.path.symlink_metadata() {
+        Ok(m) if is_folder(&m) == item.folder => Ok(m),
+        Ok(_) => Err(about(CHANGED, &item.path)),
+        Err(_) => Err(about(GONE, &item.path)),
+    }
+}
+
+fn look_at_all(items: &[Item]) -> std::result::Result<(), String> {
+    items.iter().try_for_each(|i| look(i).map(|_| ()))
+}
+
+/// Folders that nobody wants to lose by accident, and those on the way to them.
+fn protected() -> Protected {
+    let known = |id| {
+        let path = shell::known_folder(id, KF_FLAG_DONT_VERIFY)?;
+        Some(wide(path.as_os_str()))
+    };
+    let whole = [
+        &FOLDERID_Windows,
+        &FOLDERID_ProgramFiles,
+        &FOLDERID_ProgramFilesX86,
+        &FOLDERID_ProgramFilesX64,
+    ];
+    let only = [
+        &FOLDERID_ProgramData,
+        &FOLDERID_UserProfiles,
+        &FOLDERID_Public,
+        &FOLDERID_Profile,
+        &FOLDERID_Desktop,
+        &FOLDERID_Documents,
+        &FOLDERID_Downloads,
+        &FOLDERID_Pictures,
+        &FOLDERID_Music,
+        &FOLDERID_Videos,
+        &FOLDERID_LocalAppData,
+        &FOLDERID_RoamingAppData,
+    ];
+    Protected {
+        whole: whole.into_iter().filter_map(known).collect(),
+        only: only.into_iter().filter_map(known).collect(),
+    }
+}
+
+fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
+    let protected = protected();
+    for item in items {
+        // Also when the way there is a link or an extra letter of a drive.
+        let parent = item.path.parent().map(real).unwrap_or_default();
+        let mut real = parent;
+        real.push(b'\\' as u16);
+        real.extend(item.path.file_name().map(wide).unwrap_or_default());
+        if protected.has(&wide(item.path.as_os_str())) || protected.has(&real) {
+            return Err(about(PROTECTED, &item.path));
+        }
+    }
+    Ok(())
+}
+
+/// The path of something in the shell, if it is a file or folder.
+fn path_of(item: &IShellItem) -> Option<PathBuf> {
+    unsafe {
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = PathBuf::from(os_string(name.as_wide()));
+        CoTaskMemFree(Some(name.0.cast()));
+        Some(path)
+    }
+}
+
+fn folded(path: &Path) -> Vec<u16> {
+    guard::folded(&wide(path.as_os_str()))
+}
+
+/// What the shell calls this path. The error says that it means something else by it.
+fn bind(path: &Path) -> std::result::Result<IShellItem, String> {
+    let right = |item: &IShellItem| path_of(item).is_some_and(|p| folded(&p) == folded(path));
+    let found = shell::item(path).ok().filter(right);
+    let found = found.or_else(|| {
+        // Very long paths only work step by step.
+        let folder = bind(path.parent()?).ok()?;
+        let name = HSTRING::from(path.file_name()?);
+        let item = unsafe { SHCreateItemFromRelativeName(&folder, &name, None) };
+        item.ok().filter(right)
+    });
+    found.ok_or_else(|| about(NOT_FOUND, path))
+}
+
+// Letting Windows act -------------------------------------------------------
+
+/// What Windows said about one of the items it was given.
+#[derive(Clone, Debug)]
+struct Event {
+    from: Option<PathBuf>,
+    /// Where it is now, or its place in the Recycle Bin.
+    to: Option<PathBuf>,
+    result: HRESULT,
+}
+
+#[derive(Debug, Default)]
+struct Notes {
+    /// The items that were given, to tell them from what is in them.
+    given: HashSet<Vec<u16>>,
+    events: Vec<Event>,
+    /// This would have been deleted for good instead of going to the Recycle Bin.
+    refused: Option<PathBuf>,
+}
+
+/// Told by Windows about every single file, before and after.
+#[implement(IFileOperationProgressSink)]
+struct Sink {
+    notes: Arc<Mutex<Notes>>,
+    /// Whether deleting only means the Recycle Bin.
+    only_bin: bool,
+}
+
+impl Sink {
+    fn note(&self, from: Option<PathBuf>, to: Ref<IShellItem>, result: HRESULT) {
+        let to = to.as_ref().and_then(path_of);
+        let mut notes = self.notes.lock().unwrap();
+        if from
+            .as_ref()
+            .is_none_or(|f| notes.given.contains(&folded(f)))
+        {
+            notes.events.push(Event { from, to, result });
+        }
+    }
+}
+
+impl IFileOperationProgressSink_Impl for Sink_Impl {
+    fn StartOperations(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn FinishOperations(&self, _: HRESULT) -> Result<()> {
+        Ok(())
+    }
+
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+
+    fn PostRenameItem(
+        &self,
+        _: u32,
+        item: Ref<IShellItem>,
+        _: &PCWSTR,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> Result<()> {
+        self.note(item.as_ref().and_then(path_of), new, result);
+        Ok(())
+    }
+
+    fn PreMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    fn PostMoveItem(
+        &self,
+        _: u32,
+        item: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> Result<()> {
+        self.note(item.as_ref().and_then(path_of), new, result);
+        Ok(())
+    }
+
+    fn PreCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    fn PostCopyItem(
+        &self,
+        _: u32,
+        item: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> Result<()> {
+        self.note(item.as_ref().and_then(path_of), new, result);
+        Ok(())
+    }
+
+    fn PreDeleteItem(&self, flags: u32, item: Ref<IShellItem>) -> Result<()> {
+        if self.only_bin && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+            let mut notes = self.notes.lock().unwrap();
+            notes.refused = item.as_ref().and_then(path_of);
+            // Windows then leaves out everything that was to come after it, too.
+            return Err(E_ABORT.into());
+        }
+        Ok(())
+    }
+
+    fn PostDeleteItem(
+        &self,
+        _: u32,
+        item: Ref<IShellItem>,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> Result<()> {
+        self.note(item.as_ref().and_then(path_of), new, result);
+        Ok(())
+    }
+
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+        Ok(())
+    }
+
+    fn PostNewItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: &PCWSTR,
+        _: u32,
+        result: HRESULT,
+        new: Ref<IShellItem>,
+    ) -> Result<()> {
+        self.note(None, new, result);
+        Ok(())
+    }
+
+    fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+        Ok(())
+    }
+
+    fn ResetTimer(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn PauseTimer(&self) -> Result<()> {
+        Ok(())
+    }
+
+    fn ResumeTimer(&self) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// What an operation did.
+struct Report {
+    events: Vec<Event>,
+    refused: Option<PathBuf>,
+    /// Someone pressed Cancel, or it could not go on.
+    stopped: bool,
+    error: Option<Error>,
+}
+
+impl Report {
+    /// What really happened, by the source of each.
+    fn done(&self) -> Vec<(PathBuf, Option<PathBuf>)> {
+        let skipped = [
+            COPYENGINE_S_USER_IGNORED,
+            COPYENGINE_S_USER_RETRY,
+            COPYENGINE_S_NOT_HANDLED,
+        ];
+        let good = |e: &&Event| e.result.is_ok() && !skipped.contains(&e.result);
+        let both = |e: &Event| Some((e.from.clone()?, e.to.clone()));
+        self.events.iter().filter(good).filter_map(both).collect()
+    }
+
+    /// What to tell the person when only some of it was done.
+    fn message(&self, done: usize, wanted: usize) -> Option<String> {
+        if done >= wanted {
+            return None;
+        }
+        let cancelled = [COPYENGINE_E_USER_CANCELLED, COPYENGINE_E_CANCELLED, E_ABORT];
+        let first = self.events.iter().find(|e| e.result.is_err());
+        let failed = first.map(|e| e.result);
+        let failed = failed.or(self.error.as_ref().map(|e| e.code()));
+        // After Cancel, nobody needs to be told that it was cancelled.
+        Some(match failed.filter(|e| !cancelled.contains(e)) {
+            Some(e) if done == 0 && !self.stopped => {
+                let why = e.message();
+                let why = match why.trim() {
+                    "" => format!("{:#010x}", e.0),
+                    why => why.to_owned(),
+                };
+                fill(FAILED, why)
+            }
+            _ if done == 0 => NOT_DONE.into(),
+            _ => fill(&fill(STOPPED, done), wanted),
+        })
+    }
+}
+
+/// Lets Windows do what `fill` tells it. `given` are the items it is about.
+fn perform(
+    desk: &Desk,
+    flags: FILEOPERATION_FLAGS,
+    given: &[&Path],
+    fill: impl FnOnce(&IFileOperation) -> std::result::Result<(), String>,
+) -> std::result::Result<Report, String> {
+    let failed = |e: Error| self::fill(FAILED, e.message());
+    let notes = Arc::new(Mutex::new(Notes {
+        given: given.iter().map(|p| folded(p)).collect(),
+        ..Notes::default()
+    }));
+    let sink: IFileOperationProgressSink = Sink {
+        notes: notes.clone(),
+        only_bin: flags.contains(FOFX_RECYCLEONDELETE),
+    }
+    .into();
+    let (error, stopped) = unsafe {
+        let op: IFileOperation =
+            CoCreateInstance(&FileOperation, None, CLSCTX_ALL).map_err(failed)?;
+        op.SetOperationFlags(flags).map_err(failed)?;
+        if !desk.owner.is_invalid() {
+            op.SetOwnerWindow(desk.owner).map_err(failed)?;
+        }
+        let cookie = op.Advise(&sink).map_err(failed)?;
+        fill(&op)?;
+        let error = op.PerformOperations().err();
+        // It says that all went well after Cancel too, so this has to be asked.
+        let stopped = op.GetAnyOperationsAborted().map_or(true, |a| a.as_bool());
+        let _ = op.Unadvise(cookie);
+        (error, stopped)
+    };
+    let mut notes = notes.lock().unwrap();
+    Ok(Report {
+        events: std::mem::take(&mut notes.events),
+        refused: notes.refused.take(),
+        stopped,
+        error,
+    })
+}
+
+fn said(e: Error) -> String {
+    fill(FAILED, e.message())
+}
+
+// Deleting ------------------------------------------------------------------
+
+fn question(one: &str, many: &str, items: &[&Item]) -> String {
+    match items {
+        [item] => about(one, &item.path),
+        _ => fill(many, items.len()),
+    }
+}
+
+fn delete_op(
+    items: &[&Item],
+    flags: FILEOPERATION_FLAGS,
+    desk: &Desk,
+) -> std::result::Result<Report, String> {
+    let paths: Vec<&Path> = items.iter().map(|i| i.path.as_path()).collect();
+    perform(desk, flags, &paths, |op| {
+        for path in &paths {
+            unsafe { op.DeleteItem(&bind(path)?, None) }.map_err(said)?;
+        }
+        Ok(())
+    })
+}
+
+/// Deletes for good. The question must have been asked.
+fn delete_now(items: &[&Item], desk: &Desk) -> std::result::Result<Report, String> {
+    delete_op(items, FOF_NOCONFIRMATION, desk)
+}
+
+fn destroy(items: &[Item], desk: &Desk) -> Outcome {
+    look_at_all(items)?;
+    check_protected(items)?;
+    let all: Vec<&Item> = items.iter().collect();
+    let ids: Vec<_> = items.iter().map(|i| id_of(&i.path)).collect();
+    if !(desk.ask)(&question(DESTROY_ONE, DESTROY_MANY, &all)) {
+        return Ok(Done::default());
+    }
+    // The question may have been there for an hour.
+    look_at_all(items)?;
+    if let Some((i, _)) = (items.iter().zip(ids)).find(|(i, id)| id_of(&i.path) != *id) {
+        return Err(about(CHANGED, &i.path));
+    }
+    let report = delete_now(&all, desk)?;
+    let gone: Vec<_> = items.iter().filter(|i| !exists(&i.path)).collect();
+    let mut done = Done {
+        message: report.message(gone.len(), items.len()),
+        ..Done::default()
+    };
+    done.changes = gone.iter().map(|i| (Some(i.path.clone()), None)).collect();
+    if !gone.is_empty() {
+        done.undo_by(Step::Never(NEVER_DESTROYED));
+    }
+    Ok(done)
+}
+
+/// What is needed to find deleted items in the Recycle Bin again.
+#[derive(Default)]
+struct Bin {
+    binned: Vec<Binned>,
+    /// Gone without being there.
+    lost: usize,
+}
+
+impl Bin {
+    fn learn(&mut self, items: &[&Item], report: &Report) {
+        let mut to: HashMap<_, _> = report
+            .done()
+            .into_iter()
+            .map(|(from, to)| (folded(&from), to))
+            .collect();
+        for item in items.iter().filter(|i| !exists(&i.path)) {
+            let bin = to.remove(&folded(&item.path)).flatten();
+            let found = bin.and_then(|bin| Some((id_of(&bin)?, bin)));
+            match found {
+                Some((id, bin)) => self.binned.push(Binned {
+                    was: item.path.clone(),
+                    bin,
+                    id,
+                }),
+                None => self.lost += 1,
+            }
+        }
+    }
+}
+
+/// Moves items to the Recycle Bin. Returns those that cannot go there, untouched.
+fn to_bin<'a>(
+    items: &[&'a Item],
+    desk: &Desk,
+    bin: &mut Bin,
+) -> std::result::Result<(Vec<&'a Item>, Report), String> {
+    // The warning is for whatever Windows would still delete for good.
+    let flags = FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING;
+    let mut report = delete_op(items, flags, desk)?;
+    bin.learn(items, &report);
+    let mut cannot = Vec::new();
+    if report.refused.is_some() {
+        // One that has no way into it stopped all that came later. Now one by one.
+        for item in items.iter().filter(|i| exists(&i.path)) {
+            let one = delete_op(&[item], flags, desk)?;
+            bin.learn(&[item], &one);
+            if one.refused.is_some() {
+                cannot.push(*item);
+            } else if one.stopped || one.error.is_some() {
+                report = one;
+                break;
+            }
+            report = one;
+        }
+    }
+    Ok((cannot, report))
+}
+
+fn recycle(items: &[Item], desk: &Desk) -> Outcome {
+    look_at_all(items)?;
+    check_protected(items)?;
+    let all: Vec<&Item> = items.iter().collect();
+    let mut bin = Bin::default();
+    let (cannot, mut report) = to_bin(&all, desk, &mut bin)?;
+    if !cannot.is_empty() && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot)) {
+        for item in &cannot {
+            look(item)?;
+        }
+        report = delete_now(&cannot, desk)?;
+        bin.learn(&cannot, &report);
+    }
+    let gone = items.iter().filter(|i| !exists(&i.path));
+    let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
+    let mut done = Done::default();
+    let refused_all = changes.is_empty() && !cannot.is_empty();
+    done.message = report
+        .message(changes.len(), items.len())
+        .filter(|_| !refused_all);
+    if bin.lost > 0 && !bin.binned.is_empty() && done.message.is_none() {
+        done.message = Some(fill(&fill(FOR_GOOD, bin.lost), items.len()));
+    }
+    done.changes = changes;
+    match bin.binned {
+        binned if !binned.is_empty() => done.undo_by(Step::Restore(binned)),
+        _ if bin.lost > 0 => done.undo_by(Step::Never(NEVER_DESTROYED)),
+        _ => {}
+    }
+    Ok(done)
+}
+
+// Copying and moving --------------------------------------------------------
+
+fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
+    let real_to = real(to);
+    let to_id = id_of(Path::new(&os_string(&real_to)));
+    if !to.is_dir() || !guard::exact(&wide(to.as_os_str())) {
+        return Err(NO_FOLDER.into());
+    }
+    if moving {
+        check_protected(items)?;
+    }
+    let (mut twins, mut others) = (Vec::new(), Vec::new());
+    // Whatever had one of these names before is not ours to undo.
+    let mut taken = HashSet::new();
+    for item in items {
+        let m = look(item)?;
+        let name = item.path.file_name().unwrap_or_default();
+        let link = m.file_type().is_symlink();
+        if item.folder && !link && guard::within(&real_to, &real(&item.path)) {
+            return Err(about(INTO_ITSELF, &item.path));
+        }
+        let parent = item.path.parent().map(real).unwrap_or_default();
+        let parent_id = id_of(Path::new(&os_string(&parent)));
+        let here = guard::same(&parent, &real_to) || (to_id.is_some() && parent_id == to_id);
+        let elsewhere = to_id.map(|i| i.volume) != parent_id.map(|i| i.volume);
+        // Copying a link to a folder would copy all that is in the other folder.
+        if item.folder && link && (!moving || elsewhere) {
+            return Err(about(LINK, &item.path));
+        }
+        if exists(&to.join(name)) {
+            taken.insert(folded(&to.join(name)));
+        }
+        if here {
+            twins.push(item);
+        } else {
+            others.push(item);
+        }
+    }
+    if moving {
+        // Moving something to where it is changes nothing.
+        if others.is_empty() {
+            return Err(ALREADY_HERE.into());
+        }
+        twins.clear();
+    }
+    let wanted = twins.len() + others.len();
+    let mut results = Vec::new();
+    let mut last = None;
+    let beside = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
+    for (group, flags) in [(others, Default::default()), (twins, beside)] {
+        if group.is_empty() || last.as_ref().is_some_and(|r: &Report| r.stopped) {
+            continue;
+        }
+        let given: Vec<&Path> = group.iter().map(|i| i.path.as_path()).collect();
+        let report = perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
+            let folder = bind(to)?;
+            for path in &given {
+                let item = bind(path)?;
+                let added = unsafe {
+                    if moving {
+                        op.MoveItem(&item, &folder, None, None)
+                    } else {
+                        op.CopyItem(&item, &folder, None, None)
+                    }
+                };
+                added.map_err(said)?;
+            }
+            Ok(())
+        })?;
+        results.extend(report.done());
+        last = Some(report);
+    }
+    let there = |to: &Option<PathBuf>| to.clone().filter(|to| exists(to));
+    let found = |(from, to): (PathBuf, _)| Some((from, there(&to)?));
+    let results: Vec<_> = results.into_iter().filter_map(found).collect();
+    // Moved for real only when it is no longer where it was.
+    let results: Vec<_> = results
+        .into_iter()
+        .filter(|(from, _)| !moving || !exists(from))
+        .collect();
+    let mut done = Done {
+        message: last.and_then(|r| r.message(results.len(), wanted)),
+        ..Done::default()
+    };
+    let mut places = HashSet::new();
+    let replaced = |to: &Path, places: &mut HashSet<_>| {
+        taken.contains(&folded(to)) || !places.insert(folded(to))
+    };
+    let mixed = results.iter().any(|(_, to)| replaced(to, &mut places));
+    let step = match mixed {
+        true => Step::Never(NEVER_REPLACED),
+        false if moving => moved_back(&results),
+        false => made(results.iter().map(|r| r.1.as_path())),
+    };
+    if !results.is_empty() {
+        done.undo_by(step);
+    }
+    let change = |(from, to)| (moving.then_some(from), Some(to));
+    done.changes = results.into_iter().map(change).collect();
+    Ok(done)
+}
+
+/// How to undo moves. Each is where it was and where it is.
+fn moved_back(moves: &[(PathBuf, PathBuf)]) -> Step {
+    let one = |(was, now): &(PathBuf, PathBuf)| {
+        Some(Moved {
+            now: now.clone(),
+            was: was.clone(),
+            id: id_of(now)?,
+        })
+    };
+    let all: Option<Vec<_>> = moves.iter().map(one).collect();
+    all.map_or(Step::Never(NEVER_UNKNOWN), Step::Move)
+}
+
+/// How to undo making something new.
+fn made<'a>(paths: impl Iterator<Item = &'a Path>) -> Step {
+    let mut left = MOST_LOOKED_AT;
+    let one = |path: &Path| {
+        Some(Made {
+            path: path.into(),
+            id: id_of(path)?,
+            print: print_of(path, &mut left)?,
+        })
+    };
+    let all: Option<Vec<_>> = paths.map(one).collect();
+    all.map_or(Step::Never(NEVER_UNKNOWN), Step::Recycle)
+}
+
+/// Undoing a copy of more files than this would mean looking at too many of them.
+const MOST_LOOKED_AT: usize = 200_000;
+
+/// A number that is another one when anything in a file or folder has changed. Only looks at names,
+/// sizes and times, never into files, and follows no links.
+fn print_of(path: &Path, left: &mut usize) -> Option<u64> {
+    let m = path.symlink_metadata().ok()?;
+    let mut all = Vec::new();
+    look_in(path, &[], &m, left, &mut all)?;
+    // The order in which a folder is listed may differ between drives.
+    all.sort_unstable();
+    let mut hash = DefaultHasher::new();
+    all.hash(&mut hash);
+    Some(hash.finish())
+}
+
+type Seen = (Vec<u16>, u64, u64);
+
+fn look_in(
+    path: &Path,
+    name: &[u16],
+    m: &Metadata,
+    left: &mut usize,
+    all: &mut Vec<Seen>,
+) -> Option<()> {
+    *left = left.checked_sub(1)?;
+    if !is_folder(m) {
+        all.push((name.to_vec(), m.file_size(), m.last_write_time()));
+        return Some(());
+    }
+    // The times of folders change for reasons of their own.
+    all.push((name.to_vec(), u64::MAX, 0));
+    if m.file_type().is_symlink() {
+        return Some(());
+    }
+    for entry in std::fs::read_dir(path).ok()? {
+        let entry = entry.ok()?;
+        let mut below = name.to_vec();
+        below.push(b'\\' as u16);
+        below.extend(wide(&entry.file_name()));
+        look_in(&entry.path(), &below, &entry.metadata().ok()?, left, all)?;
+    }
+    Some(())
+}
+
+// Names ---------------------------------------------------------------------
+
+fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
+    if let Some(problem) = guard::problem(name) {
+        return Err(problem.into());
+    }
+    look(item)?;
+    check_protected(std::slice::from_ref(item))?;
+    let to = item.path.with_file_name(os_string(name));
+    if to == item.path {
+        return Ok(Done::default());
+    }
+    // Only capitals may differ, and then this finds the same file.
+    if exists(&to) && (id_of(&to).is_none() || id_of(&to) != id_of(&item.path)) {
+        return Err(guard::NAME_TAKEN.into());
+    }
+    let new = HSTRING::from(os_string(name));
+    // Should someone take the name in this very moment, Windows adds a number to ours.
+    let flags = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
+    let report = perform(desk, flags, &[&item.path], |op| {
+        unsafe { op.RenameItem(&bind(&item.path)?, &new, None) }.map_err(said)
+    })?;
+    let now = report.done().pop().and_then(|d| d.1);
+    let Some(now) = now.filter(|now| exists(now)) else {
+        return Err(report.message(0, 1).unwrap_or_else(|| NOT_DONE.into()));
+    };
+    let mut done = Done::default();
+    if folded(&now) != folded(&to) {
+        done.message = Some(about(OTHER_NAME, &now));
+    }
+    done.undo_by(moved_back(&[(item.path.clone(), now.clone())]));
+    done.changes = vec![(Some(item.path.clone()), Some(now))];
+    Ok(done)
+}
+
+fn new_folder(at: &Path, desk: &Desk) -> Outcome {
+    if !at.is_dir() || !guard::exact(&wide(at.as_os_str())) {
+        return Err(NO_FOLDER.into());
+    }
+    let name = guard::free_name(NEW_FOLDER, |n| exists(&at.join(n)));
+    let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR;
+    let report = perform(desk, flags, &[], |op| {
+        let (folder, name) = (bind(at)?, HSTRING::from(name));
+        let kind = FILE_ATTRIBUTE_DIRECTORY.0;
+        unsafe { op.NewItem(&folder, kind, &name, None, None) }.map_err(said)
+    })?;
+    let new = report.events.iter().find(|e| e.result.is_ok());
+    let Some(new) = new.and_then(|e| e.to.clone()).filter(|n| n.is_dir()) else {
+        return Err(report.message(0, 1).unwrap_or_else(|| NOT_DONE.into()));
+    };
+    let mut done = Done::default();
+    done.undo_by(made([new.as_path()].into_iter()));
+    done.changes = vec![(None, Some(new))];
+    Ok(done)
+}
+
+// Undo ----------------------------------------------------------------------
+
+/// Whether something can go back to where it was.
+fn free(was: &Path, id: Id) -> std::result::Result<(), String> {
+    if exists(was) && id_of(was) != Some(id) {
+        return Err(about(UNDO_TAKEN, was));
+    }
+    match was.parent().is_some_and(|p| p.is_dir()) {
+        true => Ok(()),
+        false => Err(about(UNDO_NO_FOLDER, was)),
+    }
+}
+
+fn back(step: Step, desk: &Desk) -> Outcome {
+    match step {
+        Step::Never(why) => Err(why.into()),
+        Step::Move(moves) => {
+            for m in &moves {
+                if id_of(&m.now) != Some(m.id) {
+                    return Err(about(UNDO_CHANGED, &m.now));
+                }
+                free(&m.was, m.id)?;
+            }
+            let pairs: Vec<_> = moves.into_iter().map(|m| (m.now, m.was)).collect();
+            let (results, message) = move_to(&pairs, desk)?;
+            let mut done = Done {
+                message,
+                ..Done::default()
+            };
+            done.undo_by(moved_back(&results));
+            let change = |(from, to)| (Some(from), Some(to));
+            done.changes = results.into_iter().map(change).collect();
+            Ok(done)
+        }
+        Step::Restore(all) => {
+            for b in &all {
+                if id_of(&b.bin) != Some(b.id) {
+                    return Err(about(UNDO_CHANGED, &b.was));
+                }
+                free(&b.was, b.id)?;
+            }
+            let pairs: Vec<_> = all.into_iter().map(|b| (b.bin, b.was)).collect();
+            let (results, message) = move_to(&pairs, desk)?;
+            let mut done = Done {
+                message,
+                ..Done::default()
+            };
+            done.undo_by(made(results.iter().map(|r| r.1.as_path())));
+            done.changes = results
+                .into_iter()
+                .map(|(_, to)| (None, Some(to)))
+                .collect();
+            Ok(done)
+        }
+        Step::Recycle(all) => {
+            let mut left = MOST_LOOKED_AT;
+            let mut items = Vec::new();
+            for m in all {
+                let same =
+                    id_of(&m.path) == Some(m.id) && print_of(&m.path, &mut left) == Some(m.print);
+                let Some(folder) = m.path.symlink_metadata().ok().filter(|_| same) else {
+                    return Err(about(UNDO_CHANGED, &m.path));
+                };
+                items.push(Item {
+                    folder: is_folder(&folder),
+                    path: m.path,
+                });
+            }
+            check_protected(&items)?;
+            let refs: Vec<&Item> = items.iter().collect();
+            let mut bin = Bin::default();
+            let (cannot, report) = to_bin(&refs, desk, &mut bin)?;
+            let gone = items.iter().filter(|i| !exists(&i.path));
+            let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
+            let mut done = Done {
+                message: match cannot.is_empty() {
+                    true => report.message(changes.len(), items.len()),
+                    false => Some(UNDO_NO_BIN.into()),
+                },
+                changes,
+                ..Done::default()
+            };
+            done.undo_by(Step::Restore(bin.binned));
+            Ok(done)
+        }
+    }
+}
+
+/// Moves each to an exact place. Something that appears there meanwhile is not replaced: then
+/// Windows chooses another name. Returns where each was and is, and what to tell the person.
+#[allow(clippy::type_complexity)]
+fn move_to(
+    pairs: &[(PathBuf, PathBuf)],
+    desk: &Desk,
+) -> std::result::Result<(Vec<(PathBuf, PathBuf)>, Option<String>), String> {
+    let given: Vec<&Path> = pairs.iter().map(|p| p.0.as_path()).collect();
+    let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR | FOFX_PRESERVEFILEEXTENSIONS;
+    let report = perform(desk, flags, &given, |op| {
+        for (from, to) in pairs {
+            let item = bind(from)?;
+            let name = HSTRING::from(to.file_name().unwrap_or_default());
+            let added = if from.parent() == to.parent() {
+                unsafe { op.RenameItem(&item, &name, None) }
+            } else {
+                let folder = bind(to.parent().unwrap_or(to))?;
+                unsafe { op.MoveItem(&item, &folder, &name, None) }
+            };
+            added.map_err(said)?;
+        }
+        Ok(())
+    })?;
+    let found = |(from, to): (PathBuf, Option<PathBuf>)| {
+        let to = to.filter(|to| exists(to))?;
+        (!exists(&from) || folded(&from) == folded(&to)).then_some((from, to))
+    };
+    let results: Vec<_> = report.done().into_iter().filter_map(found).collect();
+    let wanted: HashMap<_, _> = pairs.iter().map(|p| (folded(&p.0), &p.1)).collect();
+    let other = results.iter().find(|(from, to)| {
+        let wanted = wanted.get(&folded(from));
+        wanted.is_some_and(|w| folded(w) != folded(to))
+    });
+    let message = report.message(results.len(), pairs.len());
+    let message = message.or(other.map(|o| about(OTHER_NAME, &o.1)));
+    Ok((results, message))
+}
+
+#[cfg(test)]
+mod tests;

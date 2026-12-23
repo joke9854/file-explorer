@@ -190,7 +190,7 @@ pub fn ask_drives(post: Post) {
     });
 }
 
-fn known_folder(id: &GUID, flags: KNOWN_FOLDER_FLAG) -> Option<PathBuf> {
+pub fn known_folder(id: &GUID, flags: KNOWN_FOLDER_FLAG) -> Option<PathBuf> {
     unsafe {
         let found = SHGetKnownFolderPath(id, flags, None).ok()?;
         let path = PathBuf::from(listing::os_string(found.as_wide()));

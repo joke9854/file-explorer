@@ -1,0 +1,853 @@
+//! These change real files, but only in a new folder of their own below the folder for temporary
+//! files. Each one looks at everything around it before and after. What they put in the Recycle Bin
+//! is recognised by its place there, and nothing else in it is looked at or touched.
+
+use std::fs;
+use std::os::windows::fs::OpenOptionsExt;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::BOOL;
+
+use super::*;
+
+/// Windows' questions are answered from outside, which only works for one test at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// A folder to play in, with other files around it that must stay as they are.
+struct Room {
+    root: PathBuf,
+    around: Vec<String>,
+    _alone: MutexGuard<'static, ()>,
+}
+
+fn temporary() -> PathBuf {
+    fs::canonicalize(std::env::temp_dir()).unwrap()
+}
+
+/// Without `\\?\`, as the app has them.
+fn short(path: &Path) -> PathBuf {
+    let path = path.to_str().unwrap();
+    path.strip_prefix(r"\\?\").unwrap_or(path).into()
+}
+
+impl Room {
+    fn new(name: &str) -> Room {
+        Room::at(&short(&temporary()), name)
+    }
+
+    fn at(base: &Path, name: &str) -> Room {
+        let alone = ONE_AT_A_TIME.lock();
+        let alone = alone.unwrap_or_else(PoisonError::into_inner);
+        let root = base.join(format!("file-explorer-test-{}-{name}", std::process::id()));
+        fs::create_dir(&root).expect("a new folder");
+        let real = fs::canonicalize(&root).unwrap();
+        assert!(
+            real.starts_with(fs::canonicalize(base).unwrap())
+                && real.ends_with(root.file_name().unwrap())
+        );
+        fs::create_dir_all(root.join("around/deeper")).unwrap();
+        for i in 0..5 {
+            fs::write(
+                root.join(format!("around/keep {i}.txt")),
+                format!("keep {i}"),
+            )
+            .unwrap();
+            fs::write(root.join(format!("around/deeper/keep {i}.txt")), "deeper").unwrap();
+        }
+        fs::create_dir(root.join("in")).unwrap();
+        fs::create_dir(root.join("out")).unwrap();
+        let mut room = Room {
+            root,
+            around: Vec::new(),
+            _alone: alone,
+        };
+        room.around = room.all("around");
+        room
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        let path = self.root.join(path.replace('/', "\\"));
+        assert!(path.starts_with(&self.root) && !path.to_str().unwrap().contains(".."));
+        path
+    }
+
+    fn write(&self, path: &str, text: &str) -> Item {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        Item {
+            path,
+            folder: false,
+        }
+    }
+
+    fn item(&self, path: &str) -> Item {
+        let path = self.path(path);
+        let folder = is_folder(&path.symlink_metadata().unwrap());
+        Item { path, folder }
+    }
+
+    fn junction(&self, at: &str, to: &str) {
+        let mut make = Command::new("cmd");
+        make.args(["/c", "mklink", "/J"])
+            .arg(self.path(at))
+            .arg(self.path(to));
+        let made = make.output().unwrap();
+        assert!(made.status.success());
+    }
+
+    /// Everything in a folder with sizes and contents, not following links.
+    fn all(&self, path: &str) -> Vec<String> {
+        fn look(path: &Path, name: &str, out: &mut Vec<String>) {
+            let m = path.symlink_metadata().unwrap();
+            if m.file_type().is_symlink() {
+                out.push(format!("{name} -> link"));
+            } else if m.is_dir() {
+                out.push(format!("{name}\\"));
+                for e in fs::read_dir(path).unwrap() {
+                    let e = e.unwrap();
+                    let below = format!("{name}\\{}", e.file_name().to_string_lossy());
+                    look(&e.path(), &below, out);
+                }
+            } else {
+                let mut hash = DefaultHasher::new();
+                fs::read(path).unwrap_or_default().hash(&mut hash);
+                out.push(format!("{name} {} {:x}", m.len(), hash.finish()));
+            }
+        }
+        let mut out = Vec::new();
+        look(&self.path(path), "", &mut out);
+        out.sort();
+        out
+    }
+
+    fn names(&self, path: &str) -> Vec<String> {
+        let all = fs::read_dir(self.path(path)).unwrap();
+        let name = |e: std::io::Result<fs::DirEntry>| e.unwrap().file_name().into_string().unwrap();
+        let mut names: Vec<_> = all.map(name).collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(
+                self.around,
+                self.all("around"),
+                "something else was changed"
+            );
+        }
+        // Does not follow links.
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+/// Never asked anything, or the test fails.
+fn quiet() -> Desk {
+    Desk {
+        owner: HWND::default(),
+        ask: Box::new(|q| panic!("asked: {q}")),
+    }
+}
+
+fn answering(yes: bool, asked: &Arc<Mutex<Vec<String>>>) -> Desk {
+    let asked = asked.clone();
+    Desk {
+        owner: HWND::default(),
+        ask: Box::new(move |q| {
+            asked.lock().unwrap().push(q.into());
+            yes
+        }),
+    }
+}
+
+/// Closes every window that Windows opens for this program, as if someone pressed Esc, and tells
+/// which there were.
+struct Closer {
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<Vec<String>>>,
+}
+
+impl Closer {
+    /// `after` is how long a window may stay.
+    fn start(after: Duration) -> Closer {
+        let stop = Arc::new(AtomicBool::new(false));
+        let theirs = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let mut seen: Vec<String> = Vec::new();
+            let mut since: HashMap<isize, Instant> = HashMap::new();
+            while !theirs.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                for (window, what) in windows() {
+                    let first = *since.entry(window).or_insert_with(Instant::now);
+                    if !seen.contains(&what) {
+                        seen.push(what);
+                    }
+                    if first.elapsed() >= after {
+                        let window = HWND(window as *mut _);
+                        let _ =
+                            unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                    }
+                }
+            }
+            seen
+        });
+        Closer {
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn seen(mut self) -> Vec<String> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.take().unwrap().join().unwrap()
+    }
+}
+
+impl Drop for Closer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The visible windows of this program.
+fn windows() -> Vec<(isize, String)> {
+    unsafe extern "system" fn each(window: HWND, to: LPARAM) -> BOOL {
+        unsafe {
+            let to = &mut *(to.0 as *mut Vec<(isize, String)>);
+            let mut process = 0;
+            GetWindowThreadProcessId(window, Some(&mut process));
+            if process == std::process::id() && IsWindowVisible(window).as_bool() {
+                let (mut class, mut title) = ([0u16; 100], [0u16; 200]);
+                let c = GetClassNameW(window, &mut class) as usize;
+                let t = GetWindowTextW(window, &mut title) as usize;
+                let name = |u: &[u16]| String::from_utf16_lossy(u);
+                to.push((
+                    window.0 as isize,
+                    format!("{}: {}", name(&class[..c]), name(&title[..t])),
+                ));
+            }
+        }
+        true.into()
+    }
+    let mut all: Vec<(isize, String)> = Vec::new();
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut all as isize)) };
+    all
+}
+
+/// Runs a task while every window of Windows is closed at once.
+fn run_closing(task: Task, desk: &Desk) -> (Done, Vec<String>) {
+    let closer = Closer::start(Duration::from_millis(300));
+    let done = run(task, desk);
+    let seen = closer.seen();
+    println!("    windows: {seen:?}\n    {done:?}");
+    (done, seen)
+}
+
+fn undo(done: Done) -> Done {
+    let (step, _) = done.undo.expect("a way to undo it");
+    let done = run(Task::Back(step), &quiet());
+    println!("    back: {done:?}");
+    done
+}
+
+fn good(done: &Done) {
+    assert_eq!(done.message, None);
+}
+
+/// The place in the Recycle Bin, and that of the file beside it that says where it came from.
+fn in_bin(done: &Done) -> (PathBuf, PathBuf) {
+    let Some((Step::Restore(all), _)) = &done.undo else {
+        panic!("not in the Recycle Bin: {done:?}");
+    };
+    let bin = all[0].bin.clone();
+    let name = name_of(&bin);
+    assert!(name.starts_with("$R"), "{name}");
+    let about = bin.with_file_name(name.replacen("$R", "$I", 1));
+    (bin, about)
+}
+
+#[test]
+fn to_the_bin_and_back() {
+    let room = Room::new("bin");
+    room.write("in/a.txt", "one");
+    room.write("in/folder/x/y.txt", "two");
+    room.write("in/stay.txt", "three");
+    room.junction("in/folder/link", "around");
+    let before = room.all("in");
+    let items = vec![room.item("in/a.txt"), room.item("in/folder")];
+    let done = run(Task::Recycle(items), &quiet());
+    good(&done);
+    assert_eq!(room.names("in"), ["stay.txt"]);
+    assert_eq!(done.changes.len(), 2);
+    let (bin, about) = in_bin(&done);
+    assert!(bin.exists() && about.exists());
+    let done = undo(done);
+    good(&done);
+    assert_eq!(room.all("in"), before);
+    assert!(!bin.exists());
+    println!("    note left in the Recycle Bin: {}", about.exists());
+    assert!(
+        !about.exists(),
+        "a note about it is left in the Recycle Bin"
+    );
+    // Again, and back once more.
+    let done = undo(done);
+    good(&done);
+    assert_eq!(room.names("in"), ["stay.txt"]);
+    let done = undo(done);
+    good(&done);
+    assert_eq!(room.all("in"), before);
+}
+
+#[test]
+fn coming_back_replaces_nothing() {
+    let room = Room::new("back");
+    let item = room.write("in/a.txt", "one");
+    let done = run(Task::Recycle(vec![item]), &quiet());
+    room.write("in/a.txt", "newer");
+    let (bin, _) = in_bin(&done);
+    let step = done.undo.unwrap().0;
+    let done = run(Task::Back(step.clone()), &quiet());
+    assert!(done.message.unwrap().contains("a.txt") && done.changes.is_empty());
+    assert_eq!(fs::read_to_string(room.path("in/a.txt")).unwrap(), "newer");
+    assert_eq!(fs::read_to_string(&bin).unwrap(), "one");
+    // Once the place is free, it works.
+    fs::remove_file(room.path("in/a.txt")).unwrap();
+    good(&run(Task::Back(step), &quiet()));
+    assert_eq!(fs::read_to_string(room.path("in/a.txt")).unwrap(), "one");
+}
+
+#[test]
+fn deleting_for_good_asks_and_leaves_what_links_lead_to() {
+    let room = Room::new("destroy");
+    room.write("in/folder/x/y.txt", "two");
+    room.junction("in/folder/link", "around");
+    room.junction("in/top link", "around/deeper");
+    let linked =
+        std::os::windows::fs::symlink_dir(room.path("around"), room.path("in/folder/x/symbolic"));
+    println!("    symbolic link: {linked:?}");
+    let read_only = room.write("in/read only.txt", "x");
+    let mut rights = fs::metadata(&read_only.path).unwrap().permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(&read_only.path, rights).unwrap();
+    let before = room.all("in");
+    let items = || {
+        vec![
+            room.item("in/folder"),
+            room.item("in/top link"),
+            read_only.clone(),
+        ]
+    };
+    let asked = Arc::default();
+    let done = run(Task::Destroy(items()), &answering(false, &asked));
+    assert!(done.changes.is_empty() && done.undo.is_none());
+    assert_eq!(room.all("in"), before);
+    let (done, seen) = run_closing(Task::Destroy(items()), &answering(true, &asked));
+    good(&done);
+    assert!(seen.is_empty());
+    assert_eq!(room.names("in"), [""; 0]);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert!(
+        run(Task::Back(done.undo.unwrap().0), &quiet())
+            .message
+            .is_some()
+    );
+}
+
+#[test]
+fn a_file_in_use_stays() {
+    let room = Room::new("locked");
+    let locked = room.write("in/locked.txt", "mine");
+    room.write("in/folder/locked too.txt", "mine");
+    let alone = |path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    };
+    let held = [
+        alone(&locked.path),
+        alone(&room.path("in/folder/locked too.txt")),
+    ];
+    for (i, task) in [
+        Task::Recycle(vec![locked.clone()]),
+        Task::Recycle(vec![room.item("in/folder")]),
+        Task::Destroy(vec![locked.clone()]),
+        Task::Destroy(vec![room.item("in/folder")]),
+        Task::Move(vec![locked.clone()], room.path("out")),
+        Task::Rename(locked.clone(), "other.txt".encode_utf16().collect()),
+        Task::Copy(vec![locked.clone()], room.path("out")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (done, _) = run_closing(task, &answering(true, &Arc::default()));
+        assert!(
+            done.changes.is_empty() && done.message.is_some(),
+            "{i}: {done:?}"
+        );
+        assert!(locked.path.exists() && room.path("in/folder/locked too.txt").exists());
+        assert!(room.names("out").is_empty(), "{i}");
+    }
+    drop(held);
+    assert_eq!(fs::read_to_string(&locked.path).unwrap(), "mine");
+}
+
+#[test]
+fn nothing_is_replaced_without_an_answer() {
+    let room = Room::new("conflict");
+    room.write("in/a.txt", "new");
+    room.write("in/A folder/b.txt", "new");
+    room.write("out/A.TXT", "old");
+    room.write("out/a FOLDER/b.txt", "old");
+    room.write("out/a FOLDER/c.txt", "old");
+    let (before, after) = (room.all("in"), room.all("out"));
+    for name in ["in/a.txt", "in/A folder"] {
+        for moving in [false, true] {
+            let (items, to) = (vec![room.item(name)], room.path("out"));
+            let task = if moving {
+                Task::Move(items, to)
+            } else {
+                Task::Copy(items, to)
+            };
+            let (done, seen) = run_closing(task, &quiet());
+            assert!(!seen.is_empty(), "Windows did not ask");
+            assert_eq!(
+                (room.all("in"), room.all("out")),
+                (before.clone(), after.clone())
+            );
+            assert!(done.changes.is_empty());
+            assert!(!matches!(
+                done.undo,
+                Some((Step::Recycle(_) | Step::Move(_), _))
+            ));
+        }
+    }
+    let item = room.item("in/a.txt");
+    room.write("in/b.txt", "other");
+    let done = run(
+        Task::Rename(item, "B.txt".encode_utf16().collect()),
+        &quiet(),
+    );
+    assert_eq!(done.message.as_deref(), Some(guard::NAME_TAKEN));
+    assert_eq!(fs::read_to_string(room.path("in/b.txt")).unwrap(), "other");
+}
+
+#[test]
+fn copies() {
+    let room = Room::new("copy");
+    let a = room.write("in/a.tar.gz", "one");
+    room.write("in/folder/x/y.txt", "two");
+    let items = || vec![a.clone(), room.item("in/folder")];
+    let done = run(Task::Copy(items(), room.path("out")), &quiet());
+    good(&done);
+    assert_eq!(room.all("in"), room.all("out"));
+    let step = done.undo.clone().unwrap().0;
+    // A copy that someone has worked on stays.
+    room.write("out/folder/x/more.txt", "work");
+    let refused = run(Task::Back(step.clone()), &quiet());
+    assert!(refused.message.unwrap().contains("folder") && refused.changes.is_empty());
+    assert_eq!(room.names("out"), ["a.tar.gz", "folder"]);
+    fs::remove_file(room.path("out/folder/x/more.txt")).unwrap();
+    let done = run(Task::Back(step), &quiet());
+    good(&done);
+    assert!(room.names("out").is_empty());
+    in_bin(&done);
+    good(&undo(done));
+    assert_eq!(room.all("in"), room.all("out"));
+    // Beside itself it gets another name.
+    let done = run(Task::Copy(items(), room.path("in")), &quiet());
+    good(&done);
+    println!("    names of copies: {:?}", room.names("in"));
+    assert_eq!(room.names("in").len(), 4);
+    good(&undo(done));
+    assert_eq!(room.names("in"), ["a.tar.gz", "folder"]);
+}
+
+#[test]
+fn moves() {
+    let room = Room::new("move");
+    room.write("in/a.txt", "one");
+    room.write("in/folder/x/y.txt", "two");
+    room.junction("in/link", "around");
+    let before = room.all("in");
+    let items = vec![
+        room.item("in/a.txt"),
+        room.item("in/folder"),
+        room.item("in/link"),
+    ];
+    let done = run(Task::Move(items, room.path("out")), &quiet());
+    good(&done);
+    assert!(room.names("in").is_empty());
+    assert_eq!(room.all("out"), before);
+    let step = done.undo.unwrap().0;
+    room.write("in/folder", "in the way");
+    let refused = run(Task::Back(step.clone()), &quiet());
+    assert!(refused.message.is_some() && room.names("out").len() == 3);
+    fs::remove_file(room.path("in/folder")).unwrap();
+    let done = run(Task::Back(step), &quiet());
+    good(&done);
+    assert_eq!(room.all("in"), before);
+    good(&undo(done));
+    assert_eq!(room.all("out"), before);
+    let here = run(
+        Task::Move(vec![room.item("out/a.txt")], room.path("out")),
+        &quiet(),
+    );
+    assert!(here.message.is_some() && here.undo.is_none());
+}
+
+#[test]
+fn names() {
+    let room = Room::new("names");
+    let item = room.write("in/a.txt", "one");
+    let to = |name: &str| name.encode_utf16().collect::<Vec<u16>>();
+    let done = run(Task::Rename(item, to("Città è.md")), &quiet());
+    good(&done);
+    assert_eq!(room.names("in"), ["Città è.md"]);
+    let done = undo(done);
+    assert_eq!(room.names("in"), ["a.txt"]);
+    undo(done);
+    let done = run(
+        Task::Rename(room.item("in/Città è.md"), to("CITTÀ È.MD")),
+        &quiet(),
+    );
+    good(&done);
+    assert_eq!(room.names("in"), ["CITTÀ È.MD"]);
+    good(&undo(done));
+    assert_eq!(room.names("in"), ["Città è.md"]);
+    for bad in ["", "a?", "nul", "x.", "a\\b", "..", "C:x"] {
+        let done = run(Task::Rename(room.item("in/Città è.md"), to(bad)), &quiet());
+        assert!(done.message.is_some() && done.changes.is_empty(), "{bad}");
+    }
+    assert_eq!(room.names("in"), ["Città è.md"]);
+
+    let first = run(Task::NewFolder(room.path("in")), &quiet());
+    let second = run(Task::NewFolder(room.path("in")), &quiet());
+    good(&second);
+    assert_eq!(
+        room.names("in"),
+        ["Città è.md", "New folder", "New folder (2)"]
+    );
+    // Something was put in the first one, so only the second goes.
+    room.write("in/New folder/x.txt", "x");
+    assert!(
+        run(Task::Back(first.undo.unwrap().0), &quiet())
+            .message
+            .is_some()
+    );
+    good(&undo(second));
+    assert_eq!(room.names("in"), ["Città è.md", "New folder"]);
+}
+
+#[test]
+fn a_folder_never_goes_into_itself() {
+    let room = Room::new("itself");
+    room.write("in/folder/deep/x.txt", "x");
+    room.junction("in/way in", "in/folder/deep");
+    let before = room.all("in");
+    let item = || vec![room.item("in/folder")];
+    for to in ["in/folder", "in/folder/deep", "in/FOLDER/deep", "in/way in"] {
+        for task in [
+            Task::Copy(item(), room.path(to)),
+            Task::Move(item(), room.path(to)),
+        ] {
+            let done = run(task, &quiet());
+            assert!(done.message.unwrap().contains("itself"), "{to}");
+            assert_eq!(room.all("in"), before);
+        }
+    }
+    // Copying a link would copy what it leads to.
+    let done = run(
+        Task::Copy(vec![room.item("in/way in")], room.path("out")),
+        &quiet(),
+    );
+    assert!(done.message.is_some() && room.names("out").is_empty());
+}
+
+#[test]
+fn what_is_not_as_expected_stays() {
+    let room = Room::new("strange");
+    let a = room.write("in/a.txt", "one");
+    let gone = Item {
+        path: room.path("in/gone.txt"),
+        folder: false,
+    };
+    let wrong = Item {
+        path: a.path.clone(),
+        folder: true,
+    };
+    // Only the long form of a path makes such a name. Without it, Windows means "a.txt".
+    let dotted = format!(r"\\?\{}.", a.path.display());
+    fs::write(&dotted, "two").unwrap();
+    let dotted = Item {
+        path: format!("{}.", a.path.display()).into(),
+        folder: false,
+    };
+    let before = room.all("in");
+    for bad in [gone, wrong, dotted] {
+        for (i, task) in [
+            Task::Recycle(vec![a.clone(), bad.clone()]),
+            Task::Destroy(vec![a.clone(), bad.clone()]),
+            Task::Move(vec![a.clone(), bad.clone()], room.path("out")),
+            Task::Copy(vec![a.clone(), bad.clone()], room.path("out")),
+            Task::Rename(bad.clone(), "new".encode_utf16().collect()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let done = run(task, &quiet());
+            assert!(
+                done.message.is_some() && done.changes.is_empty(),
+                "{i} {bad:?}"
+            );
+            assert_eq!(room.all("in").len(), before.len());
+            assert!(room.names("out").is_empty());
+        }
+    }
+    fs::remove_file(format!(r"\\?\{}.", a.path.display())).unwrap();
+    let nowhere = run(Task::Copy(vec![a], room.path("nowhere")), &quiet());
+    assert!(nowhere.message.is_some() && !room.path("nowhere").exists());
+}
+
+#[test]
+fn places_of_windows_are_protected() {
+    // Only asks; nothing is done to them.
+    let check = |path: &Path| {
+        let item = Item {
+            path: path.into(),
+            folder: true,
+        };
+        check_protected(&[item]).is_err()
+    };
+    let known = |id| shell::known_folder(id, KF_FLAG_DONT_VERIFY).unwrap();
+    let windows = known(&FOLDERID_Windows);
+    for path in [
+        windows.clone(),
+        windows.join("System32"),
+        known(&FOLDERID_Profile),
+        known(&FOLDERID_Desktop),
+        known(&FOLDERID_ProgramFiles),
+        windows.parent().unwrap().into(),
+        windows.parent().unwrap().join("Users"),
+    ] {
+        assert!(check(&path), "{path:?}");
+    }
+    let room = Room::new("protected");
+    assert!(!check(&room.path("in")));
+    // Another way to the same place.
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(room.path("in/w"))
+        .arg(&windows)
+        .output();
+    assert!(made.unwrap().status.success());
+    assert!(check(&room.path("in/w/System32")));
+    assert!(!check(&room.path("in/w")), "the link itself is not Windows");
+}
+
+#[test]
+fn very_long_paths() {
+    let room = Room::new("long");
+    let mut deep = room.path("in");
+    for i in 0..6 {
+        deep.push(format!(
+            "a folder with a rather long name, number {i} of six"
+        ));
+    }
+    fs::create_dir_all(&deep).unwrap();
+    let file = deep.join("a file at the end of a long path.txt");
+    fs::write(&file, "deep").unwrap();
+    println!("    length {}", file.as_os_str().len());
+    let item = Item {
+        path: file.clone(),
+        folder: false,
+    };
+    let before = room.all("in");
+    // Whether it works is up to Windows. Nothing may get lost, and whatever worked can be undone.
+    let (done, _) = run_closing(Task::Copy(vec![item.clone()], room.path("out")), &quiet());
+    println!("    copy: {:?}", room.names("out"));
+    assert_eq!(room.all("in"), before);
+    if !done.changes.is_empty() {
+        undo(done);
+    }
+    for task in [
+        Task::Rename(item.clone(), "other.txt".encode_utf16().collect()),
+        Task::Move(vec![item.clone()], room.path("out")),
+        Task::Recycle(vec![item.clone()]),
+        Task::NewFolder(deep.clone()),
+    ] {
+        let (done, _) = run_closing(task, &answering(false, &Arc::default()));
+        println!("    worked: {}", !done.changes.is_empty());
+        if done.changes.is_empty() {
+            assert!(done.message.is_some());
+        } else {
+            good(&undo(done));
+        }
+        assert_eq!(room.all("in"), before);
+    }
+}
+
+#[test]
+fn stopped_halfway() {
+    let room = Room::new("stopped");
+    for i in 0..6000 {
+        let folder = format!("in/many/{}", i / 500);
+        if i % 500 == 0 {
+            fs::create_dir_all(room.path(&folder)).unwrap();
+        }
+        fs::write(
+            room.path(&format!("{folder}/{i}.txt")),
+            format!("{i}").repeat(2000),
+        )
+        .unwrap();
+    }
+    let before = room.all("in");
+    let started = Instant::now();
+    let items = vec![room.item("in/many")];
+    let closer = Closer::start(Duration::from_millis(100));
+    let done = run(Task::Copy(items, room.path("out")), &quiet());
+    println!("    {:?}, {:?}, {done:?}", started.elapsed(), closer.seen());
+    assert_eq!(room.all("in"), before);
+    let copied = room.all("out");
+    println!("    {} of {} were copied", copied.len(), before.len());
+    // Every file that is there is a whole one.
+    let files: HashSet<&String> = before.iter().collect();
+    assert!(copied.iter().all(|c| files.contains(c)));
+    if copied.len() < before.len() {
+        assert!(done.message.is_some() && done.undo.is_none());
+    }
+}
+
+/// A server has no Recycle Bin. This one is the same machine.
+#[test]
+fn where_there_is_no_bin() {
+    let room = Room::new("server");
+    for i in 0..3 {
+        room.write(&format!("in/{i}.txt"), "one");
+    }
+    let root = room.root.to_str().unwrap();
+    let root = PathBuf::from(format!(r"\\localhost\{}${}", &root[..1], &root[2..]));
+    if !root.join("in").is_dir() {
+        println!("    this machine does not offer its drives to itself");
+        return;
+    }
+    let items = || {
+        (0..3)
+            .map(|i| Item {
+                path: root.join(format!("in\\{i}.txt")),
+                folder: false,
+            })
+            .collect()
+    };
+    let asked = Arc::default();
+    let (done, _) = run_closing(Task::Recycle(items()), &answering(false, &asked));
+    assert_eq!(room.names("in").len(), 3);
+    assert_eq!(asked.lock().unwrap().len(), 1);
+    assert!(done.changes.is_empty() && done.undo.is_none());
+    let copied = run(Task::Copy(items(), root.join("out")), &quiet());
+    let kept = run(Task::Back(copied.undo.unwrap().0), &quiet());
+    assert!(
+        kept.message.is_some() && room.names("out").len() == 3,
+        "{kept:?}"
+    );
+    let (done, _) = run_closing(Task::Recycle(items()), &answering(true, &asked));
+    assert!(room.names("in").is_empty());
+    assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
+/// A small extra drive, which `scripts/files.ps1` makes.
+#[test]
+fn a_small_drive() {
+    let Some(drive) = std::env::var_os("FILE_EXPLORER_TEST_DRIVE").map(PathBuf::from) else {
+        println!("    there is no small drive");
+        return;
+    };
+    let room = Room::at(&drive, "small");
+    let other =
+        short(&temporary()).join(format!("file-explorer-test-{}-other", std::process::id()));
+    fs::create_dir(&other).unwrap();
+    let large = Item {
+        path: other.join("large.bin"),
+        folder: false,
+    };
+    fs::write(&large.path, vec![7; 200 << 20]).unwrap();
+    // More than there is room for.
+    for moving in [false, true] {
+        let items = vec![large.clone()];
+        let task = match moving {
+            true => Task::Move(items, room.path("out")),
+            false => Task::Copy(items, room.path("out")),
+        };
+        let (done, seen) = run_closing(task, &quiet());
+        assert!(done.changes.is_empty() && !seen.is_empty());
+        assert_eq!(fs::metadata(&large.path).unwrap().len(), 200 << 20);
+        assert!(room.names("out").is_empty());
+    }
+    // Moving to another drive is copying and deleting. What links lead to must survive that.
+    room.write("in/folder/a.txt", "one");
+    room.junction("in/folder/link", "around");
+    let before = room.all("in");
+    let (done, _) = run_closing(
+        Task::Move(vec![room.item("in/folder")], other.clone()),
+        &quiet(),
+    );
+    println!(
+        "    moved with a link in it: in {:?}, there {:?}",
+        room.all("in"),
+        fs::read_dir(&other).unwrap().count()
+    );
+    if !done.changes.is_empty() && done.message.is_none() {
+        let (back, _) = run_closing(Task::Back(done.undo.unwrap().0), &quiet());
+        println!(
+            "    and back: {back:?}\n    before {before:?}\n    now {:?}",
+            room.all("in")
+        );
+    }
+    // Too large for the Recycle Bin of so small a drive.
+    fs::write(room.path("in/big.bin"), vec![7; 40 << 20]).unwrap();
+    let asked = Arc::default();
+    let (done, seen) = run_closing(
+        Task::Recycle(vec![room.item("in/big.bin")]),
+        &answering(false, &asked),
+    );
+    println!("    too large: {:?}, asked {asked:?}, {seen:?}", done.undo);
+    let kept = room.path("in/big.bin").exists();
+    assert!(kept || matches!(done.undo, Some((Step::Restore(_), _))));
+    assert!(!kept || !asked.lock().unwrap().is_empty() || !seen.is_empty());
+    fs::remove_dir_all(&other).unwrap();
+}
+
+#[test]
+fn many_items() {
+    let room = Room::new("many");
+    let items: Vec<Item> = (0..3000)
+        .map(|i| room.write(&format!("in/{i}.txt"), "x"))
+        .collect();
+    let closer = Closer::start(Duration::from_secs(1000));
+    let mut took = Vec::new();
+    let mut time = |task| {
+        let started = Instant::now();
+        let done = run(task, &quiet());
+        took.push(started.elapsed().as_millis());
+        good(&done);
+        done
+    };
+    let done = time(Task::Recycle(items.clone()));
+    assert!(room.names("in").is_empty());
+    let done = time(Task::Back(done.undo.unwrap().0));
+    assert_eq!(room.names("in").len(), 3000);
+    drop(done);
+    time(Task::Copy(items.clone(), room.path("out")));
+    println!("::notice title=3000 small files, in ms::Recycle Bin, back, copy: {took:?}");
+    println!("    {:?}", closer.seen());
+}
