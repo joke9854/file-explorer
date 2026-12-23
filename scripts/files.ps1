@@ -18,6 +18,11 @@ $attached = $false
 Disk "create vdisk file=`"$disk`" maximum=100 type=expandable", 'attach vdisk', 'create partition primary',
     'format fs=ntfs quick label=small', "assign letter=$letter"
 $attached = $true
+# Should the program crash, this keeps what is needed to find out where.
+$dumps = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\file-explorer.exe'
+New-Item $dumps -Force | Out-Null
+Set-ItemProperty $dumps DumpFolder "$PWD\out" -Type ExpandString
+Set-ItemProperty $dumps DumpType 1 -Type DWord
 $wrong = [Collections.Generic.List[string]]::new()
 try {
     Start-Sleep 2
@@ -29,6 +34,7 @@ try {
         . "$PSScriptRoot/files-window.ps1"
     }
 } finally {
+    if (Test-Path out/*.dmp) { Copy-Item target/debug/file-explorer.exe, target/debug/file_explorer.pdb out }
     if ($app -and -not $app.HasExited) { $app.Kill(); $app.WaitForExit(3000) | Out-Null }
     if ($attached) { Disk "select vdisk file=`"$disk`"", 'detach vdisk' }
     Remove-Item $root -Recurse -Force

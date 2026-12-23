@@ -104,7 +104,12 @@ function Close { [Native.Mouse]::PostMessageW((Window), 0x10, 0, 0) | Out-Null }
 function Stop-App($what) {
     Close
     if (-not $app.WaitForExit(5000)) { $app.Kill(); throw "It did not close: $what" }
-    if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode): $what" }
+    if ($app.ExitCode -ne 0) {
+        # Windows writes down where it crashed.
+        Start-Sleep 3
+        Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Application Error' } -MaxEvents 1 -ErrorAction Ignore | ForEach-Object { $_.Message }
+        throw "It ended with code $($app.ExitCode): $what"
+    }
 }
 function GoTo($path, $title) {
     Set-Clipboard $path
