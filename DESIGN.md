@@ -139,8 +139,9 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Settings:** a window of its own, 740 by 520, with four pages: Look, Files, Start and Home, Mouse and preview. It stays in front of the main window, which
   goes on working. Changes show at once; there is no OK button. Only one can be open; Esc closes it. In the program it is a real window of Windows that can
   also be moved outside the main one.
-- **Counts at the bottom left:** a folder with its number, a sheet with its number, then what is selected and its size. "12/13" means 12 in view of 13: the
-  rest is hidden, or left out by the kind chosen in a search. With nothing left out it is one number. The tip says it in words.
+- **Counts at the bottom left:** a folder with its number, a sheet with its number, then what is selected and its size. Hidden files and folders are not counted, nor hinted at,
+  unless they are shown (the person asked for that); the same goes for "Contains". Only a kind chosen in a search gives "2/3": 2 of the 3 found. The tip says
+  it in words.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Menus:** icon, words, key at the right. Our own entries first, then "From other programs".

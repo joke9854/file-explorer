@@ -39,7 +39,7 @@ const face=(n,big)=>n.drive?ic(n.drive=='E'?'usb_stick':'storage'):n.dir?FOLDER:
 
 function list(p,every){const a=p.at;let l;
  if(isDir(a))l=a.kids;else if(a.tag)l=all().filter(n=>n.tag&&n.tag.includes(a.tag));else if(isQ(a)){const q=a.q.toLowerCase();l=q?all(a.in).filter(n=>n.n.toLowerCase().includes(q)&&(every||!a.kind||group(n)==a.kind)):[]}else l=[];
- if(!S.hidden&&!every)l=l.filter(n=>!n.hidden);
+ if(!S.hidden)l=l.filter(n=>!n.hidden);
  const k={name:n=>n.n,when:n=>n.when,type:n=>type(n)+n.n,size:n=>size(n),tag:n=>(n.tag||['zz'])[0]}[p.sort], s=p.down?-1:1;
  return [...l].sort((x,y)=>(p.sort=='size'?0:!!y.dir-!!x.dir)||s*(p.sort=='size'?k(x)-k(y):k(x).localeCompare(k(y),'it',{numeric:true})))}
 const picked=(p=pane())=>list(p).filter(n=>p.sel.has(n.id));
@@ -187,8 +187,8 @@ const closeSet=()=>{S.set=null;drawSet();focusFiles()};
 function setClick(e){let b;const t=s=>e.target.closest(s);if(t('[data-shutset]'))return closeSet();if(b=t('[data-page]')){S.set.page=b.dataset.page;drawSet();return $('.setwin .on').focus()}
  if(b=t('[data-set]')){const k=b.dataset.set,v=b.dataset.v;S[k]=/^(fs|lines|ts)$/.test(k)?+v:v;draw();return $(`[data-set="${k}"][data-v="${v}"]`).focus()}if(b=t('[data-sw]')){const k=b.dataset.sw;S[k]=!S[k];draw();$(`[data-sw="${k}"]`).focus()}}
 const fact=(...r)=>`<dl class="facts">${r.filter(x=>x&&x[1]).map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
-// Folders and files in view. "12/13" is what File Pilot shows too: 12 in view, 13 with the hidden ones.
-const tally=p=>{const now=list(p),all=list(p,1),part=(dir,one,more)=>{const a=now.filter(n=>!!n.dir==dir).length,b=all.filter(n=>!!n.dir==dir).length;return [a==b?a:a+'/'+b,`${a} ${a==1?one:more}`+(b>a?`, ${b-a} more not shown`:'')]},d=part(true,'folder','folders'),f=part(false,'file','files');
+// Folders and files in view. Hidden ones are never counted while they are hidden. "2/3" only comes from a kind chosen in a search.
+const tally=p=>{const now=list(p),all=list(p,1),part=(dir,one,more)=>{const a=now.filter(n=>!!n.dir==dir).length,b=all.filter(n=>!!n.dir==dir).length;return [a==b?a:a+'/'+b,`${a} ${a==1?one:more}`+(b>a?`, ${b-a} more of another kind`:'')]},d=part(true,'folder','folders'),f=part(false,'file','files');
  return [[d,'folder'],[f,'document']].map(([[t,w],i])=>`<span class="cnt" role="img" aria-label="${w}" data-tip="${w}">${ic(i,1)}<span class="num">${t}</span></span>`).join('')};
 const biggest=l=>{const s=[...l].sort((a,b)=>size(b)-size(a)).slice(0,5);return s.length>1?`<h3>What takes the most space</h3><div class="big3">${s.map(n=>`<div><span>${brk(n.n)}</span><span>${fmt(size(n))}${busy(n)?' so far':''}</span>${S.sizebars?`<span class="meter"><i style="width:${Math.max(1,100*size(n)/(size(s[0])||1))}%"></i></span>`:''}</div>`).join('')}</div>`:''};
 function prev(){const el=$('.prev'),p=pane(),off=!S.preview||typeof p.at=='string'||p.mode=='gone'||p.at.denied;el.hidden=off;el.style.display=off?'none':'';el.className='prev'+(tab().panes.length>1?' d':'');if(off)return;const l=picked(),n=l[0];if(p.mode=='loading')return el.innerHTML=`<h2>${esc(name(p.at))}</h2>`;
