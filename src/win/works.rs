@@ -497,9 +497,9 @@ impl App {
     }
 }
 
-/// Only a clear yes counts, and Enter means no.
+/// Only a clear yes counts: Enter and Esc mean no. Windows ignores Esc in boxes with "Yes" and "No".
 fn ask(owner: HWND, question: &str) -> bool {
     let text = HSTRING::from(question);
-    let look = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2;
-    unsafe { MessageBoxW(Some(owner), &text, w!("Delete permanently"), look) == IDYES }
+    let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
+    unsafe { MessageBoxW(Some(owner), &text, w!("Delete permanently"), look) == IDOK }
 }

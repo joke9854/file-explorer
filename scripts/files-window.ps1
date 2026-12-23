@@ -146,12 +146,12 @@ Asked 'Shift+Del asks'
 Shot 'files-permanently'
 Send '{ENTER}'
 Start-Sleep 1
-Check (Test-Path "$play\cherry.txt") 'Enter means no'
+Check ((Test-Path "$play\cherry.txt") -and @(Dialogs).Count -eq 0) 'Enter means no'
 Send '+{DEL}'
 Asked 'it asks again'
 Send '{ESC}'
 Start-Sleep 1
-Check (Test-Path "$play\cherry.txt") 'Esc means no'
+Check ((Test-Path "$play\cherry.txt") -and @(Dialogs).Count -eq 0) 'Esc means no'
 # What is selected next is what the next key is about, and not what the question was about.
 Send 'damson'
 Send '^c'
@@ -161,7 +161,8 @@ Send '{ESC}'
 Send 'cherry'
 Send '+{DEL}'
 Asked 'and again'
-Send 'y'
+Send '{LEFT}'
+Send '{ENTER}'
 Until { -not (Test-Path "$play\cherry.txt") } 'yes deletes permanently'
 $all = Look $play
 
