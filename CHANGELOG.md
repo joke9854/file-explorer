@@ -10,6 +10,8 @@ The code in brackets is the commit it was built from.
 - Ctrl+Z cancels the last thing you asked for if it still waits. If it is going on, it is undone as soon as it is finished.
 - Whatever waited is looked at again before it starts. If a file is no longer the same one, nothing is done and it says so.
 - If something fails halfway, what already went to the Recycle Bin or was copied can now always be undone.
+- If you select something else while files are copied, your selection now stays when the copying ends. Before, it jumped to the copied files, and a
+  Del at that moment would have been for them.
 - Clearer messages: skipping is told as your choice ("1 of 6 items copied, 5 skipped."), stopping as stopping ("Stopped: 2 of 6 items were copied."),
   and a real failure always with its reason.
 - In the grid, an ending like ".txt" no longer stands alone on the second line when the name can be broken earlier.

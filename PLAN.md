@@ -524,6 +524,8 @@ File Explorer. Window 9.5 to 11.8 MB, graphics 13.6 to 15.1 MB, start to first p
 - **Messages about a part (`src/outcome.rs`):** skipped, stopped and failed are told apart, and a failure is never hidden behind the others. When Windows
   only says that something was aborted after files in a folder were skipped, the message says that it can be either. What the person skipped in a window of
   Windows that told the reason (a file in use, for example) counts as skipped.
+- **New items are only selected if no key and no click came since they were asked for** (found by a test; 0.7.0 moved the selection, so a Del at that
+  moment would have been for the copied files).
 - **An ending does not stand alone on a line** (`names.rs`) when there is an earlier place to break. 200,000 names take as long as before.
 
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**

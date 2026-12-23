@@ -735,6 +735,12 @@ fn held(key: VIRTUAL_KEY) -> bool {
 
 impl App {
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+        let modifier = |k| matches!(VIRTUAL_KEY(k), VK_CONTROL | VK_SHIFT | VK_MENU);
+        if matches!(msg, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONDBLCLK)
+            || matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16)
+        {
+            self.works.pressed += 1;
+        }
         match msg {
             WM_PAINT => {
                 if !self.hold {

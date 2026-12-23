@@ -342,10 +342,21 @@ Send '{ESC}'
 Start-Sleep 1
 Shot 'files-stopped'
 Check ((Get-Content "$other\both\same.txt") -eq 'mine') 'stopping replaces nothing'
+# While Windows asks, another file is chosen. What is copied then must not take the selection away.
+Paste-These 'apple.txt'
+Click 700 420
+Send 'second'
+Answer 'Replace' 'replaced after another file was chosen'
+Until { (Get-Content "$other\apple.txt") -eq 'three apple' } 'it is replaced'
+Start-Sleep 1
+Shot 'files-selection-kept'
+Send '{DEL}'
+Until { -not (Test-Path "$other\second.txt") } 'Del is for the file that was chosen'
+Check (Test-Path "$other\apple.txt") 'and not for the one that was copied'
 foreach ($name in 'later', 'named', 'spared', 'undone') { "$name" | Set-Content "$other\$name.txt" }
 $many = "$root\many"
 New-Item -ItemType Directory $many | Out-Null
-foreach ($n in 1..4000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
+foreach ($n in 1..15000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
 $manyBefore = Look $many
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
 In $other
@@ -374,7 +385,7 @@ Send 'renamed'
 Send '{ENTER}'
 Until { Test-Path "$other\renamed.txt" } 'a new name does not wait'
 Check (Test-Path "$other\later.txt") 'deleting waits'
-Check (@(Get-ChildItem "$other\many" -Name).Count -lt 4000) 'all of that while files are copied'
+Check (@(Get-ChildItem "$other\many" -Name).Count -lt 15000) 'all of that while files are copied'
 Send '%{UP}'
 $name = Split-Path $root -Leaf
 Expect $name 'the window works while files are copied'

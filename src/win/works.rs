@@ -71,6 +71,8 @@ struct Running {
     pane: u64,
     /// The name of what is new shall be typed next.
     name_it: bool,
+    /// How often the person had pressed something when it was asked for.
+    pressed: u64,
 }
 
 /// New items to select as soon as they are in the list.
@@ -78,11 +80,14 @@ struct Expected {
     pane: u64,
     names: Vec<Vec<u16>>,
     name_it: bool,
+    pressed: u64,
     until: Instant,
 }
 
 #[derive(Default)]
 pub struct Works {
+    /// Counts the keys and clicks of the person.
+    pub pressed: u64,
     /// The latest is last.
     running: Vec<Running>,
     turns: Turns<Start>,
@@ -322,6 +327,7 @@ impl App {
             way,
             pane: self.tabs.now.pane().generation,
             name_it,
+            pressed: works.pressed,
         });
         works.last
     }
@@ -441,6 +447,7 @@ impl App {
             pane: running.pane,
             names,
             name_it: running.name_it,
+            pressed: running.pressed,
             until: Instant::now() + EXPECTED,
         });
         if !done.changes.is_empty() {
@@ -468,6 +475,12 @@ impl App {
         let Some(e) = &self.works.expected else {
             return;
         };
+        // The person has gone on to something else. If the selection moved now, the next key, which
+        // may be Del, would be for other items than those they chose.
+        if e.pressed != self.works.pressed && !e.name_it {
+            self.works.expected = None;
+            return;
+        }
         let late = Instant::now() > e.until;
         let Some(p) = self.asked_by(e.pane) else {
             self.works.expected = None;
