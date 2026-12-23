@@ -324,8 +324,9 @@ Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) '
 Start-App "V:\"
 Expect 'V:' 'the small drive'
 New-Item -ItemType Directory "$root\large" | Out-Null
-foreach ($n in 1..60) { [IO.File]::WriteAllBytes("$root\large\$n.bin", [byte[]]::new(1MB)) }
-$large = Look "$root\large"
+# Many small ones, so that it takes long enough.
+$count = 4000
+foreach ($n in 1..$count) { [IO.File]::WriteAllText("$root\large\$n.txt", "$n".PadLeft(3000)) }
 $moving = [Windows.Forms.DataObject]::new()
 $moving.SetFileDropList([Collections.Specialized.StringCollection]@("$root\large"))
 $moving.SetData('Preferred DropEffect', [IO.MemoryStream]::new([byte[]](2, 0, 0, 0)))
@@ -333,22 +334,23 @@ $moving.SetData('Preferred DropEffect', [IO.MemoryStream]::new([byte[]](2, 0, 0,
 Send '^v'
 Until { Test-Path 'V:\large\*' } 'the first files arrive'
 $pulse.at = [DateTime]::UtcNow.AddSeconds(30)
-$there = @(Get-ChildItem 'V:\large' -Name)
 Disk "select vdisk file=`"$disk`"", 'detach vdisk'
 $attached = $false
 Start-Sleep 3
 Shot 'files-drive-gone'
 foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
-$left = @(Get-ChildItem "$root\large" -Name)
-"$($left.Count) of 60 are still where they were; $($there.Count) had arrived just before"
+$left = [Collections.Generic.HashSet[string]]@(Get-ChildItem "$root\large" -Name -ErrorAction Ignore)
+"$($left.Count) of $count are still where they were"
+Check ($left.Count -gt 0) 'the drive went away in the middle'
 Disk "select vdisk file=`"$disk`"", 'attach vdisk'
 $attached = $true
 Start-Sleep 2
-$now = @(Get-ChildItem 'V:\large' -Name -ErrorAction Ignore)
-$lost = 1..60 | ForEach-Object { "$_.bin" } | Where-Object { $_ -notin $left -and $_ -notin $now }
-Check (-not $lost) "no file is lost when the drive goes away: $($lost -join ', ')"
-$short = @(Get-ChildItem 'V:\large' -ErrorAction Ignore | Where-Object { $_.Length -ne 1MB -and $_.Name -notin $left })
-Check (-not $short) "and none is cut short: $($short.Name -join ', ')"
+$whole = [Collections.Generic.HashSet[string]]::new()
+foreach ($f in Get-ChildItem 'V:\large' -ErrorAction Ignore) {
+    if ((Get-Content $f.FullName -Raw) -eq $f.BaseName.PadLeft(3000)) { $whole.Add($f.Name) | Out-Null }
+}
+$lost = 1..$count | ForEach-Object { "$_.txt" } | Where-Object { -not $left.Contains($_) -and -not $whole.Contains($_) }
+Check (-not $lost) "no file is lost or cut short when the drive goes away: $($lost | Select-Object -First 10)"
 foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
 Stop-App 'after the drive went away'
 Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'
