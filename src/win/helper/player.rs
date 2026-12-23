@@ -390,6 +390,7 @@ impl Playing {
                 let unknown = value == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
                 let why = match HRESULT(code as i32) {
                     MF_E_NO_AUDIO_PLAYBACK_DEVICE => Why::Silent,
+                    MF_E_CANNOT_CREATE_SINK if !self.order.video => Why::Silent,
                     _ if unknown => Why::Unknown,
                     _ => Why::Damaged,
                 };

@@ -68,6 +68,10 @@ safety rules. Read it first, and keep it up to date when something is decided or
   those of 256, so measure tiles of 72 as well.
 - The list of a folder tells the times of folders in it late. Tests that compare times must ask each folder itself.
 - DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
+- Files for the preview pane are opened by a helper process with few rights (`src/win/helper.rs`). Whatever only it needs of Windows is loaded
+  through `helper::function`: linked the usual way, it would make every start of the window slower.
+- While a video is paused, Media Foundation does not announce the new frame after moving in it. `SEEKED` is the sign to fetch it.
+- GitHub machines have no sound device and no graphics card. `FILE_EXPLORER_TEST_CARD=1` tries the way of videos with a card.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
 ## Checking your work

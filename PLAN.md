@@ -439,6 +439,22 @@ after those; Office files later. A better way is welcome, with the reason.
   again only if it is still the same.
 - **Video** is decoded by the graphics card where possible. Frames come to the window one at a time, already as small as shown.
 - **PDF and video parts of Windows** are loaded by the helper only, at the first use.
+- **If a video fails with the graphics card,** it is tried once more without. The machines of GitHub have no such card, so there that way runs on Windows' software one.
+
+**Measured on a GitHub machine** (no graphics card, no sound device)
+
+| What | Result |
+|---|---|
+| With the pane closed, against 0.5.1 | The same start, drawing and memory, within chance |
+| A detailed photo of 12 megapixels, a simple one | 111 ms, 33 to 51 ms |
+| First page of a PDF, also the time to load that part of Windows | 167 to 175 ms |
+| A text of 0.5 MB | 38 to 49 ms |
+| A video plays after the click | 0.07 to 0.2 s without sound; 2.2 to 2.5 s with sound, perhaps because Windows looks for a sound device in vain |
+| Drawing a frame while an arrow key is held | 1.6 ms at most |
+| Memory of the window | 7 to 8 MB before, 15 to 16 MB at most, 10 MB after closing the pane |
+| Memory of the helper | 9 to 13 MB for pictures and PDF, up to 32 MB while a video plays, nothing after closing |
+
+**Not tried anywhere yet:** sound that can be heard, a real graphics card with its memory, photos of phones in HEIC format, and two screens with different scaling.
 
 ### Safety rules for milestone 7
 
