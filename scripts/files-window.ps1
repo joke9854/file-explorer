@@ -329,7 +329,10 @@ Check ($app.WaitForExit(90000) -and $app.ExitCode -eq 0) 'it closes when all is 
 Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) 'all files were copied'
 
 # A drive that is taken away in the middle of moving something to it.
-foreach ($turn in 1..5) {
+$crashes = @()
+foreach ($turn in 1..8) {
+    $looking = $turn -le 4
+    function Asking { if ($looking) { @(Dialogs).Count -gt 0 } else { [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value) -ne 0 } }
     Start-App "V:\"
     Expect 'V:' 'the small drive'
     Remove-Item 'V:\large', "$root\large" -Recurse -Force -ErrorAction Ignore
@@ -348,7 +351,7 @@ foreach ($turn in 1..5) {
     $attached = $false
     Start-Sleep 3
     Shot 'files-drive-gone'
-    foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
+    foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
     $left = [Collections.Generic.HashSet[string]]@(Get-ChildItem "$root\large" -Name -ErrorAction Ignore)
     "$($left.Count) of $count are still where they were"
     Check ($left.Count -gt 0) 'the drive went away in the middle'
@@ -361,7 +364,8 @@ foreach ($turn in 1..5) {
     }
     $lost = 1..$count | ForEach-Object { "$_.txt" } | Where-Object { -not $left.Contains($_) -and -not $whole.Contains($_) }
     Check (-not $lost) "no file is lost or cut short when the drive goes away: $($lost | Select-Object -First 10)"
-    foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
-    Stop-App 'after the drive went away'
+    foreach ($i in 1..5) { if (Asking) { Send '{ESC}' } }
+    try { Stop-App 'after the drive went away' } catch { $crashes += $turn }
 }
+Check (-not $crashes) "no crash; turns with one: $crashes"
 Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'

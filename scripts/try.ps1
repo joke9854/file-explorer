@@ -527,7 +527,8 @@ if ($LASTEXITCODE) { throw 'The locked folder could not be made' }
 # Lists of folders tell the times of folders in them late, so each is asked for its own.
 function TreeNow { Get-ChildItem $tree -Recurse -Force -ErrorAction Ignore | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } }
 $treeBefore = TreeNow
-$pulse.at = [DateTime]::UtcNow; $pulse.step = 'making many folders'
+# Slow machines need more than the usual minute and a half.
+$pulse.at = [DateTime]::UtcNow.AddSeconds(150); $pulse.step = 'making many folders'
 0..199 | ForEach-Object -ThrottleLimit 8 -Parallel {
     foreach ($year in 0..9) {
         $folder = "$using:root/deep/area $($_ % 10)/client $_/year $year"
