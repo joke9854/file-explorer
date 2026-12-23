@@ -502,6 +502,17 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 - **The clipboard** is read and written by a worker of ours or in one short step. After a complete move it is emptied, as in File Explorer.
 - **Before an operation** the preview, the watched folder and the thumbnails let go of what it is about.
 - **Closing** during an operation waits for its end, and Windows is told so when it shuts down.
+- **The window in which Windows shows progress and asks** crashed the program when it got a second Esc after the answer, seen when a drive
+  was pulled out during a move. `src/win/progress.rs` hides it as soon as nothing is going on any more. While two operations run at
+  once it stays visible until both are done, so there the crash may still be possible.
+
+**Measured on GitHub's Windows machines (0.7.0, 05ea331)**
+
+- Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.
+- Selecting all of 50,000 items: 0.2 ms, and drawn 16 to 18 ms later. Gathering their paths: 24 ms.
+- 1,000 small files: 6.2 s to the Recycle Bin, 6.8 s back, 6.7 s to copy. In earlier runs about half of this was Windows itself, and the machines differ a lot.
+
+**Not tested (0.7.0):** a real USB stick, a network drive of another computer, files that need an administrator, the dialogs in Italian, and two large operations at once.
 
 ### Safety rules for milestone 7
 

@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.0: milestone 7, changing files (first part)
+## 0.7.0 (05ea331): milestone 7, changing files (first part)
 
 **This is the first version that can change your files. Please try it in a folder of copies first.**
 
