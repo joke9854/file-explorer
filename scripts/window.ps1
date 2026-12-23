@@ -12,6 +12,8 @@ Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out System.Drawing.Rectangle edges);
 [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out System.Drawing.Rectangle edges);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder text, int most);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);
 [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref System.Drawing.Point point);' -ReferencedAssemblies System.Drawing.Primitives, System.Drawing
 
 Add-Type -Namespace Native -Name Screen -MemberDefinition '
@@ -38,7 +40,7 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
 function Send($keys) { $pulse.at = [DateTime]::UtcNow; $pulse.step = $keys; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
 function Point($x, $y) {
     $p = [Drawing.Point]::new($x, $y)
-    [Native.Mouse]::ClientToScreen($app.MainWindowHandle, [ref]$p) | Out-Null
+    [Native.Mouse]::ClientToScreen($window, [ref]$p) | Out-Null
     [Native.Mouse]::SetCursorPos($p.X, $p.Y) | Out-Null
     Start-Sleep -Milliseconds 50
 }
@@ -67,16 +69,23 @@ function Shot($name) {
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
     $picture.Save("$PWD/out/$name.png")
 }
+# The title of the window that was there first. The windows in which Windows shows how far it is with
+# copying belong to the program too.
+function Title {
+    $text = [Text.StringBuilder]::new(300)
+    [Native.Mouse]::GetWindowTextW($window, $text, 300) | Out-Null
+    "$text"
+}
 function Expect($title, $what) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
     foreach ($i in 1..30) {
         $app.Refresh()
         if ($app.HasExited) { throw "It closed by itself during: $what" }
-        if ($app.MainWindowTitle -eq $title) { "ok: $what"; return }
+        if ((Title) -eq $title) { "ok: $what"; return }
         Start-Sleep -Milliseconds 100
     }
     Shot 'failed'
-    throw "$what`: expected to be in '$title' but it is in '$($app.MainWindowTitle)'"
+    throw "$what`: expected to be in '$title' but it is in '$(Title)'"
 }
 
 $settings = "$root/settings/settings.txt"
@@ -84,10 +93,12 @@ $usual = Test-Path "$env:LOCALAPPDATA/file-explorer"
 function Start-App($more) {
     $script:app = Start-Process $exe "--settings `"$settings`" $more" -PassThru
     foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+    $script:window = $app.MainWindowHandle
     Start-Sleep 1
 }
+function Close { [Native.Mouse]::PostMessageW($window, 0x10, 0, 0) | Out-Null }
 function Stop-App($what) {
-    $app.CloseMainWindow() | Out-Null
+    Close
     if (-not $app.WaitForExit(5000)) { $app.Kill(); throw "It did not close: $what" }
     if ($app.ExitCode -ne 0) { throw "It ended with code $($app.ExitCode): $what" }
 }

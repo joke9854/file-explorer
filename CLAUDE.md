@@ -31,8 +31,10 @@ safety rules. Read it first, and keep it up to date when something is decided or
 
 - Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
 - Few dependencies: ask before adding one.
-- The app only reads until milestone 7. Nothing may create, change, move or delete user files.
-  The app's own settings file (milestone 3) is the only exception, and never lies among user files.
+- **Only `src/win/files.rs` may create, change, move or delete files of the person**, and only by asking Windows to
+  (`IFileOperation`). It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
+  code calls anything that can change files. The only exception is `store.rs`: the app's own settings file, which never lies among user files.
+- Its rules are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
 - Browsing must never open the contents of a file that is only online (OneDrive and similar), because
@@ -72,13 +74,19 @@ safety rules. Read it first, and keep it up to date when something is decided or
   through `helper::function`: linked the usual way, it would make every start of the window slower.
 - While a video is paused, Media Foundation does not announce the new frame after moving in it. `SEEKED` is the sign to fetch it.
 - GitHub machines have no sound device and no graphics card. `FILE_EXPLORER_TEST_CARD=1` tries the way of videos with a card.
+- `IFileOperation` often says that all went well after Cancel, and tells of a folder it stopped in the middle of as done. Look at what is where afterwards.
+- The shell writes paths of more than 260 characters with short names (`AFOLDE~1`). `path_of` in `files.rs` gives the real ones.
+- Moving a folder to another drive, Windows puts empty folders in the place of the links in it. That is refused.
+- Names of functions in PowerShell do not care about capitals: a function `DiskPart` that calls `diskpart` calls itself.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
 ## Checking your work
 
 1. `cargo test`.
 2. `scripts/wine.sh` runs the program here and takes pictures; look at them.
-3. Every push to any branch is built, tested, photographed and measured on real Windows by
+3. Whatever changes files is tested by `scripts/files.ps1`, in two jobs of its own (`module` and `window`). These tests may only work in the
+   new temporary folder they make, and never empty the Recycle Bin.
+4. Every push to any branch is built, tested, photographed and measured on real Windows by
    `scripts/try.ps1`. Extend that script for new features. To read the result:
 
    ```sh

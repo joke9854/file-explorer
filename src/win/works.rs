@@ -120,7 +120,7 @@ impl App {
     // Starting --------------------------------------------------------------
 
     /// The selected items of the active pane, as they are now.
-    fn chosen(&self) -> Vec<Item> {
+    pub fn chosen(&self) -> Vec<Item> {
         let pane = self.tabs.now.pane();
         let marks = pane.view.all_selected();
         let items = marks.iter().filter_map(|i| pane.item(i));

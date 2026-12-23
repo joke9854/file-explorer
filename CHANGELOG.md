@@ -3,6 +3,25 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.7.0: milestone 7, changing files (first part)
+
+**This is the first version that can change your files. Please try it in a folder of copies first.**
+
+- Several items can be selected: Ctrl+click, Shift+click, Shift with the arrow keys, Ctrl+A, or a frame drawn with the mouse from an empty place.
+  The line at the bottom says how many they are and their size.
+- Del moves to the Recycle Bin. Shift+Del deletes permanently, and always asks first. Where there is no Recycle Bin, it asks too.
+- F2 renames in place, on as many lines as the name needs. If a name is taken or not allowed, it says why and what you typed stays.
+- Ctrl+Shift+N makes a new folder and lets you type its name.
+- Ctrl+C, Ctrl+X and Ctrl+V copy and move, also from and to File Explorer and other programs. What was cut looks faded. If a name is taken, Windows
+  asks whether to replace or skip it.
+- Ctrl+Z undoes and Ctrl+Y does it again. Undoing never deletes permanently and never replaces anything. If something has changed meanwhile, it says so
+  and leaves everything as it is. It only knows what this window did since it was opened.
+- While Windows copies or moves much, the window can be used. If you close it meanwhile, it closes when that is finished.
+- Enter opens all selected files, at most 15.
+- Drives, the folders of Windows and your usual folders (Documents, Pictures and so on) cannot be deleted, moved or renamed here.
+- Ctrl+I also counts the graphics memory of a video in the preview.
+- Not there yet: dragging files with the mouse, and the menu on a right click. They come next.
+
 ## 0.6.0 (fb9d608): milestone 6, the preview pane
 
 - Alt+P, or the new button left of the lens, opens a pane at the right that shows the selected item: its full name on as many lines as

@@ -545,17 +545,7 @@ impl Renderer {
 
     /// Memory of the graphics card, or the part of ordinary memory it uses, in bytes.
     pub fn graphics_memory(&self) -> u64 {
-        let used = |group| {
-            let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
-            let adapter = self.adapter.as_ref()?;
-            unsafe { adapter.QueryVideoMemoryInfo(0, group, &mut info) }.ok()?;
-            Some(info.CurrentUsage)
-        };
-        let groups = [
-            DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
-            DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
-        ];
-        groups.into_iter().filter_map(used).sum()
+        self.adapter.as_ref().map_or(0, system::graphics_memory)
     }
 
     /// How many thumbnails are kept, and how many bytes they count for.

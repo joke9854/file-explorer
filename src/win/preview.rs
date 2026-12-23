@@ -109,6 +109,8 @@ pub struct Player {
     /// Whether the helper has it open.
     started: bool,
     pub playing: bool,
+    /// Memory for graphics that it takes in the helper, in bytes.
+    graphics: u64,
     pub at: f64,
     pub seconds: f64,
     /// Of the picture, if known.
@@ -208,6 +210,14 @@ impl Preview {
     /// The memory of the helper, in bytes.
     pub fn memory(&self) -> usize {
         self.link.as_ref().map_or(0, Link::memory)
+    }
+
+    /// The part of it on the graphics card. Only videos use one there.
+    pub fn graphics_memory(&self) -> u64 {
+        match &self.contents {
+            Contents::Player(p) => p.graphics,
+            _ => 0,
+        }
     }
 
     pub fn dragging(&self) -> bool {
@@ -904,6 +914,7 @@ impl App {
                 seconds,
                 playing,
                 video,
+                graphics,
             } if ticket == now => {
                 p.waiting = None;
                 let seeking = p.drag == Some(Drag::Seek);
@@ -916,6 +927,7 @@ impl App {
                     }
                     player.playing = playing;
                     player.video |= video;
+                    player.graphics = graphics;
                 }
             }
             Tell::Failed { ticket, why, code } if ticket == now => {

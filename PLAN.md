@@ -486,6 +486,23 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 - **Afterwards** the new or renamed item is selected and in sight, a favourite that was renamed or moved here follows, and the other pane is up to date.
 - **Before an operation** the preview and the thumbnails let go of the files it is about.
 
+**Delivered in two parts.** 0.7.0 has everything up to and with undo; dragging and the right-click menu follow as the next version.
+
+**How it was built (0.7.0)**
+
+- **One module, `src/win/files.rs`, changes files.** It looks at every item again right before acting (still there, same kind, a name that
+  Windows takes exactly), lets Windows act, and then looks at the disk to see what really happened: that decides what is shown and what can be undone.
+  `tests/safety.rs` fails if other code calls anything that can change files.
+- **What it refuses,** with the reason on screen: names that end in a dot or a space, since Windows would take another file for them; folders of Windows and the
+  person's usual folders; a folder into itself; copying a link to a folder; and moving a link, or a folder with one in it, to another
+  drive, because Windows would leave an empty folder in its place.
+- **Undo keeps the last 50 steps** of this window, or 100,000 items, in memory only. Each remembers the number Windows gives a file, which stays the
+  same when it is moved or renamed. Copies are only taken back while they are unchanged: names, sizes and times are compared, never the contents.
+  After files were replaced or folders merged, undo says that it cannot.
+- **The clipboard** is read and written by a worker of ours or in one short step. After a complete move it is emptied, as in File Explorer.
+- **Before an operation** the preview, the watched folder and the thumbnails let go of what it is about.
+- **Closing** during an operation waits for its end, and Windows is told so when it shuts down.
+
 ### Safety rules for milestone 7
 
 - Delete goes to the Recycle Bin by default. Permanent delete always asks.

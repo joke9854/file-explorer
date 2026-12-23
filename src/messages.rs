@@ -118,6 +118,8 @@ pub enum Tell {
         seconds: f64,
         playing: bool,
         video: bool,
+        /// Memory for graphics that the helper uses, in bytes.
+        graphics: u64,
     },
     Failed {
         ticket: u64,
@@ -387,9 +389,10 @@ impl Message for Tell {
                 seconds,
                 playing,
                 video,
+                graphics,
             } => {
                 let out = out.u8(8).u64(*ticket).f64(*at).f64(*seconds);
-                out.u8(*playing as u8).u8(*video as u8)
+                out.u8(*playing as u8).u8(*video as u8).u64(*graphics)
             }
             Tell::Failed { ticket, why, code } => {
                 let why = WHYS.iter().position(|w| w == why).unwrap_or(0);
@@ -440,6 +443,7 @@ impl Message for Tell {
                 seconds: b.f64()?,
                 playing: b.flag()?,
                 video: b.flag()?,
+                graphics: b.u64()?,
             },
             9 => Tell::Failed {
                 ticket: b.u64()?,
@@ -557,6 +561,7 @@ mod tests {
                 seconds: 9.0,
                 playing: true,
                 video: false,
+                graphics: 5 << 30,
             },
         ];
         tells.extend(WHYS.map(|why| Tell::Failed {

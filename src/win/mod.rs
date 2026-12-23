@@ -2970,7 +2970,8 @@ impl App {
         };
         let graphics = self.renderer.as_ref().filter(|_| self.stats.shown);
         let graphics = graphics.map_or(Default::default(), |r| {
-            (r.graphics_memory() as f64 / 1_048_576.0, r.thumbs_kept())
+            let bytes = r.graphics_memory() + self.preview.graphics_memory();
+            (bytes as f64 / 1_048_576.0, r.thumbs_kept())
         });
         let stats = self.stats.shown.then(|| {
             let scroll = match self.wheel_step {
@@ -3342,7 +3343,10 @@ impl App {
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
         {
-            return self.bench_photos() || self.bench_glides() || self.bench_end();
+            if self.bench_photos() || self.bench_glides() {
+                return true;
+            }
+            return self.bench_end();
         }
         // First every tab once, until the first one is shown again.
         if self.tabs.len() > 1
@@ -3443,7 +3447,30 @@ impl App {
             }
             return true;
         }
+        self.bench_select();
         self.bench_end()
+    }
+
+    /// Selecting all items, and what finding out their paths takes, as every command on them does.
+    fn bench_select(&mut self) {
+        let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+        let started = Instant::now();
+        self.select_all();
+        let selected = ms(started);
+        self.paint();
+        let drawn = ms(started);
+        let started = Instant::now();
+        let count = self.chosen().len();
+        let text = format!(
+            "all {count} items: selected in {selected:.2} ms, and drawn after {drawn:.2} ms\n\
+             all {count} items: gathering their paths: {:.1} ms\n\
+             all {count} items: memory: {:.1} MB\n",
+            ms(started),
+            system::memory() as f64 / 1_048_576.0
+        );
+        if let Some(b) = &mut self.bench {
+            b.report += &text;
+        }
     }
 
     fn bench_end(&mut self) -> bool {

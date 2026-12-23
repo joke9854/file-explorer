@@ -3,7 +3,9 @@
 A light, fast file explorer for Windows, written in Rust. Early work in progress: see the [plan](PLAN.md)
 and [what changed in each version](CHANGELOG.md).
 
-**It only reads.** It cannot rename, move or delete anything yet. The one thing it writes is its own settings file.
+**It can change files since version 0.7.0,** and only when you tell it to: copy, move, rename, delete and make a new folder. Delete goes to the
+Recycle Bin; deleting permanently always asks. Nothing is replaced without asking. All of it is done by Windows itself, and asked for in one
+place in the code only, `src/win/files.rs`. Besides that, the app writes only its own settings file. Try it in a folder of copies first.
 
 ## Try it
 
@@ -19,6 +21,14 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Alt+Home | The Home page |
 | Alt+Left, Alt+Right, or the mouse side buttons | Back, forward |
 | Any letters | Jump to a name |
+| Ctrl+click, Shift+click, Shift and the arrows, Ctrl+A | Select several items |
+| Drag from an empty place | Draw a frame around what to select |
+| Del | Move to the Recycle Bin |
+| Shift+Del | Delete permanently, after a question |
+| F2 | Rename in place: Enter is done, Esc cancels, F2 again marks the extension too |
+| Ctrl+Shift+N | New folder |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs |
+| Ctrl+Z, Ctrl+Y | Undo what this window did, do it again |
 | Ctrl+F, or the button with a lens | Search: typing shows only what matches in this folder |
 | Enter in the search box, or the button "Subfolders" | Search in all subfolders too |
 | Esc | Stop a search; again to close it, with everything as it was |
@@ -36,7 +46,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Alt+P, or the button left of the lens | Show or hide the preview of the selected item |
 | Alt+Page Up/Down, or the mouse wheel over the preview | Scroll in the preview |
 | Space, or the button below it | Play or pause a video or a sound in the preview |
-| Ctrl+C | Copy the text marked in the preview |
+| Ctrl+C while text is marked in the preview | Copy that text |
 | Tab or F6 | Go to the other pane |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
@@ -62,4 +72,4 @@ The window, view, sorting, size of the tiles, favourites, tabs and panes are rem
   `--no-icons` leaves out Windows' icons, to see what they cost; `--list` starts in the list.
   With `--settings <file>` it measures the tabs and panes in that file (if it says `start tabs`), which also works without `--bench`, to keep the usual file out of it.
 - `src/` holds the logic, which does not depend on Windows. `src/win/` is everything that does.
-- Every push is built and tried on real Windows (`scripts/try.ps1`).
+- Every push is built and tried on real Windows (`scripts/try.ps1`). `scripts/files.ps1` tests everything that changes files there, in new temporary folders.

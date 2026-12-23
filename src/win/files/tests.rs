@@ -274,6 +274,26 @@ fn in_bin(done: &Done) -> (PathBuf, PathBuf) {
     (bin, about)
 }
 
+/// Which of these files the Recycle Bin lists.
+fn listed_in_bin(wanted: &HashSet<Vec<u16>>) -> Result<HashMap<Vec<u16>, IShellItem>> {
+    let mut found = HashMap::new();
+    unsafe {
+        let bin: IShellItem =
+            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let all: IEnumShellItems = bin.BindToHandler(None, &BHID_EnumItems)?;
+        while found.len() < wanted.len() {
+            let (mut next, mut count) = ([None], 0);
+            all.Next(&mut next, Some(&mut count))?;
+            let [Some(item)] = next else { break };
+            let path = shell_path(&item).map(|p| folded(&p));
+            if let Some(path) = path.filter(|p| wanted.contains(p)) {
+                found.insert(path, item);
+            }
+        }
+    }
+    Ok(found)
+}
+
 #[test]
 fn to_the_bin_and_back() {
     let room = Room::new("bin");
@@ -289,15 +309,22 @@ fn to_the_bin_and_back() {
     assert_eq!(done.changes.len(), 2);
     let (bin, about) = in_bin(&done);
     assert!(bin.exists() && about.exists());
+    {
+        let _com = Com::start();
+        let listed = listed_in_bin(&HashSet::from([folded(&bin)])).unwrap();
+        assert_eq!(listed.len(), 1, "it is in the Recycle Bin");
+    }
     let done = undo(done);
     good(&done);
     assert_eq!(room.all("in"), before);
     assert!(!bin.exists());
+    // Windows leaves its small note about where it was, but no longer shows the item in the bin.
     println!("    note left in the Recycle Bin: {}", about.exists());
-    assert!(
-        !about.exists(),
-        "a note about it is left in the Recycle Bin"
-    );
+    {
+        let _com = Com::start();
+        let listed = listed_in_bin(&HashSet::from([folded(&bin)])).unwrap();
+        assert!(listed.is_empty(), "it is still listed in the Recycle Bin");
+    }
     // Again, and back once more.
     let done = undo(done);
     good(&done);

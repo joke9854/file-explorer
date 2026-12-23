@@ -24,8 +24,9 @@ $aroundBefore = Look $around
 # Only ever acts in a folder of this test: the title says where the window is.
 function In($folder) {
     $app.Refresh()
-    if ($app.MainWindowTitle -ne (Split-Path $folder -Leaf) -or -not $folder.StartsWith($root) -and $folder -ne 'V:\') {
-        throw "The window is in '$($app.MainWindowTitle)' and not in $folder"
+    foreach ($i in 1..50) { if (@(Dialogs).Count -eq 0) { break }; Start-Sleep -Milliseconds 100 }
+    if ((Title) -ne (Split-Path $folder -Leaf) -or -not $folder.StartsWith($root) -and $folder -ne 'V:\') {
+        throw "The window is in '$(Title)' and not in $folder"
     }
 }
 function Until($condition, $what, $seconds = 10) {
@@ -111,6 +112,25 @@ Send '^z'
 Same $play $all 'all three are back'
 Start-Sleep 1
 
+# With the mouse: single items with Ctrl, and a frame from an empty place around some.
+Click 260 200
+[Native.Mouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+Click 510 200
+[Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+Send '^c'
+$list = [Windows.Forms.Clipboard]::GetFileDropList()
+Check (($list | Split-Path -Leaf) -join ',' -eq 'folder,banana.txt') "a click and one with Ctrl: $list"
+Point 700 420
+Button 2
+foreach ($p in @(680, 400), @(560, 340), @(480, 300), @(300, 260)) { Point $p[0] $p[1] }
+Shot 'files-frame'
+Button 4
+Start-Sleep -Milliseconds 400
+Send '^c'
+$list = [Windows.Forms.Clipboard]::GetFileDropList()
+Check (($list | Split-Path -Leaf) -join ',' -eq 'damson.txt,elder.txt') "a frame: $list"
+Check ((Look $play) -eq $all) 'selecting changes nothing'
+
 # Permanently: the question comes first, and Enter means no.
 Send 'cherry'
 In $play
@@ -139,9 +159,9 @@ Send '{F2}'
 Shot 'files-rename'
 Send 'plum'
 Send '{DEL}'
+Send '.'
 Send '{ENTER}'
 Until { Test-Path "$play\plum.txt" } 'a new name' 3
-Get-ChildItem $play -Name
 Send '^z'
 Same $play $all 'the old name is back'
 Start-Sleep 1
@@ -212,7 +232,6 @@ $list = [Windows.Forms.Clipboard]::GetFileDropList()
 Check ($list.Count -eq 1 -and $list[0] -eq "$play\apple.txt") 'other programs can paste it'
 Send '^v'
 Until { @(Get-ChildItem "$play\apple*").Count -eq 2 } 'a copy in the same folder'
-Get-ChildItem "$play\apple*" -Name
 Start-Sleep 1
 Send '^z'
 Same $play $all 'the copy is gone again'
@@ -277,7 +296,7 @@ Send '%{UP}'
 $name = Split-Path $root -Leaf
 Expect $name 'the window works while files are copied'
 Shot 'files-busy'
-$app.CloseMainWindow() | Out-Null
+Close
 Start-Sleep 1
 Check (-not $app.HasExited) 'it does not close in the middle'
 Shot 'files-closing'

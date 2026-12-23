@@ -344,12 +344,29 @@ fn protected() -> Protected {
     }
 }
 
+/// Folders with what is slow to find out about them: where they really are, and their number. Most
+/// items of a task are in the same few.
+#[derive(Default)]
+struct Folders(HashMap<PathBuf, (Vec<u16>, Option<Id>)>);
+
+impl Folders {
+    fn above(&mut self, path: &Path) -> &(Vec<u16>, Option<Id>) {
+        let parent = path.parent().unwrap_or(path);
+        if !self.0.contains_key(parent) {
+            let real = real(parent);
+            let id = id_of(Path::new(&os_string(&real)));
+            self.0.insert(parent.into(), (real, id));
+        }
+        &self.0[parent]
+    }
+}
+
 fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
     let protected = protected();
+    let mut folders = Folders::default();
     for item in items {
         // Also when the way there is a link or an extra letter of a drive.
-        let parent = item.path.parent().map(real).unwrap_or_default();
-        let mut real = parent;
+        let mut real = folders.above(&item.path).0.clone();
         real.push(b'\\' as u16);
         real.extend(item.path.file_name().map(wide).unwrap_or_default());
         if protected.has(&wide(item.path.as_os_str())) || protected.has(&real) {
@@ -364,7 +381,7 @@ fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
 fn shell_path(item: &IShellItem) -> Option<PathBuf> {
     unsafe {
         let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path = PathBuf::from(os_string(name.as_wide()));
+        let path = os_string(&search::with_limit(name.as_wide())).into();
         CoTaskMemFree(Some(name.0.cast()));
         Some(path)
     }
@@ -386,27 +403,6 @@ fn long_names(path: &Path) -> Option<PathBuf> {
     let len = unsafe { GetLongPathNameW(PCWSTR(from.as_ptr()), Some(&mut long)) } as usize;
     let long = long.get(..len).filter(|l| !l.is_empty())?;
     Some(os_string(search::with_limit(long).as_ref()).into())
-}
-
-/// Things in the Recycle Bin the way the bin itself lists them, by their paths. Only when those are
-/// moved out, their notes about where they were go away too.
-fn in_bin(wanted: &HashSet<Vec<u16>>) -> Result<HashMap<Vec<u16>, IShellItem>> {
-    let mut found = HashMap::new();
-    unsafe {
-        let bin: IShellItem =
-            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
-        let all: IEnumShellItems = bin.BindToHandler(None, &BHID_EnumItems)?;
-        while found.len() < wanted.len() {
-            let (mut next, mut count) = ([None], 0);
-            all.Next(&mut next, Some(&mut count))?;
-            let [Some(item)] = next else { break };
-            let path = shell_path(&item).map(|p| folded(&p));
-            if let Some(path) = path.filter(|p| wanted.contains(p)) {
-                found.insert(path, item);
-            }
-        }
-    }
-    Ok(found)
 }
 
 fn folded(path: &Path) -> Vec<u16> {
@@ -898,6 +894,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let (mut twins, mut others) = (Vec::new(), Vec::new());
     // Whatever had one of these names before is not ours to undo.
     let mut taken = HashSet::new();
+    let mut folders = Folders::default();
     for item in items {
         let m = look(item)?;
         let name = item.path.file_name().unwrap_or_default();
@@ -905,8 +902,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         if item.folder && !link && guard::within(&real_to, &real(&item.path)) {
             return Err(about(INTO_ITSELF, &item.path));
         }
-        let parent = item.path.parent().map(real).unwrap_or_default();
-        let parent_id = id_of(Path::new(&os_string(&parent)));
+        let (parent, parent_id) = folders.above(&item.path).clone();
         let here = guard::same(&parent, &real_to) || (to_id.is_some() && parent_id == to_id);
         let elsewhere = to_id.map(|i| i.volume) != parent_id.map(|i| i.volume);
         // Copying a link to a folder would copy all that is in the other folder.
@@ -1186,7 +1182,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 free(&m.was, m.id)?;
             }
             let pairs: Vec<_> = moves.into_iter().map(|m| (m.now, m.was)).collect();
-            let (results, message) = move_to(&pairs, desk, |i| bind(&pairs[i].0))?;
+            let (results, message) = move_to(&pairs, desk)?;
             let mut done = Done {
                 message,
                 ..Done::default()
@@ -1203,16 +1199,8 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 }
                 free(&b.was, b.id)?;
             }
-            let wanted = all.iter().map(|b| folded(&b.bin)).collect();
-            let listed = in_bin(&wanted).unwrap_or_default();
-            #[cfg(test)]
-            println!("    - {} of {} found in the bin", listed.len(), all.len());
             let pairs: Vec<_> = all.iter().map(|b| (b.bin.clone(), b.was.clone())).collect();
-            let (results, message) = move_to(&pairs, desk, |i| {
-                // Without its note, it can still come back as a file like any other.
-                let listed = listed.get(&folded(&all[i].bin)).cloned();
-                listed.map_or_else(|| bind(&all[i].bin), Ok)
-            })?;
+            let (results, message) = move_to(&pairs, desk)?;
             let mut done = Done {
                 message,
                 ..Done::default()
@@ -1264,13 +1252,12 @@ fn back(step: Step, desk: &Desk) -> Outcome {
 fn move_to(
     pairs: &[(PathBuf, PathBuf)],
     desk: &Desk,
-    item: impl Fn(usize) -> std::result::Result<IShellItem, String>,
 ) -> std::result::Result<(Vec<(PathBuf, PathBuf)>, Option<String>), String> {
     let given: Vec<&Path> = pairs.iter().map(|p| p.0.as_path()).collect();
     let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR;
     let report = perform(desk, flags, &given, |op| {
-        for (i, (from, to)) in pairs.iter().enumerate() {
-            let item = item(i)?;
+        for (from, to) in pairs {
+            let item = bind(from)?;
             let name = HSTRING::from(to.file_name().unwrap_or_default());
             let added = if from.parent() == to.parent() {
                 unsafe { op.RenameItem(&item, &name, None) }

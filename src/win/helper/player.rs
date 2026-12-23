@@ -12,6 +12,7 @@ use windows::Win32::Foundation::{E_FAIL, HMODULE, RECT, S_OK};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::{IDXGIAdapter3, IDXGIDevice};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::Storage::EnhancedStorage::*;
@@ -21,7 +22,7 @@ use windows::core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Result, implemen
 
 use super::Out;
 use super::files;
-use crate::win::system::{attributes, terminated};
+use crate::win::system::{attributes, graphics_memory, terminated};
 use file_explorer::listing;
 use file_explorer::messages::{Ask, Pixels, Tell, Why};
 use file_explorer::picture;
@@ -447,6 +448,7 @@ impl Playing {
                 seconds: number(unsafe { self.engine.GetDuration() }),
                 playing,
                 video: self.size.0 > 0,
+                graphics: self.graphics.memory(),
             });
         }
         Ok(())
@@ -508,6 +510,16 @@ impl Graphics {
                 kept: None,
             })
         }
+    }
+
+    /// What this process uses of it, in bytes.
+    fn memory(&self) -> u64 {
+        let Graphics::Card { device, .. } = self else {
+            return 0;
+        };
+        let device = device.cast::<IDXGIDevice>();
+        let adapter = device.and_then(|d| unsafe { d.GetAdapter() }?.cast::<IDXGIAdapter3>());
+        adapter.map_or(0, |a| graphics_memory(&a))
     }
 
     fn frame(&mut self, engine: &IMFMediaEngine, size: (u32, u32)) -> Result<Pixels> {

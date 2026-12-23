@@ -8,6 +8,10 @@ use windows::Win32::Foundation::{FILETIME, GlobalFree, HANDLE, HGLOBAL, HWND, SY
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+    DXGI_QUERY_VIDEO_MEMORY_INFO, IDXGIAdapter3,
+};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW, HMONITOR,
     MONITORINFOEXW,
@@ -231,4 +235,18 @@ pub fn copy(hwnd: HWND, text: &[u16]) {
         }
         let _ = GlobalFree(Some(memory));
     }
+}
+
+/// Memory of the graphics card that this process uses, or the part of ordinary memory, in bytes.
+pub fn graphics_memory(adapter: &IDXGIAdapter3) -> u64 {
+    let used = |group| {
+        let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+        unsafe { adapter.QueryVideoMemoryInfo(0, group, &mut info) }.ok()?;
+        Some(info.CurrentUsage)
+    };
+    let groups = [
+        DXGI_MEMORY_SEGMENT_GROUP_LOCAL,
+        DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
+    ];
+    groups.into_iter().filter_map(used).sum()
 }
