@@ -90,7 +90,14 @@ function Place { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetWindowRect(
 function Height { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetClientRect($app.MainWindowHandle, [ref]$r) | Out-Null; $r.Height }
 function Width { $r = [Drawing.Rectangle]::Empty; [Native.Mouse]::GetClientRect($app.MainWindowHandle, [ref]$r) | Out-Null; $r.Width }
 function Check($good, $what) {
-    if (-not $good) { Shot 'failed'; throw "Wrong: $what" }
+    if (-not $good) {
+        Shot "failed$($wrong.Count)"
+        if ($null -eq $wrong) { throw "Wrong: $what" }
+        # The rest can still tell something, and one run takes long.
+        $wrong.Add($what)
+        "Wrong: $what"
+        return
+    }
     "ok: $what"
 }
 function Shot($name) {
@@ -998,6 +1005,7 @@ Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
 # The preview pane. It is 320 wide, so that its contents start at 692.
 $pane = "$root/pane"
+$wrong = [Collections.Generic.List[string]]::new()
 New-Item -ItemType Directory $pane, "$pane/a folder" | Out-Null
 $pulse.at = [DateTime]::UtcNow; $pulse.step = 'making files for the preview pane'
 function Picture($file, $w, $h, $first, $second, $turned) {
@@ -1068,7 +1076,7 @@ function Free($file, $what) {
     foreach ($i in 1..40) {
         try { [IO.File]::Open($file, 'Open', 'Read', 'None').Dispose(); "ok: $what"; return } catch { Start-Sleep -Milliseconds 100 }
     }
-    throw "Wrong: $what"
+    Check $false $what
 }
 function Pick($name) { Send '{ESC}'; Start-Sleep -Milliseconds 700; Send $name }
 Remove-Item $settings
@@ -1123,7 +1131,7 @@ Check (InPane $sheets[1]) 'its second page after scrolling'
 Start-Sleep 1
 Shot 'pane-pdf-scrolled'
 $bar = (Width) - 7
-Drag $bar 175 @(@($bar, 500), @($bar, 695))
+Drag $bar 205 @(@($bar, 500), @($bar, 695))
 Check (InPane (120, 90, 200)) 'its last page after dragging the scrollbar'
 Shot 'pane-pdf-end'
 Free "$pane/document.pdf" 'a document in the pane is not held on to'
@@ -1310,8 +1318,9 @@ Bench 'bench-find-all' "$root/deep" '--find *'
 Remove-Item "$pane/online.jpg", "$pane/data.xyz", "$pane/empty.txt", "$pane/a folder", "$pane/broken.jpg"
 Bench 'bench-preview' $pane '--preview' | Tee-Object -Variable report
 foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 3000 x 4000', 'document.pdf: document of 41 pages', 'text.txt: text of', 'password.pdf: icon') {
-    if ("$report" -notmatch $line) { throw "The pane did not show '$line'" }
+    Check ("$report" -match $line) "the pane shows $line"
 }
+if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
