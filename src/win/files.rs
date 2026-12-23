@@ -763,8 +763,8 @@ fn delete_now(items: &[&Item], desk: &Desk) -> std::result::Result<Report, Strin
 }
 
 fn destroy(items: &[Item], desk: &Desk) -> Outcome {
-    let items = &outermost(items)[..];
     look_at_all(items)?;
+    let items = &outermost(items)[..];
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
     let ids: Vec<_> = items.iter().map(|i| id_of(&i.path)).collect();
@@ -857,8 +857,8 @@ fn to_bin<'a>(
 }
 
 fn recycle(items: &[Item], desk: &Desk) -> Outcome {
-    let items = &outermost(items)[..];
     look_at_all(items)?;
+    let items = &outermost(items)[..];
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
     let mut bin = Bin::default();
@@ -892,6 +892,7 @@ fn recycle(items: &[Item], desk: &Desk) -> Outcome {
 // Copying and moving --------------------------------------------------------
 
 fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
+    look_at_all(items)?;
     let alone = outermost(items);
     let items = if moving { &alone[..] } else { items };
     let real_to = real(to);
