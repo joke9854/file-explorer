@@ -3,6 +3,19 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.6.0: milestone 6, the preview pane
+
+- Alt+P, or the new button left of the lens, opens a pane at the right that shows the selected item: its full name on as many lines as
+  needed, type, size and date, and below that what is in it. The line at its left edge can be dragged. The app remembers whether it is open and how wide.
+- Pictures fill the pane sharply, never larger than they are, and upright if the camera was turned.
+- Text can be scrolled, marked with the mouse and copied with Ctrl+C. Of a very long file it shows the start.
+- PDF documents show all their pages while you scroll.
+- Videos and sounds play in the pane, but only after a click on the play button or the space bar, with a bar to move in them and the volume.
+- Everything else shows its icon and the facts about it. Files that are only online are never downloaded for this.
+- Pictures, documents and videos are opened in a second process of the app that Windows does not allow to change your files. A damaged file cannot
+  take the window with it, and all of that memory is given back when the pane is closed. Ctrl+I shows its memory too.
+- Fixed: a file that is only online, of which Windows has just a small thumbnail, showed its icon in 0.5.1. It shows that thumbnail again.
+
 ## 0.5.1 (e8f327d): sharper thumbnails
 
 - Thumbnails in the grid show more detail: small text is easier to make out, and fine lines are clearer. They are now made from the

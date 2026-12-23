@@ -14,12 +14,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Security::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Diagnostics::Debug::*;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
-use windows::core::{PCSTR, PCWSTR};
+use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::core::{Owned, PCSTR, PCWSTR};
 
 use documents::Document;
 use file_explorer::listing;
@@ -66,6 +70,7 @@ pub fn run() {
     unsafe {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     }
+    let _ = give_up_rights();
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
     out.tell(Tell::Ready);
     let shared = Arc::new(Shared {
@@ -120,6 +125,30 @@ pub fn run() {
     }
     // The window is gone, or wants no more. Not even a codec that hangs may keep this alive.
     std::process::exit(0);
+}
+
+/// From here on Windows refuses every change of the person's files, whatever a file makes a codec do.
+fn give_up_rights() -> windows::core::Result<()> {
+    unsafe {
+        let mut token = HANDLE::default();
+        let how = TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
+        OpenProcessToken(GetCurrentProcess(), how, &mut token)?;
+        let token = Owned::new(token);
+        AdjustTokenPrivileges(*token, true, None, 0, None, None)?;
+        let mut sid = [0u32; SECURITY_MAX_SID_SIZE as usize / 4];
+        let mut size = size_of_val(&sid) as u32;
+        let low = PSID(sid.as_mut_ptr().cast());
+        CreateWellKnownSid(WinLowLabelSid, None, Some(low), &mut size)?;
+        let label = TOKEN_MANDATORY_LABEL {
+            Label: SID_AND_ATTRIBUTES {
+                Sid: low,
+                Attributes: SE_GROUP_INTEGRITY as u32,
+            },
+        };
+        let at = (&raw const label).cast();
+        let size = size_of_val(&label) as u32 + size;
+        SetTokenInformation(*token, TokenIntegrityLevel, at, size)
+    }
 }
 
 impl Shared {

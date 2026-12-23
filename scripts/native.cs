@@ -26,3 +26,22 @@ public static class Thumbnail
         return pixels;
     }
 }
+
+/// How much a process may do: 0x2000 is usual, and with 0x1000 it cannot change files.
+public static class Rights
+{
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint how, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int what, byte[] to, int size, out int needed);
+
+    public static int Of(IntPtr process)
+    {
+        IntPtr token;
+        var to = new byte[200];
+        int size;
+        if (!OpenProcessToken(process, 8, out token) || !GetTokenInformation(token, 25, to, to.Length, out size)) return -1;
+        return BitConverter.ToInt32(to, size - 4);
+    }
+}

@@ -825,7 +825,7 @@ Paint "$photos/online only.jpg" 800 600 $colours.online $jpeg
 [IO.File]::SetAttributes("$photos/online only.jpg", 'Offline')
 # Of this one Windows has a small thumbnail from before.
 Paint "$photos/online with a small thumbnail.jpg" 800 600 $colours.small $jpeg
-Add-Type -Path ./scripts/thumbnail.cs
+Add-Type -Path ./scripts/native.cs
 "a thumbnail of $([Thumbnail]::Make((Get-Item "$photos/online with a small thumbnail.jpg").FullName, 96)) pixels was made"
 [IO.File]::SetAttributes("$photos/online with a small thumbnail.jpg", 'Offline')
 [IO.File]::WriteAllBytes("$photos/damaged.jpg", [byte[]](1..255))
@@ -1080,6 +1080,8 @@ Pick 'photo'
 Send '%p'
 Check ((InPane $left) -and (InPane $right)) 'a photo in the preview pane'
 Shot 'pane-photo'
+$helper = Get-Process file-explorer | Where-Object Id -ne $app.Id
+Check ($helper -and [Rights]::Of($helper.Handle) -eq 0x1000 -and [Rights]::Of($app.Handle) -ge 0x2000) 'the helper may not change files'
 Free "$pane/photo.jpg" 'the photo in the pane is not held on to'
 Pick 'upright'
 Check (InPane (210, 120, 20)) 'a photo of a turned camera'
@@ -1202,8 +1204,22 @@ Check (InPane $left) 'the pane after the window was narrow'
 Send '%p'
 Start-Sleep 1
 Check ((Helpers) -eq 0) 'closing the pane ends the helper'
+Send '%p'
+Check (InPane $left) 'opening it again starts another'
+Get-Process file-explorer | Where-Object Id -ne $app.Id | Stop-Process -Force
+Pick 'upright'
+Check (InPane (210, 120, 20)) 'a helper that was ended is replaced'
+Send '%p'
+Start-Sleep 1
 Check (-not (Seen $left 0 694)) 'and leaves its place'
 Stop-App 'after the preview pane'
+Start-App "`"$pane`""
+Pick 'photo'
+Send '%p'
+Check ((InPane $left) -and (Helpers) -eq 1) 'a helper to be left behind'
+Stop-Process -Id $app.Id -Force
+Start-Sleep 1
+Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the helper ends also when the window is ended from outside'
 
 # Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
 # older settings of Windows used, in steps from the usual scaling. Not every machine has it.

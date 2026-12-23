@@ -425,6 +425,21 @@ after those; Office files later. A better way is welcome, with the reason.
 - **Nothing is downloaded:** files that exist only online show the icon, or the thumbnail that Windows already has.
 - **The app still only reads.** Nothing in the preview can change the file, and links in it do not open by themselves.
 
+**How it was built**
+
+- **A helper process opens the files.** It is the same program, started without a window when the first picture, PDF, video or sound is shown, and spoken to
+  through two pipes; paths never stand on its command line. Text is read by the window's own worker, because recognising it is our own code.
+  The helper ends when the pane closes, after 20 seconds without work, and with the window however that ends (a job object sees to it).
+  It may use 1 GB at most. If it does not begin with a file within 1.5 seconds it is replaced, and after 20 seconds the pane says that the file cannot be shown.
+- **The helper gives up its rights when it starts:** with the "low" level of Windows it can read, but not change the person's files.
+- **Loading:** the first item after a pause is loaded at once. While others follow within a quarter of a second, only one that stays selected for 0.12 seconds is.
+- **Pictures** are read in strips and made as small as shown; of a JPEG, Windows reads a half, a quarter or an eighth when that is enough.
+  Colour profiles are not used, as in the thumbnails.
+- **Files are read through a stream of our own,** which lets others rename, replace and delete, closes the file after 0.8 seconds of rest, and opens it
+  again only if it is still the same.
+- **Video** is decoded by the graphics card where possible. Frames come to the window one at a time, already as small as shown.
+- **PDF and video parts of Windows** are loaded by the helper only, at the first use.
+
 ### Safety rules for milestone 7
 
 - Delete goes to the Recycle Bin by default. Permanent delete always asks.
