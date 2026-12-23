@@ -312,6 +312,7 @@ Send '^z'
 Same $play $all 'moved back'
 
 # The window can be used while many files are copied, and closes only afterwards.
+foreach ($name in 'later', 'named', 'spared', 'undone') { "$name" | Set-Content "$other\$name.txt" }
 $many = "$root\many"
 New-Item -ItemType Directory $many | Out-Null
 foreach ($n in 1..4000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
@@ -326,6 +327,24 @@ Check ([Native.Mouse]::IsWindowEnabled((Window))) 'Windows does not lock the win
 # The window with the progress may be in front, so first a click beside the items.
 Shot 'files-copying'
 Click 700 420
+# What can take long waits for the copying. Esc or Ctrl+Z cancels it, and a new name does not wait.
+Send 'spared'
+Send '{DEL}'
+Shot 'files-waiting'
+Send '{ESC}'
+Shot 'files-cancelled'
+Send 'undone'
+Send '{DEL}'
+Send '^z'
+Send 'later'
+Send '{DEL}'
+Send 'named'
+Send '{F2}'
+Send 'renamed'
+Send '{ENTER}'
+Until { Test-Path "$other\renamed.txt" } 'a new name does not wait'
+Check (Test-Path "$other\later.txt") 'deleting waits'
+Check (@(Get-ChildItem "$other\many" -Name).Count -lt 4000) 'all of that while files are copied'
 Send '%{UP}'
 $name = Split-Path $root -Leaf
 Expect $name 'the window works while files are copied'
@@ -337,6 +356,8 @@ Shot 'files-closing'
 $pulse.at = [DateTime]::UtcNow.AddSeconds(60)
 Check ($app.WaitForExit(90000) -and $app.ExitCode -eq 0) 'it closes when all is copied'
 Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) 'all files were copied'
+Check (-not (Test-Path "$other\later.txt")) 'what waited is done before it closes'
+Check ((Test-Path "$other\spared.txt") -and (Test-Path "$other\undone.txt")) 'what was cancelled is not done'
 
 # A drive that is taken away in the middle of moving something to it.
 $crashes = @()

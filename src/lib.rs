@@ -22,6 +22,7 @@ pub mod sidebar;
 pub mod sort;
 pub mod tabs;
 pub mod text;
+pub mod turns;
 pub mod view;
 pub mod walk;
 pub mod wheel;

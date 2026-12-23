@@ -818,6 +818,111 @@ fn where_there_is_no_bin() {
     assert!(matches!(done.undo, Some((Step::Never(_), _))));
 }
 
+/// Some items go to the Recycle Bin and others cannot. Whatever happens while the question about the
+/// others is there, the first ones can be brought back, and nothing else is deleted.
+#[test]
+fn what_went_to_the_bin_is_not_forgotten() {
+    let room = Room::new("mixed");
+    let root = room.root.to_str().unwrap();
+    let server = PathBuf::from(format!(r"\\localhost\{}${}", &root[..1], &root[2..]));
+    if !server.join("in").is_dir() {
+        println!("    this machine does not offer its drives to itself");
+        return;
+    }
+    for gone in [false, true] {
+        let first = room.write("in/a.txt", "one");
+        room.write("in/b.txt", "two");
+        room.write("in/c.txt", "three");
+        let on_server = |name: &str| Item {
+            path: server.join("in").join(name),
+            folder: false,
+        };
+        let items = vec![first, on_server("b.txt"), on_server("c.txt")];
+        let (b, aside) = (room.path("in/b.txt"), room.path("out/aside.txt"));
+        let desk = Desk {
+            owner: HWND::default(),
+            ask: Box::new(move |_| {
+                fs::rename(&b, &aside).unwrap();
+                if !gone {
+                    fs::write(&b, "another one").unwrap();
+                }
+                true
+            }),
+        };
+        let (done, _) = run_closing(Task::Recycle(items), &desk);
+        assert!(!room.path("in/a.txt").exists() && room.path("in/c.txt").exists());
+        assert!(done.message.is_some(), "it says that not all was deleted");
+        in_bin(&done);
+        if gone {
+            // It is no longer there, but not because of us.
+            assert!(!room.path("in/b.txt").exists());
+        } else {
+            let text = fs::read_to_string(room.path("in/b.txt")).unwrap();
+            assert_eq!(text, "another one");
+        }
+        assert_eq!(
+            fs::read_to_string(room.path("out/aside.txt")).unwrap(),
+            "two"
+        );
+        good(&undo(done));
+        assert_eq!(fs::read_to_string(room.path("in/a.txt")).unwrap(), "one");
+        for name in ["in/a.txt", "in/c.txt", "out/aside.txt"] {
+            fs::remove_file(room.path(name)).unwrap();
+        }
+        let _ = fs::remove_file(room.path("in/b.txt"));
+    }
+}
+
+/// An operation that had to wait does nothing when an item or the folder is another one by then.
+#[test]
+fn what_waits_is_looked_at_again() {
+    let room = Room::new("waiting");
+    room.write("in/a.txt", "one");
+    room.write("in/b.txt", "two");
+    let items = || vec![room.item("in/a.txt"), room.item("in/b.txt")];
+    let tasks = || {
+        [
+            Task::Recycle(items()),
+            Task::Destroy(items()),
+            Task::Copy(items(), room.path("out")),
+            Task::Move(items(), room.path("out")),
+        ]
+    };
+    for task in tasks() {
+        println!("    {task:?}");
+        let waiting = ready(task, true);
+        // The same name and size, but another file.
+        fs::rename(room.path("in/b.txt"), room.path("in/old.txt")).unwrap();
+        room.write("in/b.txt", "TWO");
+        let before = room.all("in");
+        let done = waiting.run(&quiet());
+        assert!(done.message.unwrap().contains("changed"));
+        assert!(done.changes.is_empty() && done.undo.is_none());
+        assert_eq!(room.all("in"), before);
+        assert!(room.names("out").is_empty());
+        fs::remove_file(room.path("in/b.txt")).unwrap();
+        fs::rename(room.path("in/old.txt"), room.path("in/b.txt")).unwrap();
+    }
+    for moving in [false, true] {
+        let task = match moving {
+            true => Task::Move(items(), room.path("out")),
+            false => Task::Copy(items(), room.path("out")),
+        };
+        let waiting = ready(task, true);
+        fs::rename(room.path("out"), room.path("old")).unwrap();
+        fs::create_dir(room.path("out")).unwrap();
+        let done = waiting.run(&quiet());
+        assert!(done.message.is_some() && done.changes.is_empty());
+        assert!(room.names("out").is_empty() && room.names("in").len() == 2);
+        fs::remove_dir(room.path("old")).unwrap();
+    }
+    // When nothing has changed, all is done as usual.
+    let waiting = ready(Task::Copy(items(), room.path("out")), true);
+    let done = waiting.run(&quiet());
+    good(&done);
+    assert_eq!(room.names("out").len(), 2);
+}
+
 /// A small extra drive, which `scripts/files.ps1` makes.
 #[test]
 fn a_small_drive() {

@@ -2652,6 +2652,7 @@ impl App {
                         self.stats.shown = !self.stats.shown;
                         self.redraw();
                     }
+                    VK_ESCAPE if self.cancel_waiting() => {}
                     VK_ESCAPE if self.tabs.now.pane().search.is_some() => {
                         self.end_search(self.tabs.now.active)
                     }
@@ -3053,7 +3054,7 @@ impl App {
             can_forward: active.history.can_forward(),
             can_up: here.parent().is_some(),
             tip: self.tip.as_ref().map(|t| (t.0.as_slice(), t.1, t.2)),
-            notice: self.works.notice.as_deref(),
+            notice: self.works.notice(),
         };
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);

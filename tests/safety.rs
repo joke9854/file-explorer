@@ -84,7 +84,7 @@ fn only_one_place_changes_files() {
                 _ => assert!(!changes, "{name} may not change files: {line}"),
             }
             // And only the window may ask that place to do something.
-            let asks = line.contains("files::run");
+            let asks = line.contains("files::ready");
             assert!(!asks || name == "win/works.rs", "{name}: {line}");
         }
     }

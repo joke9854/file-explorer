@@ -16,6 +16,8 @@ use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
 use file_explorer::marks::Marks;
+use file_explorer::turns::Turns;
+use std::sync::mpsc::{Sender, channel};
 
 /// How long a message stays, in milliseconds.
 const NOTICE: u32 = 8000;
@@ -31,7 +33,11 @@ const ONE_NAME: &str = "Only one item at a time can be renamed.";
 const TOO_MANY: &str = "At most 15 files can be opened at once.";
 const NOTHING_TO_UNDO: &str = "There is nothing to undo.";
 const NOTHING_TO_REDO: &str = "There is nothing to do again.";
-const WAIT: &str = "Something is still being done. Undo works when that is finished.";
+const WAIT: &str = "Something is still being done. This works when that is finished.";
+const WAITS_ONE: &str = "This starts when the operation before it is finished. Esc cancels it.";
+const WAITS_MANY: &str =
+    "Several operations wait until those before them are finished. Esc cancels the last one.";
+const CANCELLED: &str = "The operation that was waiting is cancelled. It has changed nothing.";
 const CLOSES_LATER: &str =
     "Files are still being changed. The window closes when that is finished.";
 const SHUTDOWN: &str = "Files are still being copied, moved or deleted.";
@@ -43,6 +49,21 @@ enum Way {
     Redo,
 }
 
+/// Something that has to be done before an operation, away from the window's thread.
+type LetGo = Box<dyn FnOnce() + Send>;
+
+/// What it takes to start an operation.
+enum Start {
+    /// A worker has noted what it is about and goes on when it is told. If never, it does nothing.
+    Worker {
+        go: Sender<Vec<LetGo>>,
+        sources: Vec<Vec<u16>>,
+    },
+    /// Undoes the operation with this number, which may still be going on.
+    Undo(u64),
+}
+
+/// An operation that goes on or waits.
 struct Running {
     id: u64,
     way: Way,
@@ -62,17 +83,29 @@ struct Expected {
 
 #[derive(Default)]
 pub struct Works {
+    /// The latest is last.
     running: Vec<Running>,
+    turns: Turns<Start>,
     last: u64,
-    undo: Steps<Step>,
-    redo: Steps<Step>,
+    /// With the number of the operation that each is about.
+    undo: Steps<(u64, Step)>,
+    redo: Steps<(u64, Step)>,
     expected: Option<Expected>,
     /// The window closes as soon as nothing is running any more.
     closing: bool,
-    pub notice: Option<String>,
+    notice: Option<String>,
 }
 
 impl Works {
+    /// What the person is told at the moment. That something waits stays there as long as it does.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref().or(match self.turns.waiting() {
+            0 => None,
+            1 => Some(WAITS_ONE),
+            _ => Some(WAITS_MANY),
+        })
+    }
+
     /// The items of this task will not be selected when it is done.
     pub fn leave_selection(&mut self, id: u64) {
         let mut running = self.running.iter_mut();
@@ -220,19 +253,49 @@ impl App {
     }
 
     pub fn undo(&mut self, again: bool) {
-        if !self.works.running.is_empty() {
+        let works = &mut self.works;
+        if again {
+            if !works.running.is_empty() {
+                return self.notify(WAIT);
+            }
+            match works.redo.pop() {
+                Some((_, step)) => {
+                    self.start_as(Task::Back(step), Way::Redo);
+                }
+                None => self.notify(NOTHING_TO_REDO),
+            }
+            return;
+        }
+        // What comes after undoing something is not known before that is done.
+        if works.running.iter().any(|r| r.way != Way::New) {
             return self.notify(WAIT);
         }
-        let (steps, way, nothing) = match again {
-            false => (&mut self.works.undo, Way::Undo, NOTHING_TO_UNDO),
-            true => (&mut self.works.redo, Way::Redo, NOTHING_TO_REDO),
+        let done = works.undo.last().map(|s| s.0);
+        let latest = works.running.last().map(|r| r.id);
+        let Some(id) = latest.max(done) else {
+            return self.notify(NOTHING_TO_UNDO);
         };
-        match steps.pop() {
-            Some(step) => {
-                self.start_as(Task::Back(step), way);
-            }
-            None => self.notify(nothing),
+        if works.turns.waits(id) {
+            // It has not begun yet, so this is all it takes.
+            self.cancel_waiting();
+        } else if latest == Some(id) && !works.turns.busy() {
+            // A new name or folder, which takes only a moment.
+            self.notify(WAIT);
+        } else {
+            let own = self.enter(Way::Undo, false);
+            self.add(own, true, Start::Undo(id));
         }
+    }
+
+    /// Takes back the last operation that has not begun yet. Returns whether there was one.
+    pub fn cancel_waiting(&mut self) -> bool {
+        // Its worker ends when it learns that nobody will tell it to go on.
+        let Some((id, _)) = self.works.turns.cancel() else {
+            return false;
+        };
+        self.works.running.retain(|r| r.id != id);
+        self.notify(CANCELLED);
+        true
     }
 
     pub fn start(&mut self, task: Task) -> u64 {
@@ -240,19 +303,77 @@ impl App {
     }
 
     fn start_as(&mut self, task: Task, way: Way) -> u64 {
+        let in_turn = !matches!(task, Task::Rename(..) | Task::NewFolder(_));
+        let waits = in_turn && self.works.turns.busy();
+        let name_it = way == Way::New && matches!(task, Task::NewFolder(_));
+        let id = self.enter(way, name_it);
+        let start = self.worker(id, task, waits);
+        self.add(id, in_turn, start);
+        id
+    }
+
+    /// Gives a new operation its number.
+    fn enter(&mut self, way: Way, name_it: bool) -> u64 {
         self.notice_ends();
         let works = &mut self.works;
         works.last += 1;
-        let id = works.last;
         works.running.push(Running {
-            id,
+            id: works.last,
             way,
             pane: self.tabs.now.pane().generation,
-            name_it: way == Way::New && matches!(task, Task::NewFolder(_)),
+            name_it,
         });
-        // Whatever is open would keep Windows from renaming or deleting it.
-        let mut waits: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+        works.last
+    }
+
+    fn add(&mut self, id: u64, in_turn: bool, start: Start) {
+        if let Some(start) = self.works.turns.add(id, in_turn, start) {
+            self.begin(id, start);
+        }
+    }
+
+    /// Notes at once what a task is about, and does it when it is told to.
+    fn worker(&self, id: u64, task: Task, waits: bool) -> Start {
         let sources = task.sources();
+        let (post, window) = (self.post.clone(), self.hwnd.0 as usize);
+        let (go, told) = channel::<Vec<LetGo>>();
+        std::thread::spawn(move || {
+            let ready = files::ready(task, waits);
+            let Ok(let_go) = told.recv() else {
+                return;
+            };
+            let_go.into_iter().for_each(|wait| wait());
+            let owner = HWND(window as *mut _);
+            let desk = Desk {
+                owner,
+                ask: Box::new(move |question| ask(owner, question)),
+            };
+            let done = ready.run(&desk);
+            post.send(News::Done(id, done));
+        });
+        Start::Worker { go, sources }
+    }
+
+    /// The turn of an operation has come.
+    fn begin(&mut self, id: u64, start: Start) {
+        match start {
+            Start::Worker { go, sources } => {
+                let _ = go.send(self.let_go_of(&sources));
+            }
+            Start::Undo(of) => match self.works.undo.take(|s| s.0 == of) {
+                Some((_, step)) => {
+                    let start = self.worker(id, Task::Back(step), false);
+                    self.begin(id, start);
+                }
+                // It has changed nothing after all.
+                None => self.done(id, Done::nothing(NOTHING_TO_UNDO)),
+            },
+        }
+    }
+
+    /// Whatever is open would keep Windows from renaming or deleting it.
+    fn let_go_of(&mut self, sources: &[Vec<u16>]) -> Vec<LetGo> {
+        let mut waits: Vec<LetGo> = Vec::new();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))
@@ -275,18 +396,7 @@ impl App {
             let volume = listing::volume(Path::new(&os_string(first)));
             waits.push(Box::new(loader.pause(volume)));
         }
-        let (post, window) = (self.post.clone(), self.hwnd.0 as usize);
-        std::thread::spawn(move || {
-            waits.into_iter().for_each(|wait| wait());
-            let owner = HWND(window as *mut _);
-            let desk = Desk {
-                owner,
-                ask: Box::new(move |question| ask(owner, question)),
-            };
-            let done = files::run(task, &desk);
-            post.send(News::Done(id, done));
-        });
-        id
+        waits
     }
 
     // Afterwards ------------------------------------------------------------
@@ -303,8 +413,8 @@ impl App {
         }
         if let Some((step, items)) = done.undo {
             match running.way {
-                Way::Undo => works.redo.push(step, items),
-                Way::New | Way::Redo => works.undo.push(step, items),
+                Way::Undo => works.redo.push((id, step), items),
+                Way::New | Way::Redo => works.undo.push((id, step), items),
             }
         }
         if let Some(loader) = &mut self.loader {
@@ -339,6 +449,9 @@ impl App {
             self.ask_drives();
         }
         self.look_for_expected();
+        if let Some((id, start)) = self.works.turns.end(id) {
+            self.begin(id, start);
+        }
         if idle {
             let _ = unsafe { ShutdownBlockReasonDestroy(self.hwnd) };
             if self.works.closing {

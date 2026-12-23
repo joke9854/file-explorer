@@ -208,6 +208,16 @@ impl<T> Steps<T> {
         self.steps.pop().map(|s| s.0)
     }
 
+    pub fn last(&self) -> Option<&T> {
+        self.steps.last().map(|s| &s.0)
+    }
+
+    /// Takes a certain one out, wherever it is.
+    pub fn take(&mut self, wanted: impl Fn(&T) -> bool) -> Option<T> {
+        let at = self.steps.iter().rposition(|s| wanted(&s.0))?;
+        Some(self.steps.remove(at).0)
+    }
+
     pub fn clear(&mut self) {
         self.steps.clear();
     }

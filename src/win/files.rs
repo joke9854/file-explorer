@@ -128,7 +128,7 @@ pub struct Done {
 }
 
 impl Done {
-    fn nothing(message: impl Into<String>) -> Done {
+    pub fn nothing(message: impl Into<String>) -> Done {
         Done {
             message: Some(message.into()),
             ..Done::default()
@@ -171,6 +171,9 @@ const PART: &str =
 const NOT_DONE: &str = "Nothing was done.";
 const FOR_GOOD: &str = "Deleted permanently: {} of {} items. The others are in the Recycle Bin.";
 
+const REST_STAYED: &str = "{} of {} items were deleted. The others stay as they are: one of them has changed \
+meanwhile, or Windows could not delete it.";
+
 const DESTROY_ONE: &str =
     "Delete “{}” permanently?\n\nIt will not go to the Recycle Bin and cannot be brought back.";
 const DESTROY_MANY: &str = "Delete these {} items permanently?\n\nThey will not go to the Recycle Bin and cannot be brought back.";
@@ -204,20 +207,84 @@ fn about(text: &str, path: &Path) -> String {
     fill(text, name_of(path))
 }
 
-/// Does a task. Takes as long as it takes, so only a worker may call this.
-pub fn run(task: Task, desk: &Desk) -> Done {
+/// A task with everything that it is about, as it was when the person asked for it.
+pub struct Ready {
+    task: Task,
+    /// What was on the clipboard, if that is what it is about.
+    pasted: Option<(Vec<Item>, clipboard::Files)>,
+    /// The number of each item, for deleting and for what has to wait.
+    ids: Vec<Option<Id>>,
+    /// The number of the folder that things go to, for what has to wait.
+    to: Option<Id>,
+    waits: bool,
+}
+
+/// Notes what a task is about. This and doing it may take long, so only a worker may ask for them.
+/// `waits` tells that other things may happen before it is done.
+pub fn ready(task: Task, waits: bool) -> Ready {
     let _com = Com::start();
-    let result = match task {
-        Task::Recycle(items) => recycle(&items, desk),
-        Task::Destroy(items) => destroy(&items, desk),
-        Task::Copy(items, to) => transfer(&items, &to, false, desk),
-        Task::Move(items, to) => transfer(&items, &to, true, desk),
-        Task::Paste(to) => paste(&to, desk),
-        Task::Rename(item, name) => rename(&item, &name, desk),
-        Task::NewFolder(at) => new_folder(&at, desk),
-        Task::Back(step) => back(step, desk),
+    let pasted = match &task {
+        Task::Paste(_) => on_clipboard(),
+        _ => None,
     };
-    result.unwrap_or_else(Done::nothing)
+    let (items, to) = match &task {
+        Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+        Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
+        Task::Paste(to) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+        _ => (&[][..], None),
+    };
+    let ids = items.iter().map(|i| id_of(&i.path)).collect();
+    let to = to.and_then(|to| id_of(to));
+    Ready {
+        task,
+        pasted,
+        ids,
+        to,
+        waits,
+    }
+}
+
+impl Ready {
+    pub fn run(self, desk: &Desk) -> Done {
+        let _com = Com::start();
+        let checked = if self.waits {
+            self.check_again()
+        } else {
+            Ok(())
+        };
+        let result = checked.and_then(|()| match self.task {
+            Task::Recycle(items) => recycle(&items, &self.ids, desk),
+            Task::Destroy(items) => destroy(&items, &self.ids, desk),
+            Task::Copy(items, to) => transfer(&items, &to, false, desk),
+            Task::Move(items, to) => transfer(&items, &to, true, desk),
+            Task::Paste(to) => paste(self.pasted, &to, desk),
+            Task::Rename(item, name) => rename(&item, &name, desk),
+            Task::NewFolder(at) => new_folder(&at, desk),
+            // Every step knows the numbers of its items and compares them itself.
+            Task::Back(step) => back(step, desk),
+        });
+        result.unwrap_or_else(Done::nothing)
+    }
+
+    /// Whether everything is still the same after waiting.
+    fn check_again(&self) -> std::result::Result<(), String> {
+        let (items, to) = match &self.task {
+            Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+            Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
+            Task::Paste(to) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+            _ => return Ok(()),
+        };
+        check_same(items, &self.ids)?;
+        match to {
+            Some(to) if id_of(to) != self.to => Err(NO_FOLDER.into()),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+fn run(task: Task, desk: &Desk) -> Done {
+    ready(task, false).run(desk)
 }
 
 /// The error is what to tell the person.
@@ -318,6 +385,16 @@ fn outermost(items: &[Item]) -> Vec<Item> {
 
 fn look_at_all(items: &[Item]) -> std::result::Result<(), String> {
     items.iter().try_for_each(|i| look(i).map(|_| ()))
+}
+
+/// Makes sure that items are still the very same ones, and not others with their names.
+fn check_same(items: &[Item], ids: &[Option<Id>]) -> std::result::Result<(), String> {
+    look_at_all(items)?;
+    let mut all = items.iter().zip(ids);
+    match all.find(|(i, id)| id_of(&i.path) != **id) {
+        Some((i, _)) => Err(about(CHANGED, &i.path)),
+        None => Ok(()),
+    }
 }
 
 /// Folders that nobody wants to lose by accident, and those on the way to them.
@@ -766,20 +843,16 @@ fn delete_now(items: &[&Item], desk: &Desk) -> std::result::Result<Report, Strin
     delete_op(items, FOF_NOCONFIRMATION, desk)
 }
 
-fn destroy(items: &[Item], desk: &Desk) -> Outcome {
-    look_at_all(items)?;
-    let items = &outermost(items)[..];
+fn destroy(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
+    look_at_all(asked)?;
+    let items = &outermost(asked)[..];
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
-    let ids: Vec<_> = items.iter().map(|i| id_of(&i.path)).collect();
     if !(desk.ask)(&question(DESTROY_ONE, DESTROY_MANY, &all)) {
         return Ok(Done::default());
     }
     // The question may have been there for an hour.
-    look_at_all(items)?;
-    if let Some((i, _)) = (items.iter().zip(ids)).find(|(i, id)| id_of(&i.path) != *id) {
-        return Err(about(CHANGED, &i.path));
-    }
+    check_same(asked, ids)?;
     let report = delete_now(&all, desk)?;
     let gone: Vec<_> = items.iter().filter(|i| !exists(&i.path)).collect();
     let mut done = Done {
@@ -828,12 +901,21 @@ fn asks_before_bin() -> bool {
     state._bitfield1 & 4 == 0
 }
 
-/// Moves items to the Recycle Bin. Returns those that cannot go there, untouched.
+/// What came of moving items to the Recycle Bin.
+struct Binning<'a> {
+    /// Those that cannot go there, untouched.
+    cannot: Vec<&'a Item>,
+    report: Report,
+    /// Why it ended early, after others were moved already.
+    trouble: Option<String>,
+}
+
+/// Moves items to the Recycle Bin. After an error, nothing has been moved.
 fn to_bin<'a>(
     items: &[&'a Item],
     desk: &Desk,
     bin: &mut Bin,
-) -> std::result::Result<(Vec<&'a Item>, Report), String> {
+) -> std::result::Result<Binning<'a>, String> {
     // The warning is for whatever Windows would still delete for good.
     let mut flags = FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_WANTNUKEWARNING;
     if !asks_before_bin() {
@@ -843,10 +925,17 @@ fn to_bin<'a>(
     let mut report = delete_op(items, flags, desk)?;
     bin.learn(items, &report);
     let mut cannot = Vec::new();
+    let mut trouble = None;
     if report.refused.is_some() {
         // One that has no way into it stopped all that came later. Now one by one.
         for item in items.iter().filter(|i| exists(&i.path)) {
-            let one = delete_op(&[item], flags, desk)?;
+            let one = match delete_op(&[item], flags, desk) {
+                Ok(one) => one,
+                Err(why) => {
+                    trouble = Some(why);
+                    break;
+                }
+            };
             bin.learn(&[item], &one);
             if one.refused.is_some() {
                 cannot.push(*item);
@@ -857,22 +946,52 @@ fn to_bin<'a>(
             report = one;
         }
     }
-    Ok((cannot, report))
+    Ok(Binning {
+        cannot,
+        report,
+        trouble,
+    })
 }
 
-fn recycle(items: &[Item], desk: &Desk) -> Outcome {
-    look_at_all(items)?;
-    let items = &outermost(items)[..];
+/// Something went wrong when some items may already be in the Recycle Bin.
+fn stopped_by(why: String, gone: usize, wanted: usize) -> String {
+    match gone {
+        0 => why,
+        _ => fill(&fill(REST_STAYED, gone), wanted),
+    }
+}
+
+fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
+    look_at_all(asked)?;
+    let items = &outermost(asked)[..];
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
     let mut bin = Bin::default();
-    let (cannot, mut report) = to_bin(&all, desk, &mut bin)?;
-    if !cannot.is_empty() && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot)) {
-        for item in &cannot {
-            look(item)?;
+    // From here on some may be in the Recycle Bin, and whatever fails, that must not be forgotten.
+    let Binning {
+        cannot,
+        mut report,
+        mut trouble,
+    } = to_bin(&all, desk, &mut bin)?;
+    if trouble.is_none()
+        && !cannot.is_empty()
+        && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot))
+    {
+        // As in `destroy`, the question may have been there for an hour.
+        let known: HashMap<&Path, Option<Id>> = asked
+            .iter()
+            .map(|i| &*i.path)
+            .zip(ids.iter().copied())
+            .collect();
+        let same: Vec<Item> = cannot.iter().map(|i| (*i).clone()).collect();
+        let ids: Vec<_> = same.iter().map(|i| known[&*i.path]).collect();
+        match check_same(&same, &ids).and_then(|()| delete_now(&cannot, desk)) {
+            Ok(last) => {
+                bin.learn(&cannot, &last);
+                report = last;
+            }
+            Err(why) => trouble = Some(why),
         }
-        report = delete_now(&cannot, desk)?;
-        bin.learn(&cannot, &report);
     }
     let gone = items.iter().filter(|i| !exists(&i.path));
     let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
@@ -883,6 +1002,9 @@ fn recycle(items: &[Item], desk: &Desk) -> Outcome {
         .filter(|_| !refused_all);
     if bin.lost > 0 && !bin.binned.is_empty() && done.message.is_none() {
         done.message = Some(fill(&fill(FOR_GOOD, bin.lost), items.len()));
+    }
+    if let Some(why) = trouble {
+        done.message = Some(stopped_by(why, changes.len(), items.len()));
     }
     done.changes = changes;
     match bin.binned {
@@ -948,13 +1070,14 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let wanted = twins.len() + others.len();
     let mut results = Vec::new();
     let mut last = None;
+    let mut failed = false;
     let beside = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
     for (group, flags) in [(others, Default::default()), (twins, beside)] {
         if group.is_empty() || last.as_ref().is_some_and(|r: &Report| r.stopped) {
             continue;
         }
         let given: Vec<&Path> = group.iter().map(|i| i.path.as_path()).collect();
-        let report = perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
+        let performed = perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
             let folder = bind(to)?;
             for path in &given {
                 let item = bind(path)?;
@@ -968,7 +1091,16 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
                 added.map_err(said)?;
             }
             Ok(())
-        })?;
+        });
+        let report = match performed {
+            Ok(report) => report,
+            Err(why) if results.is_empty() => return Err(why),
+            // The first group is there already and can be undone.
+            Err(_) => {
+                failed = true;
+                break;
+            }
+        };
         let mut told = report.done();
         // Between drives Windows does not always say it, so what counts is what is where.
         if moving {
@@ -995,7 +1127,10 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         .filter(|(from, _)| !moving || !exists(from))
         .collect();
     let mut done = Done {
-        message: last.and_then(|r| r.message(results.len(), wanted)),
+        message: match failed {
+            true => Some(fill(&fill(STOPPED, results.len()), wanted)),
+            false => last.and_then(|r| r.message(results.len(), wanted)),
+        },
         ..Done::default()
     };
     let mut places = HashSet::new();
@@ -1027,10 +1162,8 @@ fn has_link(folder: &Path) -> bool {
     })
 }
 
-fn paste(to: &Path, desk: &Desk) -> Outcome {
-    let Some(files) = clipboard::files() else {
-        return Err(NO_FILES.into());
-    };
+fn on_clipboard() -> Option<(Vec<Item>, clipboard::Files)> {
+    let files = clipboard::files()?;
     let mut items = Vec::new();
     for path in &files.paths {
         // That a path looks right is checked before anything is done with it.
@@ -1040,6 +1173,11 @@ fn paste(to: &Path, desk: &Desk) -> Outcome {
             folder,
         });
     }
+    Some((items, files))
+}
+
+fn paste(pasted: Option<(Vec<Item>, clipboard::Files)>, to: &Path, desk: &Desk) -> Outcome {
+    let (items, files) = pasted.ok_or(NO_FILES)?;
     let done = transfer(&items, to, files.cut, desk)?;
     if files.cut && done.message.is_none() {
         files.used_up();
@@ -1245,13 +1383,18 @@ fn back(step: Step, desk: &Desk) -> Outcome {
             check_protected(&items)?;
             let refs: Vec<&Item> = items.iter().collect();
             let mut bin = Bin::default();
-            let (cannot, report) = to_bin(&refs, desk, &mut bin)?;
+            let Binning {
+                cannot,
+                report,
+                trouble,
+            } = to_bin(&refs, desk, &mut bin)?;
             let gone = items.iter().filter(|i| !exists(&i.path));
             let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
             let mut done = Done {
-                message: match cannot.is_empty() {
-                    true => report.message(changes.len(), items.len()),
-                    false => Some(UNDO_NO_BIN.into()),
+                message: match trouble {
+                    Some(why) => Some(stopped_by(why, changes.len(), items.len())),
+                    None if cannot.is_empty() => report.message(changes.len(), items.len()),
+                    None => Some(UNDO_NO_BIN.into()),
                 },
                 changes,
                 ..Done::default()

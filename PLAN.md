@@ -506,6 +506,18 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
   was pulled out during a move. `src/win/progress.rs` hides it as soon as nothing is going on any more. While two operations run at
   once it stays visible until both are done, so there the crash may still be possible.
 
+**Next version (after 0.7.0): one after the other, for now**
+
+- **Decision of the person: "Yes, the second job can wait for now, later this will need to change."** So copying, moving, deleting and undoing go one
+  after the other, which also keeps the crash above from happening. New names and new folders start at once. A message says that something waits.
+- **Later several operations must run at the same time.** The likely way is a separate process for each, so that Windows shows a window for each and a crash
+  in one does not end the explorer. The queue is only in `src/turns.rs` and the part "Starting" of `works.rs`, so that it can be replaced without touching `files.rs`.
+- **What waits is fixed when the key is pressed:** the items, the folder they go to and what was on the clipboard, with the number Windows gives each file. When its
+  turn comes all of that is compared, and if anything is another one, nothing is done and it says so. The question before deleting permanently also comes only then.
+- **Esc cancels what waits last**, and so does Ctrl+Z when that was asked for last. If the last thing still goes on, Ctrl+Z waits for it and then undoes exactly that.
+- **Fixed in deleting:** a file that takes the place of another while the program asks about a place without a Recycle Bin is not deleted; and what already went to the
+  Recycle Bin can be undone whatever fails after that. The same holds for copies made in two steps.
+
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
 - Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.
