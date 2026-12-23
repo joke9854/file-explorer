@@ -768,49 +768,6 @@ fn where_there_is_no_bin() {
     assert!(matches!(done.undo, Some((Step::Never(_), _))));
 }
 
-fn attributes(folder: &Path) -> Vec<(std::ffi::OsString, u32)> {
-    let one = |e: std::io::Result<fs::DirEntry>| {
-        let e = e.unwrap();
-        (e.file_name(), e.metadata().unwrap().file_attributes())
-    };
-    fs::read_dir(folder).unwrap().map(one).collect()
-}
-
-/// Only tells what Windows does with long paths.
-#[test]
-fn what_windows_makes_of_long_paths() {
-    let room = Room::new("explore");
-    let _com = Com::start();
-    let mut path = room.path("in");
-    for i in 0..6 {
-        path.push(format!(
-            "a folder with a rather long name, number {i} of six"
-        ));
-        fs::create_dir_all(&path).unwrap();
-        let parent = shell::item(path.parent().unwrap());
-        let name = HSTRING::from(path.file_name().unwrap());
-        let step: Result<IShellItem> =
-            parent.and_then(|p| unsafe { SHCreateItemFromRelativeName(&p, &name, None) });
-        let whole = shell::item(&path);
-        let long = shell::item(Path::new(&format!(r"\\?\{}", path.display())));
-        let len = |i: &Result<IShellItem>| match i {
-            Ok(i) => {
-                let parsing = unsafe { i.GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING) };
-                let parsing = parsing.map(|n| unsafe { n.as_wide() }.len());
-                format!("{:?} {parsing:?}", path_of(i).map(|p| p.as_os_str().len()))
-            }
-            Err(e) => format!("{e}"),
-        };
-        let n = path.as_os_str().len();
-        println!(
-            "    {n}: step {} whole {} long {}",
-            len(&step),
-            len(&whole),
-            len(&long)
-        );
-    }
-}
-
 /// A small extra drive, which `scripts/files.ps1` makes.
 #[test]
 fn a_small_drive() {
@@ -843,22 +800,24 @@ fn a_small_drive() {
     room.write("in/folder/a.txt", "one");
     room.junction("in/folder/link", "around");
     let before = room.all("in");
+    let done = run(
+        Task::Move(vec![room.item("in/folder")], other.clone()),
+        &quiet(),
+    );
+    assert!(done.message.unwrap().contains("link") && done.changes.is_empty());
+    assert_eq!(room.all("in"), before);
+    fs::remove_dir(room.path("in/folder/link")).unwrap();
+    let before = room.all("in");
     let (done, _) = run_closing(
         Task::Move(vec![room.item("in/folder")], other.clone()),
         &quiet(),
     );
-    println!(
-        "    moved with a link in it: in {:?}, there {:?}",
-        room.all("in"),
-        attributes(&other.join("folder"))
-    );
-    if !done.changes.is_empty() && done.message.is_none() {
-        let (back, _) = run_closing(Task::Back(done.undo.unwrap().0), &quiet());
-        println!(
-            "    and back: {back:?}\n    before {before:?}\n    now {:?}",
-            room.all("in")
-        );
-    }
+    assert_eq!(done.changes.len(), 1, "moved to another drive");
+    assert!(room.names("in").is_empty() && other.join("folder/a.txt").exists());
+    let (back, _) = run_closing(Task::Back(done.undo.unwrap().0), &quiet());
+    good(&back);
+    assert_eq!(room.all("in"), before);
+    assert!(back.undo.is_some());
     // Too large for the Recycle Bin of so small a drive.
     fs::write(room.path("in/big.bin"), vec![7; 40 << 20]).unwrap();
     let asked = Arc::default();

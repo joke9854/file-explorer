@@ -3448,7 +3448,7 @@ impl App {
 
     fn bench_end(&mut self) -> bool {
         if let Some(b) = self.bench.take() {
-            let _ = std::fs::write(&b.output, b.report);
+            store::report(&b.output, &b.report);
         }
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         false

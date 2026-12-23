@@ -1,0 +1,92 @@
+//! Only one place in the program may change the files of the person: `src/win/files.rs`. This looks
+//! through the source, so that nobody adds a second one without noticing.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Whatever can create, change, move or delete files.
+const CHANGES: [&str; 32] = [
+    "fs::write",
+    "fs::remove",
+    "fs::rename",
+    "fs::create",
+    "fs::copy",
+    "fs::hard_link",
+    "fs::soft_link",
+    "fs::set_permissions",
+    "File::create",
+    "File::options",
+    "OpenOptions",
+    "set_len",
+    "set_times",
+    "symlink_file",
+    "symlink_dir",
+    "DirBuilder",
+    "DeleteFile",
+    "MoveFile",
+    "CopyFile",
+    "ReplaceFile",
+    "RemoveDirectory",
+    "CreateDirectory",
+    "SetFileAttributes",
+    "SetFileInformationByHandle",
+    "SetFileTime",
+    "IFileOperation",
+    "SHFileOperation",
+    "SHEmptyRecycleBin",
+    "InvokeCommand",
+    "GENERIC_WRITE",
+    "FILE_GENERIC_WRITE",
+    "STGM_WRITE",
+];
+
+fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            sources(&path, all);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            all.push(path);
+        }
+    }
+}
+
+/// The lines of a file that are neither comments nor tests.
+fn code(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let end = text.find("#[cfg(test)]\nmod tests {");
+    let text = &text[..end.unwrap_or(text.len())];
+    let lines = text.lines().map(str::trim);
+    let lines = lines.filter(|l| !l.starts_with("//"));
+    lines.map(str::to_owned).collect()
+}
+
+#[test]
+fn only_one_place_changes_files() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&src, &mut all);
+    assert!(all.len() > 30, "the source was not found");
+    let mut found_there = 0;
+    for path in all {
+        let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
+        let name = name.replace('\\', "/");
+        // The tests of that place only work in folders of their own.
+        if name == "win/files/tests.rs" {
+            continue;
+        }
+        for line in code(&path) {
+            let changes = CHANGES.iter().any(|c| line.contains(c));
+            match name.as_str() {
+                "win/files.rs" => found_there += usize::from(changes),
+                // The settings of the program itself, and the report of a measurement.
+                "win/store.rs" => {}
+                _ => assert!(!changes, "{name} may not change files: {line}"),
+            }
+            // And only the window may ask that place to do something.
+            let asks = line.contains("files::run");
+            assert!(!asks || name == "win/works.rs", "{name}: {line}");
+        }
+    }
+    assert!(found_there > 0, "this test no longer finds anything");
+}

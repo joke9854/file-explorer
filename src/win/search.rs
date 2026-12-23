@@ -31,6 +31,16 @@ pub fn without_limit(path: &[u16]) -> Vec<u16> {
     }
 }
 
+/// The other way round: the path as people know it.
+pub fn with_limit(path: &[u16]) -> Vec<u16> {
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    if let Some(share) = path.strip_prefix(&*units(r"\\?\UNC\")) {
+        [&*units(r"\\"), share].concat()
+    } else {
+        path.strip_prefix(&*units(r"\\?\")).unwrap_or(path).to_vec()
+    }
+}
+
 /// A folder on a drive, to be searched with everything below it.
 pub struct Disk {
     /// Ends in a backslash.

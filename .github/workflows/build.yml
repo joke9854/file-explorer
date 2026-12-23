@@ -49,15 +49,20 @@ jobs:
   files:
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [module, window]
     steps:
       - uses: actions/checkout@v7
-      - run: cargo build --locked
+      - if: matrix.part == 'window'
+        run: cargo build --locked
       - name: Change files on real Windows
         shell: pwsh
-        run: ./scripts/files.ps1
+        run: ./scripts/files.ps1 ${{ matrix.part }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: files-pictures
+          name: files-${{ matrix.part }}
           path: out/
           if-no-files-found: ignore

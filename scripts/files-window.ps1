@@ -1,0 +1,319 @@
+# Changes files in the real window, with keys and mouse, and looks at the disk after each step.
+# Loaded by files.ps1, which makes and removes the folder and the small drive.
+. "$PSScriptRoot/window.ps1"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+
+$play = "$root\play"
+$other = "$root\other"
+$around = "$root\around"
+New-Item -ItemType Directory $play, $other, $around, "$play\folder\deep", "$around\kept" | Out-Null
+foreach ($n in 'apple', 'banana', 'cherry', 'damson', 'elder') { "text of $n" | Set-Content "$play\$n.txt" }
+'in the folder' | Set-Content "$play\folder\inside.txt"
+'far below' | Set-Content "$play\folder\deep\far.txt"
+'never touched' | Set-Content "$around\kept\file.txt"
+New-Item -ItemType Junction "$play\folder\link" -Target $around | Out-Null
+# Every file with its contents, so that a lost, changed or moved one is noticed.
+function Look($folder) {
+    $options = [IO.EnumerationOptions]@{ RecurseSubdirectories = $true; AttributesToSkip = 'ReparsePoint' }
+    @([IO.Directory]::GetFileSystemEntries($folder, '*', $options) | Sort-Object | ForEach-Object {
+        $text = if ([IO.File]::Exists($_)) { (Get-FileHash $_).Hash }
+        "$($_.Substring($folder.Length)) $text"
+    }) -join "`n"
+}
+$aroundBefore = Look $around
+# Only ever acts in a folder of this test: the title says where the window is.
+function In($folder) {
+    $app.Refresh()
+    if ($app.MainWindowTitle -ne (Split-Path $folder -Leaf) -or -not $folder.StartsWith($root) -and $folder -ne 'V:\') {
+        throw "The window is in '$($app.MainWindowTitle)' and not in $folder"
+    }
+}
+function Until($condition, $what, $seconds = 10) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        if (& $condition) { "ok: $what"; return }
+        Start-Sleep -Milliseconds 100
+    }
+    Check $false $what
+}
+function Same($folder, $was, $what) { Until { (Look $folder) -eq $was } $what }
+# The windows of Windows itself, which ask what to do. They belong to the program, or are its own.
+function Dialogs {
+    $mine = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $app.Id)
+    $all = [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $mine)
+    foreach ($w in $all) {
+        if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w }
+        foreach ($c in $w.FindAll('Children', [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Window))) { $c }
+    }
+}
+function Asked($what) {
+    Until { @(Dialogs).Count -gt 0 } $what
+    Start-Sleep -Milliseconds 500
+}
+# Presses a button whose text starts like this.
+function Answer($text, $what) {
+    $end = (Get-Date).AddSeconds(8)
+    $any = [Windows.Automation.Condition]::TrueCondition
+    while ((Get-Date) -lt $end) {
+        $seen = foreach ($d in Dialogs) {
+            foreach ($e in $d.FindAll('Descendants', $any)) {
+                $pattern = $null
+                if ($e.Current.Name -like "$text*" -and $e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                    $pattern.Invoke()
+                    Start-Sleep -Milliseconds 500
+                    "ok: $what"
+                    return
+                }
+                "$($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'"
+            }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    Check $false "$what, among: $($seen -join ', ')"
+}
+# Going somewhere without using the clipboard.
+function GoToKeeping($folder) {
+    Send '^l'
+    Send ($folder -replace '[+^%~(){}\[\]]', '{$0}')
+    Send '{ENTER}'
+    Expect (Split-Path $folder -Leaf) 'go on'
+}
+
+$settings = "$root\settings\settings.txt"
+Start-App "`"$play`""
+Expect 'play' 'start'
+$all = Look $play
+
+# To the Recycle Bin and back, one item and then several.
+Send 'banana'
+In $play
+Send '{DEL}'
+Until { -not (Test-Path "$play\banana.txt") } 'Del takes a file away'
+Shot 'files-deleted'
+Send '^z'
+Same $play $all 'Ctrl+Z brings it back'
+Send '^y'
+Until { -not (Test-Path "$play\banana.txt") } 'Ctrl+Y takes it away again'
+Send '^z'
+Same $play $all 'and back'
+Start-Sleep 1
+Send '{ESC}'
+Send '{HOME}'
+Send '+{RIGHT}'
+Send '+{RIGHT}'
+Shot 'files-several'
+In $play
+Send '{DEL}'
+Until { -not (Test-Path "$play\folder") -and -not (Test-Path "$play\apple.txt") -and -not (Test-Path "$play\banana.txt") } 'three items at once'
+Check ((Look $around) -eq $aroundBefore) 'what a junction leads to is still there'
+Send '^z'
+Same $play $all 'all three are back'
+Start-Sleep 1
+
+# Permanently: the question comes first, and Enter means no.
+Send 'cherry'
+In $play
+Send '+{DEL}'
+Asked 'Shift+Del asks'
+Shot 'files-permanently'
+Send '{ENTER}'
+Start-Sleep 1
+Check (Test-Path "$play\cherry.txt") 'Enter means no'
+Send '+{DEL}'
+Asked 'it asks again'
+Send '{ESC}'
+Start-Sleep 1
+Check (Test-Path "$play\cherry.txt") 'Esc means no'
+Send '+{DEL}'
+Asked 'and again'
+Answer 'Yes' 'the answer yes'
+Until { -not (Test-Path "$play\cherry.txt") } 'yes deletes permanently'
+$all = Look $play
+
+# Renaming: the extension stays, wrong and taken names change nothing.
+Send '{ESC}'
+Send 'damson'
+In $play
+Send '{F2}'
+Shot 'files-rename'
+Send 'plum'
+Send '{DEL}'
+Send '{ENTER}'
+Until { Test-Path "$play\plum.txt" } 'a new name' 3
+Get-ChildItem $play -Name
+Send '^z'
+Same $play $all 'the old name is back'
+Start-Sleep 1
+Send '{F2}'
+Send 'elder'
+Send '{ENTER}'
+Start-Sleep 1
+Shot 'files-taken'
+Send '{ESC}'
+Check ((Look $play) -eq $all) 'a name that is taken replaces nothing'
+Send '{F2}'
+Send 'a:b'
+Send '{ENTER}'
+Shot 'files-wrong-name'
+Send '{ESC}'
+Check ((Look $play) -eq $all) 'a name that is not possible'
+Send '{F2}'
+Send 'DAMSON'
+Send '{ENTER}'
+Until { (Get-ChildItem $play -Name) -ccontains 'DAMSON.txt' } 'only capital letters'
+Send '^z'
+Until { (Get-ChildItem $play -Name) -ccontains 'damson.txt' } 'and small ones again'
+Start-Sleep 1
+
+# Where something is typed, the keys for files only work on the text.
+Send 'elder'
+Send '^f'
+Send 'eld'
+Send '{HOME}{DEL}'
+Send '^a{DEL}'
+Send '+{DEL}'
+Send '{F2}'
+Send '^z'
+Start-Sleep 1
+Check ((Look $play) -eq $all -and @(Dialogs).Count -eq 0) 'keys in the search box change no files'
+Send '{ESC}'
+Send '{ESC}'
+Send 'elder'
+Send '^l'
+Send '{DEL}'
+Send '+{DEL}'
+Start-Sleep 1
+Send '{ESC}'
+Check ((Look $play) -eq $all -and @(Dialogs).Count -eq 0) 'nor in the path bar'
+
+# A new folder, named and entered.
+In $play
+Send '^+n'
+Start-Sleep 1
+Shot 'files-new-folder'
+Send 'fresh'
+Send '{ENTER}'
+Until { Test-Path "$play\fresh" } 'a new folder with its name'
+Start-Sleep 1
+Send '{ENTER}'
+Expect 'fresh' 'it is selected and opens'
+Send '%{LEFT}'
+Expect 'play' 'back'
+Send '^z'
+Send '^z'
+Until { (Look $play) -eq $all } 'undoing the name and then the folder'
+
+# Copying and moving, with the clipboard that all programs share.
+Send '{ESC}'
+Send 'apple'
+Send '^c'
+$list = [Windows.Forms.Clipboard]::GetFileDropList()
+Check ($list.Count -eq 1 -and $list[0] -eq "$play\apple.txt") 'other programs can paste it'
+Send '^v'
+Until { @(Get-ChildItem "$play\apple*").Count -eq 2 } 'a copy in the same folder'
+Get-ChildItem "$play\apple*" -Name
+Start-Sleep 1
+Send '^z'
+Same $play $all 'the copy is gone again'
+GoTo $other 'other'
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@("$play\apple.txt", "$play\folder"))
+In $other
+Send '^v'
+Until { (Test-Path "$other\apple.txt") -and (Test-Path "$other\folder\deep\far.txt") } 'files from another program'
+Start-Sleep 1
+Check ((Look $play) -eq $all) 'copying leaves the originals'
+Check ((Look $around) -eq $aroundBefore) 'and what a junction leads to'
+# Something with this name is there now, with other contents.
+'other text' | Set-Content "$other\apple.txt"
+Start-Sleep 1
+$others = Look $other
+foreach ($way in 'Esc', 'Skip', 'Replace') {
+    [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@("$play\apple.txt"))
+    In $other
+    Send '^v'
+    Asked "a name that is taken: Windows asks ($way)"
+    Shot "files-conflict-$way"
+    if ($way -eq 'Esc') { Send '{ESC}' } else { Answer $way "the answer '$way'" }
+    Start-Sleep 1
+    if ($way -eq 'Replace') {
+        Until { (Get-Content "$other\apple.txt") -eq 'text of apple' } 'replaced when told to'
+    } else {
+        Check ((Look $other) -eq $others) "'$way' replaces nothing"
+    }
+    Check ((Look $play) -eq $all) "the original is still there ($way)"
+}
+Send '^z'
+Start-Sleep 1
+Shot 'files-no-undo'
+Check ((Get-Content "$other\apple.txt") -eq 'text of apple') 'replacing cannot be undone, and says so'
+
+# Cut and paste, and back.
+GoTo $play 'play'
+Send 'elder'
+Send '^x'
+Shot 'files-cut'
+$effect = [Windows.Forms.Clipboard]::GetDataObject().GetData('Preferred DropEffect')
+Check ($effect.ReadByte() -eq 2) 'other programs see that it was cut'
+GoToKeeping $other
+In $other
+Send '^v'
+Until { (Test-Path "$other\elder.txt") -and -not (Test-Path "$play\elder.txt") } 'cut and pasted'
+Start-Sleep 1
+Check (-not [Windows.Forms.Clipboard]::ContainsFileDropList()) 'the clipboard does not lead to where it was'
+Send '^z'
+Same $play $all 'moved back'
+
+# The window can be used while many files are copied, and closes only afterwards.
+$many = "$root\many"
+New-Item -ItemType Directory $many | Out-Null
+foreach ($n in 1..1500) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
+$manyBefore = Look $many
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
+In $other
+Send '^v'
+Start-Sleep 2
+Send '%{UP}'
+$name = Split-Path $root -Leaf
+Expect $name 'the window works while files are copied'
+Shot 'files-busy'
+$app.CloseMainWindow() | Out-Null
+Start-Sleep 1
+Check (-not $app.HasExited) 'it does not close in the middle'
+Shot 'files-closing'
+$pulse.at = [DateTime]::UtcNow.AddSeconds(60)
+Check ($app.WaitForExit(90000) -and $app.ExitCode -eq 0) 'it closes when all is copied'
+Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) 'all files were copied'
+
+# A drive that is taken away in the middle of moving something to it.
+Start-App "V:\"
+Expect 'V:' 'the small drive'
+New-Item -ItemType Directory "$root\large" | Out-Null
+foreach ($n in 1..60) { [IO.File]::WriteAllBytes("$root\large\$n.bin", [byte[]]::new(1MB)) }
+$large = Look "$root\large"
+$moving = [Windows.Forms.DataObject]::new()
+$moving.SetFileDropList([Collections.Specialized.StringCollection]@("$root\large"))
+$moving.SetData('Preferred DropEffect', [IO.MemoryStream]::new([byte[]](2, 0, 0, 0)))
+[Windows.Forms.Clipboard]::SetDataObject($moving, $true)
+Send '^v'
+Until { Test-Path 'V:\large\*' } 'the first files arrive'
+$pulse.at = [DateTime]::UtcNow.AddSeconds(30)
+$there = @(Get-ChildItem 'V:\large' -Name)
+Disk "select vdisk file=`"$disk`"", 'detach vdisk'
+$attached = $false
+Start-Sleep 3
+Shot 'files-drive-gone'
+foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
+$left = @(Get-ChildItem "$root\large" -Name)
+"$($left.Count) of 60 are still where they were; $($there.Count) had arrived just before"
+Disk "select vdisk file=`"$disk`"", 'attach vdisk'
+$attached = $true
+Start-Sleep 2
+$now = @(Get-ChildItem 'V:\large' -Name -ErrorAction Ignore)
+$lost = 1..60 | ForEach-Object { "$_.bin" } | Where-Object { $_ -notin $left -and $_ -notin $now }
+Check (-not $lost) "no file is lost when the drive goes away: $($lost -join ', ')"
+$short = @(Get-ChildItem 'V:\large' -ErrorAction Ignore | Where-Object { $_.Length -ne 1MB -and $_.Name -notin $left })
+Check (-not $short) "and none is cut short: $($short.Name -join ', ')"
+foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}' } }
+Stop-App 'after the drive went away'
+Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'

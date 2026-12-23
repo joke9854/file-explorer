@@ -87,6 +87,11 @@ impl Store {
     }
 }
 
+/// What `--bench` measured, in the file that was named for it.
+pub fn report(path: &Path, text: &str) {
+    let _ = std::fs::write(path, text);
+}
+
 fn read(path: &Path) -> Option<String> {
     let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST);
     small.then(|| std::fs::read_to_string(path).ok()).flatten()

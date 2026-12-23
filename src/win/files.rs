@@ -100,8 +100,6 @@ pub struct Binned {
     was: PathBuf,
     /// The file in the Recycle Bin, which has a made-up name there.
     bin: PathBuf,
-    /// The same as the shell knows it. Only by this, its note there goes away when it comes back.
-    list: Vec<u8>,
     id: Id,
 }
 
@@ -160,6 +158,8 @@ const PROTECTED: &str =
 const INTO_ITSELF: &str = "“{}” cannot be put into itself. Nothing was done.";
 const LINK: &str = "“{}” only leads to a folder somewhere else. Such links can be renamed, deleted or moved on \
 the same drive, but not copied. Nothing was done.";
+const LINK_INSIDE: &str = "“{}” is or contains a link to somewhere else, which Windows would lose on the way to another \
+drive. Copying works. Nothing was done.";
 const NO_FOLDER: &str = "The folder to put it in is no longer there. Nothing was done.";
 const NO_FILES: &str = "There are no files on the clipboard.";
 const ALREADY_HERE: &str = "It is already in this folder.";
@@ -359,8 +359,9 @@ fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
     Ok(())
 }
 
-/// The path of something in the shell, if it is a file or folder.
-fn path_of(item: &IShellItem) -> Option<PathBuf> {
+/// The path of something in the shell, if it is a file or folder. In very long ones, the shell
+/// writes names in the short form of old times (`AFOLDE~1`).
+fn shell_path(item: &IShellItem) -> Option<PathBuf> {
     unsafe {
         let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = PathBuf::from(os_string(name.as_wide()));
@@ -369,25 +370,43 @@ fn path_of(item: &IShellItem) -> Option<PathBuf> {
     }
 }
 
-/// How the shell itself remembers one of its things. This can be kept, unlike the thing.
-fn list_of(item: &IShellItem) -> Option<Vec<u8>> {
-    unsafe {
-        let list = SHGetIDListFromObject(item).ok()?;
-        let size = ILGetSize(Some(list)) as usize;
-        let bytes = std::slice::from_raw_parts(list.cast::<u8>(), size).to_vec();
-        ILFree(Some(list));
-        Some(bytes)
-    }
+/// The path of something in the shell with its real names.
+fn path_of(item: &IShellItem) -> Option<PathBuf> {
+    shell_path(item).map(|path| long_names(&path).unwrap_or(path))
 }
 
-/// Something in the Recycle Bin. The error says that it is not what it was.
-fn bind_binned(b: &Binned) -> std::result::Result<IShellItem, String> {
-    // What `list_of` gave ends with two zeros, as it must.
-    let item: Result<IShellItem> = unsafe { SHCreateItemFromIDList(b.list.as_ptr().cast()) };
-    let right = |item: &IShellItem| path_of(item).is_some_and(|p| folded(&p) == folded(&b.bin));
-    item.ok()
-        .filter(right)
-        .ok_or_else(|| about(UNDO_CHANGED, &b.was))
+fn long_names(path: &Path) -> Option<PathBuf> {
+    let path = wide(path.as_os_str());
+    if !path.contains(&(b'~' as u16)) {
+        return None;
+    }
+    let mut from = search::without_limit(&path);
+    from.push(0);
+    let mut long = vec![0; 32768];
+    let len = unsafe { GetLongPathNameW(PCWSTR(from.as_ptr()), Some(&mut long)) } as usize;
+    let long = long.get(..len).filter(|l| !l.is_empty())?;
+    Some(os_string(search::with_limit(long).as_ref()).into())
+}
+
+/// Things in the Recycle Bin the way the bin itself lists them, by their paths. Only when those are
+/// moved out, their notes about where they were go away too.
+fn in_bin(wanted: &HashSet<Vec<u16>>) -> Result<HashMap<Vec<u16>, IShellItem>> {
+    let mut found = HashMap::new();
+    unsafe {
+        let bin: IShellItem =
+            SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
+        let all: IEnumShellItems = bin.BindToHandler(None, &BHID_EnumItems)?;
+        while found.len() < wanted.len() {
+            let (mut next, mut count) = ([None], 0);
+            all.Next(&mut next, Some(&mut count))?;
+            let [Some(item)] = next else { break };
+            let path = shell_path(&item).map(|p| folded(&p));
+            if let Some(path) = path.filter(|p| wanted.contains(p)) {
+                found.insert(path, item);
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn folded(path: &Path) -> Vec<u16> {
@@ -416,25 +435,22 @@ struct Event {
     from: Option<PathBuf>,
     /// Where it is now, or its place in the Recycle Bin.
     to: Option<PathBuf>,
-    /// The same as the shell knows it.
-    id: Option<Vec<u8>>,
     result: HRESULT,
 }
 
-/// Whether Windows did what it was told to do with a file, and it was not left out.
-fn done(result: HRESULT) -> bool {
-    let skipped = [
-        COPYENGINE_S_USER_IGNORED,
-        COPYENGINE_S_USER_RETRY,
-        COPYENGINE_S_NOT_HANDLED,
-    ];
-    result.is_ok() && !skipped.contains(&result)
+/// Whether Windows did what it was told to do with a file, and it was not left out. `None` for a
+/// folder that Windows takes apart into what is in it.
+fn done(result: HRESULT) -> Option<bool> {
+    let skipped = [COPYENGINE_S_USER_IGNORED, COPYENGINE_S_USER_RETRY];
+    (result != COPYENGINE_S_NOT_HANDLED).then(|| result.is_ok() && !skipped.contains(&result))
 }
 
 #[derive(Debug, Default)]
 struct Notes {
     /// The items that were given, to tell them from what is in them.
     given: HashSet<Vec<u16>>,
+    /// Those of them that the shell calls something else, by that.
+    other: HashMap<Vec<u16>, PathBuf>,
     events: Vec<Event>,
     /// This would have been deleted for good instead of going to the Recycle Bin.
     refused: Option<PathBuf>,
@@ -453,22 +469,16 @@ struct Sink {
 impl Sink {
     fn note(&self, from: Option<PathBuf>, to: Ref<IShellItem>, result: HRESULT) {
         let mut notes = self.notes.lock().unwrap();
+        let from = from.map(|f| notes.other.get(&folded(&f)).cloned().unwrap_or(f));
         if from
             .as_ref()
             .is_none_or(|f| notes.given.contains(&folded(f)))
         {
-            let id = to.as_ref().and_then(list_of);
             let to = to.as_ref().and_then(path_of);
-            notes.events.push(Event {
-                from,
-                to,
-                id,
-                result,
-            });
-        } else if done(result) {
-            notes.inside.0 += 1;
-        } else {
-            notes.inside.1 += 1;
+            notes.events.push(Event { from, to, result });
+        } else if let Some(good) = done(result) {
+            notes.inside.0 += usize::from(good);
+            notes.inside.1 += usize::from(!good);
         }
     }
 }
@@ -494,7 +504,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         result: HRESULT,
         new: Ref<IShellItem>,
     ) -> Result<()> {
-        self.note(item.as_ref().and_then(path_of), new, result);
+        self.note(item.as_ref().and_then(shell_path), new, result);
         Ok(())
     }
 
@@ -517,7 +527,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         result: HRESULT,
         new: Ref<IShellItem>,
     ) -> Result<()> {
-        self.note(item.as_ref().and_then(path_of), new, result);
+        self.note(item.as_ref().and_then(shell_path), new, result);
         Ok(())
     }
 
@@ -540,14 +550,14 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         result: HRESULT,
         new: Ref<IShellItem>,
     ) -> Result<()> {
-        self.note(item.as_ref().and_then(path_of), new, result);
+        self.note(item.as_ref().and_then(shell_path), new, result);
         Ok(())
     }
 
     fn PreDeleteItem(&self, flags: u32, item: Ref<IShellItem>) -> Result<()> {
         if self.only_bin && flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
             let mut notes = self.notes.lock().unwrap();
-            notes.refused = item.as_ref().and_then(path_of);
+            notes.refused = item.as_ref().and_then(shell_path);
             // Windows then leaves out everything that was to come after it, too.
             return Err(E_ABORT.into());
         }
@@ -561,7 +571,7 @@ impl IFileOperationProgressSink_Impl for Sink_Impl {
         result: HRESULT,
         new: Ref<IShellItem>,
     ) -> Result<()> {
-        self.note(item.as_ref().and_then(path_of), new, result);
+        self.note(item.as_ref().and_then(shell_path), new, result);
         Ok(())
     }
 
@@ -613,7 +623,7 @@ struct Report {
 impl Report {
     /// What really happened, by the source of each.
     fn done(&self) -> Vec<(PathBuf, Option<PathBuf>)> {
-        let good = |e: &&Event| done(e.result);
+        let good = |e: &&Event| done(e.result) == Some(true);
         let both = |e: &Event| Some((e.from.clone()?, e.to.clone()));
         self.events.iter().filter(good).filter_map(both).collect()
     }
@@ -622,7 +632,7 @@ impl Report {
     fn message(&self, done: usize, wanted: usize) -> Option<String> {
         if done >= wanted {
             // Windows calls a folder done even if it was stopped in the middle of it.
-            let whole = !self.stopped && self.inside.1 == 0;
+            let whole = !self.stopped && self.error.is_none() && self.inside.1 == 0;
             return (!whole).then(|| PART.into());
         }
         if done == 0 && self.inside.0 > 0 {
@@ -656,8 +666,15 @@ fn perform(
     fill: impl FnOnce(&IFileOperation) -> std::result::Result<(), String>,
 ) -> std::result::Result<Report, String> {
     let failed = |e: Error| self::fill(FAILED, e.message());
+    let mut other = HashMap::new();
+    for path in given.iter().filter(|p| p.as_os_str().len() >= search::LONG) {
+        if let Some(name) = shell_path(&bind(path)?).filter(|n| n != path) {
+            other.insert(folded(&name), path.to_path_buf());
+        }
+    }
     let notes = Arc::new(Mutex::new(Notes {
         given: given.iter().map(|p| folded(p)).collect(),
+        other,
         ..Notes::default()
     }));
     let sink: IFileOperationProgressSink = Sink {
@@ -674,7 +691,15 @@ fn perform(
         }
         let cookie = op.Advise(&sink).map_err(failed)?;
         fill(&op)?;
+        #[cfg(test)]
+        let ready = std::time::Instant::now();
         let error = op.PerformOperations().err();
+        #[cfg(test)]
+        println!(
+            "    - Windows took {:?} for {}",
+            ready.elapsed(),
+            given.len()
+        );
         // It says that all went well after Cancel too, so this has to be asked.
         let stopped = op.GetAnyOperationsAborted().map_or(true, |a| a.as_bool());
         let _ = op.Unadvise(cookie);
@@ -687,6 +712,7 @@ fn perform(
         notes
             .events
             .iter()
+            .take(3)
             .map(|e| (&e.from, &e.to, e.result))
             .collect::<Vec<_>>(),
         notes.inside,
@@ -769,20 +795,15 @@ struct Bin {
 
 impl Bin {
     fn learn(&mut self, items: &[&Item], report: &Report) {
-        let good = report.events.iter().filter(|e| done(e.result));
-        let both = |e: &Event| {
-            let to = e.to.clone().zip(e.id.clone());
-            Some((folded(e.from.as_ref()?), to))
-        };
-        let mut to: HashMap<_, _> = good.filter_map(both).collect();
+        let done = report.done().into_iter();
+        let mut to: HashMap<_, _> = done.map(|(from, to)| (folded(&from), to)).collect();
         for item in items.iter().filter(|i| !exists(&i.path)) {
             let bin = to.remove(&folded(&item.path)).flatten();
-            let found = bin.and_then(|(bin, list)| Some((id_of(&bin)?, bin, list)));
+            let found = bin.and_then(|bin| Some((id_of(&bin)?, bin)));
             match found {
-                Some((id, bin, list)) => self.binned.push(Binned {
+                Some((id, bin)) => self.binned.push(Binned {
                     was: item.path.clone(),
                     bin,
-                    list,
                     id,
                 }),
                 None => self.lost += 1,
@@ -892,6 +913,10 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         if item.folder && link && (!moving || elsewhere) {
             return Err(about(LINK, &item.path));
         }
+        // Windows would put an empty folder or a copy in the place of the link.
+        if moving && elsewhere && (link || item.folder && has_link(&item.path)) {
+            return Err(about(LINK_INSIDE, &item.path));
+        }
         if exists(&to.join(name)) {
             taken.insert(folded(&to.join(name)));
         }
@@ -935,10 +960,13 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         let mut told = report.done();
         // Between drives Windows does not always say it, so what counts is what is where.
         if moving {
+            let known: HashSet<_> = told.iter().map(|t| folded(&t.0)).collect();
             for from in &given {
                 let there = to.join(from.file_name().unwrap_or_default());
-                let known = told.iter().any(|t| folded(&t.0) == folded(from));
-                if !known && !taken.contains(&folded(&there)) && exists(&there) {
+                if !known.contains(&folded(from))
+                    && !taken.contains(&folded(&there))
+                    && exists(&there)
+                {
                     told.push((from.to_path_buf(), Some(there)));
                 }
             }
@@ -974,6 +1002,17 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let change = |(from, to)| (moving.then_some(from), Some(to));
     done.changes = results.into_iter().map(change).collect();
     Ok(done)
+}
+
+/// Whether there is a link to somewhere else in a folder.
+fn has_link(folder: &Path) -> bool {
+    let Ok(all) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    all.flatten().any(|entry| {
+        let kind = entry.file_type();
+        kind.is_ok_and(|k| k.is_symlink() || k.is_dir() && has_link(&entry.path()))
+    })
 }
 
 fn paste(to: &Path, desk: &Desk) -> Outcome {
@@ -1164,8 +1203,16 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 }
                 free(&b.was, b.id)?;
             }
+            let wanted = all.iter().map(|b| folded(&b.bin)).collect();
+            let listed = in_bin(&wanted).unwrap_or_default();
+            #[cfg(test)]
+            println!("    - {} of {} found in the bin", listed.len(), all.len());
             let pairs: Vec<_> = all.iter().map(|b| (b.bin.clone(), b.was.clone())).collect();
-            let (results, message) = move_to(&pairs, desk, |i| bind_binned(&all[i]))?;
+            let (results, message) = move_to(&pairs, desk, |i| {
+                // Without its note, it can still come back as a file like any other.
+                let listed = listed.get(&folded(&all[i].bin)).cloned();
+                listed.map_or_else(|| bind(&all[i].bin), Ok)
+            })?;
             let mut done = Done {
                 message,
                 ..Done::default()
@@ -1239,7 +1286,12 @@ fn move_to(
         let to = to.filter(|to| exists(to))?;
         (!exists(&from) || folded(&from) == folded(&to)).then_some((from, to))
     };
-    let results: Vec<_> = report.done().into_iter().filter_map(found).collect();
+    let mut told = report.done();
+    // Between drives Windows does not always say it, so what counts is what is where.
+    let known: HashSet<_> = told.iter().map(|t| folded(&t.0)).collect();
+    let silent = pairs.iter().filter(|p| !known.contains(&folded(&p.0)));
+    told.extend(silent.map(|(from, to)| (from.clone(), Some(to.clone()))));
+    let results: Vec<_> = told.into_iter().filter_map(found).collect();
     let wanted: HashMap<_, _> = pairs.iter().map(|p| (folded(&p.0), &p.1)).collect();
     let other = results.iter().find(|(from, to)| {
         let wanted = wanted.get(&folded(from));
