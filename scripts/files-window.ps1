@@ -152,9 +152,16 @@ Asked 'it asks again'
 Send '{ESC}'
 Start-Sleep 1
 Check (Test-Path "$play\cherry.txt") 'Esc means no'
+# What is selected next is what the next key is about, and not what the question was about.
+Send 'damson'
+Send '^c'
+$list = [Windows.Forms.Clipboard]::GetFileDropList()
+Check ($list.Count -eq 1 -and $list[0] -eq "$play\damson.txt") "another item after the question: $list"
+Send '{ESC}'
+Send 'cherry'
 Send '+{DEL}'
 Asked 'and again'
-Answer 'Yes' 'the answer yes'
+Send 'y'
 Until { -not (Test-Path "$play\cherry.txt") } 'yes deletes permanently'
 $all = Look $play
 
