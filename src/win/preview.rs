@@ -54,6 +54,7 @@ const UNKNOWN: &str = "Windows can't show this kind of file.";
 const TOO_LARGE: &str = "This file is too large to be shown here.";
 const ONLINE: &str = "This file is only online. Opening it downloads it.";
 const UNREADABLE: &str = "This file can't be read.";
+const SILENT: &str = "This PC has nothing to play sound with.";
 const EMPTY: &str = "This file is empty.";
 
 fn explain(why: Why) -> &'static str {
@@ -64,6 +65,7 @@ fn explain(why: Why) -> &'static str {
         Why::TooLarge => TOO_LARGE,
         Why::Online => ONLINE,
         Why::Unreadable => UNREADABLE,
+        Why::Silent => SILENT,
     }
 }
 
@@ -157,6 +159,8 @@ pub struct Preview {
     held: Option<String>,
     /// While measuring: when the contents were on screen for the first time.
     pub shown_after: Option<Duration>,
+    /// What Windows said when the last file could not be shown.
+    code: u32,
     /// How many frames of a video came.
     frames: usize,
 }
@@ -197,6 +201,7 @@ impl Preview {
             muted: false,
             held: None,
             shown_after: None,
+            code: 0,
             frames: 0,
         }
     }
@@ -228,7 +233,7 @@ impl Preview {
         match &self.contents {
             Contents::Nothing => "nothing".into(),
             Contents::Plain(None) => "icon".into(),
-            Contents::Plain(Some(why)) => format!("icon ({why})"),
+            Contents::Plain(Some(why)) => format!("icon ({why} {:X})", self.code),
             Contents::Picture((w, h)) => format!("picture of {w} x {h}"),
             Contents::Text(page) => format!("text of {} rows", page.rows()),
             Contents::Document(doc) => format!("document of {} pages", doc.pages.len()),
@@ -477,6 +482,7 @@ impl App {
         p.asked = false;
         p.late = false;
         p.shown_after = None;
+        p.code = 0;
         if plain {
             p.contents = Contents::Plain(None);
         }
@@ -921,8 +927,9 @@ impl App {
                     player.video |= video;
                 }
             }
-            Tell::Failed { ticket, why } if ticket == now => {
+            Tell::Failed { ticket, why, code } if ticket == now => {
                 p.waiting = None;
+                p.code = code;
                 let online = why == Why::Online;
                 if let Some(player) = p.player().filter(|_| !online) {
                     if player.started {

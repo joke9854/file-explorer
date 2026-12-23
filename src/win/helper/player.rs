@@ -2,12 +2,14 @@
 //! and frames go to the window one at a time, already as small as they are shown.
 
 use std::ffi::c_void;
-use std::path::Path;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{E_FAIL, HMODULE, RECT, S_OK};
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Imaging::*;
@@ -56,16 +58,19 @@ pub fn facts(path: &Path) -> std::result::Result<Facts, Why> {
 
 pub enum Input {
     Ask(Ask),
-    /// What the engine has to say: the event and its first value.
-    Event(u64, u32, usize),
+    /// What the engine with this number has to say: the event and its two values.
+    Event(u64, u32, usize, u32),
 }
+
+/// Why it does not play, and what Windows said.
+type Fault = (Why, u32);
 
 #[implement(IMFMediaEngineNotify)]
 struct Notify(u64, Sender<Input>);
 
 impl IMFMediaEngineNotify_Impl for Notify_Impl {
-    fn EventNotify(&self, event: u32, param1: usize, _: u32) -> Result<()> {
-        let _ = self.1.send(Input::Event(self.0, event, param1));
+    fn EventNotify(&self, event: u32, param1: usize, param2: u32) -> Result<()> {
+        let _ = self.1.send(Input::Event(self.0, event, param1, param2));
         Ok(())
     }
 }
@@ -98,11 +103,14 @@ pub fn run(asks: Receiver<Input>, back: Sender<Input>, out: &Out) {
                     // The old one first, so that there is never more than one.
                     drop(playing.take());
                     out.tell(Tell::Began(ticket));
-                    let path = super::to_path(&path);
-                    match Playing::start(ticket, &path, room, volume, video, &back) {
-                        Ok(new) => playing = Some(new),
-                        Err(why) => out.tell(Tell::Failed { ticket, why }),
-                    }
+                    let order = Order {
+                        ticket,
+                        path: super::to_path(&path),
+                        volume,
+                        video,
+                        card: video,
+                    };
+                    playing = start(order, room, None, &back, out);
                 }
                 Input::Ask(Ask::Stop) => playing = None,
                 Input::Ask(Ask::Seek(to)) => seek = Some(to),
@@ -111,12 +119,11 @@ pub fn run(asks: Receiver<Input>, back: Sender<Input>, out: &Out) {
                         p.asked(ask);
                     }
                 }
-                Input::Event(ticket, event, value) => {
-                    if let Some(p) = playing.as_mut().filter(|p| p.ticket == ticket)
-                        && let Err(why) = p.happened(event, value)
+                Input::Event(id, event, value, code) => {
+                    if let Some(p) = playing.as_mut().filter(|p| p.id == id)
+                        && let Err(fault) = p.happened(event, value, code)
                     {
-                        playing = None;
-                        out.tell(Tell::Failed { ticket, why });
+                        playing = playing.and_then(|p| p.failed(fault, &back, out));
                     }
                 }
             }
@@ -125,14 +132,53 @@ pub fn run(asks: Receiver<Input>, back: Sender<Input>, out: &Out) {
             if let Some(to) = seek {
                 p.seek(to);
             }
-            p.step(out);
+            if let Err(e) = p.step(out) {
+                let fault = (Why::Damaged, e.code().0 as u32);
+                playing = playing.and_then(|p| p.failed(fault, &back, out));
+            }
+        }
+    }
+}
+
+/// What to play.
+struct Order {
+    ticket: u64,
+    path: PathBuf,
+    volume: f32,
+    video: bool,
+    /// Whether to try it with the graphics card.
+    card: bool,
+}
+
+/// Starts it, if need be without the graphics card, or tells why that is not possible.
+fn start(
+    mut order: Order,
+    room: (u32, u32),
+    first: Option<f64>,
+    back: &Sender<Input>,
+    out: &Out,
+) -> Option<Playing> {
+    loop {
+        match Playing::start(order, room, first, back) {
+            Ok(new) => return Some(new),
+            Err((old, _)) if old.card => order = Order { card: false, ..old },
+            Err((old, (why, code))) => {
+                out.tell(Tell::Failed {
+                    ticket: old.ticket,
+                    why,
+                    code,
+                });
+                return None;
+            }
         }
     }
 }
 
 struct Playing {
-    ticket: u64,
-    engine: IMFMediaEngine,
+    /// Of its engine: what an earlier one says does not count.
+    id: u64,
+    order: Order,
+    engine: Engine,
     graphics: Graphics,
     room: (u32, u32),
     /// Of the video, once it is known.
@@ -149,9 +195,20 @@ struct Playing {
     told: Instant,
 }
 
-impl Drop for Playing {
+/// The engine, which plays on until it is told to stop.
+struct Engine(IMFMediaEngine);
+
+impl Deref for Engine {
+    type Target = IMFMediaEngine;
+
+    fn deref(&self) -> &IMFMediaEngine {
+        &self.0
+    }
+}
+
+impl Drop for Engine {
     fn drop(&mut self) {
-        let _ = unsafe { self.engine.Shutdown() };
+        let _ = unsafe { self.0.Shutdown() };
     }
 }
 
@@ -190,62 +247,91 @@ fn byte_stream(stream: &IStream) -> Result<IMFByteStream> {
 
 impl Playing {
     fn start(
-        ticket: u64,
-        path: &Path,
+        order: Order,
         room: (u32, u32),
-        volume: f32,
-        video: bool,
+        first: Option<f64>,
         back: &Sender<Input>,
-    ) -> std::result::Result<Playing, Why> {
-        let stream = files::open(path)?;
-        let make = |graphics: Graphics| unsafe {
+    ) -> std::result::Result<Playing, (Order, Fault)> {
+        static ENGINES: AtomicU64 = AtomicU64::new(0);
+        let id = ENGINES.fetch_add(1, Ordering::Relaxed);
+        let stream = match files::open(&order.path) {
+            Ok(stream) => stream,
+            Err(why) => return Err((order, (why, 0))),
+        };
+        let make = || unsafe {
+            let graphics = if order.card {
+                Graphics::card()?
+            } else {
+                Graphics::None
+            };
             start_up()?;
             let wishes = new_attributes()?;
-            let notify: IMFMediaEngineNotify = Notify(ticket, back.clone()).into();
+            let notify: IMFMediaEngineNotify = Notify(id, back.clone()).into();
             wishes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &notify)?;
-            let format = DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32;
-            wishes.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, format)?;
+            if order.video {
+                let format = DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32;
+                wishes.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, format)?;
+            }
             if let Graphics::Card { manager, .. } = &graphics {
                 wishes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, manager)?;
             }
             let class: IMFMediaEngineClassFactory =
                 CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_INPROC_SERVER)?;
-            let how = if video {
+            let how = if order.video {
                 0
             } else {
                 MF_MEDIA_ENGINE_AUDIOONLY.0 as u32
             };
-            let engine = class.CreateInstance(how, &wishes)?;
-            let playing = Playing {
-                ticket,
+            let engine = Engine(class.CreateInstance(how, &wishes)?);
+            engine.SetVolume(order.volume.clamp(0.0, 1.0) as f64)?;
+            // The name only helps to recognise the kind of file.
+            let name = BSTR::from(order.path.to_string_lossy().as_ref());
+            engine
+                .cast::<IMFMediaEngineEx>()?
+                .SetSourceFromByteStream(&byte_stream(&stream)?, &name)?;
+            engine.Play()?;
+            Ok::<_, windows::core::Error>((engine, graphics))
+        };
+        match make() {
+            Ok((engine, graphics)) => Ok(Playing {
+                id,
+                order,
                 engine,
                 graphics,
                 room,
                 size: (0, 0),
-                first: None,
+                first,
                 ready: false,
                 taken: true,
                 again: false,
                 news: true,
                 told: Instant::now(),
-            };
-            let engine = &playing.engine;
-            engine.SetVolume(volume.clamp(0.0, 1.0) as f64)?;
-            // The name only helps to recognise the kind of file.
-            let name = BSTR::from(path.to_string_lossy().as_ref());
-            engine
-                .cast::<IMFMediaEngineEx>()?
-                .SetSourceFromByteStream(&byte_stream(&stream)?, &name)?;
-            engine.Play()?;
-            Ok::<_, windows::core::Error>(playing)
-        };
-        let graphics = if video {
-            Graphics::card().unwrap_or(Graphics::None)
-        } else {
-            Graphics::None
-        };
-        // Editions of Windows without media features do not have the engine.
-        make(graphics).map_err(|_| Why::Unknown)
+            }),
+            // Editions of Windows without media features do not have the engine.
+            Err(e) => Err((order, (Why::Unknown, e.code().0 as u32))),
+        }
+    }
+
+    /// Tries once more without the graphics card, which not every video agrees with.
+    fn failed(self, (why, code): Fault, back: &Sender<Input>, out: &Out) -> Option<Playing> {
+        let ticket = self.order.ticket;
+        if !self.order.card {
+            out.tell(Tell::Failed { ticket, why, code });
+            return None;
+        }
+        let at = unsafe { self.engine.GetCurrentTime() };
+        let (order, room) = (self.order, self.room);
+        drop(self.engine);
+        start(
+            Order {
+                card: false,
+                ..order
+            },
+            room,
+            Some(at),
+            back,
+            out,
+        )
     }
 
     fn wait(&self) -> Duration {
@@ -298,12 +384,19 @@ impl Playing {
         self.news = true;
     }
 
-    fn happened(&mut self, event: u32, value: usize) -> std::result::Result<(), Why> {
+    fn happened(&mut self, event: u32, value: usize, code: u32) -> std::result::Result<(), Fault> {
         match MF_MEDIA_ENGINE_EVENT(event as _) {
             MF_MEDIA_ENGINE_EVENT_ERROR => {
                 let unknown = value == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
-                return Err(if unknown { Why::Unknown } else { Why::Damaged });
+                let why = match HRESULT(code as i32) {
+                    MF_E_NO_AUDIO_PLAYBACK_DEVICE => Why::Silent,
+                    _ if unknown => Why::Unknown,
+                    _ => Why::Damaged,
+                };
+                return Err((why, code));
             }
+            // While it is paused, nothing else says that there is another frame.
+            MF_MEDIA_ENGINE_EVENT_SEEKED => self.again = true,
             MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA => {
                 self.ready = true;
                 let (mut w, mut h) = (0, 0);
@@ -325,7 +418,7 @@ impl Playing {
     }
 
     /// Sends what is new: a frame, and the time now and then.
-    fn step(&mut self, out: &Out) {
+    fn step(&mut self, out: &Out) -> Result<()> {
         if self.size.0 > 0 && self.taken {
             let mut time = 0i64;
             // The usual way does not tell whether there is a new frame.
@@ -334,11 +427,10 @@ impl Playing {
             };
             if new || self.again {
                 let size = picture::fit_box(self.size.0, self.size.1, self.room);
-                if let Ok(pixels) = self.graphics.frame(&self.engine, size) {
-                    let ticket = self.ticket;
-                    out.tell(Tell::Frame { ticket, pixels });
-                    self.taken = false;
-                }
+                let pixels = self.graphics.frame(&self.engine, size)?;
+                let ticket = self.order.ticket;
+                out.tell(Tell::Frame { ticket, pixels });
+                self.taken = false;
                 self.again = false;
             }
         }
@@ -349,13 +441,14 @@ impl Playing {
             self.told = Instant::now();
             let number = |v: f64| if v.is_finite() { v } else { 0.0 };
             out.tell(Tell::Playing {
-                ticket: self.ticket,
+                ticket: self.order.ticket,
                 at: number(unsafe { self.engine.GetCurrentTime() }),
                 seconds: number(unsafe { self.engine.GetDuration() }),
                 playing,
                 video: self.size.0 > 0,
             });
         }
+        Ok(())
     }
 }
 
@@ -378,11 +471,17 @@ impl Graphics {
         type Create = unsafe extern "system" fn(*mut u32, *mut *mut c_void) -> HRESULT;
         unsafe {
             let (mut device, mut context) = (None, None);
+            // So that this can be tried on machines without a graphics card.
+            let (kind, video) = if std::env::var_os("FILE_EXPLORER_TEST_CARD").is_some() {
+                (D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_FLAG(0))
+            } else {
+                (D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_VIDEO_SUPPORT)
+            };
             D3D11CreateDevice(
                 None,
-                D3D_DRIVER_TYPE_HARDWARE,
+                kind,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | video,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),

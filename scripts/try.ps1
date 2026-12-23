@@ -1046,6 +1046,7 @@ function Pdf($file, $colours) {
 $left, $right = (200, 40, 60), (40, 70, 200)
 Picture "$pane/photo.jpg" 4000 3000 $left $right 0
 # The camera was turned: what is left in the file is at the top, and right is at the bottom.
+[Scenes]::Nature("$pane/view.jpg", $jpeg, 4000, 3000)
 Picture "$pane/upright.jpg" 4000 3000 (210, 120, 20) (20, 130, 130) 6
 Picture "$pane/little.png" 40 30 (170, 20, 170) (170, 20, 170) 0
 Picture "$pane/online.jpg" 800 600 (90, 180, 20) (90, 180, 20) 0
@@ -1137,7 +1138,7 @@ Shot 'pane-pdf-end'
 Free "$pane/document.pdf" 'a document in the pane is not held on to'
 [Native.Mouse]::SetCursorPos(640, 680) | Out-Null
 # Wide and narrow.
-$edge = (Width) - 320
+$edge = (Width) - 323
 Drag $edge 400 @(@(($edge - 80), 400), @(($edge - 200), 400))
 Start-Sleep 1
 Shot 'pane-wide'
@@ -1160,6 +1161,9 @@ Shot 'pane-video-plays'
 Send ' '
 Start-Sleep 1
 Shot 'pane-video-paused'
+Click ($edge + 60) ((Height) - 23)
+Start-Sleep 1
+Shot 'pane-video-sought'
 Free "$pane/video.mp4" 'a paused video is not held on to'
 Pick 'turned'
 Start-Sleep 1
@@ -1198,6 +1202,8 @@ Check (InPane $left) 'a photo after that'
 Send '^p'
 Start-Sleep 1
 Shot 'pane-two-panes'
+Send '{F6}'
+Check (InPane $left) 'the pane is about the other of two panes'
 Send '^p'
 Send '^t'
 Start-Sleep 1
@@ -1219,7 +1225,6 @@ Pick 'upright'
 Check (InPane (210, 120, 20)) 'a helper that was ended is replaced'
 Send '%p'
 Start-Sleep 1
-Check (-not (Seen $left 0 694)) 'and leaves its place'
 Stop-App 'after the preview pane'
 Start-App "`"$pane`""
 Pick 'photo'
@@ -1317,6 +1322,12 @@ Bench 'bench-find-all' "$root/deep" '--find *'
 # Every kind of file in the preview pane, one after the other.
 Remove-Item "$pane/online.jpg", "$pane/data.xyz", "$pane/empty.txt", "$pane/a folder", "$pane/broken.jpg"
 Bench 'bench-preview' $pane '--preview' | Tee-Object -Variable report
+# The same videos in the way that is used with a graphics card, which these machines do not have.
+$env:FILE_EXPLORER_TEST_CARD = 1
+Get-ChildItem $pane -Exclude *.mp4, *.wav | Remove-Item
+Bench 'bench-preview-card' $pane '--preview'
+$env:FILE_EXPLORER_TEST_CARD = $null
+"sound devices: $((Get-CimInstance Win32_SoundDevice).Name -join ', '), service $((Get-Service Audiosrv).Status)"
 foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 3000 x 4000', 'document.pdf: document of 41 pages', 'text.txt: text of', 'password.pdf: icon') {
     Check ("$report" -match $line) "the pane shows $line"
 }

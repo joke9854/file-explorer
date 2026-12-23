@@ -67,6 +67,8 @@ pub enum Why {
     Online,
     /// It is gone, or may not be read.
     Unreadable,
+    /// A sound, and nothing to hear it with.
+    Silent,
 }
 
 /// What the helper answers.
@@ -118,6 +120,8 @@ pub enum Tell {
     Failed {
         ticket: u64,
         why: Why,
+        /// What Windows said, for measurements.
+        code: u32,
     },
 }
 
@@ -326,13 +330,14 @@ impl Message for Ask {
     }
 }
 
-const WHYS: [Why; 6] = [
+const WHYS: [Why; 7] = [
     Why::Damaged,
     Why::Password,
     Why::Unknown,
     Why::TooLarge,
     Why::Online,
     Why::Unreadable,
+    Why::Silent,
 ];
 
 impl Message for Tell {
@@ -380,9 +385,9 @@ impl Message for Tell {
                 let out = out.u8(8).u64(*ticket).f64(*at).f64(*seconds);
                 out.u8(*playing as u8).u8(*video as u8)
             }
-            Tell::Failed { ticket, why } => {
+            Tell::Failed { ticket, why, code } => {
                 let why = WHYS.iter().position(|w| w == why).unwrap_or(0);
-                out.u8(9).u64(*ticket).u8(why as u8)
+                out.u8(9).u64(*ticket).u8(why as u8).u32(*code)
             }
         }
         .0
@@ -432,6 +437,7 @@ impl Message for Tell {
             9 => Tell::Failed {
                 ticket: b.u64()?,
                 why: *WHYS.get(b.u8()? as usize)?,
+                code: b.u32()?,
             },
             _ => return None,
         })
@@ -545,7 +551,11 @@ mod tests {
                 video: false,
             },
         ];
-        tells.extend(WHYS.map(|why| Tell::Failed { ticket, why }));
+        tells.extend(WHYS.map(|why| Tell::Failed {
+            ticket,
+            why,
+            code: 0xC00D4E84,
+        }));
         same(tells);
     }
 

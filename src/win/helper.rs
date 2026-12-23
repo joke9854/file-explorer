@@ -197,7 +197,11 @@ fn work(shared: &Shared, out: &Out) {
                     continue;
                 };
                 if shared.wants(ticket) {
-                    out.tell(Tell::Failed { ticket, why });
+                    out.tell(Tell::Failed {
+                        ticket,
+                        why,
+                        code: 0,
+                    });
                 }
             }
             Next::Page(page, width) => {
