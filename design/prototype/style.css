@@ -161,6 +161,8 @@ select.pick{appearance:none;padding-right:30px;background:var(--field) url("data
 .zoom{-webkit-appearance:none;appearance:none;width:96px;height:20px;margin:0 6px;background:linear-gradient(var(--line2),var(--line2)) center/100% 2px no-repeat}.zoom::-webkit-slider-thumb{-webkit-appearance:none;width:12px;height:12px;border-radius:50%;background:var(--accent)}.zoom::-moz-range-thumb{width:12px;height:12px;border:0;border-radius:50%;background:var(--accent)}
 .job{display:flex;align-items:center;gap:9px;color:var(--text)}.job .meter{width:120px;margin:0;height:4px}
 
+.zoom:disabled{background:linear-gradient(var(--line),var(--line)) center/100% 2px no-repeat}.zoom:disabled::-webkit-slider-thumb{background:var(--off)}.zoom:disabled::-moz-range-thumb{background:var(--off)}
+
 /* Menus */
 .pop{position:absolute;z-index:20;background:var(--menu);border:1px solid var(--menu-line);border-radius:8px;box-shadow:var(--shadow);padding:4px;min-width:200px;max-height:calc(100% - 12px);overflow:hidden auto;font-size:var(--t);animation:in .15s cubic-bezier(.2,.8,.2,1);scrollbar-width:thin}
 @keyframes in{from{opacity:0;transform:translateY(-4px)}}
