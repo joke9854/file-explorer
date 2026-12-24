@@ -335,3 +335,84 @@ impl Drop for Watch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::IO::DeviceIoControl;
+
+    /// EXPERIMENT, not to be kept like this.
+    #[test]
+    fn who_blocks_whom() {
+        let root =
+            std::env::temp_dir().join(format!("file-explorer-test-{}-w", std::process::id()));
+        for (n, (watched, lock)) in [(false, false), (true, false), (false, true), (true, true)]
+            .into_iter()
+            .enumerate()
+        {
+            let base = root.join(format!("case {n}"));
+            let photos = base.join("project").join("photos");
+            std::fs::create_dir_all(&photos).unwrap();
+            let mut watch = Watch::open(&photos, HWND::default()).unwrap();
+            if watched {
+                watch.listen().unwrap();
+            }
+            let broken = Arc::new(Event::new(true).unwrap());
+            #[repr(C)]
+            #[derive(Default, Debug)]
+            struct Input(u16, u16, u32, u32);
+            #[repr(C)]
+            #[derive(Default, Debug)]
+            struct Output(u16, u16, u32, u32, u32, u32, u16, u16);
+            let mut state = Box::new(OVERLAPPED {
+                hEvent: broken.0,
+                ..Default::default()
+            });
+            let mut out = Box::new(Output::default());
+            if lock {
+                let input = Input(1, 12, 3, 1);
+                let asked = unsafe {
+                    DeviceIoControl(
+                        watch.folder,
+                        0x90240,
+                        Some((&raw const input).cast()),
+                        12,
+                        Some((&raw mut *out).cast()),
+                        size_of::<Output>() as u32,
+                        None,
+                        Some(&mut *state),
+                    )
+                };
+                println!("case {n}: asked for the oplock: {asked:?}");
+                std::fs::write(photos.join("new.txt"), "x").unwrap();
+                println!(
+                    "case {n}: a new file breaks it: {} {out:?}",
+                    broken.wait(Duration::from_millis(300))
+                );
+                let _ = std::fs::read_dir(&photos).unwrap().count();
+            }
+            let (from, to) = (base.join("project"), base.join("renamed"));
+            let started = Instant::now();
+            let renamer = std::thread::spawn(move || (std::fs::rename(from, to), Instant::now()));
+            let told = lock && broken.wait(Duration::from_secs(2));
+            println!(
+                "case {n}: told {told} after {:?} {out:?}",
+                started.elapsed()
+            );
+            if lock {
+                drop(watch);
+                let (result, at) = renamer.join().unwrap();
+                println!(
+                    "case {n}: watched {watched}, lock {lock}: {result:?} {:?}",
+                    at - started
+                );
+            } else {
+                let (result, _) = renamer.join().unwrap();
+                println!("case {n}: watched {watched}, lock {lock}: {result:?}");
+                drop(watch);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+        panic!("only to see what was printed");
+    }
+}

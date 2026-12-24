@@ -311,6 +311,156 @@ Check (-not [Windows.Forms.Clipboard]::ContainsFileDropList()) 'the clipboard do
 Send '^z'
 Same $play $all 'moved back'
 
+# Another program may hold the clipboard for a moment, as the clipboard history does after each copy.
+Add-Type -TypeDefinition '
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class Holder {
+    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr w);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll")] static extern IntPtr SetClipboardData(uint format, IntPtr memory);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint how, UIntPtr size);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr m);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr m);
+    // Holds it so many milliseconds, and may put a text on it at the end.
+    public static void Hold(int time, string text) {
+        var held = new ManualResetEvent(false);
+        new Thread(() => {
+            while (!OpenClipboard(IntPtr.Zero)) Thread.Sleep(1);
+            held.Set();
+            Thread.Sleep(time);
+            if (!String.IsNullOrEmpty(text)) {
+                EmptyClipboard();
+                var chars = (text + "\0").ToCharArray();
+                var memory = GlobalAlloc(2, (UIntPtr)(chars.Length * 2));
+                Marshal.Copy(chars, 0, GlobalLock(memory), chars.Length);
+                GlobalUnlock(memory);
+                SetClipboardData(13, memory);
+            }
+            CloseClipboard();
+        }).Start();
+        held.WaitOne();
+    }
+}'
+function Older { [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@("$play\apple.txt")) }
+GoTo $play 'play'
+Older
+Send 'cherry'
+In $play
+[Holder]::Hold(600, '')
+Send '^c^v'
+Until { Test-Path "$play\cherry - Copy.txt" } 'copying waits for the clipboard, and pasting for copying'
+Start-Sleep 1
+Check (-not (Test-Path "$play\apple - Copy.txt")) 'the older files on the clipboard are not pasted'
+if (Test-Path "$play\cherry - Copy.txt") { Send '^z' }
+Same $play $all 'the copy is gone again'
+Start-Sleep 1
+Older
+Send 'cherry'
+[Holder]::Hold(2500, '')
+Send '^c^v'
+Start-Sleep 1.3
+Shot 'files-clipboard-busy'
+Start-Sleep 2
+Check ((Look $play) -eq $all) 'nothing is pasted when copying did not work'
+Send 'cherry'
+[Holder]::Hold(500, 'newer')
+Send '^c'
+Start-Sleep 1
+Shot 'files-clipboard-newer'
+Check ([Windows.Forms.Clipboard]::GetText() -eq 'newer') 'what is newer stays on the clipboard'
+Older
+Send 'cherry'
+[Holder]::Hold(600, '')
+Send '^v'
+Until { Test-Path "$play\apple - Copy.txt" } 'pasting waits for the clipboard'
+Start-Sleep 1
+if (Test-Path "$play\apple - Copy.txt") { Send '^z' }
+Same $play $all 'and that is gone again'
+Start-Sleep 1
+# The same with text, in a name that is being typed.
+Send 'cherry'
+Send '{F2}'
+Send '^a'
+[Holder]::Hold(2500, '')
+Send '^x'
+Start-Sleep 1.3
+Shot 'files-clipboard-busy-text'
+Start-Sleep 1.5
+Send '{END}2{ENTER}'
+Until { Test-Path "$play\cherry.txt2" } 'text that could not be copied is not cut'
+Send '^z'
+Same $play $all 'the old name is back again'
+Start-Sleep 1
+Send 'cherry'
+Send '{F2}'
+Send '^a'
+[Holder]::Hold(500, '')
+Send '^x'
+Start-Sleep 1
+Send '{END}^v4{ENTER}'
+Until { Test-Path "$play\cherry.txt4" } 'text is cut as soon as it is on the clipboard'
+Send '^z'
+Same $play $all 'and the old name is back'
+Start-Sleep 1
+
+# Undoing can fail for a reason that passes.
+function Name($from, $to) {
+    Send $from
+    In $play
+    Send '{F2}'
+    Send "$to{ENTER}"
+    Until { Test-Path "$play\$to.txt" } "$from is now $to"
+    Start-Sleep 1
+}
+function Refused($what) {
+    Send '^z'
+    Asked "Windows says that it is in use ($what)"
+    Send '{ESC}'
+    Start-Sleep 1
+}
+Name 'apple' 'pear'
+Name 'cherry' 'lemon'
+$use = [IO.File]::Open("$play\lemon.txt", 'Open', 'Read', 'None')
+Refused 'once'
+Shot 'files-undo-refused'
+$use.Close()
+Send '^z'
+Until { Test-Path "$play\cherry.txt" } 'undoing works when the file is no longer in use'
+Check (Test-Path "$play\pear.txt") 'and nothing else was undone meanwhile'
+Start-Sleep 1
+Send '^z'
+Until { Test-Path "$play\apple.txt" } 'then the step before'
+Start-Sleep 1
+if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'cherry.txt' }
+Same $play $all 'all names are back'
+Name 'apple' 'pear'
+Name 'cherry' 'lemon'
+$use = [IO.File]::Open("$play\lemon.txt", 'Open', 'Read', 'None')
+Refused 'first'
+if (Test-Path "$play\pear.txt") {
+    Refused 'second'
+    Refused 'third'
+    Shot 'files-undo-given-up'
+    Send '^z'
+}
+Until { Test-Path "$play\apple.txt" } 'after three times it no longer bars the way'
+$use.Close()
+if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'cherry.txt' }
+Same $play $all 'and all is as before'
+Start-Sleep 1
+
+# Another program renames the folder above the one that is shown.
+New-Item -ItemType Directory "$root\project\photos" | Out-Null
+'photo' | Set-Content "$root\project\photos\one.txt"
+GoTo "$root\project\photos" 'photos'
+Start-Sleep 1
+$renamed = try { Rename-Item "$root\project" 'renamed' -ErrorAction Stop; 'yes' } catch { "no: $_" }
+"The folder above an open one can be renamed: $renamed"
+GoTo $play 'play'
+Start-Sleep 1
+Remove-Item "$root\project", "$root\renamed" -Recurse -Force -ErrorAction Ignore
+
 # The window can be used while many files are copied, and closes only afterwards.
 # Three items of which one is there already: skipping is not told like a failure.
 New-Item -ItemType Directory "$root\three", "$root\three\both", "$other\both" | Out-Null
