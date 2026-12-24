@@ -528,6 +528,10 @@ File Explorer. Window 9.5 to 11.8 MB, graphics 13.6 to 15.1 MB, start to first p
   moment would have been for the copied files).
 - **An ending does not stand alone on a line** (`names.rs`) when there is an earlier place to break. 200,000 names take as long as before.
 
+- **Tested on real Windows (0.7.1, acd7fe4):** all file tests, with keys pressed while 15,000 files are copied. The speed was compared with 0.7.0 one commit
+  earlier (819057d; after it only the rule about the selection changed): no difference in start, drawing or memory. Windows tells skipping and stopping apart.
+- **Not tested (0.7.1):** Ctrl+Z on an operation that is already going on, with real keys; a real failure in the middle of several items.
+
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
 - Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.

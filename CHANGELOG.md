@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.1: one after the other, and clearer messages
+## 0.7.1 (acd7fe4): one after the other, and clearer messages
 
 - Copying, moving, deleting and undoing now go one after the other. What you ask for while one goes on waits, and a message says so. Esc cancels what waits.
   Renaming and making a new folder still work at once. Later, several will run at the same time.
