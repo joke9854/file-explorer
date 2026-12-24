@@ -475,6 +475,7 @@ Until { -not (Test-Path "$root\project\photos\two.txt") } 'and the new file in i
 GoTo $play 'play'
 Start-Sleep 1
 Remove-Item "$root\project", "$root\renamed" -Recurse -Force -ErrorAction Ignore
+GoTo $other 'other'
 
 # The window can be used while many files are copied, and closes only afterwards.
 # Three items of which one is there already: skipping is not told like a failure.
