@@ -224,15 +224,19 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         let Some(open) = watch.as_mut().filter(|_| listening && !failed) else {
             return;
         };
-        let woken = open.wait(stop);
-        if woken == Woken::Wanted {
-            watch = None;
+        let mut woken = open.wait(stop);
+        if woken == Woken::Changed {
+            // A folder that takes long to read is read less often, so this stays light work.
+            woken = open.settle(stop, SETTLE.max(took * 5));
         }
-        // A folder that takes long to read is read less often, so this stays light work.
-        if woken == Woken::Stopped || stop.wait(SETTLE.max(took * 5)) {
+        if woken == Woken::Stopped {
             return;
         }
         if woken == Woken::Wanted {
+            watch = None;
+            if stop.wait(SETTLE) {
+                return;
+            }
             // Whoever wanted it may still have it for a moment. If it is gone, reading it says so.
             for _ in 0..10 {
                 watch = Watch::open(path, post.window()).ok();
@@ -360,6 +364,32 @@ impl Watch {
                 _ => Woken::Stopped,
             };
         }
+    }
+}
+
+impl Watch {
+    /// Lets time pass after a change, since more may follow. Programs often rename a folder right
+    /// after writing into it, so the promise holds meanwhile. Returns `Changed` at the end.
+    fn settle(&mut self, stop: &Event, time: Duration) -> Woken {
+        let end = Instant::now() + time;
+        // Every new file ends the promise. While thousands are written, asking again is not worth it.
+        for asked in 0..=20 {
+            let promise = (asked < 20).then(|| Promise::new(self.folder)).flatten();
+            let mut events = vec![stop.0];
+            events.extend(promise.as_ref().map(|p| p.wanted.0));
+            let rest = end.saturating_duration_since(Instant::now());
+            // Rounded up, so that it does not end too early.
+            let rest = rest.as_millis() as u32 + 1;
+            let which = unsafe { WaitForMultipleObjects(&events, false, rest) }.0;
+            let wanted = promise.is_some_and(Promise::end);
+            match which.wrapping_sub(WAIT_OBJECT_0.0) {
+                0 => return Woken::Stopped,
+                _ if wanted => return Woken::Wanted,
+                1 => {}
+                _ => break,
+            }
+        }
+        Woken::Changed
     }
 }
 
@@ -496,6 +526,7 @@ mod tests {
     fn rename(photos: &Path) -> std::thread::JoinHandle<(bool, Duration)> {
         let from = photos.parent().unwrap().to_owned();
         std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
             let started = Instant::now();
             let worked = std::fs::rename(&from, from.with_file_name("renamed")).is_ok();
             (worked, started.elapsed())
@@ -519,13 +550,37 @@ mod tests {
             });
             assert_eq!(watch.wait(&stop), Woken::Changed);
             assert!(writer.join().unwrap() < Duration::from_millis(500));
+            // A new file and what is in it can be two changes.
+            let pause = Duration::from_millis(100);
+            assert_eq!(watch.settle(&stop, pause), Woken::Changed);
             watch.listen().unwrap();
+            while watch.changed.wait(pause) {
+                watch.listen().unwrap();
+            }
         }
         let renamer = rename(&photos);
         assert_eq!(watch.wait(&stop), Woken::Wanted);
         drop(watch);
         assert!(renamer.join().unwrap().0);
         assert!(Watch::open(&photos, HWND::default()).is_err());
+        std::fs::remove_dir_all(photos.ancestors().nth(2).unwrap()).unwrap();
+    }
+
+    /// As installers do: they fill a folder and rename it at once.
+    #[test]
+    fn it_can_be_renamed_right_after_a_change() {
+        let photos = room("after");
+        let stop = Event::new(true).unwrap();
+        let mut watch = Watch::open(&photos, HWND::default()).unwrap();
+        for i in 0..5 {
+            std::fs::write(photos.join(format!("{i}")), "x").unwrap();
+        }
+        let renamer = rename(&photos);
+        let started = Instant::now();
+        assert_eq!(watch.settle(&stop, Duration::from_secs(5)), Woken::Wanted);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(watch);
+        assert!(renamer.join().unwrap().0);
         std::fs::remove_dir_all(photos.ancestors().nth(2).unwrap()).unwrap();
     }
 

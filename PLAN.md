@@ -550,8 +550,8 @@ The ideas came from the history of fixes of Glint (github.com/shadijhade/glint).
   process in that state can hang or make it worse, and Windows itself notes the code and module (Event Viewer, Windows Logs, Application).
 - **An open folder kept others from renaming the folders above it:** confirmed on real Windows ("Access is denied"). Our handle for live updates did that,
   although it shares everything. Now `Promise` in `folder.rs` asks for an opportunistic lock: Windows tells us when someone needs the folder closed, and we close it
-  and look again. Others have to wait for that answer, so the lock is only held while the thread does nothing else. In the short moments in which
-  it reads the folder, renaming is refused as before. So it is on drives that do not offer such locks, such as some network drives.
+  and look again. Others have to wait for that answer, so the lock is only held while the thread waits, also in the pause after a change. In the short
+  moments in which it reads the folder, or while many files are written into it, renaming is refused as before. So it is on drives that do not offer such locks, such as some network drives.
 
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 

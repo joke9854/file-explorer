@@ -462,7 +462,11 @@ Shot 'files-folder-gone'
 GoTo "$root\renamed\photos" 'photos'
 Start-Sleep 1
 'later' | Set-Content "$root\renamed\photos\two.txt"
-Rename-Item "$root\renamed" 'project'
+# Right after that, as installers do. In the moment in which the folder is read it can still be refused.
+foreach ($try in 1..5) {
+    try { Rename-Item "$root\renamed" 'project' -ErrorAction Stop; "renamed at try $try"; break } catch { Start-Sleep -Milliseconds 100 }
+}
+Check (Test-Path "$root\project") 'also right after something in it changed'
 GoTo "$root\project\photos" 'photos'
 Start-Sleep 1
 Send 'two'
