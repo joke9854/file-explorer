@@ -357,6 +357,39 @@ fn a_folder_and_what_is_in_it() {
     }
 }
 
+/// Files that were dragged here from another program.
+#[test]
+fn what_others_hand_over() {
+    let room = Room::new("given");
+    room.write("in/folder/a.txt", "one");
+    room.write("in/b.txt", "two");
+    let before = room.all("in");
+    let given = |moves| {
+        let paths = vec![room.path("in/folder"), room.path("in/b.txt")];
+        Task::Given(paths, room.path("out"), moves)
+    };
+    let done = run(given(false), &quiet());
+    good(&done);
+    assert!(room.all("in") == before && room.all("out") == before);
+    good(&undo(done));
+    let done = run(given(true), &quiet());
+    good(&done);
+    assert!(room.names("in").is_empty() && room.all("out") == before);
+    good(&undo(done));
+    assert!(room.all("in") == before && room.names("out").is_empty());
+    // One of these is not there, one is only a part of a path, and one goes round about.
+    let round = format!("{}\\folder\\..\\b.txt", room.path("in").display());
+    for bad in [room.path("in/none.txt"), "b.txt".into(), round.into()] {
+        let paths = vec![room.path("in/folder"), bad];
+        let done = run(Task::Given(paths, room.path("out"), true), &quiet());
+        assert!(
+            done.message.is_some() && done.changes.is_empty(),
+            "{done:?}"
+        );
+        assert!(room.all("in") == before && room.names("out").is_empty());
+    }
+}
+
 #[test]
 fn coming_back_replaces_nothing() {
     let room = Room::new("back");

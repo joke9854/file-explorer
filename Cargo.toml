@@ -1,6 +1,6 @@
 [package]
 name = "file-explorer"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2024"
 publish = false
 
@@ -38,6 +38,7 @@ windows = { version = "0.101", features = [
     "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_Performance",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",

@@ -38,6 +38,8 @@ pub struct View {
     marks: Marks,
     /// Where a range begins when Shift is held.
     anchor: Option<usize>,
+    /// Several items that were selected before a click, an arrow key or Esc let go of them.
+    lost: Marks,
 }
 
 /// What is selected, for people to read.
@@ -60,6 +62,7 @@ impl View {
 
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
         self.select(selected.and_then(|n| items.find(n)));
+        self.lost.clear();
         self.grid.extra = 0.0;
         self.take(items);
         self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
@@ -77,8 +80,10 @@ impl View {
         let selected = self.selected.and_then(|i| items.find_from(&self.items, i));
         let anchor = self.anchor.and_then(|i| items.find_from(&self.items, i));
         let marks = items.find_all(&self.items, &self.marks);
+        let lost = items.find_all(&self.items, &self.lost);
         self.show(items, None, None);
         (self.selected, self.marks, self.anchor) = (selected, marks, anchor);
+        self.lost = lost;
         self.tidy();
     }
 
@@ -122,6 +127,7 @@ impl View {
         };
         let before = anchor.map(|(old, _)| self.grid.row_top(old));
         let marks = items.find_all(&self.items, &self.marks);
+        self.lost = items.find_all(&self.items, &self.lost);
         self.anchor = self.anchor.and_then(|i| items.find_from(&self.items, i));
         self.selected = selected.map(|(_, new)| new);
         self.marks = marks;
@@ -234,9 +240,29 @@ impl View {
 
     /// Selects one item or nothing.
     pub fn select(&mut self, i: Option<usize>) {
+        self.lose();
         self.selected = i;
         self.anchor = i;
-        self.marks.clear();
+    }
+
+    /// Lets go of what is selected. Several items can be selected again.
+    fn lose(&mut self) {
+        if self.marks.is_empty() {
+            return;
+        }
+        self.lost = std::mem::take(&mut self.marks);
+    }
+
+    /// Selects the items again that were let go of the last time. Returns false if there are none.
+    pub fn select_lost(&mut self) -> bool {
+        if self.lost.is_empty() {
+            return false;
+        }
+        let lost = std::mem::take(&mut self.lost);
+        let near = self.selected.unwrap_or(0);
+        self.lose();
+        self.select_these(lost, near);
+        true
     }
 
     pub fn is_selected(&self, i: usize) -> bool {
@@ -338,7 +364,11 @@ impl View {
 
     /// Goes to another item, or with `extend` selects everything on the way too.
     pub fn go(&mut self, m: Move, extend: bool) {
-        self.marks.clear();
+        if extend {
+            self.marks.clear();
+        } else {
+            self.lose();
+        }
         let before = self.selected;
         self.step(m);
         if extend && before.is_some() {
@@ -506,6 +536,51 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_selection_comes_back() {
+        let mut v = view(20);
+        let all = |v: &View| v.all_selected().iter().collect::<Vec<_>>();
+        v.select(Some(3));
+        v.select(Some(4));
+        assert!(!v.select_lost(), "one item is no loss");
+        for lose in [
+            |v: &mut View| v.select(None),
+            |v: &mut View| v.select(Some(9)),
+            |v: &mut View| v.go(Move::Down, false),
+        ] {
+            v.select_these([2, 4, 6].into_iter().collect(), 6);
+            lose(&mut v);
+            assert!(v.count_selected() < 2);
+            // What is done with one item afterwards does not matter.
+            v.select(Some(11));
+            assert!(v.select_lost());
+            assert_eq!(all(&v), [2, 4, 6]);
+        }
+        // Growing or shrinking a selection loses nothing.
+        v.go(Move::Down, true);
+        assert!(!v.select_lost());
+        // Two of them are gone, and the other one is somewhere else.
+        v.select_these([2, 4, 6].into_iter().collect(), 6);
+        v.select(None);
+        v.update(without(&v, 0..5));
+        assert!(v.select_lost());
+        assert_eq!((all(&v), v.selected), (vec![1], Some(1)));
+        // Another folder.
+        v.select_these([1, 2].into_iter().collect(), 1);
+        v.select(None);
+        let items = v.items.clone();
+        v.show(items, None, None);
+        assert!(!v.select_lost());
+        // Both can be had in turn.
+        v.select_these([1, 2].into_iter().collect(), 1);
+        v.select(None);
+        v.select_these([5, 6].into_iter().collect(), 5);
+        assert!(v.select_lost());
+        assert_eq!(all(&v), [1, 2]);
+        assert!(v.select_lost());
+        assert_eq!(all(&v), [5, 6]);
+    }
+
+    #[test]
     fn several_items() {
         let mut v = view(20);
         let all = |v: &View| v.all_selected().iter().collect::<Vec<_>>();
@@ -549,6 +624,7 @@ mod tests {
         v.type_ahead(&w("file 9"), &[]);
         assert_eq!(v.count_selected(), 1);
         view(0).select_all();
+        assert!(!view(0).select_lost());
         view(0).go(Move::Down, true);
     }
 

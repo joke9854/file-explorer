@@ -1,0 +1,284 @@
+# Drags files in the real window with the mouse, and to and from another program, and looks at the disk after
+# each step. Loaded by files.ps1, which makes and removes the folder and the small drive.
+. "$PSScriptRoot/files-shared.ps1"
+
+$play = "$root\play"
+$other = "$root\other"
+$partner = "$root\partner"
+$gifts = "$root\gifts"
+New-Item -ItemType Directory $other, $partner, $gifts, "$play\Alpha\One\Deep", "$play\Alpha\Two", "$play\Beta" | Out-Null
+foreach ($n in 'apple', 'banana', 'cherry', 'damson') { "text of $n" | Set-Content "$play\$n.txt" }
+foreach ($n in 'gift', 'present') { "text of $n" | Set-Content "$gifts\$n.txt" }
+'inside' | Set-Content "$play\Alpha\One\inside.txt"
+
+# Where the items are: Alpha, Beta, apple, banana, cherry, damson, and a place without any.
+$at = @{ Alpha = 272, 155; Beta = 398, 155; apple = 524, 155; banana = 650, 155; cherry = 776, 155; damson = 902, 155; empty = 500, 450 }
+function Lift($name) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = "lifting $name"
+    $x, $y = $at[$name]
+    Point $x $y
+    Button 2
+    foreach ($d in 3, 6, 9, 12) { Point ($x + $d) $y }
+    Start-Sleep -Milliseconds 500
+}
+function Over($x, $y, $wait = 150) {
+    foreach ($d in 6, 3, 1, 0) { Point ($x + $d) $y }
+    Start-Sleep -Milliseconds $wait
+}
+function Upon($name, $wait = 150) { Over $at[$name][0] $at[$name][1] $wait }
+function LetGo { Button 4; Start-Sleep -Milliseconds 600 }
+function Key($key, $up) { [Native.Mouse]::keybd_event($key, 0, $up, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+function Copied { [Windows.Forms.Clipboard]::Clear(); Send '^c'; ([Windows.Forms.Clipboard]::GetFileDropList() | Split-Path -Leaf) -join ',' }
+function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
+
+$settings = "$root\settings\settings.txt"
+Start-App "`"$play`""
+Expect 'play' 'start'
+$all = Look $play
+
+# What is no drag.
+In $play
+Point 524 155
+Button 2
+Point 526 156
+Point 524 157
+LetGo
+Check ((Copied) -eq 'apple.txt') 'a small slip is a click'
+Lift 'apple'
+Upon 'Alpha'
+Shot 'drag-over-folder'
+Send '{ESC}'
+LetGo
+Check ((Look $play) -eq $all) 'Esc cancels'
+Lift 'apple'
+Upon 'empty'
+Shot 'drag-over-own-folder'
+LetGo
+Check ((Look $play) -eq $all) 'moving to where it is does nothing'
+Lift 'Alpha'
+Upon 'Alpha'
+LetGo
+Check ((Look $play) -eq $all) 'nor does a folder into itself'
+
+# Into a folder.
+In $play
+Lift 'apple'
+Upon 'Alpha'
+LetGo
+Until { (Test-Path "$play\Alpha\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'moved into a folder'
+Undo 'and back'
+Lift 'apple'
+Upon 'Alpha'
+Key 0x11 0
+Start-Sleep -Milliseconds 200
+Shot 'drag-ctrl'
+LetGo
+Key 0x11 2
+Until { (Test-Path "$play\Alpha\apple.txt") -and (Test-Path "$play\apple.txt") } 'copied with Ctrl'
+Undo 'the copy is gone'
+Lift 'Alpha'
+Upon 'Beta'
+LetGo
+Until { (Test-Path "$play\Beta\Alpha\One\inside.txt") -and -not (Test-Path "$play\Alpha") } 'a folder into another'
+Undo 'the folder is back'
+
+# Several.
+Click 524 155
+Key 0x11 0
+Click 776 155
+Key 0x11 2
+Lift 'cherry'
+Upon 'Beta'
+Shot 'drag-several'
+LetGo
+Until { (Test-Path "$play\Beta\apple.txt") -and (Test-Path "$play\Beta\cherry.txt") -and (Test-Path "$play\banana.txt") } 'two at once'
+Undo 'both are back'
+Click 524 155
+Key 0x11 0
+Click 776 155
+Click 524 155
+Key 0x11 2
+Check ((Copied) -eq 'cherry.txt') 'a click with Ctrl takes one out again'
+Key 0x11 0
+Click 524 155
+Key 0x11 2
+Click 776 155
+Check ((Copied) -eq 'cherry.txt') 'a click on one of several selects it alone'
+Key 0x11 0
+Click 524 155
+Key 0x11 2
+Click 500 450
+Check ((Copied) -eq '') 'a click beside them selects nothing'
+Send '^+a'
+Check ((Copied) -eq 'apple.txt,cherry.txt') 'Ctrl+Shift+A brings the selection back'
+
+# Through the panels.
+In $play
+Click 524 155
+Lift 'apple'
+Upon 'Alpha' 1000
+Shot 'drag-panel'
+Over 400 134 1000
+Shot 'drag-panel-deeper'
+Over 540 134
+Shot 'drag-panel-deepest'
+LetGo
+Until { Test-Path "$play\Alpha\One\Deep\apple.txt" } 'moved to a folder two panels deep'
+Undo 'and back from there'
+
+# Something with this name is there.
+'another apple' | Set-Content "$play\Alpha\apple.txt"
+$both = Look $play
+Start-Sleep 1
+Lift 'apple'
+Upon 'Alpha'
+LetGo
+Asked 'dragging asks before it replaces'
+Send '{ESC}'
+Start-Sleep 1
+Check ((Look $play) -eq $both) 'Esc replaces nothing'
+Remove-Item "$play\Alpha\apple.txt"
+
+# Tabs.
+Send '^t'
+Start-Sleep 1
+GoTo $other 'other'
+Click 80 22
+Expect 'play' 'the first tab'
+Lift 'banana'
+Over 290 22
+Shot 'drag-tab'
+LetGo
+Until { (Test-Path "$other\banana.txt") -and -not (Test-Path "$play\banana.txt") } 'to a tab'
+Expect 'play' 'the tab only opens after a while'
+Undo 'back from the tab'
+Lift 'banana'
+Over 290 22 1300
+Expect 'other' 'held over it, the tab opens'
+Upon 'empty' 700
+Shot 'drag-tab-opened'
+LetGo
+Until { (Test-Path "$other\banana.txt") -and -not (Test-Path "$play\banana.txt") } 'to the folder in the tab'
+Undo 'back from there'
+
+# Another drive.
+GoTo 'V:\' 'V:'
+Click 80 22
+Expect 'play' 'the first tab again'
+Lift 'banana'
+Over 290 22
+Shot 'drag-drive'
+LetGo
+Until { Test-Path 'V:\banana.txt' } 'to another drive'
+Start-Sleep 1
+Check ((Look $play) -eq $all) 'that copies'
+Send '^z'
+Until { -not (Test-Path 'V:\banana.txt') } 'and can be undone'
+Start-Sleep 1
+Lift 'banana'
+Over 290 22
+Key 0x10 0
+Start-Sleep -Milliseconds 200
+LetGo
+Key 0x10 2
+Until { (Test-Path 'V:\banana.txt') -and -not (Test-Path "$play\banana.txt") } 'with Shift it moves'
+Undo 'and comes back'
+
+# Many at once.
+New-Item -ItemType Directory "$root\crowd" | Out-Null
+foreach ($n in 1..800) { "number $n" | Set-Content "$root\crowd\$n.txt" }
+$crowd = Look "$root\crowd"
+Click 290 22
+GoTo $other 'other'
+Click 80 22
+GoTo "$root\crowd" 'crowd'
+Start-Sleep 1
+Send '^a'
+Lift 'apple'
+Over 290 22
+Shot 'drag-crowd'
+LetGo
+Until { @(Get-ChildItem $other -Name).Count -eq 800 -and @(Get-ChildItem "$root\crowd" -Name).Count -eq 0 } '800 files' 60
+Start-Sleep 2
+Send '^z'
+Until { @(Get-ChildItem $other -Name).Count -eq 0 } 'and back' 60
+Start-Sleep 2
+Check ((Look "$root\crowd") -eq $crowd) 'all 800 as they were'
+GoTo $play 'play'
+
+# Two panes.
+Click 932 56
+Start-Sleep 1
+GoTo $other 'other'
+Shot 'drag-two-panes'
+$single = $at
+$at = @{ apple = 296, 301 }
+Lift 'apple'
+Over 800 560
+Shot 'drag-other-pane'
+LetGo
+Until { (Test-Path "$other\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'to the other pane'
+Undo 'and back to the first'
+$at = $single
+Click 932 56
+Start-Sleep 1
+GoTo $play 'play'
+
+# To another program and from it.
+$form = Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\drag-partner.ps1`" `"$partner`"" -PassThru -NoNewWindow
+Until { [Native.Mouse]::FindWindowW([NullString]::Value, 'partner') -ne 0 } 'the other program' 30
+Start-Sleep 1
+function Partner { [Native.Mouse]::SetCursorPos(780, 540) | Out-Null; Start-Sleep -Milliseconds 200 }
+function Heard($file) { Until { Test-Path "$partner\$file.txt" } "the other program tells ($file)" 20; @(Get-Content "$partner\$file.txt" -ErrorAction Ignore); Remove-Item "$partner\$file.txt" -ErrorAction Ignore }
+Lift 'apple'
+[Native.Mouse]::SetCursorPos(770, 530) | Out-Null
+Start-Sleep -Milliseconds 100
+Partner
+Shot 'drag-to-program'
+LetGo
+$heard = Heard 'taken'
+"It got: $($heard -join ', ')"
+Check ($heard[-1] -eq "$play\apple.txt") 'another program gets the file'
+Check ((Look $play) -eq $all) 'and it stays here'
+$giftsBefore = Look $gifts
+function Give($order, $to) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = "from another program: $order"
+    $order | Set-Content "$partner\order.txt"
+    Partner
+    Button 2
+    foreach ($d in 10, 20, 30) { [Native.Mouse]::SetCursorPos(780 - $d, 540 - $d) | Out-Null; Start-Sleep -Milliseconds 80 }
+    Upon $to 400
+    Shot "drag-from-program-$($order[0] -replace '\W', '-')"
+    LetGo
+}
+Give @('Copy', "$gifts\gift.txt", "$gifts\present.txt") 'Alpha'
+"The other program heard: $(Heard 'given')"
+Check ((Test-Path "$play\Alpha\gift.txt") -and (Test-Path "$play\Alpha\present.txt")) 'files from another program are there before it hears of it'
+Check ((Look $gifts) -eq $giftsBefore) 'and stay where they were'
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Undo 'the copies are gone'
+Give @('Copy, Move', "$gifts\gift.txt") 'Alpha'
+$heard = Heard 'given'
+Check ("$($heard[-1])" -eq 'None') "it does not hear 'Move', so it deletes nothing: $heard"
+Check ((Get-Content "$play\Alpha\gift.txt") -eq 'text of gift' -and -not (Test-Path "$gifts\gift.txt")) 'moved from another program'
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Undo 'and back to it'
+Check ((Look $gifts) -eq $giftsBefore) 'as it was'
+# Windows asks, and the answer is no: then the other program must not delete its file either.
+'another gift' | Set-Content "$play\Alpha\gift.txt"
+$both = Look $play
+Give @('Copy, Move', "$gifts\gift.txt") 'Alpha'
+Asked 'it asks about files from another program'
+Shot 'drag-from-program-asked'
+Answer 'Skip' 'skipped'
+"The other program heard: $(Heard 'given')"
+Check ((Look $gifts) -eq $giftsBefore -and (Look $play) -eq $both) 'then nothing has changed on either side'
+Remove-Item "$play\Alpha\gift.txt"
+Give @('text') 'Alpha'
+Check ((Heard 'given')[-1] -eq 'None') 'what is no file is not taken'
+Check ((Look $play) -eq $all) 'and changes nothing'
+$form.Kill()
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Start-Sleep 1
+Stop-App 'after dragging'
+Start-Sleep 1

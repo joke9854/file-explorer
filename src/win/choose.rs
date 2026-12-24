@@ -3,6 +3,7 @@
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetCapture, VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use super::dragging::After;
 use super::{App, TIMER_FRAME, held};
 use file_explorer::grid::Rect;
 use file_explorer::marks::Marks;
@@ -37,19 +38,26 @@ impl App {
             .is_none_or(|r| r.on_contents(p, i, &view.grid, tile, inside));
         let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
         let view = &mut self.tabs.now.panes[p].view;
-        if shift {
+        let selected = view.is_selected(i);
+        let after = if shift {
             view.select_to(i, ctrl);
+            After::Nothing
+        } else if ctrl && selected && on_contents {
+            // All of them may be dragged from here, so only letting go of the button changes it.
+            return self.press_on(p, i, x, y, After::Without);
         } else if ctrl {
             view.toggle(i);
-        } else if view.count_selected() > 1 && view.is_selected(i) && on_contents {
-            // Only letting go of the button selects this one alone.
-            self.only_this = Some((p, i));
-            return;
+            After::Nothing
+        } else if view.count_selected() > 1 && selected && on_contents {
+            return self.press_on(p, i, x, y, After::Only);
         } else {
             view.select(Some(i));
-        }
+            After::Nothing
+        };
         self.selection_changed(p, true);
-        if !on_contents {
+        if on_contents {
+            self.press_on(p, i, x, y, after);
+        } else {
             self.start_frame(p, x, y, before);
         }
     }

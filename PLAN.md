@@ -14,6 +14,12 @@ A light, fast Windows file explorer in Rust. Working title only; it needs its ow
 | Dual pane | Two panes side by side first, free splitting maybe later |
 | Search | Current folder and subfolders first, whole drive maybe later |
 | Previews | Images and text, then PDF and video; Office later |
+| Drawing | Our own, not GPUI. See below |
+
+**GPUI was measured on 24 December 2026** (branch `gpui-test`, GPUI 0.3.0, a window with names only) and we keep our own drawing. On GitHub's machine: 17.6 MB
+against 13.7 with 50,000 files, 9.1 against 6.3 with none; start without files about 86 to 100 ms against 39. On the person's PC: GPUI 40.1 MB, 48.1 MB for
+graphics and a start of 375 ms, against 14.4, 15.5 and 123 for 0.7.2; the windows did not show the same there, so that is only a rough comparison.
+That branch is left alone.
 
 What the PC changes:
 
@@ -586,6 +592,26 @@ The ideas came from the history of fixes of Glint (github.com/shadijhade/glint).
 - **Not tested (0.7.2):** clipboard managers that put back what was copied (then Ctrl+V directly after Ctrl+C may say that something else is there), Ctrl+Y that
   fails, with real keys, "Safely remove" after the folder was let go of and opened again, and renaming above an open folder on network drives and USB sticks.
 
+**0.7.2 on the test PC** (75 Hz): start 123 ms, frame 1.92 ms, memory 14.4 MB, graphics 15.5 MB, gliding 4 of 306 frames missed, the longest 67 ms. All that was tried works.
+The person does not want the scrolling changed.
+
+**0.7.3: dragging.** The right-click menu needs a helper process of its own and follows as 0.7.4.
+
+- **Three parts:** `src/held.rs` has the rules and is tested without Windows (copy or move, what fits where, the place of a panel, when holding is long enough,
+  what other programs hand over). `src/win/dragging.rs` decides what is under the mouse. `src/win/dropping.rs` talks to Windows and has the pieces from Glint.
+  Whatever is let go becomes an ordinary operation in `works.rs`, with the same checks, questions, order and undo as pasting.
+- **Dragging out:** a worker looks the files up; the window only starts to drag when that is done and the button is still down. We never delete an original
+  because another program says that it moved it. From the Home page files can only be copied, since they are only shown there.
+- **From other programs:** only files with a path are taken, not pictures of web pages or attachments of mails; Windows shows the sign for "no" there. They hear
+  "nothing" after a move, so that they delete nothing. If their files are in a folder for temporary files, as with programs for archives, they are only told when the copying is over.
+- **What letting go means is worked out again at that moment.** If the page moved, a tab opened or a panel came under a mouse that stood still less than
+  0.4 seconds before, nothing is done and it says so.
+- **Where nothing can be dropped:** Home, This PC, results of a search, a folder that is still being read, a folder in itself, and moving to where the files are
+  already. Over a file, the folder it is in counts. Programs and shortcuts do not take files.
+- **Times:** a list opens after 0.3 s, a tab after 0.6 s. All of this is in `held.rs`.
+- **A click on one of several selected items** only counts when the button is let go, since it may be the beginning of a drag. This now also holds for Ctrl+click.
+- **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
+
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
 - Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.
@@ -647,6 +673,7 @@ Office previews, free pane splitting, cloud sync status, Git information, FTP, a
 Files (MIT and MPL-2.0) is a reference for behaviour only; no code is copied. File Pilot is a speed benchmark, not a design to copy.
 
 [Glint](https://github.com/shadijhade/glint) and [Cajonera](https://github.com/javicordero/cajonera) are both under the MIT licence. The person agreed to take over
-pieces of Glint's code for dragging and the right-click menu. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
+pieces of Glint's code for dragging and the right-click menu. For dragging that was done in 0.7.3: `src/win/dropping.rs`, and the place of the panels
+in `src/held.rs`; its notice is in `licences/glint.txt`, which has to be in every zip. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
 which part it is, and is tested like our own. Ideas need no notice. Cajonera draws in another way, so only its ideas are of use.
 Their figures for speed and memory are their own; none were measured here.

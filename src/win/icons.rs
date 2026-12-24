@@ -305,6 +305,16 @@ fn load(icon: &Icon, path: Option<PathBuf>) -> Option<Picture> {
     }
 }
 
+/// The icon for a kind of file or for folders, without looking at any of them. Needs `Com`.
+pub fn plain(folder: bool, name: &[u16], pixels: u32) -> Option<Picture> {
+    let what = if folder {
+        What::Folder
+    } else {
+        What::Type(listing::extension(name).to_vec())
+    };
+    load(&Icon { what, pixels }, None)
+}
+
 fn of_path(path: PathBuf, px: u32) -> Option<Picture> {
     let item = shell::item(&path).ok()?;
     image(&item, px).or_else(|| {

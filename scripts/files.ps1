@@ -1,6 +1,6 @@
-# Tests everything that changes files: the module that does it, or the window. All of it
+# Tests everything that changes files: the module that does it, the window, or dragging. All of it
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window')] $part)
+param([ValidateSet('module', 'window', 'drag')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/file-explorer.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"
@@ -31,7 +31,7 @@ try {
         cargo test --locked --bin file-explorer -- --nocapture --test-threads=1 win::files 2>&1 | Tee-Object out/files-tests.txt
         if ($LASTEXITCODE) { $wrong.Add('the tests of the module that changes files') }
     } else {
-        . "$PSScriptRoot/files-window.ps1"
+        . "$PSScriptRoot/files-$part.ps1"
     }
 } finally {
     if (Test-Path out/*.dmp) { Copy-Item target/debug/file-explorer.exe, target/debug/file_explorer.pdb out }

@@ -3,6 +3,8 @@
 mod choose;
 mod clipboard;
 mod copying;
+mod dragging;
+mod dropping;
 mod files;
 mod folder;
 mod helper;
@@ -21,7 +23,7 @@ mod title;
 mod works;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,7 @@ use file_explorer::field::{Field, Go};
 use file_explorer::format;
 use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
+use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
 use file_explorer::messages::Tell;
@@ -71,6 +74,8 @@ use store::Store;
 use thumbs::{Stamp, Thumb};
 
 const NEWS: u32 = WM_APP + 1;
+/// Files are ready to be dragged.
+const DRAG: u32 = WM_APP + 2;
 const TIMER_LOADING: usize = 1;
 const TIMER_RETRY: usize = 2;
 const TIMER_CARET: usize = 3;
@@ -84,6 +89,7 @@ const TIMER_SEARCH: usize = 9;
 const TIMER_FRAME: usize = 15;
 const TIMER_NOTICE: usize = 16;
 const TIMER_CLIPBOARD: usize = 17;
+const TIMER_HELD: usize = 18;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -93,6 +99,7 @@ const SAVE_AFTER: u32 = 3000;
 const TIDY_AFTER: u32 = 1000;
 /// The highlight under the mouse comes back this long after the last scrolling, in milliseconds.
 const STILL_AFTER: u32 = 200;
+const FOLDER_GONE: &str = "“{}” is no longer there. This is the nearest folder above it.";
 const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
 const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
 /// In mouse messages: the Ctrl key is held.
@@ -145,6 +152,10 @@ enum News {
     HelperEnded(u64),
     /// A task that changes files is finished.
     Done(u64, files::Done),
+    /// Files are ready to be dragged, or this one was not found.
+    Lifted(u64, std::result::Result<dropping::Load, PathBuf>),
+    /// The subfolders of a folder over which files are held.
+    Below(u64, Listing),
 }
 
 /// Lets a worker send news and wake up the window.
@@ -285,8 +296,8 @@ struct App {
     drag: Option<Drag>,
     /// A frame being drawn around items.
     framing: Option<choose::Framing>,
-    /// One of several selected items was pressed; it is selected alone if nothing else happens.
-    only_this: Option<(usize, usize)>,
+    /// Files that are dragged out of the window or held over it.
+    dragging: dragging::Dragging,
     /// Changes to files that are under way, and what can be undone.
     works: works::Works,
     renaming: Option<renaming::Renaming>,
@@ -571,7 +582,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             grab: None,
             drag: None,
             framing: None,
-            only_this: None,
+            dragging: dragging::Dragging::default(),
             works: works::Works::default(),
             renaming: None,
             cut: None,
@@ -648,6 +659,9 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             },
         );
 
+        // The window is there already and does not wait for this.
+        dropping::register(hwnd);
+
         let mut message = MSG::default();
         loop {
             while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
@@ -674,7 +688,17 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            // These two wait for other programs, so the app must not be in use.
+            DRAG => {
+                dropping::drag_out(hwnd);
+                return LRESULT(0);
+            }
+            WM_TIMER if wp.0 == TIMER_HELD => {
+                dropping::timed();
+                return LRESULT(0);
+            }
             WM_DESTROY => {
+                dropping::revoke(hwnd);
                 // Let go of the graphics now: at process exit the drivers are already unloading.
                 let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));
                 if let Some(mut app) = app
@@ -748,6 +772,10 @@ impl App {
             || matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16)
         {
             self.works.pressed += 1;
+        }
+        // Another tab or folder may come with a key, and the files that were pressed are not in it.
+        if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16) {
+            self.press_ends(false);
         }
         match msg {
             WM_PAINT => {
@@ -959,7 +987,7 @@ impl App {
                 self.drag = None;
                 self.divider_drag = None;
                 self.preview_drag_ends();
-                self.only_this = None;
+                self.press_ends(false);
                 self.frame_ends();
                 if self.tab_drag.take().is_some() {
                     self.redraw();
@@ -1401,15 +1429,20 @@ impl App {
             News::Helper(id, tell) => self.helper_told(id, tell),
             News::HelperEnded(id) => self.helper_ended(id),
             News::Done(id, done) => self.done(id, done),
+            News::Lifted(ticket, load) => self.lifted(ticket, load),
+            News::Below(ticket, names) => self.below(ticket, names),
         }
     }
 
-    fn loaded(&mut self, loaded: Loaded) {
+    fn loaded(&mut self, mut loaded: Loaded) {
         let Some(p) = self.asked_by(loaded.generation) else {
             return;
         };
         if loaded.result.is_err() && self.leave_removed_drive(p) {
             return;
+        }
+        if let Some((above, gone)) = loaded.above.take() {
+            return self.leave_gone_folder(p, above, &gone);
         }
         let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
         self.changed(p, change);
@@ -1458,7 +1491,9 @@ impl App {
         self.hide_tip();
         // Both are about places in the list, which now mean other items.
         self.framing.take_if(|f| f.pane == p);
-        self.only_this = None;
+        if let Some(press) = &mut self.dragging.press {
+            press.after = dragging::After::Nothing;
+        }
         self.renaming_follows();
         if let Some(r) = &mut self.renderer {
             r.forget_names(p);
@@ -1671,8 +1706,7 @@ impl App {
         }
     }
 
-    /// When the drive a pane is on is gone, shows the drives that are left. A folder that was
-    /// deleted from a drive that is still there says so instead.
+    /// When the drive a pane is on is gone, shows the drives that are left.
     fn leave_removed_drive(&mut self, p: usize) -> bool {
         let pane = &mut self.tabs.now.panes[p];
         let gone = |place: &Location| place.drive().is_some_and(|d| !shell::drive_exists(d));
@@ -1685,6 +1719,22 @@ impl App {
         self.ask_drives();
         self.load(p);
         true
+    }
+
+    /// The folder of a pane was deleted or moved away: shows the nearest one above it.
+    fn leave_gone_folder(&mut self, p: usize, above: PathBuf, gone: &Path) {
+        let lost = listing::wide(gone.as_os_str());
+        let went = |place: &Location| match place {
+            Location::Folder(path) => guard::within(&listing::wide(path.as_os_str()), &lost),
+            _ => false,
+        };
+        let pane = &mut self.tabs.now.panes[p];
+        let name = path::label(pane.here());
+        pane.history
+            .leave(Visit::new(Location::Folder(above)), went);
+        pane.arrived();
+        self.load(p);
+        self.notify(FOLDER_GONE.replacen("{}", &name, 1));
     }
 
     /// The Home page shows what the sidebar knows, and This PC the names of the drives.
@@ -1932,7 +1982,7 @@ impl App {
 
     /// Finds out again what is under the mouse, after things moved below it.
     fn rehover(&mut self) {
-        if self.tracking {
+        if self.tracking && !self.is_held() {
             let mut p = POINT::default();
             unsafe {
                 let _ = GetCursorPos(&mut p);
@@ -2016,6 +2066,9 @@ impl App {
         }
         if self.framing.is_some() {
             return self.frame_moved(x, y);
+        }
+        if self.press_moved(x, y) {
+            return;
         }
         if self.renaming_moved(x, y) {
             return;
@@ -2188,10 +2241,7 @@ impl App {
                 return;
             }
         }
-        if let Some((p, i)) = self.only_this.take() {
-            self.tabs.now.panes[p].view.select(Some(i));
-            self.selection_changed(p, true);
-        }
+        self.press_ends(true);
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
             || self.renaming.as_ref().is_some_and(|r| r.selecting)
             || self.typing.as_ref().is_some_and(|t| t.selecting);
@@ -2652,6 +2702,7 @@ impl App {
                     VK_F5 => self.refresh(),
                     VK_R if ctrl => self.refresh(),
                     VK_L if ctrl => self.edit_path(),
+                    VK_A if ctrl && held(VK_SHIFT) => self.select_lost(),
                     VK_A if ctrl => self.select_all(),
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
@@ -2732,6 +2783,16 @@ impl App {
         if !pane.loading {
             pane.view.select_all();
             // The page stays where it is.
+            self.measure_selection(p);
+            self.redraw();
+        }
+    }
+
+    /// Several items were selected before a click, an arrow key or Esc let go of them.
+    fn select_lost(&mut self) {
+        let p = self.tabs.now.active;
+        let pane = &mut self.tabs.now.panes[p];
+        if !pane.loading && pane.view.select_lost() {
             self.measure_selection(p);
             self.redraw();
         }
@@ -3073,6 +3134,7 @@ impl App {
             can_up: here.parent().is_some(),
             tip: self.tip.as_ref().map(|t| (t.0.as_slice(), t.1, t.2)),
             notice: self.works.notice(),
+            held: self.dragging.scene(),
         };
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);

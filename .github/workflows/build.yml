@@ -44,6 +44,7 @@ jobs:
           name: file-explorer-${{ steps.version.outputs.number }}
           path: |
             target/release/file-explorer.exe
+            licences/
             out/
       # Only to find out what went wrong; the program itself is offered only when all is well.
       - uses: actions/upload-artifact@v7
@@ -53,8 +54,8 @@ jobs:
           path: out/
           if-no-files-found: ignore
 
-  # Changing files. Only when the commit message asks for it: [files] for both parts, or
-  # [files module] or [files window] for one.
+  # Changing files. Only when the commit message asks for it: [files] for all parts, or
+  # [files module], [files window] or [files drag] for one.
   files:
     if: contains(github.event.head_commit.message, '[files')
     runs-on: windows-latest
@@ -65,10 +66,11 @@ jobs:
         part: >-
           ${{ fromJSON(contains(github.event.head_commit.message, '[files module]') && '["module"]'
           || contains(github.event.head_commit.message, '[files window]') && '["window"]'
-          || '["module", "window"]') }}
+          || contains(github.event.head_commit.message, '[files drag]') && '["drag"]'
+          || '["module", "window", "drag"]') }}
     steps:
       - uses: actions/checkout@v7
-      - if: matrix.part == 'window'
+      - if: matrix.part != 'module'
         run: cargo build --locked
       - name: Change files on real Windows
         shell: pwsh

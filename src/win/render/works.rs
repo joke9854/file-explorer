@@ -145,7 +145,7 @@ impl Renderer {
             return Ok(());
         };
         let middle = space.x + space.w / 2.0;
-        self.boxed(scene, problem, PROBLEM, |w, h| {
+        self.boxed(scene, problem, PROBLEM, false, |w, h| {
             let below = space.y + space.h + 4.0;
             let y = if below + h > scene.frame.height {
                 space.y - h - 4.0
@@ -162,8 +162,8 @@ impl Renderer {
             return Ok(());
         };
         let (width, height) = (scene.frame.width, scene.frame.height);
-        self.boxed(scene, text, TEXT, |w, h| {
-            ((width - w) / 2.0, height - h - 16.0)
+        self.boxed(scene, text, TEXT, true, |w, h| {
+            ((width - w) / 2.0, height - h - frame::NOTICE_BELOW)
         })
     }
 
@@ -173,20 +173,32 @@ impl Renderer {
         scene: &Scene,
         text: &str,
         rgb: u32,
+        large: bool,
         place: impl FnOnce(f32, f32) -> (f32, f32),
     ) -> Result<()> {
-        const PAD: f32 = 10.0;
-        const WIDEST: f32 = 520.0;
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let full: f32 = self.measure(&units)?.iter().map(|c| c.width).sum();
-        let most = (scene.frame.width - 4.0 * PAD).clamp(40.0, WIDEST);
-        let text = self.name_layout(&units, "", (full + 1.0).min(most), usize::MAX)?;
-        unsafe {
-            text.layout
-                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?
+        let (format, line, pad, widest) = if large {
+            let format = self.notice_format.clone();
+            let widest = frame::NOTICE_WIDEST;
+            (format, frame::NOTICE_LINE, frame::NOTICE_PAD, widest)
+        } else {
+            (self.name_format.clone(), LINE_HEIGHT, (10.0, 9.0), 520.0)
         };
-        let w = (full + 1.0).min(most) + 2.0 * PAD;
-        let h = text.lines as f32 * LINE_HEIGHT + 2.0 * PAD - 2.0;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let clusters = self.measure_in(&units, &format)?;
+        let full: f32 = clusters.iter().map(|c| c.width).sum();
+        let most = (scene.frame.width - 2.0 * pad.0 - 20.0).clamp(40.0, widest);
+        let width = (full + 1.0).min(most);
+        let wrapped = names::wrap(&units, &clusters, width, usize::MAX, self.ellipsis);
+        let layout = unsafe {
+            // Slightly wider, for differences in letter spacing.
+            let layout = self
+                .write
+                .CreateTextLayout(&wrapped.text, &format, width + 4.0, 1e4)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            layout
+        };
+        let w = width + 2.0 * pad.0;
+        let h = wrapped.lines as f32 * line + 2.0 * pad.1;
         let (x, y) = place(w, h);
         let r = Rect {
             x: self.snap(x.min(scene.frame.width - w - 4.0).max(4.0)),
@@ -194,10 +206,64 @@ impl Renderer {
             w,
             h,
         };
-        self.round(r, 4.0, TIP);
+        self.round(r, 5.0, TIP);
         self.outline(r, FAINT);
-        self.layout(&text.layout, r.x + PAD, r.y + PAD - 1.0, rgb);
+        self.layout(&layout, r.x + pad.0, r.y + pad.1, rgb);
         Ok(())
+    }
+
+    /// What there is to see while files are held over the window: the folder that would get them, the
+    /// panels with subfolders, and the words at the mouse if Windows does not show them.
+    pub fn held(&mut self, scene: &Scene) -> Result<()> {
+        let Some(held) = &scene.held else {
+            return Ok(());
+        };
+        for panel in &held.panels {
+            let place = panel.rows.place;
+            self.round(place, 5.0, TIP);
+            self.outline(place, FAINT);
+            unsafe {
+                let mode = D2D1_ANTIALIAS_MODE_ALIASED;
+                let space = d2d(panel.rows.space());
+                self.context.PushAxisAlignedClip(&space, mode);
+            }
+            for i in panel.rows.visible() {
+                let mut r = panel.rows.row(i);
+                r.y = self.snap(r.y);
+                if panel.open == Some(i) {
+                    self.fill(r, HOVER_BAR);
+                }
+                let y = r.y + (r.h - SMALL_ICON) / 2.0;
+                self.icon(None, &What::Folder, r.x + ICON_LEFT, y, SMALL_ICON);
+                let text = Rect {
+                    x: r.x + frame::PANEL_NAME,
+                    w: r.w - frame::PANEL_NAME - frame::PANEL_END / 2.0,
+                    ..r
+                };
+                let name = String::from_utf16_lossy(panel.names.name(i));
+                self.text(&name, &self.cell_format, text, TEXT);
+            }
+            unsafe { self.context.PopAxisAlignedClip() };
+        }
+        if let Some(target) = held.target {
+            unsafe { self.brush.SetOpacity(0.16) };
+            self.round(target, 5.0, ACCENT);
+            unsafe { self.brush.SetOpacity(1.0) };
+            self.outline(target, ACCENT);
+        }
+        let Some((words, x, y)) = &held.words else {
+            return Ok(());
+        };
+        self.boxed(scene, words, TEXT, false, |w, h| {
+            // Beside the picture of what is dragged.
+            let x = x + 20.0;
+            let y = (y + 26.0).min(scene.frame.height - h - 4.0);
+            (x.min(scene.frame.width - w - 4.0), y)
+        })
+    }
+
+    pub fn name_width(&self, name: &[u16]) -> f32 {
+        self.text_width_in(&String::from_utf16_lossy(name), &self.cell_format)
     }
 
     /// The position in the name being typed that is nearest to the mouse. Outside of the field only

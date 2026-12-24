@@ -356,6 +356,11 @@ impl App {
         true
     }
 
+    /// Whether this operation has not ended yet.
+    pub fn goes_on(&self, id: u64) -> bool {
+        self.works.running.iter().any(|r| r.id == id)
+    }
+
     pub fn start(&mut self, task: Task) -> u64 {
         self.start_as(task, Way::New)
     }

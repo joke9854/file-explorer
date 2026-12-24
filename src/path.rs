@@ -1,6 +1,6 @@
 //! The path bar: the parts to click, and what a typed path means.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::listing::{Location, os_string, wide};
 
@@ -96,6 +96,19 @@ pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
     Some(Location::Folder(path))
 }
 
+/// The nearest folder above one that is gone, and what is gone right below it. Nothing if it is there
+/// after all, or if nothing above it is.
+pub fn nearest(gone: &Path, there: impl Fn(&Path) -> bool) -> Option<(PathBuf, PathBuf)> {
+    let mut below = gone;
+    for above in gone.ancestors() {
+        if there(above) {
+            return (above != gone).then(|| (above.into(), below.into()));
+        }
+        below = above;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +116,21 @@ mod tests {
     fn labels(p: &str) -> Vec<String> {
         let parts = parts(&Location::Folder(p.into()));
         parts.into_iter().map(|p| p.0).collect()
+    }
+
+    #[test]
+    fn the_nearest_folder_that_is_there() {
+        let there = |p: &Path| ["/a", "/"].contains(&p.to_str().unwrap());
+        let found = |p: &str| {
+            let (above, below) = nearest(Path::new(p), there)?;
+            Some((above.to_str()?.to_owned(), below.to_str()?.to_owned()))
+        };
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(found("/a/b/c/d"), pair("/a", "/a/b"));
+        assert_eq!(found("/a/b"), pair("/a", "/a/b"));
+        assert_eq!(found("/x/y"), pair("/", "/x"));
+        assert_eq!(found("/a"), None);
+        assert!(nearest(Path::new("/a/b"), |_| false).is_none());
     }
 
     #[test]

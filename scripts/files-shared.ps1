@@ -1,0 +1,78 @@
+# What the scripts share that change files in the real window.
+. "$PSScriptRoot/window.ps1"
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+
+# Every file with its contents, so that a lost, changed or moved one is noticed.
+function Look($folder) {
+    $options = [IO.EnumerationOptions]@{ RecurseSubdirectories = $true; AttributesToSkip = 'ReparsePoint' }
+    @([IO.Directory]::GetFileSystemEntries($folder, '*', $options) | Sort-Object | ForEach-Object {
+        $text = if ([IO.File]::Exists($_)) { (Get-FileHash $_).Hash }
+        "$($_.Substring($folder.Length)) $text"
+    }) -join "`n"
+}
+# Only ever acts in a folder of this test: the title says where the window is.
+function In($folder) {
+    $app.Refresh()
+    foreach ($i in 1..50) { if (@(Dialogs).Count -eq 0) { break }; Start-Sleep -Milliseconds 100 }
+    if ((Title) -ne (Split-Path $folder -Leaf) -or -not $folder.StartsWith($root) -and $folder -ne 'V:\') {
+        throw "The window is in '$(Title)' and not in $folder"
+    }
+}
+function Until($condition, $what, $seconds = 10) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        if (& $condition) { "ok: $what"; return }
+        Start-Sleep -Milliseconds 100
+    }
+    Check $false $what
+}
+function Same($folder, $was, $what) { Until { (Look $folder) -eq $was } $what }
+# The windows of Windows itself, which ask what to do. They belong to the program, or are its own.
+function Dialogs {
+    $A = [Windows.Automation.AutomationElement]
+    $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $app.Id)
+    $kind = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::Window)
+    # They may close while they are looked at.
+    try { $all = @($A::RootElement.FindAll('Children', $mine)) } catch { return }
+    foreach ($w in $all) {
+        try {
+            if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w } else { @($w.FindAll('Children', $kind)) }
+        } catch { }
+    }
+}
+function Asked($what) {
+    Until { @(Dialogs).Count -gt 0 } $what
+    Start-Sleep -Milliseconds 500
+}
+# Presses a button whose text starts like this.
+function Answer($text, $what) {
+    $end = (Get-Date).AddSeconds(8)
+    $any = [Windows.Automation.Condition]::TrueCondition
+    while ((Get-Date) -lt $end) {
+        $seen = [Collections.Generic.List[string]]::new()
+        try {
+            foreach ($d in Dialogs) {
+                foreach ($e in $d.FindAll('Descendants', $any)) {
+                    $pattern = $null
+                    if ($e.Current.Name -like "$text*" -and $e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                        $pattern.Invoke()
+                        Start-Sleep -Milliseconds 500
+                        "ok: $what"
+                        return
+                    }
+                    $seen.Add("$($e.Current.ControlType.ProgrammaticName) '$($e.Current.Name)'")
+                }
+            }
+        } catch { $seen.Add("$_") }
+        Start-Sleep -Milliseconds 200
+    }
+    Check $false "$what, among: $($seen -join ', ')"
+}
+# Going somewhere without using the clipboard.
+function GoToKeeping($folder) {
+    Send '^l'
+    Send ($folder -replace '[+^%~(){}\[\]]', '{$0}')
+    Send '{ENTER}'
+    Expect (Split-Path $folder -Leaf) 'go on'
+}

@@ -27,6 +27,15 @@ const WITH_PREVIEW: f32 = 260.0;
 const LEAST_ITEMS: f32 = 220.0;
 /// The icon in the preview pane.
 pub const PREVIEW_ICON: f32 = 96.0;
+/// Where the names begin in a panel with subfolders, and the room after them.
+pub const PANEL_NAME: f32 = ICON_LEFT + SMALL_ICON + 8.0;
+pub const PANEL_END: f32 = 16.0;
+/// A message at the bottom of the window: its text, the lines of it, and the room around it.
+pub const NOTICE_TEXT: f32 = 14.0;
+pub const NOTICE_LINE: f32 = 20.0;
+pub const NOTICE_PAD: (f32, f32) = (18.0, 13.0);
+pub const NOTICE_WIDEST: f32 = 640.0;
+pub const NOTICE_BELOW: f32 = 20.0;
 const NARROWEST_PANE: f32 = 150.0;
 const BUTTON: f32 = 32.0;
 const PATH_LEFT: f32 = 124.0;

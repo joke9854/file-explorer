@@ -43,11 +43,10 @@ pub enum Task {
     Recycle(Vec<Item>),
     /// For good. Always asks first.
     Destroy(Vec<Item>),
-    // These two are for dragging, which comes next. Until then only tests use them.
-    #[allow(dead_code)]
     Copy(Vec<Item>, PathBuf),
-    #[allow(dead_code)]
     Move(Vec<Item>, PathBuf),
+    /// Copies files that another program handed over, or moves them if this is true.
+    Given(Vec<PathBuf>, PathBuf, bool),
     /// Copies or moves what is on the clipboard, whichever it says.
     /// With what was on the clipboard when the person asked for it.
     Paste(PathBuf, clipboard::Seen),
@@ -64,6 +63,7 @@ impl Task {
         let one = |path: &PathBuf| wide(path.as_os_str());
         match self {
             Task::Recycle(items) | Task::Destroy(items) | Task::Move(items, _) => of(items),
+            Task::Given(paths, _, true) => paths.iter().map(one).collect(),
             Task::Rename(item, _) => of(std::slice::from_ref(item)),
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
             Task::Back(Step::Recycle(all)) => all.iter().map(|m| one(&m.path)).collect(),
@@ -232,6 +232,11 @@ pub struct Ready {
 /// `waits` tells that other things may happen before it is done.
 pub fn ready(task: Task, waits: bool) -> Ready {
     let _com = Com::start();
+    let task = match task {
+        Task::Given(paths, to, false) => Task::Copy(as_they_are(paths), to),
+        Task::Given(paths, to, true) => Task::Move(as_they_are(paths), to),
+        task => task,
+    };
     let pasted = match &task {
         Task::Paste(_, seen) => on_clipboard(seen),
         _ => Err(NO_FILES),
@@ -267,6 +272,8 @@ impl Ready {
             Task::Copy(items, to) => transfer(&items, &to, false, desk),
             Task::Move(items, to) => transfer(&items, &to, true, desk),
             Task::Paste(to, _) => paste(self.pasted, &to, desk),
+            // `ready` has made one of the others of it.
+            Task::Given(..) => Err(NOT_DONE.into()),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             // Every step knows the numbers of its items and compares them itself.
@@ -1230,16 +1237,16 @@ fn on_clipboard(seen: &clipboard::Seen) -> Pasted {
         _ => copying::PASTE_BUSY,
     })?;
     let files = files.ok_or(NO_FILES)?;
-    let mut items = Vec::new();
-    for path in &files.paths {
-        // That a path looks right is checked before anything is done with it.
-        let folder = path.symlink_metadata().is_ok_and(|m| is_folder(&m));
-        items.push(Item {
-            path: path.clone(),
-            folder,
-        });
-    }
-    Ok((items, files))
+    Ok((as_they_are(files.paths.clone()), files))
+}
+
+/// Items that others chose. That their paths look right is checked before anything is done with them.
+fn as_they_are(paths: Vec<PathBuf>) -> Vec<Item> {
+    let item = |path: PathBuf| Item {
+        folder: path.symlink_metadata().is_ok_and(|m| is_folder(&m)),
+        path,
+    };
+    paths.into_iter().map(item).collect()
 }
 
 fn paste(pasted: Pasted, to: &Path, desk: &Desk) -> Outcome {

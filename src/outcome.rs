@@ -28,7 +28,6 @@ pub struct Tally {
 const NOTHING: &str = "Nothing was done.";
 const FAILED: &str = "Windows could not do this: {}";
 const HALF: &str = "One of the folders may be only partly done.";
-const FILES_TOO: &str = "Some files in the folders were skipped too.";
 /// For whatever Windows does not explain.
 const SOME: &str = "Not everything was done: {} of {} items.";
 const PART: &str =
@@ -119,11 +118,7 @@ impl Tally {
             if none {
                 return Some(NOTHING.into());
             }
-            let text = fill(texts.skipped, &[&done, &wanted, &self.skipped]);
-            return Some(match self.files_skipped {
-                0 => text,
-                _ => format!("{text} {FILES_TOO}"),
-            });
+            return Some(fill(texts.skipped, &[&done, &wanted, &self.skipped]));
         }
         // A folder is not moved as a whole when a file in it was skipped.
         if self.files_skipped > 0 && (!numbers || verb == Verb::Moved) {
@@ -171,8 +166,7 @@ mod tests {
         says(&t, Verb::Copied, "1 of 6 items copied, 5 skipped.");
         says(&t, Verb::Moved, "1 of 6 items moved, 5 skipped.");
         t.files_skipped = 2;
-        let both = "1 of 6 items copied, 5 skipped. Some files in the folders were skipped too.";
-        says(&t, Verb::Copied, both);
+        says(&t, Verb::Copied, "1 of 6 items copied, 5 skipped.");
         let all = Tally {
             skipped: 1,
             ..of(0, 1)

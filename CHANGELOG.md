@@ -3,6 +3,20 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.7.3: dragging
+
+- Files and folders can be dragged with the mouse: into a folder, to the other pane, to a tab, a place or drive at the left, or a part of the path, and to
+  and from other programs. On the same drive they are moved, to another drive they are copied. Ctrl always copies, Shift always moves. What will happen
+  and where is written at the mouse before you let go. Esc cancels, and Ctrl+Z undoes it.
+- Hold the files over a folder for a moment and a small list with its subfolders opens. Hold them over one of those for the next list. Let go
+  on any name in it. Held over a tab, the tab opens. Held near the upper or lower edge, the page moves.
+- If something else came under the mouse in the very moment of letting go, nothing is done and a message says so.
+- Ctrl+Shift+A brings back a selection of several items that was lost by a click, an arrow key or Esc.
+- When the folder you are in is deleted, moved or renamed elsewhere, the explorer goes to the nearest folder above it that is still there, and says so.
+- Messages at the bottom are larger. After skipping there is only one sentence: "1 of 6 items copied, 5 skipped."
+- The right-click menu follows in 0.7.4.
+- Parts of the code for dragging come from Glint by Shadi Sadi, under the MIT licence (see licences/glint.txt).
+
 ## 0.7.2 (879ed9a): when something does not work the first time
 
 - Copying and pasting no longer fail silently when another program is using the clipboard at that moment. The explorer tries again for about a second,

@@ -240,6 +240,7 @@ impl Pane {
             order: self.order(),
             result: Ok(items),
             took: Duration::ZERO,
+            above: None,
         }
     }
 

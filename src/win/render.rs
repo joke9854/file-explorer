@@ -21,6 +21,7 @@ use windows::core::{Interface, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::clipboard::Cut;
+use super::dragging::HeldScene;
 use super::icons::{Icon, Picture, Want, What};
 use super::pane::can_be_pinned;
 use super::thumbs::{self, Stamp, Thumb};
@@ -168,6 +169,8 @@ pub struct Scene<'a> {
     pub tip: Option<(&'a [u16], f32, f32)>,
     /// A message to the person.
     pub notice: Option<&'a str>,
+    /// While files are held over the window.
+    pub held: Option<HeldScene<'a>>,
 }
 
 pub struct PaneScene<'a> {
@@ -269,6 +272,7 @@ pub struct Renderer {
     ui_format: IDWriteTextFormat,
     cell_format: IDWriteTextFormat,
     hint_format: IDWriteTextFormat,
+    notice_format: IDWriteTextFormat,
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
@@ -403,6 +407,10 @@ impl Renderer {
             name_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
             // Fixed lines, so a name in another script cannot push the others around.
             name_format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_HEIGHT, 12.5)?;
+            let notice_format = format(frame::NOTICE_TEXT, DWRITE_FONT_WEIGHT_NORMAL)?;
+            notice_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
+            notice_format.SetLineSpacing(uniform, frame::NOTICE_LINE, 15.0)?;
             let ui_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
@@ -437,6 +445,7 @@ impl Renderer {
                 ui_format,
                 cell_format,
                 hint_format,
+                notice_format,
                 ellipsis: metrics.width,
                 size,
                 dpi,
@@ -593,6 +602,10 @@ impl Renderer {
 
     /// The characters of a text and how wide they are.
     fn measure(&mut self, text: &[u16]) -> Result<Vec<Cluster>> {
+        self.measure_in(text, &self.name_format.clone())
+    }
+
+    fn measure_in(&mut self, text: &[u16], format: &IDWriteTextFormat) -> Result<Vec<Cluster>> {
         if text.is_empty() {
             return Ok(Vec::new());
         }
@@ -600,7 +613,7 @@ impl Renderer {
         let mut count = 0;
         unsafe {
             self.write
-                .CreateTextLayout(text, &self.name_format, 1e6, 100.0)?
+                .CreateTextLayout(text, format, 1e6, 100.0)?
                 .GetClusterMetrics(Some(&mut self.clusters), &mut count)?;
         }
         let measured = self.clusters[..count as usize].iter();
@@ -1000,7 +1013,8 @@ impl Renderer {
             self.toolbar(scene);
             self.title(scene);
             let tip = self.tip(scene);
-            let said = self.name_problem(scene).and(self.notice(scene));
+            let said = self.name_problem(scene).and(self.held(scene));
+            let said = said.and(self.notice(scene));
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {

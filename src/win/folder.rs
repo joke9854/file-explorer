@@ -1,7 +1,7 @@
 //! One worker per open folder: it reads the folder, then reads it again when something changes.
 
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -31,6 +31,8 @@ pub struct Loaded {
     pub order: Order,
     pub result: std::io::Result<Listing>,
     pub took: Duration,
+    /// When the folder is gone: the nearest one above it that is there, and what is gone below that.
+    pub above: Option<(PathBuf, PathBuf)>,
 }
 
 /// What a search found since the last time.
@@ -160,6 +162,7 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
             order: Order::default(),
             result: Ok(shell::drive_items()),
             took: Duration::ZERO,
+            above: None,
         }));
         return;
     };
@@ -213,12 +216,18 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         };
         let took = started.elapsed();
         let failed = result.is_err();
+        let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        let above = match &result {
+            Err(e) if gone(e) => file_explorer::path::nearest(path, Path::is_dir),
+            _ => None,
+        };
         post.send(News::Loaded(Loaded {
             generation: request.generation,
             update,
             order,
             result,
             took,
+            above,
         }));
         update = true;
         let Some(open) = watch.as_mut().filter(|_| listening && !failed) else {
