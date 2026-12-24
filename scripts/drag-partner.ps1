@@ -26,4 +26,6 @@ $form.Add_MouseDown({
     if ("$result" -eq 'Move') { $order[1..($order.Count - 1)] | Remove-Item -Recurse }
     "$result" | Set-Content "$folder\given.txt"
 })
+# It was started hidden, for the sake of its console, and that counts for its first window too.
+$form.Add_Shown({ $form.Hide(); $form.Show() })
 [Windows.Forms.Application]::Run($form)

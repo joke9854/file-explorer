@@ -5,6 +5,8 @@ $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/file-explorer.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"
 New-Item -ItemType Directory $root, out -Force | Out-Null
+# What was said so far is there even if this never ends.
+Start-Transcript out/said.txt | Out-Null
 $root = (Get-Item $root).FullName
 $disk = "$root\small.vhd"
 $letter = 'V'
@@ -35,6 +37,7 @@ try {
     }
 } finally {
     if (Test-Path out/*.dmp) { Copy-Item target/debug/file-explorer.exe, target/debug/file_explorer.pdb out }
+    if ($form -and -not $form.HasExited) { $form.Kill() }
     if ($app -and -not $app.HasExited) { $app.Kill(); $app.WaitForExit(3000) | Out-Null }
     if ($attached) { Disk "select vdisk file=`"$disk`"", 'detach vdisk' }
     Remove-Item $root -Recurse -Force

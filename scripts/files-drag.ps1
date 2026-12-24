@@ -225,7 +225,8 @@ Start-Sleep 1
 GoTo $play 'play'
 
 # To another program and from it.
-$form = Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\drag-partner.ps1`" `"$partner`"" -PassThru -NoNewWindow
+$form = Start-Process pwsh "-NoProfile -File `"$PSScriptRoot\drag-partner.ps1`" `"$partner`"" -PassThru -WindowStyle Hidden
+$pulse.partner = $form.Id
 Until { [Native.Mouse]::FindWindowW([NullString]::Value, 'partner') -ne 0 } 'the other program' 30
 Start-Sleep 1
 function Partner { [Native.Mouse]::SetCursorPos(780, 540) | Out-Null; Start-Sleep -Milliseconds 200 }

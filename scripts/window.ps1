@@ -39,6 +39,9 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
     $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
     $picture.Save("$($pulse.out)/hung.png")
+    # Whatever is left would keep this from ending.
+    Get-Process file-explorer -ErrorAction Ignore | Stop-Process -Force
+    if ($pulse.partner) { Stop-Process -Id $pulse.partner -Force }
     [Environment]::Exit(1)
 } | Out-Null
 function Send($keys) { $pulse.at = [DateTime]::UtcNow; $pulse.step = $keys; [Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 400 }
