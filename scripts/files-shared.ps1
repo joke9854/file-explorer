@@ -10,6 +10,29 @@ function Look($folder) {
         "$($_.Substring($folder.Length)) $text"
     }) -join "`n"
 }
+Add-Type -Namespace Native -Name Under -MemberDefinition '
+[DllImport("user32.dll")] public static extern bool GetCursorPos(out long place);
+[DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long place);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);'
+# Beside the window lies the console in which GitHub runs this job, and a click there stops all of it.
+function Button($flag) {
+    if ($flag -in 2, 8, 0x20) {
+        # Both halves of the place in one number, as Windows hands it over.
+        [long] $p = 0
+        [uint32] $under = 0
+        [Native.Under]::GetCursorPos([ref]$p) | Out-Null
+        [Native.Under]::GetWindowThreadProcessId([Native.Under]::WindowFromPoint($p), [ref]$under) | Out-Null
+        $name = (Get-Process -Id $under -ErrorAction Ignore).ProcessName
+        if ($name -ne 'file-explorer' -and $under -ne $pulse.partner) { Shot 'beside'; throw "A click at $($p -band 0xFFFFFFFFL), $($p -shr 32) would be on '$name'" }
+    }
+    [Native.Mouse]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero)
+}
+# The places in the tests of dragging and of the menu are for a window of this size.
+function Start-Sized($more) {
+    Start-App $more
+    [Native.Mouse]::MoveWindow((Window), 4, 4, 1000, 700, $true) | Out-Null
+    Start-Sleep -Milliseconds 500
+}
 # Only ever acts in a folder of this test: the title says where the window is.
 function In($folder) {
     $app.Refresh()

@@ -32,7 +32,7 @@ function Copied { [Windows.Forms.Clipboard]::Clear(); Send '^c'; ([Windows.Forms
 function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
 
 $settings = "$root\settings\settings.txt"
-Start-App "`"$play`""
+Start-Sized "`"$play`""
 Expect 'play' 'start'
 $all = Look $play
 

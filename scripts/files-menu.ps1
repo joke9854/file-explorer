@@ -7,18 +7,43 @@ New-Item -ItemType Directory "$play\folder" | Out-Null
 foreach ($n in 'apple', 'banana', 'cherry', 'damson') { "text of $n" | Set-Content "$play\$n.txt" }
 # folder, apple, banana, cherry, damson
 $at = @{ folder = 272, 155; apple = 398, 155; banana = 524, 155; cherry = 650, 155; damson = 776, 155; empty = 500, 450 }
-$A = [Windows.Automation.AutomationElement]
-
-# The menus that are open, the first one first. They may belong to either process.
-function Menus {
-    $kind = [Windows.Automation.PropertyCondition]::new($A::ClassNameProperty, '#32768')
-    try { @($A::RootElement.FindAll('Children', $kind)) } catch { }
-}
-function Entries {
-    $kind = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::MenuItem)
-    foreach ($m in Menus) { try { $m.FindAll('Descendants', $kind) } catch { } }
-}
-function Names { @(Entries | ForEach-Object { try { $_.Current.Name } catch { } }) }
+Add-Type -TypeDefinition '
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public class Entry { public string Name; public int X, Y; }
+public static class MenuLook {
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string kind, string title);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+    [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, IntPtr b, uint how, uint time, out IntPtr result);
+    [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr menu, uint i, StringBuilder text, int most, uint how);
+    [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr window, IntPtr menu, uint i, out RECT place);
+    public static List<IntPtr> Open() {
+        var all = new List<IntPtr>();
+        for (var w = IntPtr.Zero; (w = FindWindowExW(IntPtr.Zero, w, "#32768", null)) != IntPtr.Zero; )
+            if (IsWindowVisible(w)) all.Add(w);
+        return all;
+    }
+    public static List<Entry> Entries() {
+        var all = new List<Entry>();
+        foreach (var w in Open()) {
+            IntPtr menu;
+            // MN_GETHMENU
+            if (SendMessageTimeoutW(w, 0x1E1, IntPtr.Zero, IntPtr.Zero, 2, 1000, out menu) == IntPtr.Zero) continue;
+            for (uint i = 0; i < GetMenuItemCount(menu); i++) {
+                var text = new StringBuilder(260);
+                RECT r;
+                if (GetMenuStringW(menu, i, text, 260, 0x400) == 0 || !GetMenuItemRect(IntPtr.Zero, menu, i, out r)) continue;
+                all.Add(new Entry { Name = text.ToString().Replace("&", "").Split((char)9)[0], X = (r.L + r.R) / 2, Y = (r.T + r.B) / 2 });
+            }
+        }
+        return all;
+    }
+}'
+# The menus that are open. They may belong to either process.
+function Menus { [MenuLook]::Open() }
+function Entries { [MenuLook]::Entries() }
+function Names { @(Entries | ForEach-Object Name) }
 function Opens($what, $seconds = 15) {
     $began = Get-Date
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
@@ -35,20 +60,17 @@ function Right($name, $what) {
     Button 0x10
     Opens $what
 }
-# Clicks on an entry, as a person does. The names may come with their keys.
+# Clicks on an entry, as a person does.
 function Choose($name) {
     foreach ($try in 1..20) {
-        foreach ($e in Entries) {
-            try {
-                if (($e.Current.Name -split "`t")[0] -ne $name) { continue }
-                $r = $e.Current.BoundingRectangle
-                [Native.Mouse]::SetCursorPos($r.X + $r.Width / 2, $r.Y + $r.Height / 2) | Out-Null
-                Start-Sleep -Milliseconds 150
-                Button 2; Button 4
-                Start-Sleep -Milliseconds 600
-                "ok: chose '$name'"
-                return
-            } catch { }
+        $e = Entries | Where-Object Name -eq $name | Select-Object -First 1
+        if ($e) {
+            [Native.Mouse]::SetCursorPos($e.X, $e.Y) | Out-Null
+            Start-Sleep -Milliseconds 150
+            Button 2; Button 4
+            Start-Sleep -Milliseconds 600
+            "ok: chose '$name'"
+            return
         }
         Start-Sleep -Milliseconds 100
     }
@@ -60,7 +82,7 @@ function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all
 function Copied { ([Windows.Forms.Clipboard]::GetFileDropList() | Split-Path -Leaf) -join ',' }
 
 $settings = "$root\settings\settings.txt"
-Start-App "`"$play`""
+Start-Sized "`"$play`""
 Expect 'play' 'start'
 $all = Look $play
 Check ((Makers).Count -eq 0) 'nothing is started for the menu before it is needed'
@@ -177,7 +199,7 @@ Check ($sheet -ne 0) 'that window stays when ours is closed'
 Until { (Makers).Count -eq 0 } 'then the other process ends by itself' 25
 
 # When the other process fails, there is a simple menu.
-Start-App "`"$play`""
+Start-Sized "`"$play`""
 Expect 'play' 'start again'
 Right 'apple' 'the menu once more'
 Makers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
@@ -188,7 +210,7 @@ Send '{ESC}'
 Start-Sleep -Milliseconds 500
 Stop-App 'at the end'
 $env:FILE_EXPLORER_TEST_CRASH = 'menu'
-Start-App "`"$play`""
+Start-Sized "`"$play`""
 Remove-Item Env:FILE_EXPLORER_TEST_CRASH
 Expect 'play' 'start with a menu that always fails'
 Right 'apple' 'the simple menu'

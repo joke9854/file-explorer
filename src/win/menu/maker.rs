@@ -231,7 +231,7 @@ fn window() -> Option<HWND> {
 unsafe extern "system" fn procedure(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         // Something newer is wanted than the menu that is shown.
-        ASKED if UP.get() => {
+        ASKED if UP.get() && !WAITING.lock().unwrap().is_empty() => {
             let _ = unsafe { EndMenu() };
         }
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
@@ -377,9 +377,10 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
     let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) < 0 };
     unsafe {
         // Windows of entries open near it, and it has the size of this screen.
-        let how = SWP_NOZORDER | SWP_NOACTIVATE;
-        let _ = SetWindowPos(owner, None, at.x, at.y, 0, 0, how);
-        // Otherwise a click elsewhere does not close the menu.
+        let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        let _ = SetWindowPos(owner, Some(HWND_TOP), at.x, at.y, 0, 0, how);
+        // Otherwise the menu gets no keys, and a click elsewhere does not close it.
+        let before = GetForegroundWindow();
         let _ = SetForegroundWindow(owner);
         FILLER.set(Some(menu.from.clone()));
         UP.set(true);
@@ -387,6 +388,9 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
         let chosen = TrackPopupMenu(menu.popup, how, at.x, at.y, None, owner, None).0 as u32;
         UP.set(false);
         FILLER.set(None);
+        // Without this the next menu would close at once, as Microsoft says about `TrackPopupMenu`.
+        let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
+        let _back = Back { owner, before };
         let (shift, control) = (held(VK_SHIFT), held(VK_CONTROL));
         let done = out.clone();
         let done = move || {
@@ -432,6 +436,23 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
             done();
         } else {
             out.tell(MenuTell::Closed(ticket));
+        }
+    }
+}
+
+/// Gives the keyboard back to the window that had it, unless something else has taken it.
+struct Back {
+    owner: HWND,
+    before: HWND,
+}
+
+impl Drop for Back {
+    fn drop(&mut self) {
+        unsafe {
+            if GetForegroundWindow() == self.owner {
+                let _ = SetForegroundWindow(self.before);
+            }
+            let _ = ShowWindow(self.owner, SW_HIDE);
         }
     }
 }
