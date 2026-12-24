@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.2: when something does not work the first time
+## 0.7.2 (879ed9a): when something does not work the first time
 
 - Copying and pasting no longer fail silently when another program is using the clipboard at that moment. The explorer tries again for about a second,
   while you can go on using it, and then says so. Ctrl+C directly followed by Ctrl+V never pastes older files.

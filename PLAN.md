@@ -580,6 +580,11 @@ The ideas came from the history of fixes of Glint (github.com/shadijhade/glint).
   although it shares everything. Now `Promise` in `folder.rs` asks for an opportunistic lock: Windows tells us when someone needs the folder closed, and we close it
   and look again. Others have to wait for that answer, so the lock is only held while the thread waits, also in the pause after a change. In the short
   moments in which it reads the folder, or while many files are written into it, renaming is refused as before. So it is on drives that do not offer such locks, such as some network drives.
+- **Tested on real Windows (0.7.2, 879ed9a):** the clipboard held by another program for 0.5 to 2.5 seconds, a file in use while undoing, renaming above an open folder
+  when it is quiet and right after a change, and crashes made on purpose. Before the fixes, the same tests failed with 0.7.1. Speed and memory were compared
+  with 0.7.1 at 80786f4, which is the same program: no difference beyond chance.
+- **Not tested (0.7.2):** clipboard managers that put back what was copied (then Ctrl+V directly after Ctrl+C may say that something else is there), Ctrl+Y that
+  fails, with real keys, "Safely remove" after the folder was let go of and opened again, and renaming above an open folder on network drives and USB sticks.
 
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
