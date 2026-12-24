@@ -136,6 +136,11 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   many items it has and how to open it in a new tab. Above the file (below it where there is no room, and in the list), so that the file stays in sight. It
   goes with the first click, key, turn of the wheel, or when the mouse leaves the file, and never comes over a menu or while dragging. In the program it must
   only show what is already known or comes from a worker: it may never wait for the disk or open an online file.
+- **Pictures looking out of a folder:** in the grid from medium tiles on, up to three small pictures rise behind the front of the folder after the mouse has rested on it for
+  0.15 seconds, and go when it leaves. The folder is a picture of our own in two parts; folders with an icon of their own keep it. Can be turned off on the page
+  Files. With animations turned off in Windows they appear at once.
+- **Folders that open while dragging:** a panel with only the subfolders, 8 beside the folder (4 between panels), like a menu. The folder that gets the files has the
+  accent; the words at the mouse name it. Panels stay where they opened and never cover the name they belong to.
 - **Settings:** a window of its own, 740 by 520, with four pages: Look, Files, Start and Home, Mouse and preview. It stays in front of the main window, which
   goes on working. Changes show at once; there is no OK button. Only one can be open; Esc closes it. In the program it is a real window of Windows that can
   also be moved outside the main one.
@@ -171,9 +176,9 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 
 | Step | Parts |
 |---|---|
-| Milestone 7 | Behaviour only: selection, renaming, deleting, undo, dragging. Windows shows its own questions, progress and right-click menu for now |
-| Milestone 8 | This look in dark and light: colours, toolbar, status line, menus of our own buttons, states, Settings, recent files, details under the mouse |
-| After that | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress; our own right-click menu |
+| Milestone 7 | Behaviour only: selection, renaming, deleting, undo, dragging, folders that open while dragging. Windows shows its own questions, progress and right-click menu for now |
+| Milestone 8 | This look in dark and light: colours, toolbar, status line, menus of our own buttons, states, Settings, recent files, details under the mouse, pictures looking out of folders |
+| After that | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress with a list of what is being done; our own right-click menu; much later a photo timeline |
 
 Different from 0.6.0: a second row for the toolbar and a status line (together 62 more in height), Windows' greys and accent instead of the present blue greys, the
 sidebar 8 wider, the preview 10 wider. Scrolling, the order of search results and what Home shows stay as they are.
