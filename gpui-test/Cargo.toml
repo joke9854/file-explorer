@@ -1,0 +1,30 @@
+# A throwaway window to measure GPUI against the explorer. It is not part of the app.
+[package]
+name = "gpui-test"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
+gpui_platform = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+# As in the explorer.
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -337,6 +337,8 @@ struct Bench {
     output: PathBuf,
     frames: Vec<f64>,
     intervals: Vec<f64>,
+    /// `system::processor_time` when the scrolling began.
+    processor: f64,
     /// What was found out about the grid, while measuring the list.
     report: String,
     /// How long it took to show each of the other tabs, and when the last one was asked for.
@@ -594,6 +596,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 output,
                 frames: vec![],
                 intervals: vec![],
+                processor: 0.0,
                 report: String::new(),
                 tabs: vec![],
                 asked: None,
@@ -3387,6 +3390,11 @@ impl App {
             }
         }
         let n = self.bench.as_ref().map_or(0, |b| b.frames.len());
+        if n == 0
+            && let Some(b) = &mut self.bench
+        {
+            b.processor = system::processor_time();
+        }
         // Mostly steady scrolling, with a jump to somewhere new now and then.
         for pane in &mut self.tabs.now.panes {
             let view = &mut pane.view;
@@ -3406,6 +3414,9 @@ impl App {
         if b.frames.len() < BENCH_FRAMES {
             return true;
         }
+        let processor = (system::processor_time() - b.processor) / BENCH_FRAMES as f64;
+        let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
+        let graphics = graphics as f64 / 1_048_576.0;
         let summary = |v: &mut Vec<f64>| {
             v.sort_by(f64::total_cmp);
             (v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1])
@@ -3439,6 +3450,8 @@ impl App {
         let report = format!(
             "{before}{view}: drawing a frame: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
              {view}: time between frames: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
+             {view}: processor time per frame: {processor:.2} ms\n\
+             {view}: graphics memory: {graphics:.1} MB\n\
              {view}: memory: {:.1} MB\n",
             f.0,
             f.1,

@@ -129,6 +129,17 @@ pub fn since_launch() -> f64 {
     }
 }
 
+/// Milliseconds that all threads of this process have worked. Only for the comparison with GPUI.
+pub fn processor_time() -> f64 {
+    let ticks = |t: FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+    let (mut start, mut end, mut kernel, mut user) = Default::default();
+    unsafe {
+        let me = GetCurrentProcess();
+        let _ = GetProcessTimes(me, &mut start, &mut end, &mut kernel, &mut user);
+    }
+    (ticks(kernel) + ticks(user)) as f64 / 10_000.0
+}
+
 /// A date and time the way this PC writes them.
 pub fn date(modified: u64) -> String {
     if modified == 0 {
