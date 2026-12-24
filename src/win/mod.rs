@@ -2,6 +2,7 @@
 
 mod choose;
 mod clipboard;
+mod copying;
 mod files;
 mod folder;
 mod helper;
@@ -82,6 +83,7 @@ const TIMER_SEARCH: usize = 9;
 // 10 to 14 belong to the preview pane.
 const TIMER_FRAME: usize = 15;
 const TIMER_NOTICE: usize = 16;
+const TIMER_CLIPBOARD: usize = 17;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -289,6 +291,7 @@ struct App {
     works: works::Works,
     renaming: Option<renaming::Renaming>,
     cut: Option<clipboard::Cut>,
+    copying: copying::Copying,
     /// The key that is being handled was held down, and this is not the first time it says so.
     repeated: bool,
     /// The full text that is shown, and where the mouse was.
@@ -467,6 +470,10 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         None if measuring => None,
         None => store::usual_path(),
     };
+    if let Some(path) = path.as_ref().filter(|_| !measuring) {
+        store::note_crashes(path);
+    }
+    store::crash_for_a_test("window");
     let (store, session) = path.map(Store::open).unzip();
     let session = session.unwrap_or_default();
     unsafe {
@@ -568,6 +575,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             works: works::Works::default(),
             renaming: None,
             cut: None,
+            copying: copying::Copying::default(),
             repeated: false,
             tip: None,
             mouse: (-1.0, -1.0),
@@ -886,6 +894,7 @@ impl App {
                 }
             }
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
+            WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
             WM_TIMER if wp.0 == TIMER_FRAME => self.frame_timed(),
             WM_TIMER if preview::is_timer(wp.0) => self.preview_timed(wp.0),
             WM_TIMER => {
@@ -1630,7 +1639,7 @@ impl App {
                     return false;
                 };
                 let before = s.field.text().to_vec();
-                if !field_key(self.hwnd, &mut s.field, key, ctrl) {
+                if !field_key(&mut s.field, key, ctrl) {
                     return false;
                 }
                 let other = s.field.text() != before;
@@ -2441,7 +2450,7 @@ impl App {
                 return;
             }
             VK_L if ctrl => e.field.select_all(),
-            _ if field_key(self.hwnd, &mut e.field, key, ctrl) => {}
+            _ if field_key(&mut e.field, key, ctrl) => {}
             _ => return,
         }
         if e.field.text() != before {
@@ -2587,6 +2596,9 @@ impl App {
         // AltGr counts as Ctrl and Alt together, but it is for typing.
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
+        if ctrl && matches!(key, VK_C | VK_X | VK_V) && self.text_key(key) {
+            return true;
+        }
         if self.renaming.is_some() && !(ctrl && matches!(key, VK_W | VK_T | VK_TAB)) {
             self.renaming_key(key, ctrl);
             return true;
@@ -3490,8 +3502,9 @@ impl App {
     }
 }
 
-/// A key that moves in a text being edited or changes it. Returns false for all others.
-fn field_key(hwnd: HWND, field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
+/// A key that moves in a text being edited or changes it. Those for the clipboard are in
+/// `copying.rs`. Returns false for all others.
+fn field_key(field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
     let shift = held(VK_SHIFT);
     let (left, right) = if ctrl {
         (Go::WordLeft, Go::WordRight)
@@ -3506,19 +3519,6 @@ fn field_key(hwnd: HWND, field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> boo
         VK_BACK => field.delete(left),
         VK_DELETE => field.delete(right),
         VK_A if ctrl => field.select_all(),
-        VK_C | VK_X if ctrl => {
-            if !field.selected().is_empty() {
-                system::copy(hwnd, field.selected());
-                if key == VK_X {
-                    field.insert(&[]);
-                }
-            }
-        }
-        VK_V if ctrl => {
-            if let Some(text) = system::paste(hwnd) {
-                field.insert(&text);
-            }
-        }
         _ => return false,
     }
     true

@@ -28,6 +28,11 @@ pub struct Renaming {
 }
 
 impl Renaming {
+    /// Whether it is being given its new name right now.
+    pub fn is_busy(&self) -> bool {
+        self.waits.is_some()
+    }
+
     /// What to draw, if it is about this pane.
     pub fn scene(&self, pane: &Pane) -> Option<RenameScene<'_>> {
         Some(RenameScene {
@@ -87,7 +92,7 @@ impl App {
         self.redraw();
     }
 
-    fn renaming_typed(&mut self) {
+    pub fn renaming_typed(&mut self) {
         if let Some(r) = &mut self.renaming {
             r.problem = None;
         }
@@ -136,7 +141,7 @@ impl App {
                 r.field.place(0, false);
                 r.field.place(end, true);
             }
-            _ if field_key(self.hwnd, &mut r.field, key, ctrl) => {}
+            _ if field_key(&mut r.field, key, ctrl) => {}
             _ => return,
         }
         let r = self.renaming.as_ref();

@@ -3,6 +3,16 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.7.2: when something does not work the first time
+
+- Copying and pasting no longer fail silently when another program is using the clipboard at that moment. The explorer tries again for about a second,
+  while you can go on using it, and then says so. Ctrl+C directly followed by Ctrl+V never pastes older files.
+- Ctrl+X in a name, a path or a search only removes the text once it is really on the clipboard.
+- An undo that does not work, for example because a file is open in another program, is no longer forgotten: press Ctrl+Z again when the file is free. If
+  only a part could be undone, Ctrl+Z goes on with the rest. After three times in vain, the next Ctrl+Z is for the step before it. The same holds for Ctrl+Y.
+- A folder that is open here no longer keeps other programs from renaming or moving the folders above it. Afterwards the explorer says that the folder is gone.
+- If the explorer crashes, it leaves a short note in the file crashes.txt, in %LOCALAPPDATA%\file-explorer. It has no names of your files and is sent nowhere.
+
 ## 0.7.1 (acd7fe4): one after the other, and clearer messages
 
 - Copying, moving, deleting and undoing now go one after the other. What you ask for while one goes on waits, and a message says so. Esc cancels what waits.

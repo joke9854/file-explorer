@@ -127,6 +127,8 @@ pub enum Tell {
         /// What Windows said, for measurements.
         code: u32,
     },
+    /// It is about to end because of a mistake in the program. The place in the code, and the message.
+    Crashed(Vec<u16>, Vec<u16>),
 }
 
 /// No message is longer. A picture that fills a screen of 8K has 130 MB, but no pane is that large.
@@ -398,6 +400,7 @@ impl Message for Tell {
                 let why = WHYS.iter().position(|w| w == why).unwrap_or(0);
                 out.u8(9).u64(*ticket).u8(why as u8).u32(*code)
             }
+            Tell::Crashed(place, message) => out.u8(10).path(place).path(message),
         }
         .0
     }
@@ -450,6 +453,7 @@ impl Message for Tell {
                 why: *WHYS.get(b.u8()? as usize)?,
                 code: b.u32()?,
             },
+            10 => Tell::Crashed(b.path()?, b.path()?),
             _ => return None,
         })
     }
@@ -569,6 +573,7 @@ mod tests {
             why,
             code: 0xC00D4E84,
         }));
+        tells.push(Tell::Crashed(vec![1, 2], vec![]));
         same(tells);
     }
 

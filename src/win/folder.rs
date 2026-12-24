@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::*;
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::Ioctl::FSCTL_REQUEST_OPLOCK;
 use windows::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects, WaitForSingleObject,
 };
@@ -186,7 +187,10 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
                 kept: false,
             }));
         });
-        unsafe { WaitForSingleObject(stop.0, INFINITE) };
+        // Once nobody has to be told about the drive any more, there is nothing left to do.
+        if let Some(mut root) = root {
+            while root.wait(stop) == Woken::Changed {}
+        }
         return;
     }
     // Listening starts before reading, so that no change falls in between.
@@ -217,15 +221,41 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
             took,
         }));
         update = true;
-        let Some(watch) = watch.as_mut().filter(|_| listening && !failed) else {
+        let Some(open) = watch.as_mut().filter(|_| listening && !failed) else {
             return;
         };
+        let woken = open.wait(stop);
+        if woken == Woken::Wanted {
+            watch = None;
+        }
         // A folder that takes long to read is read less often, so this stays light work.
-        if !watch.changed(stop) || stop.wait(SETTLE.max(took * 5)) {
+        if woken == Woken::Stopped || stop.wait(SETTLE.max(took * 5)) {
             return;
         }
-        listening = watch.listen().is_ok();
+        if woken == Woken::Wanted {
+            // Whoever wanted it may still have it for a moment. If it is gone, reading it says so.
+            for _ in 0..10 {
+                watch = Watch::open(path, post.window()).ok();
+                if watch.is_some() || stop.wait(SETTLE) {
+                    break;
+                }
+            }
+            if let Some(w) = &watch {
+                shared.handle.store(w.folder.0 as usize, Ordering::Relaxed);
+            }
+        }
+        listening = watch.as_mut().is_some_and(|w| w.listen().is_ok());
     }
+}
+
+/// Why waiting ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Woken {
+    Stopped,
+    Changed,
+    /// Someone wants to rename, move or delete this folder or one above it, and waits for the
+    /// `Watch` to be dropped.
+    Wanted,
 }
 
 /// Tells when something in a folder changes. What changed is not looked at: reading the
@@ -249,7 +279,8 @@ impl Watch {
         path.push(0);
         let changed = Event::new(false)?;
         unsafe {
-            // Sharing everything means nobody is kept from changing or deleting the folder.
+            // Sharing everything means nobody is kept from changing or deleting the folder. But Windows
+            // refuses to rename or move the folders above an open one: see `Promise`.
             let folder = CreateFileW(
                 PCWSTR(path.as_ptr()),
                 FILE_LIST_DIRECTORY.0,
@@ -307,16 +338,129 @@ impl Watch {
         Ok(())
     }
 
-    /// Waits for a change. Returns false when told to stop.
-    fn changed(&mut self, stop: &Event) -> bool {
-        let events = [stop.0, self.changed.0];
-        let which = unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
-        if which.0 != WAIT_OBJECT_0.0 + 1 {
+    /// Waits for something to happen. Only meanwhile Windows is promised that the folder is given up
+    /// when someone wants it, since they have to wait for that.
+    fn wait(&mut self, stop: &Event) -> Woken {
+        loop {
+            // Not every drive offers this. Then the folders above stay as they are, as with other programs.
+            let promise = Promise::new(self.folder);
+            let mut events = vec![stop.0, self.changed.0];
+            events.extend(promise.as_ref().map(|p| p.wanted.0));
+            let which = unsafe { WaitForMultipleObjects(&events, false, INFINITE) }.0;
+            let wanted = promise.is_some_and(Promise::end);
+            if which == WAIT_OBJECT_0.0 + 1 {
+                // Also when it failed, since that happens when the folder itself is deleted.
+                self.listening = false;
+            }
+            return match which.wrapping_sub(WAIT_OBJECT_0.0) {
+                1 | 2 if wanted => Woken::Wanted,
+                1 => Woken::Changed,
+                // Something changed, which `changed` will tell if it matters.
+                2 => continue,
+                _ => Woken::Stopped,
+            };
+        }
+    }
+}
+
+/// REQUEST_OPLOCK_INPUT_BUFFER.
+#[repr(C)]
+struct OplockInput {
+    version: u16,
+    size: u16,
+    level: u32,
+    flags: u32,
+}
+
+/// REQUEST_OPLOCK_OUTPUT_BUFFER.
+#[repr(C)]
+#[derive(Default)]
+struct OplockOutput {
+    version: u16,
+    size: u16,
+    before: u32,
+    now: u32,
+    flags: u32,
+    access: u32,
+    share: u16,
+}
+
+/// An "opportunistic lock". Windows tells its holder when someone needs the folder closed, for example
+/// to rename a folder above it, and makes them wait for the answer.
+struct Promise {
+    folder: HANDLE,
+    wanted: Event,
+    // Windows writes to these two, so they must not move.
+    said: Box<OplockOutput>,
+    state: Box<OVERLAPPED>,
+}
+
+impl Promise {
+    const READ: u32 = 1;
+    const HANDLE: u32 = 2;
+    const REQUEST: u32 = 1;
+    const ANSWER: u32 = 2;
+    /// In what Windows says: it waits for the answer.
+    const WAITS: u32 = 1;
+
+    fn new(folder: HANDLE) -> Option<Promise> {
+        Self::ask(folder, Self::READ | Self::HANDLE, Self::REQUEST)
+    }
+
+    /// `None` if it is over already.
+    fn ask(folder: HANDLE, level: u32, flags: u32) -> Option<Promise> {
+        let mut promise = Promise {
+            folder,
+            wanted: Event::new(true).ok()?,
+            said: Box::default(),
+            state: Box::default(),
+        };
+        promise.state.hEvent = promise.wanted.0;
+        let input = OplockInput {
+            version: 1,
+            size: size_of::<OplockInput>() as u16,
+            level,
+            flags,
+        };
+        let asked = unsafe {
+            DeviceIoControl(
+                folder,
+                FSCTL_REQUEST_OPLOCK,
+                Some((&raw const input).cast()),
+                size_of::<OplockInput>() as u32,
+                Some((&raw mut *promise.said).cast()),
+                size_of::<OplockOutput>() as u32,
+                None,
+                Some(&mut *promise.state),
+            )
+        };
+        let waits = asked.is_err_and(|e| e.code() == ERROR_IO_PENDING.to_hresult());
+        waits.then_some(promise)
+    }
+
+    /// From now on nobody has to wait, unless this returns that someone wants the folder closed.
+    fn end(self) -> bool {
+        let answered = self.stop();
+        if !answered || self.said.flags & Self::WAITS == 0 {
             return false;
         }
-        // Also when it failed, since that happens when the folder itself is deleted.
-        self.listening = false;
-        true
+        if self.said.now & Self::HANDLE == 0 && self.said.now & Self::READ != 0 {
+            return true;
+        }
+        // Only something in it changed.
+        if let Some(again) = Self::ask(self.folder, 0, Self::ANSWER) {
+            again.stop();
+        }
+        false
+    }
+
+    /// Whether Windows had said something before it was stopped.
+    fn stop(&self) -> bool {
+        let mut n = 0;
+        unsafe {
+            let _ = CancelIoEx(self.folder, Some(&*self.state));
+            GetOverlappedResult(self.folder, &*self.state, &mut n, true).is_ok()
+        }
     }
 }
 
@@ -339,108 +483,64 @@ impl Drop for Watch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::System::IO::DeviceIoControl;
+    use std::path::PathBuf;
 
-    #[repr(C)]
-    #[derive(Default, Debug)]
-    struct Input(u16, u16, u32, u32);
-    #[repr(C)]
-    #[derive(Default, Debug)]
-    struct Output(u16, u16, u32, u32, u32, u32, u16, u16);
-
-    struct Lock {
-        broken: Event,
-        state: Box<OVERLAPPED>,
-        out: Box<Output>,
+    fn room(name: &str) -> PathBuf {
+        let name = format!("file-explorer-test-{}-{name}", std::process::id());
+        let photos = std::env::temp_dir().join(name).join("project/photos");
+        std::fs::create_dir_all(&photos).unwrap();
+        photos
     }
 
-    /// `how` is 1 to ask for it and 2 to answer that it was broken.
-    fn lock(folder: HANDLE, level: u32, how: u32) -> (Lock, String) {
-        let broken = Event::new(true).unwrap();
-        let mut lock = Lock {
-            state: Box::new(OVERLAPPED {
-                hEvent: broken.0,
-                ..Default::default()
-            }),
-            broken,
-            out: Box::default(),
-        };
-        let input = Input(1, 12, level, how);
-        let said = unsafe {
-            DeviceIoControl(
-                folder,
-                0x90240,
-                Some((&raw const input).cast()),
-                12,
-                Some((&raw mut *lock.out).cast()),
-                size_of::<Output>() as u32,
-                None,
-                Some(&mut *lock.state),
-            )
-        };
-        (lock, format!("{said:?}"))
-    }
-
-    /// EXPERIMENT, not to be kept like this.
-    #[test]
-    fn who_blocks_whom() {
-        let root =
-            std::env::temp_dir().join(format!("file-explorer-test-{}-w", std::process::id()));
-        for case in 0..6 {
-            let base = root.join(format!("case {case}"));
-            let photos = base.join("project").join("photos");
-            std::fs::create_dir_all(&photos).unwrap();
-            let mut watch = Watch::open(&photos, HWND::default()).unwrap();
-            if case != 1 {
-                watch.listen().unwrap();
-            }
-            let (mut held, said) = lock(watch.folder, 3, 1);
-            println!("case {case}: asked: {said}");
-            std::fs::read_dir(&photos).unwrap().count();
-            println!(
-                "case {case}: broken by reading: {}",
-                held.broken.wait(Duration::from_millis(100))
-            );
-            if case >= 2 {
-                let started = Instant::now();
-                std::fs::write(photos.join("new.txt"), "x").unwrap();
-                println!(
-                    "case {case}: broken by a new file: {} {:?}, which took {:?}",
-                    held.broken.wait(Duration::from_millis(300)),
-                    held.out,
-                    started.elapsed()
-                );
-            }
-            if case == 3 || case == 5 {
-                let (again, said) = lock(watch.folder, 0, 2);
-                println!("case {case}: answered: {said}");
-                std::mem::forget(std::mem::replace(&mut held, again));
-            }
-            if case >= 4 {
-                let (again, said) = lock(watch.folder, 3, 1);
-                println!("case {case}: asked again: {said}");
-                std::mem::forget(std::mem::replace(&mut held, again));
-            }
-            let (from, to) = (base.join("project"), base.join("renamed"));
+    /// Renames the folder above from another thread, as another program would.
+    fn rename(photos: &Path) -> std::thread::JoinHandle<(bool, Duration)> {
+        let from = photos.parent().unwrap().to_owned();
+        std::thread::spawn(move || {
             let started = Instant::now();
-            let renamer =
-                std::thread::spawn(move || (std::fs::rename(from, to), started.elapsed()));
-            let fresh = !(2..4).contains(&case);
-            let told = fresh && held.broken.wait(Duration::from_millis(1500));
-            println!(
-                "case {case}: told {told} after {:?} {:?}",
-                started.elapsed(),
-                held.out
-            );
-            if !told {
-                std::thread::sleep(Duration::from_secs(1));
-                println!("case {case}: over by itself: {}", renamer.is_finished());
-            }
-            drop(watch);
-            println!("case {case}: {:?}", renamer.join().unwrap());
-            std::mem::forget(held);
+            let worked = std::fs::rename(&from, from.with_file_name("renamed")).is_ok();
+            (worked, started.elapsed())
+        })
+    }
+
+    #[test]
+    fn the_folder_above_can_be_renamed() {
+        let photos = room("above");
+        let stop = Event::new(true).unwrap();
+        let mut watch = Watch::open(&photos, HWND::default()).unwrap();
+        watch.listen().unwrap();
+        // New files are still noticed, also again and again.
+        for name in ["one", "two"] {
+            let there = photos.join(name);
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(100));
+                let started = Instant::now();
+                std::fs::write(there, name).unwrap();
+                started.elapsed()
+            });
+            assert_eq!(watch.wait(&stop), Woken::Changed);
+            assert!(writer.join().unwrap() < Duration::from_millis(500));
+            watch.listen().unwrap();
         }
-        let _ = std::fs::remove_dir_all(&root);
-        panic!("only to see what was printed");
+        let renamer = rename(&photos);
+        assert_eq!(watch.wait(&stop), Woken::Wanted);
+        drop(watch);
+        assert!(renamer.join().unwrap().0);
+        assert!(Watch::open(&photos, HWND::default()).is_err());
+        std::fs::remove_dir_all(photos.ancestors().nth(2).unwrap()).unwrap();
+    }
+
+    /// While the thread has something else to do, nobody may have to wait for it.
+    #[test]
+    fn nobody_waits_for_a_busy_thread() {
+        let photos = room("busy");
+        let stop = Event::new(true).unwrap();
+        stop.set();
+        let mut watch = Watch::open(&photos, HWND::default()).unwrap();
+        watch.listen().unwrap();
+        assert_eq!(watch.wait(&stop), Woken::Stopped);
+        let (_, took) = rename(&photos).join().unwrap();
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        drop(watch);
+        std::fs::remove_dir_all(photos.ancestors().nth(2).unwrap()).unwrap();
     }
 }

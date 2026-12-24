@@ -456,7 +456,18 @@ New-Item -ItemType Directory "$root\project\photos" | Out-Null
 GoTo "$root\project\photos" 'photos'
 Start-Sleep 1
 $renamed = try { Rename-Item "$root\project" 'renamed' -ErrorAction Stop; 'yes' } catch { "no: $_" }
-"The folder above an open one can be renamed: $renamed"
+Check ($renamed -eq 'yes') "the folder above an open one can be renamed: $renamed"
+Start-Sleep 2
+Shot 'files-folder-gone'
+GoTo "$root\renamed\photos" 'photos'
+Start-Sleep 1
+'later' | Set-Content "$root\renamed\photos\two.txt"
+Rename-Item "$root\renamed" 'project'
+GoTo "$root\project\photos" 'photos'
+Start-Sleep 1
+Send 'two'
+Send '{DEL}'
+Until { -not (Test-Path "$root\project\photos\two.txt") } 'and the new file in it was seen'
 GoTo $play 'play'
 Start-Sleep 1
 Remove-Item "$root\project", "$root\renamed" -Recurse -Force -ErrorAction Ignore

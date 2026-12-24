@@ -1183,6 +1183,29 @@ Stop-Process -Id $app.Id -Force
 Start-Sleep 1
 Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the helper ends also when the window is ended from outside'
 
+# A crash leaves a note beside the settings, without names of files.
+$notes = "$root/settings/crashes.txt"
+Check (-not (Test-Path $notes)) 'nothing has crashed so far'
+$env:FILE_EXPLORER_TEST_CRASH = 'window'
+$crashed = Start-Process $exe "--settings `"$settings`"" -PassThru
+Check ($crashed.WaitForExit(30000) -and $crashed.ExitCode -ne 0) 'it crashes when told to'
+foreach ($who in 'helper', 'codec') {
+    $env:FILE_EXPLORER_TEST_CRASH = $who
+    Remove-Item $settings -ErrorAction Ignore
+    Start-App "`"$pane`""
+    Pick 'photo'
+    Send '%p'
+    Start-Sleep 4
+    Stop-App "after a crash of the helper ($who)"
+}
+$env:FILE_EXPLORER_TEST_CRASH = $null
+$text = Get-Content $notes -Raw
+$text
+$lines = $text.Trim() -split "`n"
+Check ($lines[0] -match "^$([regex]::Escape($version)) \| \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC \| main \| src.win.store\.rs:\d+:\d+ \| made for a test with") 'a note about the window'
+Check ($text -match 'preview helper \| src.win.store\.rs' -and $text -match 'preview helper \|  \| ended with code 0xc0000005') 'and about the helper'
+Check ($text -notmatch 'someone|secret') 'without names of files'
+
 # Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
 # older settings of Windows used, in steps from the usual scaling. Not every machine has it.
 Remove-Item $settings

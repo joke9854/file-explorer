@@ -923,6 +923,97 @@ fn what_waits_is_looked_at_again() {
     assert_eq!(room.names("out").len(), 2);
 }
 
+/// Undoes a step while Windows' questions are answered with Esc.
+fn try_back(step: Step) -> Done {
+    run_closing(Task::Back(step), &quiet()).0
+}
+
+fn alone(path: &Path) -> fs::File {
+    let mut how = fs::OpenOptions::new();
+    how.read(true).share_mode(0).open(path).unwrap()
+}
+
+#[test]
+fn undoing_that_fails_can_be_tried_again() {
+    let room = Room::new("again");
+    room.write("in/a.txt", "one");
+    room.write("in/b.txt", "two");
+    let before = room.all("in");
+    let items = || vec![room.item("in/a.txt"), room.item("in/b.txt")];
+
+    // Moved back, but one of them is in use.
+    let done = run(Task::Move(items(), room.path("out")), &quiet());
+    good(&done);
+    let held = alone(&room.path("out/b.txt"));
+    let part = try_back(done.undo.unwrap().0);
+    assert!(part.message.is_some());
+    assert!(room.path("out/b.txt").exists());
+    // What is back is known, and the rest is still to do.
+    let moved = part.undo.as_ref().map_or(0, |u| u.1);
+    assert_eq!(moved, room.names("in").len());
+    let left = part.left.expect("the rest can be tried again");
+    assert_eq!(left.len(), 2 - moved);
+    drop(held);
+    let done = try_back(left);
+    good(&done);
+    assert!(done.left.is_none());
+    assert_eq!(room.all("in"), before);
+    assert!(room.names("out").is_empty());
+
+    // The place it was in is taken. Nothing is replaced, and later it works.
+    let done = run(Task::Move(items(), room.path("out")), &quiet());
+    room.write("in/a.txt", "other");
+    let (out, around) = (room.all("out"), room.all("in"));
+    let refused = run(Task::Back(done.undo.unwrap().0), &quiet());
+    assert!(refused.message.is_some() && refused.changes.is_empty());
+    assert_eq!((room.all("out"), room.all("in")), (out, around));
+    fs::remove_file(room.path("in/a.txt")).unwrap();
+    let done = run(Task::Back(refused.left.unwrap()), &quiet());
+    good(&done);
+    assert_eq!(room.all("in"), before);
+
+    // What has changed is given up.
+    let done = run(Task::Move(items(), room.path("out")), &quiet());
+    fs::remove_file(room.path("out/a.txt")).unwrap();
+    room.write("out/a.txt", "another one");
+    let refused = run(Task::Back(done.undo.unwrap().0), &quiet());
+    assert!(refused.message.is_some() && refused.left.is_none());
+    assert_eq!(
+        fs::read_to_string(room.path("out/a.txt")).unwrap(),
+        "another one"
+    );
+}
+
+#[test]
+fn undoing_a_copy_and_a_deletion_can_be_tried_again() {
+    let room = Room::new("again bin");
+    room.write("in/a.txt", "one");
+    room.write("in/b.txt", "two");
+    let before = room.all("in");
+    let items = || vec![room.item("in/a.txt"), room.item("in/b.txt")];
+    let done = run(Task::Copy(items(), room.path("out")), &quiet());
+    let held = alone(&room.path("out/a.txt"));
+    let part = try_back(done.undo.unwrap().0);
+    assert!(room.path("out/a.txt").exists() && part.message.is_some());
+    let left = part.left.expect("the rest can be tried again");
+    assert_eq!(left.len(), room.names("out").len());
+    drop(held);
+    good(&try_back(left));
+    assert!(room.names("out").is_empty());
+    assert_eq!(room.all("in"), before);
+
+    // Out of the Recycle Bin, where one of them is in use.
+    let done = run(Task::Recycle(items()), &quiet());
+    let (bin, _) = in_bin(&done);
+    let held = alone(&bin);
+    let part = try_back(done.undo.unwrap().0);
+    let left = part.left.expect("the rest can be tried again");
+    assert!(bin.exists() && left.len() == 2 - room.names("in").len());
+    drop(held);
+    good(&try_back(left));
+    assert_eq!(room.all("in"), before);
+}
+
 /// A small extra drive, which `scripts/files.ps1` makes.
 #[test]
 fn a_small_drive() {

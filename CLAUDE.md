@@ -33,7 +33,7 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Few dependencies: ask before adding one.
 - **Only `src/win/files.rs` may create, change, move or delete files of the person**, and only by asking Windows to
   (`IFileOperation`). It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
-  code calls anything that can change files. The only exception is `store.rs`: the app's own settings file, which never lies among user files.
+  code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
 - Its rules are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
@@ -69,6 +69,9 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Windows keeps thumbnails of 48, 96, 256 and 768 pixels and gives the next larger one. Tiles of 128 have always got
   those of 256, so measure tiles of 72 as well.
 - The list of a folder tells the times of folders in it late. Tests that compare times must ask each folder itself.
+- Even a handle that shares everything keeps others from renaming the folders above it. `Promise` in `folder.rs` gives it up when Windows asks. While it is held,
+  others wait for the answer: never do anything slow then.
+- The clipboard can be held by another program at any moment. Go through `copying.rs`, which tries again and keeps the order.
 - DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
 - Files for the preview pane are opened by a helper process with few rights (`src/win/helper.rs`). Whatever only it needs of Windows is loaded
   through `helper::function`: linked the usual way, it would make every start of the window slower.

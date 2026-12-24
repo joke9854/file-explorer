@@ -204,6 +204,13 @@ impl<T> Steps<T> {
         }
     }
 
+    /// Puts one back that could not be done. Those that came `after` it stay before it in line.
+    pub fn put_back(&mut self, step: T, items: usize, after: impl Fn(&T) -> bool) {
+        let at = self.steps.iter().position(|s| after(&s.0));
+        self.steps
+            .insert(at.unwrap_or(self.steps.len()), (step, items));
+    }
+
     pub fn pop(&mut self) -> Option<T> {
         self.steps.pop().map(|s| s.0)
     }
@@ -343,5 +350,11 @@ mod tests {
         assert_eq!(steps.pop(), Some(59));
         steps.push(60, MOST_ITEMS + 5);
         assert_eq!((steps.pop(), steps.pop()), (Some(60), None));
+        // One that failed comes back to its old place, below what was done meanwhile.
+        [1, 5].iter().for_each(|&i| steps.push(i, 1));
+        steps.put_back(3, 1, |&s| s > 3);
+        steps.put_back(9, 1, |&s| s > 9);
+        let all: Vec<_> = std::iter::from_fn(|| steps.pop()).collect();
+        assert_eq!(all, [9, 5, 3, 1]);
     }
 }

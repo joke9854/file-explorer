@@ -22,10 +22,10 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
-use super::clipboard;
 use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
+use super::{clipboard, copying};
 use file_explorer::guard::{self, Protected};
 use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
@@ -49,7 +49,8 @@ pub enum Task {
     #[allow(dead_code)]
     Move(Vec<Item>, PathBuf),
     /// Copies or moves what is on the clipboard, whichever it says.
-    Paste(PathBuf),
+    /// With what was on the clipboard when the person asked for it.
+    Paste(PathBuf, clipboard::Seen),
     Rename(Item, Vec<u16>),
     NewFolder(PathBuf),
     /// Undoes something, or does it again.
@@ -106,7 +107,7 @@ pub struct Binned {
 }
 
 impl Step {
-    fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         match self {
             Step::Move(all) => all.len(),
             Step::Recycle(all) => all.len(),
@@ -126,6 +127,8 @@ pub struct Done {
     pub message: Option<String>,
     /// How to undo it, and about how many items that is.
     pub undo: Option<(Step, usize)>,
+    /// What is left of a step that was to be undone, when trying again may work.
+    pub left: Option<Step>,
 }
 
 impl Done {
@@ -133,6 +136,14 @@ impl Done {
         Done {
             message: Some(message.into()),
             ..Done::default()
+        }
+    }
+
+    /// Nothing was undone, but that may work later.
+    fn kept(why: String, step: Step) -> Done {
+        Done {
+            left: Some(step),
+            ..Done::nothing(why)
         }
     }
 
@@ -209,7 +220,7 @@ fn about(text: &str, path: &Path) -> String {
 pub struct Ready {
     task: Task,
     /// What was on the clipboard, if that is what it is about.
-    pasted: Option<(Vec<Item>, clipboard::Files)>,
+    pasted: Pasted,
     /// The number of each item, for deleting and for what has to wait.
     ids: Vec<Option<Id>>,
     /// The number of the folder that things go to, for what has to wait.
@@ -222,13 +233,13 @@ pub struct Ready {
 pub fn ready(task: Task, waits: bool) -> Ready {
     let _com = Com::start();
     let pasted = match &task {
-        Task::Paste(_) => on_clipboard(),
-        _ => None,
+        Task::Paste(_, seen) => on_clipboard(seen),
+        _ => Err(NO_FILES),
     };
     let (items, to) = match &task {
         Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
         Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
-        Task::Paste(to) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+        Task::Paste(to, _) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
         _ => (&[][..], None),
     };
     let ids = items.iter().map(|i| id_of(&i.path)).collect();
@@ -255,7 +266,7 @@ impl Ready {
             Task::Destroy(items) => destroy(&items, &self.ids, desk),
             Task::Copy(items, to) => transfer(&items, &to, false, desk),
             Task::Move(items, to) => transfer(&items, &to, true, desk),
-            Task::Paste(to) => paste(self.pasted, &to, desk),
+            Task::Paste(to, _) => paste(self.pasted, &to, desk),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             // Every step knows the numbers of its items and compares them itself.
@@ -269,7 +280,7 @@ impl Ready {
         let (items, to) = match &self.task {
             Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
-            Task::Paste(to) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+            Task::Paste(to, _) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
             _ => return Ok(()),
         };
         check_same(items, &self.ids)?;
@@ -1210,8 +1221,15 @@ fn has_link(folder: &Path) -> bool {
     })
 }
 
-fn on_clipboard() -> Option<(Vec<Item>, clipboard::Files)> {
-    let files = clipboard::files()?;
+/// The files on the clipboard as they are when they are read, or why there are none.
+type Pasted = std::result::Result<(Vec<Item>, clipboard::Files), &'static str>;
+
+fn on_clipboard(seen: &clipboard::Seen) -> Pasted {
+    let files = clipboard::files(seen).map_err(|why| match why {
+        clipboard::Failed::Newer => copying::PASTE_NEWER,
+        _ => copying::PASTE_BUSY,
+    })?;
+    let files = files.ok_or(NO_FILES)?;
     let mut items = Vec::new();
     for path in &files.paths {
         // That a path looks right is checked before anything is done with it.
@@ -1221,11 +1239,11 @@ fn on_clipboard() -> Option<(Vec<Item>, clipboard::Files)> {
             folder,
         });
     }
-    Some((items, files))
+    Ok((items, files))
 }
 
-fn paste(pasted: Option<(Vec<Item>, clipboard::Files)>, to: &Path, desk: &Desk) -> Outcome {
-    let (items, files) = pasted.ok_or(NO_FILES)?;
+fn paste(pasted: Pasted, to: &Path, desk: &Desk) -> Outcome {
+    let (items, files) = pasted?;
     let done = transfer(&items, to, files.cut, desk)?;
     if files.cut && done.message.is_none() {
         files.used_up();
@@ -1377,6 +1395,14 @@ fn free(was: &Path, id: Id) -> std::result::Result<(), String> {
     }
 }
 
+/// Whether something is still where it was before Windows was asked to move it.
+fn stayed(results: &[(PathBuf, PathBuf)]) -> impl Fn(&Path, Id) -> bool + use<> {
+    let moved: HashSet<_> = results.iter().map(|r| folded(&r.0)).collect();
+    move |path, id| !moved.contains(&folded(path)) && id_of(path) == Some(id)
+}
+
+/// Undoes something. What has changed since is given up. Whatever else keeps it from being done may
+/// pass, and then `left` says what is still to do.
 fn back(step: Step, desk: &Desk) -> Outcome {
     match step {
         Step::Never(why) => Err(why.into()),
@@ -1385,12 +1411,24 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 if id_of(&m.now) != Some(m.id) {
                     return Err(about(UNDO_CHANGED, &m.now));
                 }
-                free(&m.was, m.id)?;
             }
-            let pairs: Vec<_> = moves.into_iter().map(|m| (m.now, m.was)).collect();
-            let (results, message) = move_to(&pairs, desk)?;
+            if let Some(why) = moves.iter().find_map(|m| free(&m.was, m.id).err()) {
+                return Ok(Done::kept(why, Step::Move(moves)));
+            }
+            let pairs: Vec<_> = moves
+                .iter()
+                .map(|m| (m.now.clone(), m.was.clone()))
+                .collect();
+            let (results, message) = match move_to(&pairs, desk) {
+                Ok(moved) => moved,
+                Err(why) => return Ok(Done::kept(why, Step::Move(moves))),
+            };
+            let stayed = stayed(&results);
+            let left = moves.into_iter().filter(|m| stayed(&m.now, m.id));
+            let left: Vec<_> = left.collect();
             let mut done = Done {
                 message,
+                left: (!left.is_empty()).then_some(Step::Move(left)),
                 ..Done::default()
             };
             done.undo_by(moved_back(&results));
@@ -1403,12 +1441,21 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 if id_of(&b.bin) != Some(b.id) {
                     return Err(about(UNDO_CHANGED, &b.was));
                 }
-                free(&b.was, b.id)?;
+            }
+            if let Some(why) = all.iter().find_map(|b| free(&b.was, b.id).err()) {
+                return Ok(Done::kept(why, Step::Restore(all)));
             }
             let pairs: Vec<_> = all.iter().map(|b| (b.bin.clone(), b.was.clone())).collect();
-            let (results, message) = move_to(&pairs, desk)?;
+            let (results, message) = match move_to(&pairs, desk) {
+                Ok(moved) => moved,
+                Err(why) => return Ok(Done::kept(why, Step::Restore(all))),
+            };
+            let stayed = stayed(&results);
+            let left = all.into_iter().filter(|b| stayed(&b.bin, b.id));
+            let left: Vec<_> = left.collect();
             let mut done = Done {
                 message,
+                left: (!left.is_empty()).then_some(Step::Restore(left)),
                 ..Done::default()
             };
             done.undo_by(made(results.iter().map(|r| r.1.as_path())));
@@ -1421,7 +1468,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         Step::Recycle(all) => {
             let mut left = MOST_LOOKED_AT;
             let mut items = Vec::new();
-            for m in all {
+            for m in &all {
                 let same =
                     id_of(&m.path) == Some(m.id) && print_of(&m.path, &mut left) == Some(m.print);
                 let Some(folder) = m.path.symlink_metadata().ok().filter(|_| same) else {
@@ -1429,7 +1476,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 };
                 items.push(Item {
                     folder: is_folder(&folder),
-                    path: m.path,
+                    path: m.path.clone(),
                 });
             }
             check_protected(&items)?;
@@ -1439,7 +1486,16 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 cannot,
                 report,
                 trouble,
-            } = to_bin(&refs, desk, &mut bin)?;
+            } = match to_bin(&refs, desk, &mut bin) {
+                Ok(binning) => binning,
+                Err(why) => return Ok(Done::kept(why, Step::Recycle(all))),
+            };
+            // Where there is no Recycle Bin, trying again does not help.
+            let cannot: HashSet<_> = cannot.iter().map(|i| folded(&i.path)).collect();
+            let stayed = stayed(&[]);
+            let left = all.into_iter();
+            let left = left.filter(|m| !cannot.contains(&folded(&m.path)) && stayed(&m.path, m.id));
+            let left: Vec<_> = left.collect();
             let gone = items.iter().filter(|i| !exists(&i.path));
             let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
             let mut done = Done {
@@ -1450,6 +1506,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                     }
                     None => Some(UNDO_NO_BIN.into()),
                 },
+                left: (!left.is_empty()).then_some(Step::Recycle(left)),
                 changes,
                 ..Done::default()
             };

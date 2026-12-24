@@ -1,9 +1,13 @@
-//! The settings file, the only thing the app writes. It lies in the user's local application data.
+//! The settings file and, beside it, notes about crashes: the only things the app writes. They lie in
+//! the user's local application data.
 
 use std::io::Write;
+use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use file_explorer::crash;
 use file_explorer::favourites::{self, Favourite};
 use file_explorer::session::Session;
 
@@ -84,6 +88,55 @@ impl Store {
             // Without a place to write, everything still works; it is just not remembered.
             let _ = replace(&path, &session.write());
         }
+    }
+}
+
+/// Where to write down crashes. Without it they are not.
+static CRASHES: OnceLock<PathBuf> = OnceLock::new();
+
+/// From now on, a crash of this program leaves a note beside the settings. It is sent nowhere.
+pub fn note_crashes(settings: &Path) {
+    let _ = CRASHES.set(settings.with_file_name("crashes.txt"));
+    std::panic::set_hook(Box::new(|info| {
+        let thread = std::thread::current();
+        let (place, message) = about(info);
+        note_crash(thread.name().unwrap_or("worker"), &place, &message);
+    }));
+}
+
+/// The place in the code and the message.
+pub fn about(info: &PanicHookInfo) -> (String, String) {
+    let said = info.payload();
+    let said = said
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| said.downcast_ref::<String>().map(String::as_str));
+    let place = info.location().map(|l| l.to_string());
+    (place.unwrap_or_default(), said.unwrap_or_default().into())
+}
+
+/// Adds a note about a crash of this program or its helper.
+pub fn note_crash(thread: &str, place: &str, message: &str) {
+    static ALONE: Mutex<()> = Mutex::new(());
+    // The program is about to end, so it must not wait for anything.
+    let (Some(path), Ok(_alone)) = (CRASHES.get(), ALONE.try_lock()) else {
+        return;
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let note = crash::note(
+        env!("CARGO_PKG_VERSION"),
+        now.map_or(0, |t| t.as_secs()),
+        thread,
+        place,
+        message,
+    );
+    let _ = replace(path, &crash::add(&read(path).unwrap_or_default(), &note));
+}
+
+/// Crashes on purpose when a test wants it here.
+pub fn crash_for_a_test(place: &str) {
+    if std::env::var("FILE_EXPLORER_TEST_CRASH").is_ok_and(|p| p == place) {
+        panic!("made for a test with {}", r"C:\Users\someone\secret.txt");
     }
 }
 

@@ -1,10 +1,10 @@
-//! Small questions to Windows that are answered at once: memory use, dates, the clipboard.
+//! Small questions to Windows that are answered at once: memory use, dates.
 
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
-use windows::Win32::Foundation::{FILETIME, GlobalFree, HANDLE, HGLOBAL, HWND, SYSTEMTIME};
+use windows::Win32::Foundation::{FILETIME, HANDLE, SYSTEMTIME};
 use windows::Win32::Globalization::{
     DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
 };
@@ -17,14 +17,8 @@ use windows::Win32::Graphics::Gdi::{
     MONITORINFOEXW,
 };
 use windows::Win32::Storage::FileSystem::{GetFileAttributesW, INVALID_FILE_ATTRIBUTES};
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
-};
 use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-use windows::Win32::System::Memory::{
-    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, HeapOptimizeResources,
-    HeapSetInformation,
-};
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
@@ -187,54 +181,6 @@ pub fn expand(typed: &[u16]) -> Vec<u16> {
     }
     out.truncate(n - 1);
     out
-}
-
-const UNICODE_TEXT: u32 = 13;
-
-pub fn paste(hwnd: HWND) -> Option<Vec<u16>> {
-    unsafe {
-        OpenClipboard(Some(hwnd)).ok()?;
-        let copied = GetClipboardData(UNICODE_TEXT).ok().and_then(|h| {
-            let memory = HGLOBAL(h.0);
-            let start = GlobalLock(memory) as *const u16;
-            if start.is_null() {
-                return None;
-            }
-            // Someone may have copied a whole book; a path is never this long.
-            let most = (GlobalSize(memory) / 2).min(40_000);
-            let units = std::slice::from_raw_parts(start, most);
-            let end = units.iter().position(|&c| c == 0).unwrap_or(most);
-            let copied = units[..end].to_vec();
-            let _ = GlobalUnlock(memory);
-            Some(copied)
-        });
-        let _ = CloseClipboard();
-        copied
-    }
-}
-
-pub fn copy(hwnd: HWND, text: &[u16]) {
-    unsafe {
-        let Ok(memory) = GlobalAlloc(GMEM_MOVEABLE, (text.len() + 1) * 2) else {
-            return;
-        };
-        let start = GlobalLock(memory) as *mut u16;
-        if !start.is_null() {
-            std::ptr::copy_nonoverlapping(text.as_ptr(), start, text.len());
-            *start.add(text.len()) = 0;
-            let _ = GlobalUnlock(memory);
-            if OpenClipboard(Some(hwnd)).is_ok() {
-                // Once it is on the clipboard, the memory belongs to Windows.
-                let given = EmptyClipboard().is_ok()
-                    && SetClipboardData(UNICODE_TEXT, Some(HANDLE(memory.0))).is_ok();
-                let _ = CloseClipboard();
-                if given {
-                    return;
-                }
-            }
-        }
-        let _ = GlobalFree(Some(memory));
-    }
 }
 
 /// Memory of the graphics card that this process uses, or the part of ordinary memory, in bytes.

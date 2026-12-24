@@ -16,7 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::icons::{Picture, What};
 use super::render::{self, Hit, InPreview, PreviewScene};
 use super::thumbs::Thumb;
-use super::{App, News, system};
+use super::{App, News};
 use file_explorer::frame::Frame;
 use file_explorer::grid::{LINE_HEIGHT, Rect};
 use file_explorer::listing::{self, Facts, Kind, Location};
@@ -1203,9 +1203,9 @@ impl App {
     }
 
     /// Copies what is marked. Returns false if nothing is.
-    pub fn copy_preview(&self) -> bool {
+    pub fn copy_preview(&mut self) -> bool {
         let marked = self.preview.marked();
-        if let Some(text) = marked {
+        let text = marked.map(|text| {
             // As other programs expect the end of a line.
             let mut out = Vec::with_capacity(text.len());
             for (i, &c) in text.iter().enumerate() {
@@ -1215,9 +1215,12 @@ impl App {
                 }
                 out.push(c);
             }
-            system::copy(self.hwnd, &out);
+            out
+        });
+        if let Some(text) = &text {
+            self.copy_text(text);
         }
-        marked.is_some()
+        text.is_some()
     }
 
     pub fn glide_preview(&mut self, distance: f64) {

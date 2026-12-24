@@ -1,6 +1,7 @@
 //! Everything that does not need Windows lives here, so it can be tested on any system.
 
 pub mod cache;
+pub mod crash;
 pub mod favourites;
 pub mod field;
 pub mod format;
@@ -23,6 +24,7 @@ pub mod sidebar;
 pub mod sort;
 pub mod tabs;
 pub mod text;
+pub mod tries;
 pub mod turns;
 pub mod view;
 pub mod walk;

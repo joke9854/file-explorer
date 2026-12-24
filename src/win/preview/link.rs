@@ -6,6 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::JobObjects::*;
@@ -13,8 +14,8 @@ use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::core::Owned;
 
 use super::super::helper::HELPER;
-use super::super::system;
 use super::super::{News, Post};
+use super::super::{store, system};
 use file_explorer::messages::{Ask, Message, Tell};
 
 /// The most memory the helper may take, whatever is in a file.
@@ -81,7 +82,7 @@ impl Link {
 
 /// Starts the helper and passes on what is asked. `None` if it could not be started; when it ends
 /// later, the other thread tells.
-fn run(id: u64, post: &Post, state: &Mutex<State>, asks: Receiver<Ask>) -> Option<()> {
+fn run(id: u64, post: &Post, state: &Arc<Mutex<State>>, asks: Receiver<Ask>) -> Option<()> {
     let mut child = Command::new(std::env::current_exe().ok()?)
         .arg(HELPER)
         .stdin(Stdio::piped())
@@ -101,11 +102,26 @@ fn run(id: u64, post: &Post, state: &Mutex<State>, asks: Receiver<Ask>) -> Optio
             return Some(());
         }
     }
-    let news = post.clone();
+    let (news, theirs) = (post.clone(), state.clone());
     std::thread::spawn(move || {
         let mut from = BufReader::with_capacity(64 << 10, from);
+        let mut noted = false;
         while let Ok(tell) = Tell::receive(&mut from) {
+            if let Tell::Crashed(place, message) = tell {
+                let text = |units: &[u16]| String::from_utf16_lossy(units);
+                store::note_crash("preview helper", &text(&place), &text(&message));
+                noted = true;
+                continue;
+            }
             news.send(News::Helper(id, tell));
+        }
+        if !noted && let Some(code) = crash_of(&theirs) {
+            // It was a codec or another part of Windows, and this is all that is known from outside.
+            store::note_crash(
+                "preview helper",
+                "",
+                &format!("ended with code {code:#010x}"),
+            );
         }
         news.send(News::HelperEnded(id));
     });
@@ -116,6 +132,24 @@ fn run(id: u64, post: &Post, state: &Mutex<State>, asks: Receiver<Ask>) -> Optio
     }
     drop(job);
     Some(())
+}
+
+/// The code the helper ended with, if it was not ended by the window and not in peace.
+fn crash_of(state: &Mutex<State>) -> Option<i32> {
+    for _ in 0..20 {
+        {
+            let mut state = state.lock().unwrap();
+            if state.ended {
+                return None;
+            }
+            if let Some(ended) = state.child.as_mut()?.try_wait().ok()? {
+                // 1 and -1 are what Task Manager and the like leave behind.
+                return ended.code().filter(|c| !matches!(c, -1..=1));
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
 }
 
 /// Sees to it that the helper never outlives this program, and never takes all of the memory.

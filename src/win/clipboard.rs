@@ -1,9 +1,10 @@
-//! Files on the clipboard, shared with File Explorer and other programs in both directions.
+//! Files and text on the clipboard, shared with File Explorer and other programs in both directions.
+//! Another program may hold it for a moment, so that everything here can be `Busy`. The window
+//! tries again later (see `copying.rs`), and a worker waits.
 
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::*;
@@ -13,9 +14,12 @@ use windows::core::w;
 
 use file_explorer::guard;
 use file_explorer::listing::{os_string, wide};
+use file_explorer::tries;
 
 /// CF_HDROP, a list of files.
 const FILES: u32 = 15;
+/// CF_UNICODETEXT.
+const TEXT: u32 = 13;
 /// What `Preferred DropEffect` says.
 const COPY: u32 = 1;
 const MOVE: u32 = 2;
@@ -31,18 +35,77 @@ pub fn number() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
+/// Why something could not be done with the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Failed {
+    /// Another program holds it.
+    Busy,
+    /// Someone has put something else on it since the person pressed the key.
+    Newer,
+    /// Windows did not want it.
+    Refused,
+}
+
+/// What was on the clipboard when the person pressed a key.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub number: u32,
+    owner: isize,
+    /// It came from this window.
+    ours: bool,
+}
+
+pub fn seen(window: HWND) -> Seen {
+    let owner = owner();
+    Seen {
+        number: number(),
+        owner,
+        ours: owner == window.0 as isize,
+    }
+}
+
+fn owner() -> isize {
+    unsafe { GetClipboardOwner() }.map_or(0, |w| w.0 as isize)
+}
+
+impl Seen {
+    /// What this window has just put there.
+    pub fn own(window: HWND, number: u32) -> Seen {
+        Seen {
+            number,
+            owner: window.0 as isize,
+            ours: true,
+        }
+    }
+
+    /// Whether the same is still there. The number also changes when a program delivers what it only
+    /// had announced, as File Explorer does. So with others the owner has to do.
+    fn is_there(&self) -> bool {
+        owner() == self.owner && (!self.ours || number() == self.number)
+    }
+}
+
 /// The clipboard belongs to one program at a time.
 struct Open;
 
 impl Open {
-    fn new(owner: Option<HWND>) -> Option<Open> {
-        for _ in 0..10 {
-            if unsafe { OpenClipboard(owner) }.is_ok() {
-                return Some(Open);
-            }
-            std::thread::sleep(Duration::from_millis(10));
+    fn once(owner: Option<HWND>) -> Result<Open, Failed> {
+        match unsafe { OpenClipboard(owner) } {
+            Ok(()) => Ok(Open),
+            Err(_) => Err(Failed::Busy),
         }
-        None
+    }
+
+    /// For workers only, since this can take more than a second.
+    fn wait() -> Result<Open, Failed> {
+        let mut failed = 0;
+        loop {
+            if let Ok(open) = Open::once(None) {
+                return Ok(open);
+            }
+            failed += 1;
+            std::thread::sleep(tries::pause(failed).ok_or(Failed::Busy)?);
+        }
     }
 
     fn give(&self, format: u32, bytes: &[u8]) -> bool {
@@ -71,29 +134,87 @@ impl Drop for Open {
     }
 }
 
-/// Puts files on the clipboard. Returns its new number, or `None` if that failed.
-pub fn put(owner: HWND, paths: &[PathBuf], cut: bool) -> Option<u32> {
-    let head = DROPFILES {
-        pFiles: size_of::<DROPFILES>() as u32,
-        fWide: true.into(),
-        ..Default::default()
-    };
-    let head_bytes = (&raw const head).cast::<u8>();
-    let mut bytes =
-        unsafe { std::slice::from_raw_parts(head_bytes, size_of::<DROPFILES>()) }.to_vec();
-    for path in paths {
-        let units = wide(path.as_os_str()).into_iter().chain([0]);
-        bytes.extend(units.flat_map(u16::to_le_bytes));
+/// Something to put on the clipboard, in one or more formats.
+pub struct Content {
+    formats: Vec<(u32, Vec<u8>)>,
+    /// Whether it is no use without the later formats.
+    all: bool,
+}
+
+impl Content {
+    pub fn files(paths: &[PathBuf], cut: bool) -> Content {
+        let head = DROPFILES {
+            pFiles: size_of::<DROPFILES>() as u32,
+            fWide: true.into(),
+            ..Default::default()
+        };
+        let head_bytes = (&raw const head).cast::<u8>();
+        let mut bytes =
+            unsafe { std::slice::from_raw_parts(head_bytes, size_of::<DROPFILES>()) }.to_vec();
+        for path in paths {
+            let units = wide(path.as_os_str()).into_iter().chain([0]);
+            bytes.extend(units.flat_map(u16::to_le_bytes));
+        }
+        bytes.extend([0, 0]);
+        let effect = if cut { MOVE } else { COPY | LINK };
+        let effect = effect.to_le_bytes().to_vec();
+        Content {
+            formats: vec![(FILES, bytes), (effect_format(), effect)],
+            // Without the word about cutting, others would copy, which is the harmless way.
+            all: cut,
+        }
     }
-    bytes.extend([0, 0]);
-    let effect = if cut { MOVE } else { COPY | LINK };
-    let open = Open::new(Some(owner))?;
-    unsafe { EmptyClipboard() }.ok()?;
-    // Without the word about cutting, others would copy, which is the harmless way.
-    let given = open.give(FILES, &bytes);
-    let given = given && (open.give(effect_format(), &effect.to_le_bytes()) || !cut);
-    drop(open);
-    given.then(number)
+
+    pub fn text(text: &[u16]) -> Content {
+        let units = text.iter().copied().chain([0]);
+        Content {
+            formats: vec![(TEXT, units.flat_map(u16::to_le_bytes).collect())],
+            all: true,
+        }
+    }
+
+    /// Tries once to put it on the clipboard, unless something newer is there. Returns the new number.
+    pub fn put(&self, window: HWND, seen: &Seen) -> Result<u32, Failed> {
+        let open = Open::once(Some(window))?;
+        if number() != seen.number {
+            return Err(Failed::Newer);
+        }
+        unsafe { EmptyClipboard() }.map_err(|_| Failed::Refused)?;
+        for (i, (format, bytes)) in self.formats.iter().enumerate() {
+            if !open.give(*format, bytes) && (i == 0 || self.all) {
+                // Half of it must not stay there.
+                let _ = unsafe { EmptyClipboard() };
+                return Err(Failed::Refused);
+            }
+        }
+        drop(open);
+        Ok(number())
+    }
+}
+
+/// Tries once to read a text, which is `None` if there is something else on the clipboard.
+pub fn text(window: HWND, seen: &Seen) -> Result<Option<Vec<u16>>, Failed> {
+    let _open = Open::once(Some(window))?;
+    if !seen.is_there() {
+        return Err(Failed::Newer);
+    }
+    unsafe {
+        let Ok(found) = GetClipboardData(TEXT) else {
+            return Ok(None);
+        };
+        let memory = HGLOBAL(found.0);
+        let start = GlobalLock(memory) as *const u16;
+        if start.is_null() {
+            return Ok(None);
+        }
+        // Someone may have copied a whole book; a path is never this long.
+        let most = (GlobalSize(memory) / 2).min(40_000);
+        let units = std::slice::from_raw_parts(start, most);
+        let end = units.iter().position(|&c| c == 0).unwrap_or(most);
+        let copied = units[..end].to_vec();
+        let _ = GlobalUnlock(memory);
+        Ok(Some(copied))
+    }
 }
 
 pub struct Files {
@@ -102,12 +223,18 @@ pub struct Files {
     number: u32,
 }
 
-/// The files on the clipboard. The program that put them there may take a while to answer, so only
-/// a worker may ask.
-pub fn files() -> Option<Files> {
-    let _open = Open::new(None)?;
+/// The files on the clipboard, or `None` if there are none. The program that put them there may take
+/// a while to answer, so only a worker may ask.
+pub fn files(seen: &Seen) -> Result<Option<Files>, Failed> {
+    let _open = Open::wait()?;
+    if !seen.is_there() {
+        return Err(Failed::Newer);
+    }
     unsafe {
-        let drop = HDROP(GetClipboardData(FILES).ok()?.0);
+        let Ok(found) = GetClipboardData(FILES) else {
+            return Ok(None);
+        };
+        let drop = HDROP(found.0);
         let count = DragQueryFileW(drop, u32::MAX, None);
         let path = |i| {
             let len = DragQueryFileW(drop, i, None) as usize;
@@ -125,11 +252,11 @@ pub fn files() -> Option<Files> {
             effect
         });
         let cut = effect.is_some_and(|e| e & MOVE != 0 && e & COPY == 0);
-        (!paths.is_empty()).then(|| Files {
+        Ok((!paths.is_empty()).then(|| Files {
             paths,
             cut,
             number: number(),
-        })
+        }))
     }
 }
 
@@ -137,7 +264,9 @@ impl Files {
     /// After moving them, the clipboard would lead to files that are no longer there.
     pub fn used_up(&self) {
         if number() == self.number
-            && let Some(_open) = Open::new(None)
+            && let Ok(_open) = Open::wait()
+            // Someone may have used the time to put something else there.
+            && number() == self.number
         {
             let _ = unsafe { EmptyClipboard() };
         }

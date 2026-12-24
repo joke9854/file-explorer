@@ -25,6 +25,7 @@ use windows::Win32::System::SystemServices::SE_GROUP_INTEGRITY;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{Owned, PCSTR, PCWSTR};
 
+use super::store;
 use documents::Document;
 use file_explorer::listing;
 use file_explorer::messages::{Ask, Message, Tell, Why};
@@ -72,7 +73,12 @@ pub fn run() {
     }
     let _ = give_up_rights();
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
+    note_crashes(&out);
     out.tell(Tell::Ready);
+    store::crash_for_a_test("helper");
+    if std::env::var_os("FILE_EXPLORER_TEST_CRASH").is_some_and(|p| p == "codec") {
+        std::process::exit(0xC0000005_u32 as i32);
+    }
     let shared = Arc::new(Shared {
         work: Default::default(),
         more: Condvar::new(),
@@ -125,6 +131,19 @@ pub fn run() {
     }
     // The window is gone, or wants no more. Not even a codec that hangs may keep this alive.
     std::process::exit(0);
+}
+
+/// The helper may not write files, so it tells the window about a mistake that ends it.
+fn note_crashes(out: &Out) {
+    let out = out.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        let (place, message) = store::about(info);
+        let units = |text: &str| text.encode_utf16().take(2000).collect();
+        // Not by `tell`, which could wait for the very thread that crashes.
+        if let Ok(mut out) = out.0.try_lock() {
+            let _ = Tell::Crashed(units(&place), units(&message)).send(&mut *out);
+        }
+    }));
 }
 
 /// From here on Windows refuses every change of the person's files, whatever a file makes a codec do.

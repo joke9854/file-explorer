@@ -532,6 +532,27 @@ File Explorer. Window 9.5 to 11.8 MB, graphics 13.6 to 15.1 MB, start to first p
   earlier (819057d; after it only the rule about the selection changed): no difference in start, drawing or memory. Windows tells skipping and stopping apart.
 - **Not tested (0.7.1):** Ctrl+Z on an operation that is already going on, with real keys; a real failure in the middle of several items.
 
+**0.7.2: when something does not work the first time**
+
+The ideas came from the history of fixes of Glint (github.com/shadijhade/glint). No code was taken over.
+
+- **The clipboard belongs to one program at a time** (`src/win/copying.rs`). What cannot be done at once waits in a queue: tries after 25, 50, 100 and then
+  every 200 ms, 1.2 s in all (`src/tries.rs`), by a timer, so that the window goes on. Copying and pasting keep their order: a pasting only starts once
+  the copying before it worked, and if that fails, all that waits is dropped and a message says so.
+- **Nothing newer is overwritten or pasted by mistake.** What was on the clipboard is noted at the press of the key. If something else is there when it is free,
+  nothing is done and it says so. Text that comes late is only cut or pasted if nothing else was pressed since.
+- **An undo that fails stays the next one** if the reason may pass: in use, cancelled, no access, the place is taken, the folder it was in is missing. After
+  a part was done, what still lies where it was is kept. All is compared again on each try. What is gone or has changed is given up, as before. After three
+  tries in a row that did nothing, the step is given up, so that it never bars the way to older ones.
+- **Notes about crashes** (`src/crash.rs`, written by `store.rs`): version, time, thread, place in the code and message, at most 32 KB, the newest kept. Whatever
+  is in quotes or looks like a path is left out of the message. The preview helper may not write files, so it tells the window. If it ends without a word,
+  for example in a codec, the code it ended with is noted. **Crashes of the window inside Windows code are not noted:** writing a file from a
+  process in that state can hang or make it worse, and Windows itself notes the code and module (Event Viewer, Windows Logs, Application).
+- **An open folder kept others from renaming the folders above it:** confirmed on real Windows ("Access is denied"). Our handle for live updates did that,
+  although it shares everything. Now `Promise` in `folder.rs` asks for an opportunistic lock: Windows tells us when someone needs the folder closed, and we close it
+  and look again. Others have to wait for that answer, so the lock is only held while the thread does nothing else. In the short moments in which
+  it reads the folder, renaming is refused as before. So it is on drives that do not offer such locks, such as some network drives.
+
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
 
 - Compared with 0.6.0 by taking turns: start, reading a folder, drawing a frame and memory differ by no more than chance.

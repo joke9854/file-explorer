@@ -38,6 +38,14 @@ const WAITS_ONE: &str = "This starts when the operation before it is finished. E
 const WAITS_MANY: &str =
     "Several operations wait until those before them are finished. Esc cancels the last one.";
 const CANCELLED: &str = "The operation that was waiting is cancelled. It has changed nothing.";
+const AGAIN_UNDO: &str = "Press Ctrl+Z to try again.";
+const AGAIN_REDO: &str = "Press Ctrl+Y to try again.";
+const GIVEN_UP_UNDO: &str =
+    "It did not work three times, so the next Ctrl+Z is for the step before it.";
+const GIVEN_UP_REDO: &str =
+    "It did not work three times, so the next Ctrl+Y is for the step after it.";
+/// A step that cannot be undone must not keep the person from undoing older ones.
+const MOST_TRIES: u32 = 3;
 const CLOSES_LATER: &str =
     "Files are still being changed. The window closes when that is finished.";
 const SHUTDOWN: &str = "Files are still being copied, moved or deleted.";
@@ -47,6 +55,15 @@ enum Way {
     New,
     Undo,
     Redo,
+}
+
+/// How to undo an operation or do it again.
+struct Back {
+    /// The number of that operation.
+    of: u64,
+    step: Step,
+    /// How often this has failed.
+    failed: u32,
 }
 
 /// Something that has to be done before an operation, away from the window's thread.
@@ -73,6 +90,10 @@ struct Running {
     name_it: bool,
     /// How often the person had pressed something when it was asked for.
     pressed: u64,
+    /// When undoing or doing again: `Back::of` and `Back::failed`.
+    back: (u64, u32),
+    /// Something new was done meanwhile, after which nothing can be done again.
+    outdated: bool,
 }
 
 /// New items to select as soon as they are in the list.
@@ -92,9 +113,8 @@ pub struct Works {
     running: Vec<Running>,
     turns: Turns<Start>,
     last: u64,
-    /// With the number of the operation that each is about.
-    undo: Steps<(u64, Step)>,
-    redo: Steps<(u64, Step)>,
+    undo: Steps<Back>,
+    redo: Steps<Back>,
     expected: Option<Expected>,
     /// The window closes as soon as nothing is running any more.
     closing: bool,
@@ -109,6 +129,33 @@ impl Works {
             1 => Some(WAITS_ONE),
             _ => Some(WAITS_MANY),
         })
+    }
+
+    /// Remembers which step an operation is about.
+    fn goes_back(&mut self, id: u64, of: u64, failed: u32) {
+        if let Some(r) = self.running.iter_mut().find(|r| r.id == id) {
+            r.back = (of, failed);
+        }
+    }
+
+    /// Something could not be undone or done again, or only `some` of it. The rest can be tried again,
+    /// but not for ever. Returns what to tell the person about that.
+    fn keep(&mut self, running: &Running, step: Step, some: bool) -> Option<&'static str> {
+        let (of, before) = running.back;
+        let failed = if some { 0 } else { before + 1 };
+        let redo = running.way == Way::Redo;
+        if redo && running.outdated {
+            return None;
+        }
+        if failed >= MOST_TRIES {
+            return Some(if redo { GIVEN_UP_REDO } else { GIVEN_UP_UNDO });
+        }
+        let steps = if redo { &mut self.redo } else { &mut self.undo };
+        let items = step.len();
+        // What was done meanwhile comes first.
+        let later = |b: &Back| !redo && b.of > of;
+        steps.put_back(Back { of, step, failed }, items, later);
+        Some(if redo { AGAIN_REDO } else { AGAIN_UNDO })
     }
 
     /// The items of this task will not be selected when it is done.
@@ -222,11 +269,7 @@ impl App {
         }
         let paths: Vec<PathBuf> = self.chosen().into_iter().map(|i| i.path).collect();
         if !paths.is_empty() {
-            let taken = clipboard::put(self.hwnd, &paths, cut);
-            self.cut = taken
-                .filter(|_| cut)
-                .map(|number| clipboard::Cut::new(number, &paths));
-            self.items_look_different();
+            self.copy_files(paths, cut);
         }
     }
 
@@ -241,7 +284,7 @@ impl App {
         }
     }
 
-    fn items_look_different(&mut self) {
+    pub fn items_look_different(&mut self) {
         for p in 0..self.tabs.now.panes.len() {
             if let Some(r) = &mut self.renderer {
                 r.forget_names(p);
@@ -253,7 +296,7 @@ impl App {
 
     pub fn paste(&mut self) {
         if let Some(folder) = self.this_folder() {
-            self.start(Task::Paste(folder));
+            self.paste_files(folder);
         }
     }
 
@@ -264,18 +307,24 @@ impl App {
                 return self.notify(WAIT);
             }
             match works.redo.pop() {
-                Some((_, step)) => {
-                    self.start_as(Task::Back(step), Way::Redo);
+                Some(back) => {
+                    let id = self.start_as(Task::Back(back.step), Way::Redo);
+                    self.works.goes_back(id, back.of, back.failed);
                 }
                 None => self.notify(NOTHING_TO_REDO),
             }
             return;
         }
+        // Files that still wait to be pasted.
+        if self.cancel_pasting() {
+            return self.notify(CANCELLED);
+        }
+        let works = &mut self.works;
         // What comes after undoing something is not known before that is done.
         if works.running.iter().any(|r| r.way != Way::New) {
             return self.notify(WAIT);
         }
-        let done = works.undo.last().map(|s| s.0);
+        let done = works.undo.last().map(|b| b.of);
         let latest = works.running.last().map(|r| r.id);
         let Some(id) = latest.max(done) else {
             return self.notify(NOTHING_TO_UNDO);
@@ -294,6 +343,10 @@ impl App {
 
     /// Takes back the last operation that has not begun yet. Returns whether there was one.
     pub fn cancel_waiting(&mut self) -> bool {
+        if self.cancel_pasting() {
+            self.notify(CANCELLED);
+            return true;
+        }
         // Its worker ends when it learns that nobody will tell it to go on.
         let Some((id, _)) = self.works.turns.cancel() else {
             return false;
@@ -328,6 +381,8 @@ impl App {
             pane: self.tabs.now.pane().generation,
             name_it,
             pressed: works.pressed,
+            back: (0, 0),
+            outdated: false,
         });
         works.last
     }
@@ -366,9 +421,10 @@ impl App {
             Start::Worker { go, sources } => {
                 let _ = go.send(self.let_go_of(&sources));
             }
-            Start::Undo(of) => match self.works.undo.take(|s| s.0 == of) {
-                Some((_, step)) => {
-                    let start = self.worker(id, Task::Back(step), false);
+            Start::Undo(of) => match self.works.undo.take(|b| b.of == of) {
+                Some(back) => {
+                    self.works.goes_back(id, of, back.failed);
+                    let start = self.worker(id, Task::Back(back.step), false);
                     self.begin(id, start);
                 }
                 // It has changed nothing after all.
@@ -416,11 +472,25 @@ impl App {
         let idle = works.running.is_empty();
         if running.way == Way::New && done.undo.is_some() {
             works.redo.clear();
+            works.running.iter_mut().for_each(|r| r.outdated = true);
         }
+        let some = done.undo.is_some() || !done.changes.is_empty();
         if let Some((step, items)) = done.undo {
+            let back = Back {
+                of: id,
+                step,
+                failed: 0,
+            };
             match running.way {
-                Way::Undo => works.redo.push((id, step), items),
-                Way::New | Way::Redo => works.undo.push((id, step), items),
+                Way::Undo => works.redo.push(back, items),
+                Way::New | Way::Redo => works.undo.push(back, items),
+            }
+        }
+        let mut message = done.message;
+        if let Some(step) = done.left {
+            let hint = works.keep(&running, step, some);
+            if let Some(hint) = hint {
+                message = Some(message.map_or(hint.into(), |m| format!("{m} {hint}")));
             }
         }
         if let Some(loader) = &mut self.loader {
@@ -428,8 +498,8 @@ impl App {
         }
         self.preview_resume();
         let worked = !done.changes.is_empty();
-        let shown = self.renaming_ends(id, done.message.as_deref(), worked);
-        if let Some(message) = done.message.filter(|_| !shown) {
+        let shown = self.renaming_ends(id, message.as_deref(), worked);
+        if let Some(message) = message.filter(|_| !shown) {
             self.notify(message);
         }
         self.follow(&done.changes);
