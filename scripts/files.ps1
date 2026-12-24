@@ -1,6 +1,6 @@
-# Tests everything that changes files: the module that does it, the window, or dragging. All of it
+# Tests everything that changes files: the module that does it, the window, dragging, or the right-click menu. All of it
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window', 'drag')] $part)
+param([ValidateSet('module', 'window', 'drag', 'menu')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/file-explorer.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"

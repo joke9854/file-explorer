@@ -31,7 +31,7 @@ use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
 
 /// Something to act on, and what it was when the person saw it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub path: PathBuf,
     pub folder: bool,

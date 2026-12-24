@@ -435,29 +435,41 @@ impl Ids {
     }
 }
 
+/// How the shell calls each of these. The error is the one that it does not find. Needs `Com`.
+pub fn ids_of(paths: &[PathBuf]) -> std::result::Result<Vec<Vec<u8>>, PathBuf> {
+    let mut last: Option<(PathBuf, Option<(Ids, IShellFolder)>)> = None;
+    let mut ids = Vec::with_capacity(paths.len());
+    for path in paths {
+        let folder = path.parent().unwrap_or(path);
+        if last.as_ref().is_none_or(|l| l.0 != folder) {
+            let found = Ids::of(folder).and_then(|ids| {
+                let none = (None::<&IShellFolder>, None::<&IBindCtx>);
+                let folder = unsafe { SHBindToObject(none.0, ids.0, none.1) }.ok()?;
+                Some((ids, folder))
+            });
+            last = Some((folder.to_path_buf(), found));
+        }
+        let folder = last.as_ref().and_then(|l| l.1.as_ref());
+        let quick = folder
+            .zip(path.file_name())
+            .filter(|(_, name)| name.encode_wide().count() > 0)
+            .and_then(|((ids, folder), name)| ids.within(folder, name));
+        let found = quick.or_else(|| Ids::of(path)).ok_or(path)?;
+        ids.push(found.bytes());
+    }
+    Ok(ids)
+}
+
+/// The items themselves.
+pub fn items_of(ids: &[Vec<u8>]) -> Result<IShellItemArray> {
+    let ids: Vec<*const ITEMIDLIST> = ids.iter().map(|i| i.as_ptr().cast()).collect();
+    unsafe { SHCreateShellItemArrayFromIDLists(&ids) }
+}
+
 impl Load {
     /// The error is the item that the shell does not find. Needs `Com`.
     pub fn new(paths: &[PathBuf], picture: Option<Picture>) -> std::result::Result<Load, PathBuf> {
-        let mut last: Option<(PathBuf, Option<(Ids, IShellFolder)>)> = None;
-        let mut ids = Vec::with_capacity(paths.len());
-        for path in paths {
-            let folder = path.parent().unwrap_or(path);
-            if last.as_ref().is_none_or(|l| l.0 != folder) {
-                let found = Ids::of(folder).and_then(|ids| {
-                    let none = (None::<&IShellFolder>, None::<&IBindCtx>);
-                    let folder = unsafe { SHBindToObject(none.0, ids.0, none.1) }.ok()?;
-                    Some((ids, folder))
-                });
-                last = Some((folder.to_path_buf(), found));
-            }
-            let folder = last.as_ref().and_then(|l| l.1.as_ref());
-            let quick = folder
-                .zip(path.file_name())
-                .filter(|(_, name)| name.encode_wide().count() > 0)
-                .and_then(|((ids, folder), name)| ids.within(folder, name));
-            let found = quick.or_else(|| Ids::of(path)).ok_or(path)?;
-            ids.push(found.bytes());
-        }
+        let ids = ids_of(paths)?;
         Ok(Load { ids, picture })
     }
 }
@@ -474,8 +486,7 @@ pub fn drag_out(window: HWND) {
 
 fn carry(window: HWND, load: &Load, may_move: bool) -> Result<()> {
     unsafe {
-        let ids: Vec<*const ITEMIDLIST> = load.ids.iter().map(|i| i.as_ptr().cast()).collect();
-        let items = SHCreateShellItemArrayFromIDLists(&ids)?;
+        let items = items_of(&load.ids)?;
         let data: IDataObject = items.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?;
         if let Some(picture) = &load.picture {
             show(&data, picture);

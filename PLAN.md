@@ -592,10 +592,10 @@ The ideas came from the history of fixes of Glint (github.com/shadijhade/glint).
 - **Not tested (0.7.2):** clipboard managers that put back what was copied (then Ctrl+V directly after Ctrl+C may say that something else is there), Ctrl+Y that
   fails, with real keys, "Safely remove" after the folder was let go of and opened again, and renaming above an open folder on network drives and USB sticks.
 
-**0.7.2 on the test PC** (75 Hz): start 123 ms, frame 1.92 ms, memory 14.4 MB, graphics 15.5 MB, gliding 4 of 306 frames missed, the longest 67 ms. All that was tried works.
-The person does not want the scrolling changed.
+**0.7.2 on the test PC** (75 Hz): start 123 ms, frame 1.92 ms, memory 14.4 MB, graphics 15.5 MB, gliding 4 of 306 frames missed, the longest 67 ms. All that was tried works,
+also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want the scrolling changed.
 
-**0.7.3: dragging.** The right-click menu needs a helper process of its own and follows as 0.7.4.
+**0.7.3: dragging and the right-click menu.** The person wants both in one version.
 
 - **Three parts:** `src/held.rs` has the rules and is tested without Windows (copy or move, what fits where, the place of a panel, when holding is long enough,
   what other programs hand over). `src/win/dragging.rs` decides what is under the mouse. `src/win/dropping.rs` talks to Windows and has the pieces from Glint.
@@ -610,6 +610,17 @@ The person does not want the scrolling changed.
   already. Over a file, the folder it is in counts. Programs and shortcuts do not take files.
 - **Times:** a list opens after 0.3 s, a tab after 0.6 s. All of this is in `held.rs`.
 - **A click on one of several selected items** only counts when the button is let go, since it may be the beginning of a drag. This now also holds for Ctrl+click.
+- **The menu** is made and shown by another process of the same program (`src/win/menu/maker.rs`), which starts when the right button goes down. It has the full rights of the
+  person, unlike the helper for the preview, since the entries of other programs need them. What goes wrong in such an entry does not touch the window.
+- **Which entries are ours** is decided by the names that Windows gives them, which are the same in every language (`src/menu.rs`). These are never run by Windows: delete, rename, cut, copy,
+  paste, new folder, undo, redo, and opening a single folder. They come back to the window with nothing but their name, and are done with the items for which the menu was asked, through
+  `works.rs` and `files.rs`. `tests/safety.rs` checks that entries are run in one place only and right after our own were sorted out.
+- **All other entries are Windows or other programs acting on the click,** so our undo does not know them ("New, Text document", "Paste shortcut", "Extract here").
+- **That process is never ended while an entry is at work,** not even when our window closes: a copy through "Send to" would be cut off. Otherwise it ends after a minute
+  without use. If it does not answer within 2.5 seconds or fails, there is a simple menu of our own (`src/win/menu.rs`).
+- **Entries of apps from the Store** (`store_apps.rs`) are read from their manifests, each asked on a thread of its own, and left out if they take more than a second longer than the rest.
+- **The menu is dark when Windows is,** as in File Explorer. Windows has no official way for that, so it is asked for by the number of a function, in that process only. If that fails, it is light.
+- **There is no menu yet** for the sidebar, the path bar and tabs.
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
@@ -673,7 +684,7 @@ Office previews, free pane splitting, cloud sync status, Git information, FTP, a
 Files (MIT and MPL-2.0) is a reference for behaviour only; no code is copied. File Pilot is a speed benchmark, not a design to copy.
 
 [Glint](https://github.com/shadijhade/glint) and [Cajonera](https://github.com/javicordero/cajonera) are both under the MIT licence. The person agreed to take over
-pieces of Glint's code for dragging and the right-click menu. For dragging that was done in 0.7.3: `src/win/dropping.rs`, and the place of the panels
-in `src/held.rs`; its notice is in `licences/glint.txt`, which has to be in every zip. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
+pieces of Glint's code for dragging and the right-click menu. That was done in 0.7.3: `src/win/dropping.rs`, the place of the panels in `src/held.rs`, `src/win/menu/maker.rs`,
+`src/win/menu/store_apps.rs`, and what manifests say in `src/menu.rs`; its notice is in `licences/glint.txt`, which has to be in every zip. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
 which part it is, and is tested like our own. Ideas need no notice. Cajonera draws in another way, so only its ideas are of use.
 Their figures for speed and memory are their own; none were measured here.

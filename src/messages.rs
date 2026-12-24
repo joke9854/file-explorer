@@ -4,6 +4,8 @@
 
 use std::io::{self, Read, Write};
 
+use crate::menu::Own;
+
 /// Pixels of four bytes: blue, green, red and alpha, already multiplied by alpha.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pixels {
@@ -128,6 +130,37 @@ pub enum Tell {
         code: u32,
     },
     /// It is about to end because of a mistake in the program. The place in the code, and the message.
+    Crashed(Vec<u16>, Vec<u16>),
+}
+
+/// What the window asks the process that makes the right-click menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAsk {
+    /// Make a menu, but do not show it yet.
+    Make {
+        ticket: u64,
+        paths: Vec<Vec<u16>>,
+        /// It is for the empty place in the folder, which is the only path.
+        inside: bool,
+        /// With the entries that Windows shows while Shift is held.
+        more: bool,
+    },
+    /// Show it here on the screen.
+    Show { ticket: u64, x: i32, y: i32 },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuTell {
+    Made(u64),
+    /// Windows cannot make a menu for this.
+    Failed(u64),
+    /// An entry that the window does itself was chosen, and whether Shift was held.
+    Own(u64, Own, bool),
+    /// Another entry begins, and after that `Closed` comes when it is done.
+    Runs(u64),
+    /// It is over.
+    Closed(u64),
+    /// As for the other helper.
     Crashed(Vec<u16>, Vec<u16>),
 }
 
@@ -259,6 +292,77 @@ pub trait Message: Sized {
         let mut bytes = Vec::new();
         from.take(length as u64).read_to_end(&mut bytes)?;
         Self::decode(&bytes).ok_or_else(bad)
+    }
+}
+
+impl Message for MenuAsk {
+    fn encode(&self) -> Vec<u8> {
+        let out = Out(Vec::new());
+        match self {
+            MenuAsk::Make {
+                ticket,
+                paths,
+                inside,
+                more,
+            } => {
+                let out = out.u8(0).u64(*ticket).u8(*inside as u8).u8(*more as u8);
+                let out = out.u32(paths.len() as u32);
+                paths.iter().fold(out, |out, path| out.path(path))
+            }
+            MenuAsk::Show { ticket, x, y } => out.u8(1).u64(*ticket).pair((*x as u32, *y as u32)),
+        }
+        .0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(match b.u8()? {
+            0 => MenuAsk::Make {
+                ticket: b.u64()?,
+                inside: b.flag()?,
+                more: b.flag()?,
+                paths: {
+                    let count = b.u32()?;
+                    (0..count).map(|_| b.path()).collect::<Option<_>>()?
+                },
+            },
+            1 => MenuAsk::Show {
+                ticket: b.u64()?,
+                x: b.u32()? as i32,
+                y: b.u32()? as i32,
+            },
+            _ => return None,
+        })
+    }
+}
+
+impl Message for MenuTell {
+    fn encode(&self) -> Vec<u8> {
+        let out = Out(Vec::new());
+        match self {
+            MenuTell::Made(ticket) => out.u8(0).u64(*ticket),
+            MenuTell::Failed(ticket) => out.u8(1).u64(*ticket),
+            MenuTell::Own(ticket, own, shift) => {
+                out.u8(2).u64(*ticket).u8(own.number()).u8(*shift as u8)
+            }
+            MenuTell::Runs(ticket) => out.u8(3).u64(*ticket),
+            MenuTell::Closed(ticket) => out.u8(4).u64(*ticket),
+            MenuTell::Crashed(place, message) => out.u8(5).path(place).path(message),
+        }
+        .0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(match b.u8()? {
+            0 => MenuTell::Made(b.u64()?),
+            1 => MenuTell::Failed(b.u64()?),
+            2 => MenuTell::Own(b.u64()?, Own::numbered(b.u8()?)?, b.flag()?),
+            3 => MenuTell::Runs(b.u64()?),
+            4 => MenuTell::Closed(b.u64()?),
+            5 => MenuTell::Crashed(b.path()?, b.path()?),
+            _ => return None,
+        })
     }
 }
 
@@ -485,6 +589,32 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_menu() {
+        let paths = vec![vec![67, 58, 92], vec![67, 0xD800]];
+        same(vec![
+            MenuAsk::Make {
+                ticket: 7,
+                paths,
+                inside: true,
+                more: false,
+            },
+            MenuAsk::Show {
+                ticket: 8,
+                x: -1500,
+                y: 20,
+            },
+        ]);
+        same(vec![
+            MenuTell::Made(1),
+            MenuTell::Failed(2),
+            MenuTell::Own(3, Own::Delete, true),
+            MenuTell::Runs(4),
+            MenuTell::Closed(5),
+            MenuTell::Crashed(vec![1, 2], vec![]),
+        ]);
     }
 
     #[test]

@@ -84,6 +84,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Moving a folder to another drive, Windows puts empty folders in the place of the links in it. That is refused.
 - Names of functions in PowerShell do not care about capitals: a function `DiskPart` that calls `diskpart` calls itself.
 - Dragging has a loop of its own inside Windows, and asking for what is dragged can let messages through. So `dropping.rs` asks Windows outside of `with_app`, and nothing else may.
+- The process for the right-click menu must never be ended while an entry runs in it, and must not get into a job object: programs that were started from the menu would end with it.
+- `Item` paths that are not `guard::exact` must not reach the shell: Windows would take another file for them.
 - Wine cannot drag files out of our window (`BindToHandler` and `SHDoDragDrop` are missing there). Dragging is tested by `scripts/files-drag.ps1`.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
@@ -94,8 +96,8 @@ safety rules. Read it first, and keep it up to date when something is decided or
 3. Builds cost the person: they once used up all minutes of a month. Collect several changes before pushing, never push only to see
    what happens while a build is running, and test here first what can be tested here. A new push stops the build of the one before,
    and changes of only `.md` files start none.
-4. Whatever changes files is tested by `scripts/files.ps1`, in three jobs of its own that run only when the commit message says `[files]`, or
-   `[files module]`, `[files window]` or `[files drag]` for one. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
+4. Whatever changes files is tested by `scripts/files.ps1`, in four jobs of its own that run only when the commit message says `[files]`, or
+   `[files module]`, `[files window]`, `[files drag]` or `[files menu]` for one. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
    new temporary folder they make, and never empty the Recycle Bin.
 5. Every push that changes more than notes is built, tested, photographed and measured on real Windows by
    `scripts/try.ps1`. Extend that script for new features. To read the result:

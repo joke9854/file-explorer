@@ -55,7 +55,7 @@ jobs:
           if-no-files-found: ignore
 
   # Changing files. Only when the commit message asks for it: [files] for all parts, or
-  # [files module], [files window] or [files drag] for one.
+  # [files module], [files window], [files drag] or [files menu] for one.
   files:
     if: contains(github.event.head_commit.message, '[files')
     runs-on: windows-latest
@@ -67,7 +67,8 @@ jobs:
           ${{ fromJSON(contains(github.event.head_commit.message, '[files module]') && '["module"]'
           || contains(github.event.head_commit.message, '[files window]') && '["window"]'
           || contains(github.event.head_commit.message, '[files drag]') && '["drag"]'
-          || '["module", "window", "drag"]') }}
+          || contains(github.event.head_commit.message, '[files menu]') && '["menu"]'
+          || '["module", "window", "drag", "menu"]') }}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.part != 'module'

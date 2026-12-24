@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.3: dragging
+## 0.7.3: dragging and the right-click menu
 
 - Files and folders can be dragged with the mouse: into a folder, to the other pane, to a tab, a place or drive at the left, or a part of the path, and to
   and from other programs. On the same drive they are moved, to another drive they are copied. Ctrl always copies, Shift always moves. What will happen
@@ -14,10 +14,14 @@ The code in brackets is the commit it was built from.
 - Ctrl+Shift+A brings back a selection of several items that was lost by a click, an arrow key or Esc.
 - When the folder you are in is deleted, moved or renamed elsewhere, the explorer goes to the nearest folder above it that is still there, and says so.
 - Messages at the bottom are larger. After skipping there is only one sentence: "1 of 6 items copied, 5 skipped."
-- The right-click menu follows in 0.7.4.
-- Parts of the code for dragging come from Glint by Shadi Sadi, under the MIT licence (see licences/glint.txt).
+- A right click shows the full classic menu of Windows, with the entries of other programs and of apps from the Store. It also works on an empty place in
+  the folder, on several files, and with the menu key or Shift+F10. Shift shows more entries. Delete, Rename, Cut, Copy, Paste and New folder in it do the same as the
+  keys, so Ctrl+Z undoes them. A folder opens in our window. If a program in the menu hangs or fails, a simple menu comes instead.
+- Parts of the code for dragging and the menu come from Glint by Shadi Sadi, under the MIT licence (see licences/glint.txt).
 
 ## 0.7.2 (879ed9a): when something does not work the first time
+
+Tried on the test PC and approved on 24 December 2026.
 
 - Copying and pasting no longer fail silently when another program is using the clipboard at that moment. The explorer tries again for about a second,
   while you can go on using it, and then says so. Ctrl+C directly followed by Ctrl+V never pastes older files.

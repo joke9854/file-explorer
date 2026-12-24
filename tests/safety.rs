@@ -68,6 +68,7 @@ fn only_one_place_changes_files() {
     sources(&src, &mut all);
     assert!(all.len() > 30, "the source was not found");
     let mut found_there = 0;
+    let mut entries_run = 0;
     for path in all {
         let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
         let name = name.replace('\\', "/");
@@ -81,6 +82,10 @@ fn only_one_place_changes_files() {
                 "win/files.rs" => found_there += usize::from(changes),
                 // The settings of the program itself, and the report of a measurement.
                 "win/store.rs" => {}
+                // What the person chose in the right-click menu, and only if it is none of our own entries.
+                "win/menu/maker.rs" if line.starts_with("let _ = menu.from.InvokeCommand(") => {
+                    entries_run += 1;
+                }
                 _ => assert!(!changes, "{name} may not change files: {line}"),
             }
             // And only the window may ask that place to do something.
@@ -89,4 +94,13 @@ fn only_one_place_changes_files() {
         }
     }
     assert!(found_there > 0, "this test no longer finds anything");
+    assert_eq!(entries_run, 1, "one place runs entries of the menu");
+    // There, our own entries are sorted out right before.
+    let maker = code(&src.join("win/menu/maker.rs")).join(" ");
+    let (before, _) = maker.split_once("menu.from.InvokeCommand(").unwrap();
+    let ours = "if let Some(own) = Own::of(&verb(&menu.from, offset), menu.folder) { return ";
+    assert!(
+        before.contains(ours),
+        "our own entries must not be run by Windows"
+    );
 }

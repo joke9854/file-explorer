@@ -12,6 +12,7 @@ pub mod held;
 pub mod history;
 pub mod listing;
 pub mod marks;
+pub mod menu;
 pub mod messages;
 pub mod motion;
 pub mod names;

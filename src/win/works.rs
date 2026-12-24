@@ -233,7 +233,13 @@ impl App {
 
     /// Whether the items of the active pane are really there, and not only shown there.
     pub fn can_change(&mut self) -> bool {
-        let why = match self.tabs.now.pane().here() {
+        let here = self.tabs.now.pane().here().clone();
+        self.may_change(&here)
+    }
+
+    /// The same for something that was shown in this place.
+    pub fn may_change(&mut self, here: &Location) -> bool {
+        let why = match here {
             Location::Folder(_) => return true,
             Location::Home => HOME_ITEMS,
             Location::Drives => DRIVE_ITEMS,

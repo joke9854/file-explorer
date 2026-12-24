@@ -9,6 +9,7 @@ mod files;
 mod folder;
 mod helper;
 mod icons;
+mod menu;
 mod pane;
 mod preview;
 mod progress;
@@ -53,7 +54,7 @@ use file_explorer::grid::Rect;
 use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
-use file_explorer::messages::Tell;
+use file_explorer::messages::{MenuTell, Tell};
 use file_explorer::motion::{Clock, Pace};
 use file_explorer::path;
 use file_explorer::session::{self, Session};
@@ -76,6 +77,8 @@ use thumbs::{Stamp, Thumb};
 const NEWS: u32 = WM_APP + 1;
 /// Files are ready to be dragged.
 const DRAG: u32 = WM_APP + 2;
+/// The simple right-click menu has to be shown.
+const BASIC_MENU: u32 = WM_APP + 3;
 const TIMER_LOADING: usize = 1;
 const TIMER_RETRY: usize = 2;
 const TIMER_CARET: usize = 3;
@@ -90,6 +93,7 @@ const TIMER_FRAME: usize = 15;
 const TIMER_NOTICE: usize = 16;
 const TIMER_CLIPBOARD: usize = 17;
 const TIMER_HELD: usize = 18;
+const TIMER_MENU: usize = 19;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -156,6 +160,9 @@ enum News {
     Lifted(u64, std::result::Result<dropping::Load, PathBuf>),
     /// The subfolders of a folder over which files are held.
     Below(u64, Listing),
+    /// From the process with this number that makes the right-click menu.
+    Menu(u64, MenuTell),
+    MenuEnded(u64),
 }
 
 /// Lets a worker send news and wake up the window.
@@ -298,6 +305,7 @@ struct App {
     framing: Option<choose::Framing>,
     /// Files that are dragged out of the window or held over it.
     dragging: dragging::Dragging,
+    menus: menu::Menus,
     /// Changes to files that are under way, and what can be undone.
     works: works::Works,
     renaming: Option<renaming::Renaming>,
@@ -441,6 +449,12 @@ pub fn run() {
     {
         return helper::run();
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == menu::maker::MAKER)
+    {
+        return menu::maker::run();
+    }
     let mut start = None;
     let mut options = Options::default();
     let mut args = std::env::args_os().skip(1);
@@ -583,6 +597,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             drag: None,
             framing: None,
             dragging: dragging::Dragging::default(),
+            menus: menu::Menus::default(),
             works: works::Works::default(),
             renaming: None,
             cut: None,
@@ -693,6 +708,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 dropping::drag_out(hwnd);
                 return LRESULT(0);
             }
+            BASIC_MENU => {
+                menu::basic(hwnd);
+                return LRESULT(0);
+            }
             WM_TIMER if wp.0 == TIMER_HELD => {
                 dropping::timed();
                 return LRESULT(0);
@@ -769,9 +788,11 @@ impl App {
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let modifier = |k| matches!(VIRTUAL_KEY(k), VK_CONTROL | VK_SHIFT | VK_MENU);
         if matches!(msg, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_LBUTTONDBLCLK)
+            || matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONDBLCLK)
             || matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16)
         {
             self.works.pressed += 1;
+            self.menu_dropped();
         }
         // Another tab or folder may come with a key, and the files that were pressed are not in it.
         if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16) {
@@ -923,6 +944,7 @@ impl App {
             }
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
+            WM_TIMER if wp.0 == TIMER_MENU => self.menu_late(),
             WM_TIMER if wp.0 == TIMER_FRAME => self.frame_timed(),
             WM_TIMER if preview::is_timer(wp.0) => self.preview_timed(wp.0),
             WM_TIMER => {
@@ -949,6 +971,11 @@ impl App {
                 self.pressed_middle = self.hit(x, y);
             }
             WM_MBUTTONUP => self.middle_up(point(lp)),
+            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => self.right_down(point(lp)),
+            WM_RBUTTONUP => self.right_up(point(lp)),
+            // From the keyboard. With the mouse the button is enough.
+            WM_CONTEXTMENU if lp.0 as i32 == -1 => self.menu_key(),
+            WM_CONTEXTMENU => {}
             WM_LBUTTONDBLCLK => {
                 let (x, y) = self.to_view(point(lp));
                 match self.hit(x, y) {
@@ -1431,6 +1458,8 @@ impl App {
             News::Done(id, done) => self.done(id, done),
             News::Lifted(ticket, load) => self.lifted(ticket, load),
             News::Below(ticket, names) => self.below(ticket, names),
+            News::Menu(id, tell) => self.menu_tells(id, tell),
+            News::MenuEnded(id) => self.menu_ended(id),
         }
     }
 
