@@ -348,7 +348,7 @@ Older
 Send 'cherry'
 In $play
 [Holder]::Hold(600, '')
-Send '^c^v'
+Send '^(cv)'
 Until { Test-Path "$play\cherry - Copy.txt" } 'copying waits for the clipboard, and pasting for copying'
 Start-Sleep 1
 Check (-not (Test-Path "$play\apple - Copy.txt")) 'the older files on the clipboard are not pasted'
@@ -358,7 +358,7 @@ Start-Sleep 1
 Older
 Send 'cherry'
 [Holder]::Hold(2500, '')
-Send '^c^v'
+Send '^(cv)'
 Start-Sleep 1.3
 Shot 'files-clipboard-busy'
 Start-Sleep 2
