@@ -345,32 +345,32 @@ public static class Holder {
 function Older { [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@("$play\apple.txt")) }
 GoTo $play 'play'
 Older
-Send 'cherry'
+Send 'damson'
 In $play
 [Holder]::Hold(600, '')
 Send '^(cv)'
-Until { Test-Path "$play\cherry - Copy.txt" } 'copying waits for the clipboard, and pasting for copying'
+Until { Test-Path "$play\damson - Copy.txt" } 'copying waits for the clipboard, and pasting for copying'
 Start-Sleep 1
 Check (-not (Test-Path "$play\apple - Copy.txt")) 'the older files on the clipboard are not pasted'
-if (Test-Path "$play\cherry - Copy.txt") { Send '^z' }
+if (Test-Path "$play\damson - Copy.txt") { Send '^z' }
 Same $play $all 'the copy is gone again'
 Start-Sleep 1
 Older
-Send 'cherry'
+Send 'damson'
 [Holder]::Hold(2500, '')
 Send '^(cv)'
 Start-Sleep 1.3
 Shot 'files-clipboard-busy'
 Start-Sleep 2
 Check ((Look $play) -eq $all) 'nothing is pasted when copying did not work'
-Send 'cherry'
+Send 'damson'
 [Holder]::Hold(500, 'newer')
 Send '^c'
 Start-Sleep 1
 Shot 'files-clipboard-newer'
 Check ([Windows.Forms.Clipboard]::GetText() -eq 'newer') 'what is newer stays on the clipboard'
 Older
-Send 'cherry'
+Send 'damson'
 [Holder]::Hold(600, '')
 Send '^v'
 Until { Test-Path "$play\apple - Copy.txt" } 'pasting waits for the clipboard'
@@ -379,7 +379,7 @@ if (Test-Path "$play\apple - Copy.txt") { Send '^z' }
 Same $play $all 'and that is gone again'
 Start-Sleep 1
 # The same with text, in a name that is being typed.
-Send 'cherry'
+Send 'damson'
 Send '{F2}'
 Send '^a'
 [Holder]::Hold(2500, '')
@@ -388,18 +388,18 @@ Start-Sleep 1.3
 Shot 'files-clipboard-busy-text'
 Start-Sleep 1.5
 Send '{END}2{ENTER}'
-Until { Test-Path "$play\cherry.txt2" } 'text that could not be copied is not cut'
+Until { Test-Path "$play\damson.txt2" } 'text that could not be copied is not cut'
 Send '^z'
 Same $play $all 'the old name is back again'
 Start-Sleep 1
-Send 'cherry'
+Send 'damson'
 Send '{F2}'
 Send '^a'
 [Holder]::Hold(500, '')
 Send '^x'
 Start-Sleep 1
 Send '{END}^v4{ENTER}'
-Until { Test-Path "$play\cherry.txt4" } 'text is cut as soon as it is on the clipboard'
+Until { Test-Path "$play\damson.txt4" } 'text is cut as soon as it is on the clipboard'
 Send '^z'
 Same $play $all 'and the old name is back'
 Start-Sleep 1
@@ -420,22 +420,22 @@ function Refused($what) {
     Start-Sleep 1
 }
 Name 'apple' 'pear'
-Name 'cherry' 'lemon'
+Name 'damson' 'lemon'
 $use = [IO.File]::Open("$play\lemon.txt", 'Open', 'Read', 'None')
 Refused 'once'
 Shot 'files-undo-refused'
 $use.Close()
 Send '^z'
-Until { Test-Path "$play\cherry.txt" } 'undoing works when the file is no longer in use'
+Until { Test-Path "$play\damson.txt" } 'undoing works when the file is no longer in use'
 Check (Test-Path "$play\pear.txt") 'and nothing else was undone meanwhile'
 Start-Sleep 1
 Send '^z'
 Until { Test-Path "$play\apple.txt" } 'then the step before'
 Start-Sleep 1
-if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'cherry.txt' }
+if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'damson.txt' }
 Same $play $all 'all names are back'
 Name 'apple' 'pear'
-Name 'cherry' 'lemon'
+Name 'damson' 'lemon'
 $use = [IO.File]::Open("$play\lemon.txt", 'Open', 'Read', 'None')
 Refused 'first'
 if (Test-Path "$play\pear.txt") {
@@ -446,7 +446,7 @@ if (Test-Path "$play\pear.txt") {
 }
 Until { Test-Path "$play\apple.txt" } 'after three times it no longer bars the way'
 $use.Close()
-if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'cherry.txt' }
+if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'damson.txt' }
 Same $play $all 'and all is as before'
 Start-Sleep 1
 
