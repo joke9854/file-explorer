@@ -462,6 +462,17 @@ The graphics memory of the helper is not measured yet.
 
 **Not known to be tried yet:** photos of phones in HEIC format, and taking out a real USB stick during a video.
 
+### Milestone 8, added so far
+
+Agreed with the person on 24 December 2026, besides what the table says:
+
+- **Pictures look out of a folder.** In the grid, from medium tiles on, up to three pictures come out of a folder when the mouse rests on it for about 0.15 seconds. Only its
+  first 128 items are looked at, never on a network drive, and nothing that is only online is downloaded. They use the thumbnails there are, within the same
+  limit of memory. The folder needs a picture of our own in two parts for this; folders with an icon of their own, like Documents, keep it and do not take part. It can be
+  turned off in the settings. The details still come after 1 second.
+- **The next picture is ready in the preview:** the one that follows in the direction last gone is read while the present one is looked at. One at a time, only while
+  the pane is open, not over a network, not for files that are only online, and not while an arrow key is held.
+
 ### Milestone 7 in detail
 
 Written by the hub. The person agreed to start with these: the safety rules below, the usual keys of File Explorer, and the full classic Windows
@@ -487,6 +498,23 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 - **Before an operation** the preview and the thumbnails let go of the files it is about.
 
 **Delivered in two parts.** 0.7.0 has everything up to and with undo; dragging and the right-click menu follow as the next version.
+
+**For the part with dragging and the menu**, agreed with the person on 24 December 2026 after a look at Glint and Cajonera (see "Licences"):
+
+- **Folders open while something is held over them.** Holding files over a folder for about 0.3 seconds (to be tuned by trying) opens a small panel with its
+  subfolders, one of those the next panel, and so on. Letting go on a folder or on an empty place in a panel puts the files there. Only folders are listed, and the
+  folder that would get the files is marked; no gap opens between the names, since they are sorted. A panel never moves once it is open and never covers the
+  name of the folder it belongs to. It also works for files dragged from other programs. The disk is read by a worker, so a slow drive holds up nothing.
+- **The words at the mouse** say what happens and where ("Move to Documents"). They are about the folder under the mouse at the moment of letting go, not the one before it.
+- **Dragging starts at once, also with hundreds of files:** their folder is looked up once and each file by its name in it. Glint needed 630 ms
+  for 500 files before and 20 ms after. If the button was let go meanwhile, no drag starts.
+- **Whoever gives us files is told that we moved them ourselves**, so that it deletes nothing. What other programs hand over is checked before it is read.
+- **Tabs that are scrolled out of sight** do not react to files held where they would be.
+- **The menu knows its window**, since Microsoft Defender's entry is missing otherwise; this has to be tried with our helper process. Entries of apps from the
+  Store (Notepad, Terminal) are not in the menu that Windows makes for a program and are added. The first menu took Glint 0.55 seconds, so it must not hold up the window.
+- **A lost selection comes back:** when a click, an arrow key or Esc drops two or more selected items, Ctrl+Shift+A selects them again, less those that are gone.
+- **A folder that was deleted or moved away** while it is shown: the pane goes to the nearest folder above it that still exists, and says so. This replaces the
+  message of milestone 2. For a drive that is gone it stays This PC.
 
 **How it was built (0.7.0)**
 
@@ -544,10 +572,29 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 | Screen readers cannot see a custom-drawn window | Needs separate work; not in version 1 unless required |
 | Features slowly make it heavy | Re-measure speed and memory at every milestone |
 
+## After milestone 8
+
+Chosen by the person. The order is not fixed. "Glint" and "Cajonera" say whose way of doing it is worth a look first.
+
+| What | How | Look at |
+|---|---|---|
+| **Command search** | Every command with its key, and folders | |
+| **Several operations at the same time** | Probably a separate process for each, see 0.7.1. A list of what is being done and what waits, with pause, resume, cancel, speed and time left | Glint's copy queue |
+| **Renaming many files** | Names now and afterwards side by side while typing, clashes marked before anything happens, numbers and dates, and "type one new name and the rest follow". All or nothing, and one undo for all of it | Glint |
+| **Color tags** | Kept with the file itself, so that they survive renaming, moving and other programs. USB sticks often cannot keep them that way and need a small hidden file in the folder. OneDrive and Dropbox do not carry them to other PCs; that has to be said | Glint's "marks" |
+| **Folder sizes** | Counted when asked for, by workers of low priority | |
+| **Instant folder sizes** | Only as an option, off by default: it needs a service in the background with administrator rights that keeps a list of all files. Glint reports 168 MB for a drive with 3 million files. The same list would make searching a whole drive instant | Glint's instant search |
+| **Photo timeline** | Much later. The pictures of a folder uncropped, by date, with a bar to jump to a month or year | Cajonera's Photos view |
+
 ## Not in version 1
 
-Office previews, free pane splitting, cloud sync status, file tags, Git information, FTP, archive browsing, plugins, instant whole-drive search.
+Office previews, free pane splitting, cloud sync status, Git information, FTP, archive browsing, plugins.
 
 ## Licences
 
 Files (MIT and MPL-2.0) is a reference for behaviour only; no code is copied. File Pilot is a speed benchmark, not a design to copy.
+
+[Glint](https://github.com/shadijhade/glint) and [Cajonera](https://github.com/javicordero/cajonera) are both under the MIT licence. The person agreed to take over
+pieces of Glint's code for dragging and the right-click menu. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
+which part it is, and is tested like our own. Ideas need no notice. Cajonera draws in another way, so only its ideas are of use.
+Their figures for speed and memory are their own; none were measured here.
