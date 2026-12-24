@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
@@ -52,8 +53,8 @@ struct Link {
     id: u64,
     asks: Sender<MenuAsk>,
     child: Arc<Mutex<Option<Child>>>,
-    /// It is making this menu and has not answered yet.
-    makes: Option<u64>,
+    /// It has been making a menu since then and has not answered yet.
+    makes: Option<Instant>,
     /// How many entries are running in it.
     runs: u32,
 }
@@ -269,7 +270,9 @@ impl App {
             again: false,
         });
         // One that is stuck in another program does not get better by waiting.
-        if let Some(stuck) = self.menus.link.take_if(|l| l.makes.is_some()) {
+        let late = Duration::from_millis(PATIENCE.into());
+        let is_stuck = |l: &mut Link| l.makes.is_some_and(|since| since.elapsed() > late);
+        if let Some(stuck) = self.menus.link.take_if(is_stuck) {
             stuck.give_up();
         }
         self.make_menu();
@@ -306,9 +309,8 @@ impl App {
             inside: asked.inside.is_some(),
             more: asked.more,
         };
-        let ticket = asked.ticket;
         let link = self.menu_link();
-        link.makes = Some(ticket);
+        link.makes.get_or_insert_with(Instant::now);
         let _ = link.asks.send(ask);
     }
 
@@ -353,12 +355,12 @@ impl App {
                 }
             }
             MenuTell::Closed(ticket) => {
-                if let Some(link) = ours {
-                    link.runs = link.runs.saturating_sub(1);
-                }
                 self.menus.asked.take_if(|a| a.ticket == ticket);
-                // An entry may have changed something.
-                self.refresh_where(super::pane::Pane::unwatched);
+                if let Some(link) = ours.filter(|l| l.runs > 0) {
+                    link.runs -= 1;
+                    // The entry may have changed something.
+                    self.refresh_where(super::pane::Pane::unwatched);
+                }
             }
             MenuTell::Crashed(..) => {}
         }

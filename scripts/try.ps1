@@ -430,7 +430,7 @@ $corner = (Place).Split(' ') | ForEach-Object { [int]$_ }
 Check ($corner[0] -ge 0 -and $corner[1] -ge 0 -and $corner[0] -lt 1000) 'the window is on a screen that exists'
 Shot 'odd-start'
 Send '{F6}'
-Expect 'gone' 'the window is usable meanwhile'
+Expect 'C:' 'the window is usable meanwhile, and the other pane went to the nearest folder that is there'
 Stop-App 'while waiting for a server'
 
 [IO.File]::WriteAllBytes($settings, [byte[]](1..200))
