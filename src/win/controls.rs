@@ -924,7 +924,10 @@ impl App {
     }
 
     /// What is known about an item without asking anyone.
-    fn card(&self, p: usize, i: usize, at: (f32, f32)) -> Option<Card> {
+    fn card(&mut self, p: usize, i: usize, at: (f32, f32)) -> Option<Card> {
+        let item = self.tabs.now.panes[p].item(i);
+        let folder = item.filter(|(kind, _)| !kind.is_file() && *kind != Kind::Drive);
+        let contains = folder.and_then(|(_, path)| self.count(&path));
         let pane = &self.tabs.now.panes[p];
         let view = &pane.view;
         let facts = view.items.facts(i);
@@ -944,6 +947,9 @@ impl App {
             }
             _ => {}
         }
+        if let Some(contains) = contains {
+            out.push(("Contains", contains));
+        }
         if facts.modified != 0 {
             out.push(("Changed", system::date(facts.modified)));
         }
@@ -961,6 +967,16 @@ impl App {
             how,
             at,
         })
+    }
+
+    /// The number of things in a folder is known now, which its card tells too.
+    pub fn fill_card(&mut self) {
+        let Some(at) = self.controls.card.as_ref().map(|c| c.at) else {
+            return;
+        };
+        if let Some(Hit::Pane(p, On::Item(i))) = self.hover {
+            self.controls.card = self.card(p, i, at);
+        }
     }
 
     /// The line around what the keys are at.

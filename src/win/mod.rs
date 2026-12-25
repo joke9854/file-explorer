@@ -1489,6 +1489,7 @@ impl App {
             News::Looked(ticket, look) => self.looked(ticket, look),
             News::Counted(path, number) => {
                 self.counts.counted(path, number);
+                self.fill_card();
                 self.redraw();
             }
             News::Helper(id, tell) => self.helper_told(id, tell),
@@ -2082,13 +2083,8 @@ impl App {
         self.track(false);
         let (x, y) = self.to_view(p);
         // Windows also sends this when the mouse did not move.
-        if self.mouse != (x, y) {
-            self.mouse = (x, y);
-            if self.controls.tip.is_none() && self.controls.card.is_none() {
-                let time = self.tip_after();
-                unsafe { SetTimer(Some(self.hwnd), TIMER_TIP, time, None) };
-            }
-        }
+        let moved = self.mouse != (x, y);
+        self.mouse = (x, y);
         if let Some(d) = &self.drag {
             let items = self.area(d.pane).items;
             let start = d
@@ -2147,6 +2143,10 @@ impl App {
             self.scrolling &= self.gliding();
             let hit = self.hit(x, y);
             self.set_hover(hit);
+            if moved && self.controls.tip.is_none() && self.controls.card.is_none() {
+                let time = self.tip_after();
+                unsafe { SetTimer(Some(self.hwnd), TIMER_TIP, time, None) };
+            }
         }
     }
 
@@ -2963,7 +2963,10 @@ impl App {
             let pane = &mut self.tabs.now.panes[p];
             pane.view.resize(items.w, items.h);
             // Names in the list are cut elsewhere when the window gets wider.
-            let r = self.renderer.as_mut();
+            let mut r = self.renderer.as_mut();
+            if let Some(r) = &mut r {
+                r.set_query(p, pane.looked_for());
+            }
             if r.is_some_and(|r| r.set_shape(p, &pane.view.grid, &pane.widths)) {
                 self.measure_selection(p);
             }

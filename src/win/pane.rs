@@ -299,10 +299,20 @@ impl Pane {
     /// The short name of what it shows.
     pub fn label(&self) -> String {
         let folder = path::label(self.here());
-        match self.shows_results() {
-            true => format!("Results in {folder}"),
-            false => folder,
+        match &self.history.current().search {
+            Some(search) => {
+                let text = String::from_utf16_lossy(&search.text);
+                RESULTS
+                    .replacen("{}", text.trim(), 1)
+                    .replacen("{}", &folder, 1)
+            }
+            None => folder,
         }
+    }
+
+    /// What was looked for in the names on screen.
+    pub fn looked_for(&self) -> Option<Query> {
+        Query::new(self.search.as_ref()?.field.text())
     }
 
     /// Whether it shows what was found in subfolders too, instead of a folder.
@@ -675,7 +685,7 @@ impl Pane {
         // The hint about favourites is about all of the Home page.
         let part = self.search.as_ref().is_some_and(|s| s.whole.is_some());
         self.view.grid.hint &= !part;
-        self.message = empty.then(|| Message::NothingMatches);
+        self.message = empty.then_some(Message::NothingMatches);
         change
     }
 
@@ -1133,6 +1143,8 @@ const NOTHING_IN: &str = "Nothing in {} is called “{}”";
 const SPELLING: &str = "Check the spelling, or look for only a part of the name.";
 const WIDER: &str = "Check the spelling, or search the folders in it too.";
 /// The buttons of these messages.
+/// The words, and the folder.
+const RESULTS: &str = "“{}” in {}";
 pub const NEW_FOLDER: &str = "New folder";
 pub const GO_UP: &str = "Go up one folder";
 pub const GO_HOME: &str = "Go to Home";

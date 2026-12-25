@@ -4,6 +4,7 @@
 //! that too, but it takes far longer for each name, and Microsoft warns that it is not
 //! predictable for letters whose accent is a character of its own, as files from a Mac have.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use crate::sort;
@@ -113,6 +114,27 @@ impl Query {
             Word::Part(part) => contains(&scratch.0, part),
             Word::Pattern(pattern) => fits(&scratch.0, pattern),
         })
+    }
+
+    /// Where the words are in a name that may be divided over lines and shortened. Patterns have no such place.
+    pub fn places(&self, name: &[u16]) -> Vec<Range<usize>> {
+        let (mut folded, mut from) = (Vec::new(), Vec::new());
+        let mut one = Vec::new();
+        for (i, c) in name.iter().enumerate().filter(|(_, c)| **c != 10) {
+            fold_into(std::slice::from_ref(c), &mut one);
+            folded.extend_from_slice(&one);
+            from.extend(one.iter().map(|_| i));
+        }
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for word in &self.words {
+            if let Word::Part(part) = word
+                && let Some(start) = folded.windows(part.len()).position(|w| w == part)
+            {
+                out.push(from[start]..from[start + part.len() - 1] + 1);
+            }
+        }
+        out.sort_by_key(|r| r.start);
+        out
     }
 
     /// Whether every name that matches this one also matches `other`, so that it is enough to look
@@ -299,5 +321,21 @@ mod tests {
         assert!(narrows("*.jpg a", "*.jpg"));
         assert!(!narrows("fo", "foto") && !narrows("foto", "foto 2"));
         assert!(!narrows("*.jpg", ".jpg") && !narrows("*.jp", "*.jpg"));
+    }
+
+    #[test]
+    fn places_of_the_words() {
+        let places = |q: &str, name: &str| {
+            let all = Query::new(&w(q)).unwrap().places(&w(name)).into_iter();
+            all.map(|r| (r.start, r.end)).collect::<Vec<_>>()
+        };
+        assert_eq!(places("napoli", "Traghetto Nápoli.pdf"), [(10, 16)]);
+        assert_eq!(places("b a", "a b"), [(0, 1), (2, 3)]);
+        // Over two lines, and where the rest was left out.
+        assert_eq!(places("longname", "long\nname"), [(0, 9)]);
+        assert!(places("name", "long n…e").is_empty());
+        assert!(places("*.jpg", "a.jpg").is_empty());
+        // An accent of its own belongs to the letter before it.
+        assert_eq!(places("eb", "e\u{301}b"), [(0, 3)]);
     }
 }

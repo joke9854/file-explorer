@@ -522,7 +522,7 @@ impl Renderer {
             if !(on && scene.hover != Some(Hit::Tool(tool))) && !open {
                 rgb = self.button_ground(scene, Hit::Tool(tool), r, usable, t.hover_shell);
             }
-            let icon_rgb = if on { t.accent } else { rgb };
+            let icon_rgb = if on { t.on_icon } else { rgb };
             let y = r.y + r.h / 2.0;
             let x = match (button.word, tool.opens()) {
                 (true, _) => r.x + bar::PAD + bar::ICON / 2.0,
@@ -631,12 +631,18 @@ impl Renderer {
             } else {
                 r
             };
-            let mut rgb = t.text;
+            let (mut rgb, mut place_rgb) = (t.text, t.place);
             if here {
                 self.round(ground, ROUND, t.on_side);
+                if t.contrast {
+                    (rgb, place_rgb) = (t.on_selected, t.on_place);
+                }
             } else if scene.hover == Some(Hit::Side(spot)) {
                 self.round(ground, ROUND, t.hover_side);
                 rgb = t.on_hover;
+                if t.contrast {
+                    place_rgb = t.on_hover;
+                }
             }
             let icon = r.x + 20.0;
             let text = Rect {
@@ -647,13 +653,13 @@ impl Renderer {
             let y = r.y + r.h / 2.0;
             match spot {
                 Spot::Home => {
-                    self.glyph(glyph::HOME, Size::Usual, (icon, y), t.place);
+                    self.glyph(glyph::HOME, Size::Usual, (icon, y), place_rgb);
                     self.text(file_explorer::path::HOME, &self.ui_format, text, rgb);
                 }
                 Spot::Place(i) => {
                     let place = &bar.places[i];
                     let code = place_glyph(&place.path);
-                    self.glyph(code, Size::Usual, (icon, y), t.place);
+                    self.glyph(code, Size::Usual, (icon, y), place_rgb);
                     self.text(&place.name, &self.ui_format, text, rgb);
                 }
                 Spot::Favourite(i) => {
@@ -676,7 +682,7 @@ impl Renderer {
                         ..text
                     };
                     let code = drive_glyph(drive.kind);
-                    self.glyph(code, Size::Usual, (icon, r.y + 16.0), t.place);
+                    self.glyph(code, Size::Usual, (icon, r.y + 16.0), place_rgb);
                     self.text(&drive.title(), &self.ui_format, line(7.0, 18.0), rgb);
                     if let Some(used) = drive.used() {
                         self.meter(line(29.0, 3.0), used);
@@ -766,7 +772,7 @@ impl Renderer {
                 self.round(r, 4.0, t.hover_shell);
                 t.on_hover
             } else if on {
-                t.accent
+                t.on_icon
             } else {
                 t.dim
             };
@@ -873,7 +879,7 @@ impl Renderer {
         };
         let most = (scene.frame.width - 4.0 * PAD - key).clamp(40.0, 420.0);
         let width = (full + 1.0).min(most).ceil();
-        let text = self.name_layout(tip.text, "", width, usize::MAX)?;
+        let text = self.name_layout(None, tip.text, "", width, usize::MAX)?;
         unsafe {
             text.layout
                 .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?
@@ -938,7 +944,7 @@ impl Renderer {
             .max(how_wide)
             .min(most)
             .ceil();
-        let title = self.name_layout(card.name, "", inner, 8)?;
+        let title = self.name_layout(None, card.name, "", inner, 8)?;
         unsafe {
             title
                 .layout

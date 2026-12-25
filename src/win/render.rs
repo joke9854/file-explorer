@@ -36,6 +36,7 @@ use file_explorer::grid::{self, Grid, LINE_HEIGHT, ROW_HEIGHT, Rect};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
+use file_explorer::query::Query;
 use file_explorer::sidebar::{Drive, Sidebar, Spot};
 use file_explorer::sort;
 use file_explorer::tabs::{Part, Strip, TITLE};
@@ -237,6 +238,8 @@ struct Texts {
     items: HashMap<usize, Prepared>,
     /// The selected name in full, if it does not fit in its place.
     full: Option<(usize, Name)>,
+    /// What was looked for, which is marked in the names.
+    query: Option<Query>,
 }
 
 impl Texts {
@@ -250,6 +253,8 @@ struct Name {
     layout: IDWriteTextLayout,
     lines: usize,
     shortened: bool,
+    /// Lines below the letters that were looked for, from the corner of the layout.
+    marks: Vec<Rect>,
 }
 
 /// What an item near the screen needs to be drawn.
@@ -565,6 +570,99 @@ impl Renderer {
         self.texts[p].forget();
     }
 
+    /// Which letters are marked in the names of a pane.
+    pub fn set_query(&mut self, p: usize, query: Option<Query>) {
+        if self.texts[p].query != query {
+            self.texts[p].query = query;
+            self.texts[p].forget();
+        }
+    }
+
+    /// Marks what was looked for in a name. Of the `text` that is shown, so much is the name itself.
+    fn mark_words(&self, p: usize, name: &mut Name, text: &[u16], own: usize) -> Result<()> {
+        let Some(query) = &self.texts[p].query else {
+            return Ok(());
+        };
+        let places = query.places(&text[..own]);
+        if places.is_empty() {
+            return Ok(());
+        }
+        let layout = &name.layout;
+        let mut clusters = vec![DWRITE_CLUSTER_METRICS::default(); text.len()];
+        let mut lines = vec![DWRITE_LINE_METRICS::default(); name.lines + 1];
+        let (mut count, mut rows) = (0, 0);
+        let mut all = DWRITE_TEXT_METRICS::default();
+        let centred = unsafe {
+            for r in &places {
+                let range = DWRITE_TEXT_RANGE {
+                    startPosition: r.start as u32,
+                    length: r.len() as u32,
+                };
+                layout.SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, range)?;
+            }
+            layout.GetClusterMetrics(Some(&mut clusters), &mut count)?;
+            layout.GetLineMetrics(Some(&mut lines), &mut rows)?;
+            layout.GetMetrics(&mut all)?;
+            layout.GetTextAlignment() == DWRITE_TEXT_ALIGNMENT_CENTER
+        };
+        let mut next = clusters[..count as usize].iter();
+        let (mut at, mut y) = (0, all.top);
+        for line in &lines[..rows as usize] {
+            let end = at + line.length as usize;
+            let mut marked: Vec<(f32, f32)> = Vec::new();
+            let mut x = 0.0;
+            let mut full = 0.0;
+            while at < end {
+                let Some(c) = next.next() else { break };
+                if places.iter().any(|r| r.contains(&at)) {
+                    match marked.last_mut().filter(|m| m.1 == x) {
+                        Some(m) => m.1 = x + c.width,
+                        None => marked.push((x, x + c.width)),
+                    }
+                }
+                x += c.width;
+                at += c.length.max(1) as usize;
+                // Spaces at the end do not count for the middle of the line.
+                if at <= end - line.trailingWhitespaceLength as usize {
+                    full = x;
+                }
+            }
+            let left = if centred {
+                (all.layoutWidth - full) / 2.0
+            } else {
+                0.0
+            };
+            for (from, to) in marked {
+                name.marks.push(Rect {
+                    x: left + from,
+                    y: y + line.baseline + 2.0,
+                    w: to - from,
+                    h: 2.0,
+                });
+            }
+            y += line.height;
+        }
+        Ok(())
+    }
+
+    /// The lines below the marked letters of a name drawn at this place.
+    fn draw_marks(&self, name: &Name, x: f32, y: f32, selected: bool) {
+        let t = &self.theme;
+        let rgb = if t.contrast && selected {
+            t.on_selected
+        } else {
+            t.accent
+        };
+        for m in &name.marks {
+            let r = Rect {
+                x: x + m.x,
+                y: self.snap(y + m.y),
+                ..*m
+            };
+            self.fill(r, rgb);
+        }
+    }
+
     /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
     pub fn set_shape(&mut self, p: usize, grid: &Grid, widths: &Widths) -> bool {
         let (columns, width) = if grid.rows_only() {
@@ -688,6 +786,7 @@ impl Renderer {
     /// A name over several lines. `below` gets a line of its own under it.
     fn name_layout(
         &mut self,
+        p: Option<usize>,
         name: &[u16],
         below: &str,
         width: f32,
@@ -696,6 +795,7 @@ impl Renderer {
         let clusters = self.measure(name)?;
         let own_line = !below.is_empty() as usize;
         let mut wrapped = names::wrap(name, &clusters, width, max_lines - own_line, self.ellipsis);
+        let own = wrapped.text.len();
         if own_line > 0 {
             wrapped.text.push(b'\n' as u16);
             wrapped.text.extend(below.encode_utf16());
@@ -706,22 +806,38 @@ impl Renderer {
             self.write
                 .CreateTextLayout(&wrapped.text, &self.name_format, width + 4.0, 1e4)?
         };
-        Ok(Name {
+        let mut name = Name {
             layout,
             lines: wrapped.lines,
             shortened: wrapped.shortened,
-        })
+            marks: Vec::new(),
+        };
+        if let Some(p) = p {
+            self.mark_words(p, &mut name, &wrapped.text, own)?;
+        }
+        Ok(name)
     }
 
     /// A name on one line, which ends in an ellipsis if there is no room for all of it.
-    fn list_name(&mut self, name: &[u16], columns: &[Shown]) -> Result<Name> {
+    fn list_name(&mut self, p: usize, name: &[u16], columns: &[Shown]) -> Result<Name> {
         let width = frame::list_name_width(columns);
         let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
-        Ok(Name {
+        let mut out = Name {
             layout: self.cell(name, width)?,
             lines: 1,
             shortened: full > width,
-        })
+            marks: Vec::new(),
+        };
+        self.mark_words(p, &mut out, name, name.len())?;
+        // The end of it may have been left out.
+        let end = if out.shortened {
+            width - self.ellipsis
+        } else {
+            width
+        };
+        out.marks.retain(|m| m.x < end);
+        out.marks.iter_mut().for_each(|m| m.w = m.w.min(end - m.x));
+        Ok(out)
     }
 
     /// The width a column of the list needs for what is in it. In a big folder, only the longest
@@ -784,7 +900,8 @@ impl Renderer {
         };
         if self.texts[p].full.as_ref().is_none_or(|f| f.0 != i) {
             let (name, below) = shown_name(view, sidebar, i);
-            let full = self.name_layout(&name, &below, view.grid.text_width(), usize::MAX)?;
+            let full =
+                self.name_layout(Some(p), &name, &below, view.grid.text_width(), usize::MAX)?;
             self.texts[p].full = Some((i, full));
         }
         let lines = self.texts[p].full.as_ref().map_or(0, |f| f.1.lines);
@@ -911,9 +1028,15 @@ impl Renderer {
             name: if view.grid.cards {
                 self.card_name(&shown, view.grid.text_width())?
             } else if view.grid.list {
-                self.list_name(&shown, &columns)?
+                self.list_name(p, &shown, &columns)?
             } else {
-                self.name_layout(&shown, &below, view.grid.text_width(), grid::MAX_LINES)?
+                self.name_layout(
+                    Some(p),
+                    &shown,
+                    &below,
+                    view.grid.text_width(),
+                    grid::MAX_LINES,
+                )?
             },
             icon,
             own_icon,
@@ -1519,6 +1642,7 @@ impl Renderer {
             layout,
             lines: wrapped.lines,
             shortened: wrapped.shortened,
+            marks: Vec::new(),
         })
     }
 
@@ -1881,7 +2005,9 @@ impl Renderer {
             }
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
-            self.layout(&self.texts[p].items[&i].name.layout, x, y, rgb);
+            let name = &self.texts[p].items[&i].name;
+            self.layout(&name.layout, x, y, rgb);
+            self.draw_marks(name, x, y, selected || hot);
             if view.grid.below {
                 self.folder(p, pane, i, r);
             }
@@ -1914,6 +2040,7 @@ impl Renderer {
             let (x, y) = self.item(p, pane, i, r);
             if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, rgb);
+                self.draw_marks(full, x, y, true);
             }
             if view.grid.below {
                 self.folder(p, pane, i, place(i));

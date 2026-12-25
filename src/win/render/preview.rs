@@ -55,6 +55,8 @@ pub struct PreviewScene<'a> {
     pub volume: f32,
 }
 
+/// A thumbnail with its size, and that of the picture it may be of.
+type Still = (ID2D1Bitmap1, (u32, u32), (u32, u32));
 /// What it is and its value. Without the first, the value belongs to the one before.
 type Fact = (&'static str, String);
 
@@ -146,6 +148,7 @@ impl Renderer {
             layout,
             lines: wrapped.lines,
             shortened: wrapped.shortened,
+            marks: Vec::new(),
         })
     }
 
@@ -549,7 +552,7 @@ impl Renderer {
     }
 
     /// The best thumbnail there is, with its size and that of the picture it may be of.
-    fn kept_still(&self, subject: &Subject) -> Option<(ID2D1Bitmap1, (u32, u32), (u32, u32))> {
+    fn kept_still(&self, subject: &Subject) -> Option<Still> {
         if !subject.facts.kind.is_file() {
             return None;
         }
