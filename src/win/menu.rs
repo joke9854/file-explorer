@@ -308,6 +308,8 @@ impl App {
             paths: paths.map(|p| wide(p.as_os_str())).collect(),
             inside: asked.inside.is_some(),
             more: asked.more,
+            x: asked.at.x,
+            y: asked.at.y,
         };
         let link = self.menu_link();
         link.makes.get_or_insert_with(Instant::now);

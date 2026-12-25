@@ -69,6 +69,16 @@ public static class Front {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint process);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder text, int most);
+    [StructLayout(LayoutKind.Sequential)] public struct EDGES { public int L, T, R, B; }
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out EDGES edges);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr w);
+    [DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
+    [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
+    /// Whether the window that menus belong to is measured in the real dots of its screen, and what it takes their number for.
+    public static string Scaling() {
+        var owner = FindWindowW("file-explorer-menu", null);
+        return AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(owner), new IntPtr(-4)) + " " + GetDpiForWindow(owner);
+    }
     static string Name(IntPtr w) {
         if (w == IntPtr.Zero) return "none";
         var text = new StringBuilder(200); uint process;
@@ -109,6 +119,36 @@ function Press($key) {
     Start-Sleep -Milliseconds 40
     [Native.Mouse]::keybd_event($key, 0, 2, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 400
+}
+# The menu has to open with its corner at the mouse, in the size of the screen, and its height is kept. The shadow and the
+# round corner of a menu may be a few dots.
+$sizes = @{}
+function At-Mouse($name, $dpi) {
+    foreach ($try in 1..2) {
+        $by = $dpi / 96
+        Point ($at.folder[0] * $by) ($at.folder[1] * $by)
+        [long] $spot = 0
+        [Native.Under]::GetCursorPos([ref]$spot) | Out-Null
+        $x, $y = ($spot -band 0xFFFFFFFFL), ($spot -shr 32)
+        Button 8; Start-Sleep -Milliseconds 60; Button 0x10
+        Opens "$name, time $try"
+        $e = [Front+EDGES]::new()
+        [Front]::GetWindowRect((Menus)[0], [ref]$e) | Out-Null
+        Shot "$name-$try"
+        Check ([Math]::Abs($e.L - $x) -le 8 -and [Math]::Abs($e.T - $y) -le 8) "its corner at $($e.L), $($e.T) is where the mouse is, at $x, $y"
+        Check ([Front]::Scaling() -eq "True $dpi") "it follows the screen: $([Front]::Scaling())"
+        $sizes[$name] = $e.B - $e.T
+        Press 0x1B
+        Check (@(Menus).Count -eq 0) 'Esc closes it at this scaling'
+        Start-Sleep -Milliseconds 400
+    }
+}
+function Scale($on, $dpi) {
+    [Native.Screen]::SystemParametersInfoW(0x9F, $on, 0, 1) | Out-Null
+    Start-Sleep 3
+    Check ([Native.Screen]::GetDpiForWindow((Window)) -eq $dpi) "the screen has $dpi dots per inch"
+    [Native.Mouse]::MoveWindow((Window), 4, 4, 1000, 700, $true) | Out-Null
+    Start-Sleep 1
 }
 function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'file-explorer.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }
 function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
@@ -274,6 +314,45 @@ Expect 'play' 'start for a menu that is left open'
 Right 'apple' 'a menu that is left open'
 Stop-App 'with an open menu'
 Until { @(Menus).Count -eq 0 } 'the menu closes with the window'
+Until { (Makers).Count -eq 0 } 'the processes from before are gone' 25
+# At another scaling, as on a laptop: with a process that was there before, back again, and one that starts with it.
+[Native.Screen]::SetThreadDpiAwarenessContext(-4) | Out-Null
+Start-Sized "`"$play`""
+Expect 'play' 'start for other scalings'
+At-Mouse 'menu-100' 96
+$kept = (Makers).ProcessId
+try {
+    Scale 1 120
+    At-Mouse 'menu-125' 120
+    Check ((Makers).ProcessId -eq $kept) 'still the same process'
+    Scale 0 96
+    At-Mouse 'menu-100-again' 96
+    Stop-App 'after the first scalings'
+    Until { (Makers).Count -eq 0 } 'the process for it ends' 25
+    [Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
+    Start-Sleep 3
+    Start-Sized "`"$play`""
+    Expect 'play' 'start at 125%'
+    At-Mouse 'menu-125-new' 120
+    Point (272 * 1.25) (155 * 1.25)
+    Button 8; Start-Sleep -Milliseconds 60; Button 0x10
+    Opens 'for the properties at 125%'
+    Choose 'Properties'
+    Until { [Native.Mouse]::FindWindowW('#32770', 'folder Properties') -ne 0 } 'the properties at 125%'
+    $sheet = [Native.Mouse]::FindWindowW('#32770', 'folder Properties')
+    Start-Sleep 1
+    Shot 'menu-125-properties'
+    Check ([Native.Screen]::GetDpiForWindow($sheet) -eq 120) 'they are sharp too'
+    [Native.Mouse]::PostMessageW($sheet, 0x10, 0, 0) | Out-Null
+    Scale 0 96
+    At-Mouse 'menu-100-new' 96
+    Stop-App 'after the scalings'
+} finally {
+    [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
+}
+"The heights: $(($sizes.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Value)" }) -join ', ')"
+foreach ($large in 'menu-125', 'menu-125-new') { Check ($sizes[$large] -gt 1.15 * $sizes['menu-100']) "$large is as much larger as the screen asks" }
+Check ([Math]::Abs($sizes['menu-100-again'] - $sizes['menu-100']) -le 4 -and [Math]::Abs($sizes['menu-100-new'] - $sizes['menu-100']) -le 4) 'and has its usual size at 100% again'
 $env:FILE_EXPLORER_TEST_CRASH = 'menu'
 Start-Sized "`"$play`""
 Remove-Item Env:FILE_EXPLORER_TEST_CRASH

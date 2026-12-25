@@ -144,6 +144,9 @@ pub enum MenuAsk {
         inside: bool,
         /// With the entries that Windows shows while Shift is held.
         more: bool,
+        /// Where it will be, as its pictures have the size for that screen.
+        x: i32,
+        y: i32,
     },
     /// Show it here on the screen.
     Show { ticket: u64, x: i32, y: i32 },
@@ -304,8 +307,11 @@ impl Message for MenuAsk {
                 paths,
                 inside,
                 more,
+                x,
+                y,
             } => {
                 let out = out.u8(0).u64(*ticket).u8(*inside as u8).u8(*more as u8);
+                let out = out.pair((*x as u32, *y as u32));
                 let out = out.u32(paths.len() as u32);
                 paths.iter().fold(out, |out, path| out.path(path))
             }
@@ -321,6 +327,8 @@ impl Message for MenuAsk {
                 ticket: b.u64()?,
                 inside: b.flag()?,
                 more: b.flag()?,
+                x: b.u32()? as i32,
+                y: b.u32()? as i32,
                 paths: {
                     let count = b.u32()?;
                     (0..count).map(|_| b.path()).collect::<Option<_>>()?
@@ -600,6 +608,8 @@ mod tests {
                 paths,
                 inside: true,
                 more: false,
+                x: -30,
+                y: 40,
             },
             MenuAsk::Show {
                 ticket: 8,

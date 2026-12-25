@@ -301,9 +301,9 @@ fn to_path(units: &[u16]) -> PathBuf {
     PathBuf::from(listing::os_string(units))
 }
 
-/// A function of Windows that only the helper needs. Naming it the usual way would make the window
+/// A function of Windows that only a helper needs. Naming it the usual way would make the window
 /// load its library too, every time the program starts.
-fn function(library: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+pub fn function(library: PCWSTR, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
     unsafe {
         let library = LoadLibraryExW(library, None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
         GetProcAddress(library, name)

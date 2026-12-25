@@ -16,24 +16,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::Com::IBindCtx;
 use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{
-    BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, Result, implement, w,
+    BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, Result, implement, s, w,
 };
 
 use super::super::dropping::{ids_of, items_of};
-use super::super::store;
 use super::super::system::terminated;
+use super::super::{helper, store};
 use super::store_apps::{self, Added};
 use file_explorer::listing::os_string;
 use file_explorer::menu::Own;
@@ -115,6 +115,7 @@ impl IOleWindow_Impl for Site_Impl {
 }
 
 pub fn run() {
+    super::super::follow_scaling();
     let out = Out(Arc::new(Mutex::new(std::io::stdout())));
     note_crashes(&out);
     if std::env::var_os("FILE_EXPLORER_TEST_CRASH").is_some_and(|p| p == "menu") {
@@ -301,10 +302,12 @@ fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
             paths,
             inside,
             more,
+            x,
+            y,
         } => {
             *menu = None;
             let paths = paths.iter().map(|p| os_string(p).into()).collect();
-            *menu = make(owner, ticket, paths, inside, more);
+            *menu = make(owner, ticket, paths, inside, more, POINT { x, y });
             out.tell(match menu {
                 Some(_) => MenuTell::Made(ticket),
                 None => MenuTell::Failed(ticket),
@@ -320,8 +323,34 @@ fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
     }
 }
 
+/// The dots per inch of the screen with this point. The owner cannot tell: it only gets there when the menu is shown.
+fn scaling(at: POINT) -> u32 {
+    type Ask = unsafe extern "system" fn(HMONITOR, i32, *mut u32, *mut u32) -> i32;
+    let (mut x, mut y) = (96, 96);
+    // Naming it the usual way would make the window load its library too.
+    if let Some(ask) = helper::function(w!("shcore.dll"), s!("GetDpiForMonitor")) {
+        unsafe {
+            let ask: Ask = std::mem::transmute(ask);
+            ask(
+                MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST),
+                0,
+                &mut x,
+                &mut y,
+            );
+        }
+    }
+    x.max(96)
+}
+
 /// Loads every program that has entries for these items and asks it for them, which can take a second.
-fn make(owner: HWND, ticket: u64, paths: Vec<PathBuf>, inside: bool, more: bool) -> Option<Menu> {
+fn make(
+    owner: HWND,
+    ticket: u64,
+    paths: Vec<PathBuf>,
+    inside: bool,
+    more: bool,
+    at: POINT,
+) -> Option<Menu> {
     let first = paths.first()?;
     let folder = !inside && paths.len() == 1 && first.is_dir();
     let place = if inside {
@@ -332,7 +361,7 @@ fn make(owner: HWND, ticket: u64, paths: Vec<PathBuf>, inside: bool, more: bool)
     let place = terminated(place.unwrap_or(first).as_os_str());
     let ids = ids_of(&paths).ok()?;
     unsafe {
-        let size = 16 * GetDpiForWindow(owner).max(96) / 96;
+        let size = 16 * scaling(at) / 96;
         // Both at once, since each waits for programs to start.
         let reading = store_apps::read(paths, ids.clone(), inside, size);
         let from: IContextMenu = if inside {

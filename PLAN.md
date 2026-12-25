@@ -628,6 +628,11 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
 - **Compared with 0.7.2** in turns: start, reading and drawing the same, memory 0.2 to 0.3 MB more. The process of the menu takes 8 MB while it is there.
 - **Not tested (0.7.3):** the dark menu, a program whose entries hang, entries of apps that only Windows 11 has, dragging with a real touchpad or between two monitors, and dragging to a
   browser or a mail program.
+- **0.7.3 on the test PC** (25 December 2026): start 120 ms, frame 1.64 to 2.40 ms, memory 10.5 to 12.4 MB, graphics 12.5 to 19.4 MB, 0 of 71 frames missed. All dragging works (touchpad, both
+  screens, browser or mail, sidebar, path, tabs, panes, File Explorer both ways), and so do the menu's entries (dark, Italian, WinRAR, 7-Zip, Defender, PowerRename, Send to), our own entries with
+  undo, Ctrl+Shift+A, the nearest folder and the larger message. **One fault:** at 125% the menu opened too far from the mouse and was blurred.
+- **0.7.4: scaling of the menu.** Its process had not told Windows that it follows the scaling of each screen, so Windows stretched the menu and its place. It does so first of all now. The pictures of
+  entries from the Store have the size for the screen on which the menu opens. The helper for the preview has no windows and gets all sizes in real dots, so it stays as it is.
 - **There is no menu yet** for the sidebar, the path bar and tabs.
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 

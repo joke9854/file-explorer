@@ -442,6 +442,12 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+/// Sizes and places are the real ones of each screen from here on, instead of Windows stretching what is drawn. Every
+/// process with windows needs this before anything else that has to do with the screen.
+fn follow_scaling() {
+    let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
+
 pub fn run() {
     if std::env::args_os()
         .nth(1)
@@ -502,7 +508,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     let (store, session) = path.map(Store::open).unzip();
     let session = session.unwrap_or_default();
     unsafe {
-        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        follow_scaling();
         let instance = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {
             style: CS_DBLCLKS,
