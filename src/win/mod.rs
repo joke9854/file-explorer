@@ -356,6 +356,8 @@ struct Bench {
     output: PathBuf,
     frames: Vec<f64>,
     intervals: Vec<f64>,
+    /// The slowest frame of the page, and how long its parts took.
+    slowest: (f64, [f64; 3]),
     /// What was found out about the grid, while measuring the list.
     report: String,
     /// How long it took to show each of the other tabs, and when the last one was asked for.
@@ -621,6 +623,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 output,
                 frames: vec![],
                 intervals: vec![],
+                slowest: Default::default(),
                 report: String::new(),
                 tabs: vec![],
                 asked: None,
@@ -3537,6 +3540,10 @@ impl App {
         let Some(b) = &mut self.bench else {
             return false;
         };
+        if frame > b.slowest.0 {
+            let took = self.renderer.as_ref().map_or([0.0; 3], |r| r.took);
+            b.slowest = (frame, took);
+        }
         b.frames.push(frame);
         b.intervals.push(started.elapsed().as_secs_f64() * 1000.0);
         if b.frames.len() < BENCH_FRAMES {
@@ -3547,6 +3554,7 @@ impl App {
             (v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1])
         };
         let (f, i) = (summary(&mut b.frames), summary(&mut b.intervals));
+        let slowest = std::mem::take(&mut b.slowest).1;
         // Home has only its cards, which are measured twice, so that it can be compared with older versions.
         let list = self.tabs.now.pane().view.grid.list || !b.report.is_empty();
         let view = if list { "list" } else { "grid" };
@@ -3576,6 +3584,7 @@ impl App {
         let report = format!(
             "{before}{view}: drawing a frame: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
              {view}: time between frames: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
+             {view}: the slowest: {:.2} ms for the files, {:.2} ms for the bars, {:.2} ms to send\n\
              {view}: memory: {:.1} MB\n",
             f.0,
             f.1,
@@ -3583,6 +3592,9 @@ impl App {
             i.0,
             i.1,
             i.2,
+            slowest[0],
+            slowest[1],
+            slowest[2],
             system::memory() as f64 / 1_048_576.0
         );
         if !list {

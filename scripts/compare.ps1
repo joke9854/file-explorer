@@ -14,7 +14,7 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'before again', 'now again') {
+foreach ($name in 'before', 'now', 'before again', 'now again', 'files', 'side', 'bars') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
@@ -74,20 +74,26 @@ if ($message -match '\[compare photos (\d+)') {
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
+$scenes = [ordered]@{ '50000 files' = "`"$folder`"" }
 $found = @{}
-foreach ($turn in 0..12) {
+foreach ($turn in 0..7) {
     # Another one goes first each time, since the place in the row matters too.
-    foreach ($place in 0..3) {
-        $name = $names[($turn + $place) % 4]
+    foreach ($place in 0..6) {
+        $name = $names[($turn + $place) % 7]
         foreach ($scene in $scenes.Keys) {
             $file = "$PWD/out/turn.txt"
+            # For now: leaves out a part, to find the slow one.
+            $env:FILE_EXPLORER_SKIP = $name
             $p = Start-Process $programs[$name] "--bench `"$file`" $($scenes[$scene])" -PassThru
             if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$name did not finish" }
             # The first turn only warms up.
             if ($turn -eq 0) { continue }
             foreach ($line in Get-Content $file) {
-                if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: memory): ([\d.]+)') {
+                if ($line -match '^(\w+: )drawing a frame: .* ([\d.]+) ms worst') {
+                    $found["$scene|$($Matches[1])the slowest frame|$name"] += , [double]$Matches[2]
+                }
+                if ($line -match ': the slowest: ') { "$scene, ${name}, $line" }
+                if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: time between frames|\w+: memory): ([\d.]+)') {
                     $found["$scene|$($Matches[1])|$name"] += , [double]$Matches[2]
                 }
             }
@@ -95,10 +101,10 @@ foreach ($turn in 0..12) {
     }
 }
 foreach ($scene in $scenes.Keys) {
-    $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: memory', 'list: memory') {
+    $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: the slowest frame', 'list: the slowest frame', 'grid: time between frames', 'list: time between frames', 'grid: memory', 'list: memory') {
         "${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$scene|$what|$_"])" }) -join ', ')
     }
-    "::notice title=Compared with $other, middle of 12 turns, $scene, in ms and MB::$($lines -join '%0A')"
+    "::notice title=Compared with $other, middle of 7 turns, $scene, in ms and MB::$($lines -join '%0A')"
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force

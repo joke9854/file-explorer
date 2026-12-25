@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -331,6 +332,9 @@ pub struct Renderer {
     pub missing: (usize, usize),
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
+    /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
+    pub took: [f64; 3],
+    skip: String,
     /// How far the text in the path bar and in the search is scrolled.
     edit_scroll: [f32; 2],
     /// Where the button of a pane without files was drawn.
@@ -534,6 +538,8 @@ impl Renderer {
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
                 wants: Vec::new(),
+                took: [0.0; 3],
+                skip: std::env::var("FILE_EXPLORER_SKIP").unwrap_or_default(),
                 edit_scroll: [0.0; 2],
                 state_buttons: [None; 2],
                 notice_places: None,
@@ -1214,6 +1220,8 @@ impl Renderer {
     }
 
     pub fn draw(&mut self, scene: &Scene) -> Result<()> {
+        let started = Instant::now();
+        let ms = || started.elapsed().as_secs_f64() * 1000.0;
         unsafe {
             self.context.BeginDraw();
             self.context.Clear(Some(&color(self.theme.ground)));
@@ -1223,18 +1231,25 @@ impl Renderer {
             self.named = None;
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
-                items = items.and(self.pane(scene, p));
+                if self.skip != "files" {
+                    items = items.and(self.pane(scene, p));
+                }
             }
             if let Some(space) = scene.frame.divider() {
                 self.edge(space, scene.hover == Some(Hit::Divider));
             }
             self.notice_places = None;
             items = items.and(self.preview(scene));
-            self.sidebar(scene);
-            self.status(scene);
-            self.toolbar(scene);
-            self.path_row(scene);
-            self.title(scene);
+            let files = ms();
+            if self.skip != "side" {
+                self.sidebar(scene);
+            }
+            if self.skip != "bars" {
+                self.status(scene);
+                self.toolbar(scene);
+                self.path_row(scene);
+                self.title(scene);
+            }
             if let Some(r) = scene.ring {
                 self.ring(r);
             }
@@ -1272,7 +1287,9 @@ impl Renderer {
                     );
                 }
             }
+            let bars = ms();
             self.context.EndDraw(None, None)?;
+            self.took = [files, bars - files, ms() - bars];
             items.and(tip).and(said)
         }
     }
