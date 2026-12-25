@@ -1444,6 +1444,9 @@ impl Renderer {
     /// The room for a picture in a tile, in real pixels.
     fn art_room(&self, grid: &Grid) -> (u32, u32) {
         let px = |v: f32| (v * self.dpi / 96.0).round() as u32;
+        if grid.cards {
+            return (px(grid::CARD_BOX), px(grid::CARD_BOX));
+        }
         (px(grid.art_width()), px(grid.icon()))
     }
 
@@ -1467,15 +1470,31 @@ impl Renderer {
             factor = 1.0;
         }
         let (w, h) = (w * factor / scale, h * factor / scale);
-        // At the bottom, next to its name.
-        let bottom = tile.y + grid::ICON_TOP + pane.view.grid.icon();
+        let r = if pane.view.grid.cards {
+            // In the middle of the room before the name.
+            Rect {
+                x: tile.x + grid::CARD_PAD + (grid::CARD_BOX - w) / 2.0,
+                y: tile.y + (tile.h - h) / 2.0,
+                w,
+                h,
+            }
+        } else {
+            // At the bottom, next to its name.
+            Rect {
+                x: tile.x + (tile.w - w) / 2.0,
+                y: tile.y + grid::ICON_TOP + pane.view.grid.icon() - h,
+                w,
+                h,
+            }
+        };
         let r = Rect {
-            x: self.snap(tile.x + (tile.w - w) / 2.0),
-            y: self.snap(bottom - h),
+            x: self.snap(r.x),
+            y: self.snap(r.y),
             w,
             h,
         };
-        self.picture(&bitmap, r, exact, 6.0, seen);
+        let round = if pane.view.grid.cards { 4.0 } else { 6.0 };
+        self.picture(&bitmap, r, exact, round, seen);
         Some(r)
     }
 
@@ -1640,7 +1659,10 @@ impl Renderer {
                     what = own;
                 }
                 let at = (middle.0 - size / 2.0, middle.1 - size / 2.0);
-                self.icon(Some(&pane.shown.1), &what, at.0, at.1, size);
+                match self.thumb(pane, i, r, 1.0) {
+                    Some(at) => self.picture_edge(at, 4.0, false),
+                    None => self.icon(Some(&pane.shown.1), &what, at.0, at.1, size),
+                }
             }
         }
         let x = box_x + grid::CARD_BOX + 11.0;
