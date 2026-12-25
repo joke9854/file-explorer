@@ -26,6 +26,7 @@ pub mod sidebar;
 pub mod sort;
 pub mod tabs;
 pub mod text;
+pub mod theme;
 pub mod tries;
 pub mod turns;
 pub mod view;

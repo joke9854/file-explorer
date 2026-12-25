@@ -1,0 +1,391 @@
+//! All colours of the program, in dark, light and the contrast themes of Windows. Everything that is drawn takes them
+//! from here, so another accent or theme needs no change anywhere else. A colour is 0xRRGGBB.
+
+/// The accents that are used when Windows does not tell its own.
+pub const ACCENT_DARK: u32 = 0x4CC2FF;
+pub const ACCENT_LIGHT: u32 = 0x005FB8;
+
+/// What Windows is set to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub light: bool,
+    /// The accent in the shade that Windows uses on a dark and on a light ground.
+    pub accent: Option<(u32, u32)>,
+    pub contrast: Option<Contrast>,
+    /// Animations are turned off.
+    pub still: bool,
+}
+
+/// The colours of a contrast theme. Nothing else may be used there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Contrast {
+    pub ground: u32,
+    pub text: u32,
+    pub selected: u32,
+    pub on_selected: u32,
+    pub off: u32,
+    pub link: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    pub light: bool,
+    pub contrast: bool,
+    pub accent: u32,
+    pub on_accent: u32,
+    /// Behind the tabs.
+    pub behind: u32,
+    /// The active tab, path row, toolbar and status line.
+    pub shell: u32,
+    pub side: u32,
+    /// Below the files.
+    pub ground: u32,
+    pub pane: u32,
+    pub field: u32,
+    pub field_line: u32,
+    pub menu: u32,
+    pub menu_line: u32,
+    pub line: u32,
+    pub line2: u32,
+    pub text: u32,
+    pub dim: u32,
+    /// Small icons, never text.
+    pub faint: u32,
+    /// What cannot be used now.
+    pub off: u32,
+    /// Below the mouse, on each of the surfaces.
+    pub hover: u32,
+    pub hover_shell: u32,
+    pub hover_side: u32,
+    pub hover_behind: u32,
+    pub hover_menu: u32,
+    pub hover_field: u32,
+    /// The text on these three. The same as elsewhere, except in contrast themes.
+    pub on_hover: u32,
+    pub press: u32,
+    /// A button for something that is turned on, and the place in the sidebar where we are.
+    pub on: u32,
+    pub on_side: u32,
+    pub selected: u32,
+    pub selected_hover: u32,
+    pub selected_line: u32,
+    /// Selected in the pane that is not active.
+    pub selected_off: u32,
+    pub on_selected: u32,
+    /// The second line of something selected.
+    pub dim_selected: u32,
+    /// Icons in the sidebar and on Home.
+    pub place: u32,
+    pub bad: u32,
+    /// The line inside every picture, and how much of it covers what is below.
+    pub edge: (u32, f32),
+    pub shadow: f32,
+}
+
+/// `part` of one colour over another.
+pub fn mix(over: u32, below: u32, part: f32) -> u32 {
+    let one = |shift: u32| {
+        let (a, b) = (
+            (over >> shift & 0xFF) as f32,
+            (below >> shift & 0xFF) as f32,
+        );
+        ((a * part + b * (1.0 - part)).round() as u32) << shift
+    };
+    one(16) | one(8) | one(0)
+}
+
+/// How bright a colour looks, from 0 to 1.
+pub fn brightness(rgb: u32) -> f32 {
+    let one = |shift: u32| {
+        let c = (rgb >> shift & 0xFF) as f32 / 255.0;
+        if c <= 0.040_45 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * one(16) + 0.7152 * one(8) + 0.0722 * one(0)
+}
+
+/// How well one colour can be told from another: 1 is not at all, 4.5 is good for text, and 21 is the most.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (brightness(a), brightness(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The accent, made lighter or darker until it can be seen on this ground.
+fn readable(accent: u32, ground: u32, least: f32) -> u32 {
+    let towards = if brightness(ground) < 0.18 {
+        0xFFFFFF
+    } else {
+        0
+    };
+    let steps = (0..=20).map(|n| mix(towards, accent, n as f32 / 20.0));
+    steps
+        .into_iter()
+        .find(|&c| contrast(c, ground) >= least)
+        .unwrap_or(towards)
+}
+
+impl Theme {
+    pub fn new(look: &Look) -> Self {
+        match (look.contrast, look.light) {
+            (Some(c), _) => Self::contrasting(&c),
+            (None, false) => Self::dark(look.accent.map_or(ACCENT_DARK, |a| a.0)),
+            (None, true) => Self::bright(look.accent.map_or(ACCENT_LIGHT, |a| a.1)),
+        }
+    }
+
+    fn dark(accent: u32) -> Self {
+        let (ground, shell, side, menu) = (0x191919, 0x2B2B2B, 0x202020, 0x2C2C2C);
+        let (behind, field) = (0x1C1C1C, 0x1F1F1F);
+        let accent = readable(accent, shell, 4.0);
+        let hover = |below| mix(0xFFFFFF, below, 0x12 as f32 / 255.0);
+        let on = |below| mix(0xFFFFFF, below, 0x1A as f32 / 255.0);
+        let selected = mix(accent, ground, 0.24);
+        Theme {
+            light: false,
+            contrast: false,
+            accent,
+            on_accent: Self::on(accent, 0x00131F),
+            behind,
+            shell,
+            side,
+            ground,
+            pane: 0x202020,
+            field,
+            field_line: 0x454545,
+            menu,
+            menu_line: 0x474747,
+            line: 0x353535,
+            line2: 0x4A4A4A,
+            text: 0xFFFFFF,
+            dim: 0xC2C2C2,
+            faint: 0x8B8B8B,
+            off: 0x6E6E6E,
+            hover: hover(ground),
+            hover_shell: hover(shell),
+            hover_side: hover(side),
+            hover_behind: hover(behind),
+            hover_menu: hover(menu),
+            hover_field: hover(field),
+            on_hover: 0xFFFFFF,
+            press: mix(0xFFFFFF, shell, 0x1F as f32 / 255.0),
+            on: on(shell),
+            on_side: on(side),
+            selected,
+            selected_hover: mix(0xFFFFFF, selected, 0.12),
+            selected_line: mix(accent, ground, 0.62),
+            selected_off: 0x363636,
+            on_selected: 0xFFFFFF,
+            dim_selected: 0xC2C2C2,
+            place: mix(accent, 0xFFFFFF, 0.8),
+            bad: 0xFF99A4,
+            edge: (0xFFFFFF, 0.2),
+            shadow: 0.45,
+        }
+    }
+
+    fn bright(accent: u32) -> Self {
+        let (ground, shell, side, menu) = (0xFFFFFF, 0xF7F7F7, 0xF3F3F3, 0xFBFBFB);
+        let (behind, field) = (0xE6E6E6, 0xFFFFFF);
+        let accent = readable(accent, shell, 4.0);
+        let hover = |below| mix(0, below, 0x0D as f32 / 255.0);
+        let on = |below| mix(0, below, 0x12 as f32 / 255.0);
+        let selected = mix(accent, ground, 0.15);
+        Theme {
+            light: true,
+            contrast: false,
+            accent,
+            on_accent: Self::on(accent, 0xFFFFFF),
+            behind,
+            shell,
+            side,
+            ground,
+            pane: 0xFAFAFA,
+            field,
+            field_line: 0xC4C4C4,
+            menu,
+            menu_line: 0xD0D0D0,
+            line: 0xE2E2E2,
+            line2: 0xCFCFCF,
+            text: 0x1A1A1A,
+            dim: 0x5A5A5A,
+            faint: 0x777777,
+            off: 0xA4A4A4,
+            hover: hover(ground),
+            hover_shell: hover(shell),
+            hover_side: hover(side),
+            hover_behind: hover(behind),
+            hover_menu: hover(menu),
+            hover_field: hover(field),
+            on_hover: 0x1A1A1A,
+            press: mix(0, shell, 0x17 as f32 / 255.0),
+            on: on(shell),
+            on_side: on(side),
+            selected,
+            selected_hover: mix(0x1A1A1A, selected, 0.12),
+            selected_line: mix(accent, ground, 0.6),
+            selected_off: 0xE5E5E5,
+            on_selected: 0x1A1A1A,
+            dim_selected: 0x5A5A5A,
+            place: accent,
+            bad: 0xC42B1C,
+            edge: (0, 0.14),
+            shadow: 0.2,
+        }
+    }
+
+    /// Only the few colours of the theme, side by side as Windows itself uses them. Surfaces are told apart by lines.
+    fn contrasting(c: &Contrast) -> Self {
+        Theme {
+            light: brightness(c.ground) > 0.18,
+            contrast: true,
+            accent: c.selected,
+            on_accent: c.on_selected,
+            behind: c.ground,
+            shell: c.ground,
+            side: c.ground,
+            ground: c.ground,
+            pane: c.ground,
+            field: c.ground,
+            field_line: c.text,
+            menu: c.ground,
+            menu_line: c.text,
+            line: c.text,
+            line2: c.text,
+            text: c.text,
+            dim: c.text,
+            faint: c.text,
+            off: c.off,
+            hover: c.selected,
+            hover_shell: c.selected,
+            hover_side: c.selected,
+            hover_behind: c.selected,
+            hover_menu: c.selected,
+            hover_field: c.selected,
+            on_hover: c.on_selected,
+            press: c.selected,
+            on: c.selected,
+            on_side: c.selected,
+            selected: c.selected,
+            selected_hover: c.selected,
+            selected_line: c.text,
+            selected_off: c.selected,
+            on_selected: c.on_selected,
+            dim_selected: c.on_selected,
+            place: c.text,
+            bad: c.link,
+            edge: (c.text, 1.0),
+            shadow: 0.0,
+        }
+    }
+
+    /// Text on the accent: the usual one if it can be read there.
+    fn on(accent: u32, usual: u32) -> u32 {
+        if contrast(accent, usual) >= 4.5 {
+            usual
+        } else if brightness(accent) > 0.18 {
+            0
+        } else {
+            0xFFFFFF
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<Theme> {
+        // The accents that Windows offers, from yellow to black, and more.
+        let accents = [
+            0xFFB900, 0xE74856, 0x0078D4, 0x0099BC, 0x7A7574, 0x10893E, 0x000000, 0xFFFFFF,
+            0x8E8CD8, 0x00FF00, 0x0000FF,
+        ];
+        let mut out = vec![Theme::new(&Look::default())];
+        for accent in accents {
+            for light in [false, true] {
+                out.push(Theme::new(&Look {
+                    light,
+                    accent: Some((accent, accent)),
+                    ..Look::default()
+                }));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn colours_of_the_design() {
+        let dark = Theme::new(&Look::default());
+        assert_eq!(dark.accent, 0x4CC2FF);
+        assert_eq!(dark.selected, 0x254250);
+        assert_eq!(dark.selected_line, 0x3982A8);
+        assert_eq!(dark.hover, 0x292929);
+        assert_eq!(dark.hover_shell, 0x3A3A3A);
+        assert_eq!(dark.on, 0x414141);
+        assert_eq!(dark.place, 0x70CEFF);
+        let light = Theme::new(&Look {
+            light: true,
+            ..Look::default()
+        });
+        assert_eq!(light.accent, 0x005FB8);
+        assert_eq!(light.selected, 0xD9E7F4);
+        assert_eq!(light.selected_line, 0x669FD4);
+        assert_eq!(light.on_accent, 0xFFFFFF);
+    }
+
+    #[test]
+    fn text_can_be_read_with_any_accent() {
+        for t in all() {
+            let grounds = [t.behind, t.shell, t.side, t.ground, t.pane, t.field, t.menu];
+            for ground in grounds {
+                assert!(contrast(t.text, ground) > 7.0);
+                assert!(contrast(t.dim, ground) > 4.5);
+                assert!(contrast(t.bad, ground) > 4.5);
+            }
+            let hovers = [t.hover, t.hover_shell, t.hover_side, t.hover_menu];
+            for ground in hovers.into_iter().chain([t.on, t.on_side, t.press]) {
+                assert!(contrast(t.on_hover, ground) > 7.0);
+            }
+            for ground in [t.selected, t.selected_hover, t.selected_off] {
+                assert!(contrast(t.on_selected, ground) > 4.5, "{t:?}");
+            }
+            assert!(contrast(t.dim_selected, t.selected) > 3.9, "{t:?}");
+            assert!(contrast(t.on_accent, t.accent) > 4.5, "{t:?}");
+            assert!(contrast(t.accent, t.shell) >= 4.0);
+        }
+    }
+
+    #[test]
+    fn contrast_themes_use_only_their_own_colours() {
+        let c = Contrast {
+            ground: 0x2D3236,
+            text: 0xFFFFFF,
+            selected: 0xA1BFDE,
+            on_selected: 0x212D3B,
+            off: 0xA6A6A6,
+            link: 0x70EBDE,
+        };
+        let look = Look {
+            contrast: Some(c),
+            light: true,
+            ..Look::default()
+        };
+        let t = Theme::new(&look);
+        assert!(!t.light);
+        assert_eq!((t.ground, t.text), (c.ground, c.text));
+        assert_eq!((t.selected, t.on_selected), (c.selected, c.on_selected));
+        assert_eq!((t.hover, t.on_hover), (c.selected, c.on_selected));
+        assert!(contrast(t.line, t.ground) > 7.0);
+    }
+
+    #[test]
+    fn mixing() {
+        assert_eq!(mix(0xFFFFFF, 0, 0.0), 0);
+        assert_eq!(mix(0xFFFFFF, 0, 1.0), 0xFFFFFF);
+        assert_eq!(mix(0xFF0000, 0x0000FF, 0.5), 0x800080);
+        assert_eq!(contrast(0, 0xFFFFFF).round(), 21.0);
+    }
+}
