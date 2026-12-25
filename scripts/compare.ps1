@@ -7,6 +7,12 @@ $message = git log -1 --format=%B | Out-String
 $other = if ($message -match '\[compare( photos \d+)? ([0-9a-f]{40})\]') { $Matches[2] } else { 'main' }
 git fetch --depth 1 origin $other
 git worktree add old FETCH_HEAD
+# The older one counts late frames too, in the place where it tells those at 99%.
+$source = 'old/src/win/mod.rs'
+$text = Get-Content $source -Raw
+$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64').Replace('BENCH_FRAMES: usize = 240', 'BENCH_FRAMES: usize = 720')
+Set-Content $source $new -NoNewline
+$counts = $new -ne $text
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
 $folder = Join-Path ([IO.Path]::GetTempPath()) 'compare'
@@ -14,7 +20,7 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'before again', 'now again', 'files', 'side', 'bars') {
+foreach ($name in 'before', 'now', 'round', 'glyph') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
@@ -76,10 +82,10 @@ $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Mus
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
 $scenes = [ordered]@{ '50000 files' = "`"$folder`"" }
 $found = @{}
-foreach ($turn in 0..7) {
+foreach ($turn in 0..5) {
     # Another one goes first each time, since the place in the row matters too.
-    foreach ($place in 0..6) {
-        $name = $names[($turn + $place) % 7]
+    foreach ($place in 0..3) {
+        $name = $names[($turn + $place) % 4]
         foreach ($scene in $scenes.Keys) {
             $file = "$PWD/out/turn.txt"
             # For now: leaves out a part, to find the slow one.
@@ -92,6 +98,14 @@ foreach ($turn in 0..7) {
                 if ($line -match '^(\w+: )drawing a frame: .* ([\d.]+) ms worst') {
                     $found["$scene|$($Matches[1])the slowest frame|$name"] += , [double]$Matches[2]
                 }
+                if ($line -match '^(\w+: )late: (\d+) frames were slow to draw, (\d+)') {
+                    $found["$scene|$($Matches[1])slow to draw|$name"] += , [double]$Matches[2]
+                    $found["$scene|$($Matches[1])refreshes missed|$name"] += , [double]$Matches[3]
+                }
+                elseif ($name -like 'before*' -and $line -match '^(\w+: )(drawing a frame|time between frames): .* typical, ([\d.]+) ms at 99%') {
+                    $what = if ($Matches[2] -eq 'drawing a frame') { 'slow to draw' } else { 'refreshes missed' }
+                    $found["$scene|$($Matches[1])$what|$name"] += , [double]$Matches[3]
+                }
                 if ($line -match ': the slowest: ') { "$scene, ${name}, $line" }
                 if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: time between frames|\w+: memory): ([\d.]+)') {
                     $found["$scene|$($Matches[1])|$name"] += , [double]$Matches[2]
@@ -101,10 +115,10 @@ foreach ($turn in 0..7) {
     }
 }
 foreach ($scene in $scenes.Keys) {
-    $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: the slowest frame', 'list: the slowest frame', 'grid: time between frames', 'list: time between frames', 'grid: memory', 'list: memory') {
+    $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: the slowest frame', 'list: the slowest frame', 'grid: slow to draw', 'list: slow to draw', 'grid: refreshes missed', 'list: refreshes missed', 'grid: time between frames', 'list: time between frames', 'grid: memory', 'list: memory') {
         "${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$scene|$what|$_"])" }) -join ', ')
     }
-    "::notice title=Compared with $other, middle of 7 turns, $scene, in ms and MB::$($lines -join '%0A')"
+    "::notice title=Compared with $other, middle of 5 turns, $scene, in ms and MB::$($lines -join '%0A')"
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force

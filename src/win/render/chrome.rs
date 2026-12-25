@@ -159,6 +159,9 @@ fn inset(r: Rect, by: f32) -> Rect {
 impl Renderer {
     /// One picture of the icon font, around a point.
     pub(super) fn glyph(&self, code: u16, size: Size, (x, y): (f32, f32), rgb: u32) {
+        if self.skip == "glyph" {
+            return;
+        }
         let n = GLYPH_SIZES[size as usize];
         // Its box starts at a whole pixel, or its lines would be blurred.
         let r = D2D_RECT_F {

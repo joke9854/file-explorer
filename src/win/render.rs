@@ -1134,6 +1134,9 @@ impl Renderer {
     fn round(&self, r: Rect, radius: f32, rgb: u32) {
         unsafe {
             self.brush.SetColor(&color(rgb));
+            if self.skip == "round" {
+                return self.context.FillRectangle(&d2d(r), &self.brush);
+            }
             let shape = D2D1_ROUNDED_RECT {
                 rect: d2d(r),
                 radiusX: radius,
@@ -1231,9 +1234,7 @@ impl Renderer {
             self.named = None;
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
-                if self.skip != "files" {
-                    items = items.and(self.pane(scene, p));
-                }
+                items = items.and(self.pane(scene, p));
             }
             if let Some(space) = scene.frame.divider() {
                 self.edge(space, scene.hover == Some(Hit::Divider));
@@ -1241,15 +1242,11 @@ impl Renderer {
             self.notice_places = None;
             items = items.and(self.preview(scene));
             let files = ms();
-            if self.skip != "side" {
-                self.sidebar(scene);
-            }
-            if self.skip != "bars" {
-                self.status(scene);
-                self.toolbar(scene);
-                self.path_row(scene);
-                self.title(scene);
-            }
+            self.sidebar(scene);
+            self.status(scene);
+            self.toolbar(scene);
+            self.path_row(scene);
+            self.title(scene);
             if let Some(r) = scene.ring {
                 self.ring(r);
             }
@@ -2414,6 +2411,9 @@ impl Renderer {
         };
         unsafe {
             self.brush.SetColor(&color(rgb));
+            if self.skip == "round" {
+                return;
+            }
             self.context
                 .DrawRoundedRectangle(&shape, &self.brush, one, None);
         }
