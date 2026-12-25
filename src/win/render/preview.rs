@@ -694,7 +694,7 @@ impl Renderer {
         let parts = &pane.parts;
         let back = |on: InPreview, r: Rect| {
             if pane.hover == Some(on) {
-                self.round(r, 5.0, self.theme.hover);
+                self.hovered(r, 5.0);
             }
             (r.x + r.w / 2.0, r.y + r.h / 2.0)
         };

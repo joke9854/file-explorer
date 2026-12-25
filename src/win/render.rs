@@ -2036,14 +2036,13 @@ impl Renderer {
             if selected {
                 rgb = self.mark(pane, r, round, hot);
             } else if hot {
-                self.round(r, round, t.hover);
-                rgb = t.on_hover;
+                rgb = self.hovered(r, round);
             }
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
             let name = &self.texts[p].items[&i].name;
             self.layout(&name.layout, x, y, rgb);
-            self.draw_marks(name, x, y, selected || hot);
+            self.draw_marks(name, x, y, selected || (hot && !t.contrast));
             if view.grid.below {
                 self.folder(p, pane, i, r);
             }
@@ -2105,8 +2104,7 @@ impl Renderer {
             };
             let mut rgb = t.dim;
             if pane.hover == Some(On::Column(column)) {
-                self.round(r, 4.0, t.hover);
-                rgb = t.on_hover;
+                rgb = self.hovered(r, 4.0);
             }
             let line = Rect {
                 x: self.snap(area.x + x + w - 1.0),
@@ -2274,6 +2272,18 @@ impl Renderer {
     }
 
     /// A line of one unit inside the edge of a shape with round corners.
+    /// The ground of what the mouse is on, among the files. Gives the colour of its text. Contrast themes have no softer
+    /// colour than that of what is selected, so there it is only a line around it.
+    fn hovered(&self, r: Rect, radius: f32) -> u32 {
+        let t = &self.theme;
+        if t.contrast {
+            self.outline_round(r, radius, t.selected);
+            return t.text;
+        }
+        self.round(r, radius, t.hover);
+        t.on_hover
+    }
+
     fn outline_round(&self, r: Rect, radius: f32, rgb: u32) {
         // Whole pixels, or the line gets blurred.
         let one = self.snap(1.0).max(96.0 / self.dpi);

@@ -298,7 +298,10 @@ impl Renderer {
         } else {
             t.dim
         };
-        if shown {
+        if shown && t.contrast {
+            self.round(ground, 7.0, t.selected);
+            rgb = t.on_selected;
+        } else if shown {
             self.round(ground, 7.0, t.shell);
         } else if hot {
             self.round(ground, 7.0, t.hover_behind);
@@ -518,7 +521,7 @@ impl Renderer {
             if on || open {
                 self.round(r, ROUND, if open { t.press } else { t.on });
             }
-            let mut rgb = t.text;
+            let mut rgb = if open { t.on_hover } else { t.text };
             if !(on && scene.hover != Some(Hit::Tool(tool))) && !open {
                 rgb = self.button_ground(scene, Hit::Tool(tool), r, usable, t.hover_shell);
             }
@@ -544,7 +547,11 @@ impl Renderer {
             if tool.opens() {
                 let pad = if button.word { bar::PAD } else { 6.0 };
                 let x = r.x + r.w - pad - bar::ARROW / 2.0;
-                let rgb = if usable { t.dim } else { t.off };
+                let rgb = match usable {
+                    true if t.contrast => rgb,
+                    true => t.dim,
+                    false => t.off,
+                };
                 self.glyph(glyph::DOWN, Size::Small, (x, y), rgb);
             }
         }

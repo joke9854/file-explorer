@@ -493,6 +493,17 @@ It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 - **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.2.
 - **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
 
+How 0.8.0 is built:
+
+- `theme.rs` has every colour, for dark, light and contrast themes, and tests that text can be read on each ground. `look.rs` asks Windows, again whenever Windows says that something changed.
+  `FILE_EXPLORER_LOOK=dark`, `light` or `contrast` chooses one for tests.
+- `frame.rs` (parts of the window), `bar.rs` (the row of buttons), `grid.rs`, `sidebar.rs`, `menu.rs` and `preview.rs` have the places and sizes, without Windows. `win/controls.rs` joins them to mouse and keys, and
+  `win/render/chrome.rs` draws them. The words of buttons and menus are at the end of `controls.rs`, those about an empty folder and searches at the end of `pane.rs`.
+- **The buttons for files call the same functions as the keys**, so `works.rs` and `files.rs` check the same things. The second click of a double click on a button and a key held down on it do nothing.
+- **How many things are in a folder** is counted by one worker (`win/counts.rs`): the last question first, only on drives of this computer, at most 100,000, and never while the window waits for it.
+- The preview shows a picture first and what is known below it. Text and pages come last, because they take all the room that is left.
+- Words may become 40% longer: buttons then lose their words, menus get wider, and hints get more lines. Tried on 25 December 2026 by lengthening every text.
+
 Agreed with the person on 24 December 2026, besides what the table says:
 
 - **Pictures look out of a folder.** In the grid, from medium tiles on, up to three pictures come out of a folder when the mouse rests on it for about 0.15 seconds. Only its

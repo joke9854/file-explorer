@@ -1263,6 +1263,11 @@ Start-Sleep 1
 Point 158 97
 Start-Sleep 1
 Shot 'look-tip'
+# Menus appear in 0.15 seconds, which these catch.
+Point 335 97
+Button 2; Button 4
+foreach ($i in 1..4) { Shot "look-appears-$i" }
+Send '{ESC}'
 Click 875 97
 Shot 'look-sort'
 # The second entry is "Changed", which puts the oldest first or last, but folders always before files.
