@@ -3,6 +3,24 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.0: the new look
+
+- The whole window has the look that was chosen in the drafts, in dark and in light. It follows Windows in this, also in its accent colour, and
+  changes at once when you change it there. The contrast themes of Windows work too.
+- A row of buttons above the files: new folder, cut, copy, paste, rename, delete, undo, sort, two panes and preview. They do the same as the keys.
+  Rest the mouse on a button and it says what it does, and with which key. The button with three dots has the rest: favourites, select all, refresh, hidden files, and
+  whether to start with the tabs of last time, which was at the bottom of Home before.
+- The search field is always in view, at the right of the path. In the results, the letters you looked for are marked.
+- The line at the bottom tells how many folders and files there are, then what is selected and its size. Hidden ones only count while they are shown. At its
+  right you switch between grid and list, and a slider makes the pictures larger.
+- Rest the mouse on a file for a second and a small card shows its full name, size, date and folder. For a folder it also says how many items are in it.
+- The preview shows the picture first, with the name and what is known below it. It also tells about folders, and about several selected items together.
+- Home shows your folders with the number of items in them, and your favourites.
+- After copying, moving, renaming or deleting, a message at the bottom right says what was done, with a button to undo it.
+- Everything can be reached with the keys: F10 goes to the row of buttons, and with one pane Tab goes on to the next part of the window. The arrows move
+  between the buttons there, Enter presses one, and Esc goes back to the files.
+- Pictures have softly rounded corners.
+
 ## 0.7.4 (1e852df): the right-click menu on a screen with scaling, and undo without a Recycle Bin
 
 Tried on the test PC and approved on 25 December 2026.

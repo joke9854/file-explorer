@@ -29,37 +29,40 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+Shift+N | New folder |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs |
 | Ctrl+Z, Ctrl+Y | Undo what this window did, do it again |
-| Ctrl+F, or the button with a lens | Search: typing shows only what matches in this folder |
+| Ctrl+F, or the field at the right of the path | Search: typing shows only what matches in this folder |
 | Enter in the search box, or the button "Subfolders" | Search in all subfolders too |
 | Esc | Stop a search; again to close it, with everything as it was |
 | Arrow down in the search box | Go to the items found |
 | Ctrl+Enter, or a click on the folder of a result | Open the folder that a result is in |
-| Ctrl+G, or the button at the top right | Switch between grid and list |
-| Ctrl and the mouse wheel, or Ctrl and + or - | Larger or smaller tiles; below the smallest is the list |
-| Ctrl+D, or a click on the star of an item | Add to the favourites on the Home page, or take off |
-| Alt+1, 2, 3, 4, or a click on a column title | Sort by name, date, type or size; again to reverse |
+| Ctrl+G, or the two buttons at the bottom right | Switch between grid and list |
+| Ctrl and the mouse wheel, or Ctrl and + or -, or the slider at the bottom right | Larger or smaller tiles; below the smallest is the list |
+| Ctrl+D, or the menu with three dots | Add to the favourites on the Home page, or take off |
+| Alt+1, 2, 3, 4, or the button with two arrows, or a click on a column title | Sort by name, date, type or size; again to reverse |
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close tab, open the last closed one again |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 to 9 | Next tab, previous tab, tab by number (9 is the last) |
 | Middle click | On a folder, open it in a new tab; on a tab, close it |
 | Ctrl+P, or the button with two halves | One or two panes |
-| Alt+P, or the button left of the lens | Show or hide the preview of the selected item |
+| Alt+P, or the button at the right end of the row | Show or hide the preview of the selected item |
 | Alt+Page Up/Down, or the mouse wheel over the preview | Scroll in the preview |
 | Space, or the button below it | Play or pause a video or a sound in the preview |
 | Ctrl+C while text is marked in the preview | Copy that text |
-| Tab or F6 | Go to the other pane |
+| Tab or F6 | With two panes, go to the other one |
+| Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, bottom line |
+| F10 | To the row of buttons; arrows move along it, Enter presses, Esc goes back to the files |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
 | Ctrl+I or F12 | Show or hide speed, memory use and version |
 
+The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes.
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
 A search looks for parts of names, in any order, and does not care about capitals and accents. `*` and `?` stand for any text and any
 one character, and "quotes" keep words together. Hidden files are only searched while they are shown.
-In the list, resting the mouse on a name that is cut shows all of it.
+Resting the mouse on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
-The app starts with the Home page, or with the tabs from last time if you choose that at the bottom of that page.
+The app starts with the Home page, or with the tabs from last time if you choose that in the menu with three dots.
 The window, view, sorting, size of the tiles, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
 
 ## For development

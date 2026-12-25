@@ -89,14 +89,14 @@ Send '%1'
 # In the list a long name is cut; resting the mouse on it shows all of it.
 Send '^i'
 Send '{HOME}'
-Point 300 270
-Point 301 271
-Start-Sleep 1
-Shot 'tooltip'
-# Dragging the line after the title "Name" moves "Date modified" to where "Name" was.
-Drag 401 97 @((390, 97), (360, 97), (330, 97))
+# Dragging the line after the title "Name" moves "Changed" to where "Name" was.
+Drag 728 133 @((700, 133), (500, 133), (400, 133))
 Shot 'narrow-column'
-Click 350 97
+Point 300 305
+Point 301 306
+Start-Sleep 1.6
+Shot 'tooltip'
+Click 450 133
 Send '%2'
 Send '{HOME}'
 Send '{ENTER}'
@@ -104,7 +104,7 @@ Expect 'Projects 2026' 'a column was made narrower'
 Send '{BACKSPACE}'
 Expect 'names' 'up from the narrow list'
 Send '%1'
-Point 330 97
+Point 400 133
 foreach ($i in 1..2) { Button 2; Button 4 }
 Start-Sleep -Milliseconds 400
 Shot 'fitted-column'
@@ -129,18 +129,18 @@ Send '^l'
 Send '{%}SystemRoot{%}/win.ini'
 Send '{ENTER}'
 Expect 'Windows' 'path to a file, with a variable'
-Click 160 60
+Click 150 57
 Expect 'This PC' 'click on a part of the path'
 Send '^g'
 Start-Sleep 1
 Shot 'drives'
-Click 60 165
+Click 60 199
 Expect 'Desktop' 'click in the sidebar'
 Send '%{LEFT}'
 Expect 'This PC' 'back'
 
 # The Home page.
-Click 60 105
+Click 60 139
 Expect 'Home' 'Home in the sidebar'
 Start-Sleep 1
 Shot 'home'
@@ -244,7 +244,7 @@ foreach ($i in 1..18) { Send '^w' }
 Send '^1'
 Expect 'names' 'back at the first tab'
 
-# Two panes. At this size the line between them is near 592.
+# Two panes. At this size the line between them is near 596.
 Send '^p'
 GoTo "$root\second" 'second'
 Send '{F6}'
@@ -269,7 +269,7 @@ Remove-Item "$names/zz left", "$root/second/zz right"
 Send 'quart'
 Start-Sleep 1
 Shot 'two-panes'
-Drag 592 400 @((560, 400), (500, 400), (450, 400))
+Drag 596 400 @((560, 400), (500, 400), (450, 400))
 Shot 'two-panes-dragged'
 Click 520 400
 Expect 'second' 'the line between the panes has moved'
@@ -361,25 +361,24 @@ Stop-App 'after a normal start'
 $now = Get-Content $settings
 Check (@($now -match '^tab ').Count -eq 1 -and @($now -match '^pane list .*<home>$').Count -eq 1) 'one tab, with the view of the last pane'
 
-# A file of version 0.3.0 says nothing about how to start. Then the choice is made on the page.
+# A file of version 0.3.0 says nothing about how to start. The choice is in the menu with the three dots.
 $tabs -replace '(?m)^(start|place) .*\n', '' | Set-Content $settings -NoNewline
 Check (-not (Select-String -Path $settings -Pattern '^(start|place) ')) 'a file as version 0.3.0 wrote it'
 Start-App ''
 Expect 'Home' 'the old file means a normal start'
 Check ((Place) -eq $place) 'but it still tells where the window was'
-Point 260 ((Height) - 21)
-Start-Sleep -Milliseconds 300
-Button 2
-Button 4
-Start-Sleep -Milliseconds 300
+function Choose-Start { Click 335 97; Click 456 330 }
+Choose-Start
+Click 335 97
 Shot 'start-with-tabs'
+Send '{ESC}'
 GoTo "$root\names" 'names'
 Stop-App 'after choosing the tabs'
 Check (Select-String -Path $settings -Pattern '^start tabs$') 'the choice is remembered'
 Start-App ''
 Expect 'names' 'started with the tab of the last time'
 Send '^t'
-Click 260 ((Height) - 47)
+Choose-Start
 Stop-App 'after choosing Home again'
 Check (Select-String -Path $settings -Pattern '^start home$') 'and the other choice too'
 Start-App "`"$root\second`""
@@ -438,7 +437,7 @@ Start-App ''
 Expect 'Home' 'a damaged file means the usual start'
 Stop-App 'after a damaged file'
 
-# Favourites, pinned with the key and with the star, and shown on the Home page.
+# Favourites, pinned with the key and from the menu, and shown on the Home page.
 function Favourites { @((Get-Content $settings) -match '^favourite ') }
 Remove-Item $settings
 Start-App "`"$names`""
@@ -447,10 +446,10 @@ Send 'quart'
 Send '^d'
 Send 'projects'
 Send '^d'
-Point 270 200
-Start-Sleep -Milliseconds 300
-Shot 'star'
-Click 320 134
+Click 270 200
+Click 335 97
+Shot 'favourite-menu'
+Click 410 136
 Send '{ESC}'
 Send '%{HOME}'
 Expect 'Home' 'to the favourites'
@@ -540,8 +539,10 @@ $pulse.at = [DateTime]::UtcNow.AddSeconds(150); $pulse.step = 'making many folde
     }
 }
 $pulse.at = [DateTime]::UtcNow
+# What the title says about results.
+function Found($words) { "$([char]0x201C)$words$([char]0x201D) in $($script:in)" }
 function Find($words) { Send '^f'; Send $words }
-function FindBelow($words) { Find $words; Send '{ENTER}'; Expect "Results in $($script:in)" "search for $words"; Start-Sleep -Milliseconds 600 }
+function FindBelow($words) { Find $words; Send '{ENTER}'; Expect (Found $words) "search for $words"; Start-Sleep -Milliseconds 600 }
 $in = 'search'
 Remove-Item $settings
 Start-App "`"$tree`""
@@ -589,14 +590,14 @@ Send '{DOWN}'
 Send '{ENTER}'
 Expect "Citt$a nascosta" 'a result opens'
 Send '%{LEFT}'
-Expect 'Results in search' 'back to the results'
+Expect (Found 'citta') 'back to the results'
 Send '^{ENTER}'
 Expect 'c' 'the folder a result is in'
 Send '{ENTER}'
 Expect "Citt$a nascosta" 'with the result selected'
 Send '%{LEFT}'
 Send '%{LEFT}'
-Expect 'Results in search' 'to the results once more'
+Expect (Found 'citta') 'to the results once more'
 # Changing the words in the results searches again, and more words only pick from them.
 Send '^f'
 Send '{END}'
@@ -606,7 +607,7 @@ Send '{DOWN}'
 Send '{ENTER}'
 Expect "Citt$a vecchia" 'more words pick from the results'
 Send '%{LEFT}'
-Expect 'Results in search' 'and back to those'
+Expect (Found 'citta vecchia') 'and back to those'
 Send '^f'
 Send 'relazione'
 Start-Sleep 1
@@ -617,7 +618,7 @@ Send '%{LEFT}'
 Send '{ESC}'
 Expect 'search' 'Esc leaves the results'
 Send '%{RIGHT}'
-Expect 'Results in search' 'and forward leads to them again'
+Expect (Found 'relazione') 'and forward leads to them again'
 Send '{ESC}'
 
 # Names and places that are difficult. Those that must not be opened stay unfound.
@@ -641,7 +642,7 @@ foreach ($words in 'secret', 'elsewhere') {
     Send '{DOWN}'
     Send '{ENTER}'
     Start-Sleep -Milliseconds 300
-    Expect 'Results in search' "nothing is found for $words"
+    Expect (Found $words) "nothing is found for $words"
     if ($words -eq 'secret') { Shot 'results-nothing' }
     Send '{ESC}'
 }
@@ -651,19 +652,19 @@ Shot 'results-many'
 Send '^g'
 Send '{ESC}'
 
-# With the mouse: the lens, the button beside the box, the folder of a result, and the cross.
-Click ((Width) - 96) 60
+# With the mouse: the field, the button beside the box, the folder of a result, and the cross.
+Click ((Width) - 119) 57
 Send 'citta'
-Click 535 101
-Expect 'Results in search' 'the button for the subfolders'
+Click ((Width) - 50) 138
+Expect (Found 'citta') 'the button for the subfolders'
 Start-Sleep -Milliseconds 600
-Point 570 165
+Point 253 219
 Start-Sleep -Milliseconds 700
 Shot 'results-list'
-Click 570 165
+Click 253 219
 Expect 'c' 'a click on the folder of a result'
 Send '%{LEFT}'
-Click 474 101
+Click ((Width) - 24) 57
 Expect 'search' 'the cross ends the search'
 Send '^g'
 
@@ -683,7 +684,7 @@ Send '{ENTER}'
 Send '^t'
 Expect 'Home' 'a tab opened during a search'
 Send '^1'
-Expect 'Results in deep' 'and back'
+Expect (Found '*') 'and back'
 Start-Sleep 2
 Shot 'results-100000'
 Send '{ESC}'
@@ -797,10 +798,11 @@ function Highlight {
     $picture = [Drawing.Bitmap]::new(1000, 700)
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(4, 4, 0, 0, $picture.Size)
     $box = 9999, 9999, 0, 0
+    $hovered = [Drawing.Color]::FromArgb(0x29, 0x29, 0x29).ToArgb()
     for ($y = 130; $y -lt 690; $y += 3) {
         for ($x = 215; $x -lt 975; $x += 3) {
-            $c = $picture.GetPixel($x, $y)
-            if ($c.R -eq 0x2A -and $c.G -eq 0x2C -and $c.B -eq 0x32) {
+            # Several dots beside each other, because the soft edge of a letter can have this grey too.
+            if (-not (@(0, 1, 2, 3) | Where-Object { $picture.GetPixel($x + $_, $y).ToArgb() -ne $hovered })) {
                 $box = [Math]::Min($box[0], $x), [Math]::Min($box[1], $y), [Math]::Max($box[2], $x), [Math]::Max($box[3], $y)
             }
         }
@@ -908,7 +910,7 @@ Check (Seen $colours.landscape) 'thumbnails come back after their memory was giv
 Stop-App 'after thumbnails'
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
-# The preview pane. It is 320 wide, so that its contents start at 692.
+# The preview pane. In this window it is 290 wide, from 694.
 $pane = "$root/pane"
 $wrong = [Collections.Generic.List[string]]::new()
 New-Item -ItemType Directory $pane, "$pane/a folder" | Out-Null
@@ -988,7 +990,7 @@ function Bench($name, $folder, $options) {
 New-Item -ItemType Directory "$root/first" | Out-Null
 Copy-Item "$pane/password.pdf" "$root/first"
 Bench 'bench-first-pdf' "$root/first" '--preview'
-function InPane($colour, $seconds = 10) { Seen $colour $seconds 694 }
+function InPane($colour, $seconds = 10) { Seen $colour $seconds 706 }
 function Helpers { @(Get-Process file-explorer -ErrorAction Ignore).Count - 1 }
 # Whether another program could rename, replace or delete it: nobody may have it open.
 function Free($file, $what) {
@@ -997,13 +999,13 @@ function Free($file, $what) {
     }
     Check $false $what
 }
-# Waits for the line of text below an icon.
+# Waits for the line of text below what is known about a file, which ends at 380.
 function Message($what) {
     $started = [DateTime]::UtcNow; $pulse.at = $started; $pulse.step = $what
     do {
-        $picture = [Drawing.Bitmap]::new(200, 14)
-        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(690, 296, 0, 0, $picture.Size)
-        foreach ($y in 0..13) { foreach ($x in 0..199) { if ($picture.GetPixel($x, $y).G -gt 110) { "ok: $what, $([int]([DateTime]::UtcNow - $started).TotalMilliseconds) ms after looking for it"; return } } }
+        $picture = [Drawing.Bitmap]::new(200, 26)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(722, 390, 0, 0, $picture.Size)
+        foreach ($y in 0..25) { foreach ($x in 0..199) { if ($picture.GetPixel($x, $y).G -gt 110) { "ok: $what, $([int]([DateTime]::UtcNow - $started).TotalMilliseconds) ms after looking for it"; return } } }
         Start-Sleep -Milliseconds 50
     } while (([DateTime]::UtcNow - $started).TotalSeconds -lt 15)
     Check $false $what
@@ -1013,7 +1015,7 @@ function Plays($what) {
     $started = [DateTime]::UtcNow; $pulse.at = $started; $pulse.step = $what
     do {
         $picture = [Drawing.Bitmap]::new(1, 24)
-        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(728, 664, 0, 0, $picture.Size)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(762, 291, 0, 0, $picture.Size)
         foreach ($y in 0..23) { $c = $picture.GetPixel(0, $y); if ($c.B - $c.R -gt 80) { "ok: $what"; return } }
         Start-Sleep -Milliseconds 50
     } while (([DateTime]::UtcNow - $started).TotalSeconds -lt 15)
@@ -1057,7 +1059,7 @@ Start-Sleep 1
 Shot 'pane-text'
 Send '%{PGDN}'
 Send '%{PGDN}'
-Drag 700 200 @(@(760, 230), @(900, 300))
+Drag 730 320 @(@(800, 350), @(930, 420))
 Shot 'pane-text-marked'
 Send '^c'
 $copied = "$(Get-Clipboard -Raw)"
@@ -1080,14 +1082,14 @@ Check (InPane $sheets[0]) 'its first page again after scrolling to and fro'
 Shot 'pane-pdf-back'
 foreach ($i in 1..6) { Wheel -120; Start-Sleep -Milliseconds 40 }
 Start-Sleep 1
-$bar = (Width) - 7
-Drag $bar 205 @(@($bar, 500), @($bar, 695))
+$bar = (Width) - 10
+Drag $bar 300 @(@($bar, 500), @($bar, 695))
 Check (InPane (120, 90, 200)) 'its last page after dragging the scrollbar'
 Shot 'pane-pdf-end'
 Free "$pane/document.pdf" 'a document in the pane is not held on to'
 [Native.Mouse]::SetCursorPos(640, 680) | Out-Null
 # Wide and narrow.
-$edge = (Width) - 323
+$edge = (Width) - 290
 Drag $edge 400 @(@(($edge - 80), 400), @(($edge - 200), 400))
 Start-Sleep 1
 Shot 'pane-wide'
@@ -1110,7 +1112,7 @@ Shot 'pane-video-plays'
 Send ' '
 Start-Sleep 1
 Shot 'pane-video-paused'
-Click ($edge + 60) ((Height) - 23)
+Click 820 299
 Start-Sleep 1
 Shot 'pane-video-sought'
 Free "$pane/video.mp4" 'a paused video is not held on to'
@@ -1147,7 +1149,8 @@ Expect 'This PC' 'a drive that disappears while its video plays'
 GoTo $pane 'pane'
 Pick 'photo'
 Check (InPane $left) 'a photo after that'
-# Two panes, a tab, and a narrow window.
+# Two panes beside it need a window a little wider. Then a tab, and a narrow window.
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1020, 700, $true) | Out-Null
 Send '^p'
 Start-Sleep 1
 Shot 'pane-two-panes'
@@ -1220,8 +1223,8 @@ Shot 'sharp-100-72'
 # The orange ring on nothing must not turn yellow at its soft edges.
 $picture = [Drawing.Bitmap]::new("$PWD/out/sharp-100-72.png")
 $orange = $yellow = 0
-foreach ($y in 120..199) {
-    foreach ($x in 780..824) {
+foreach ($y in 140..182) {
+    foreach ($x in 786..830) {
         $c = $picture.GetPixel($x, $y)
         if ($c.R -gt 100 -and $c.B -lt 40) { if ($c.G -gt 0.77 * $c.R) { $yellow++ } else { $orange++ } }
     }
@@ -1250,6 +1253,106 @@ if ($dpi -ne 96) {
     Check ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 96) 'back at the usual scaling'
 }
 Stop-App 'after looking at sharpness'
+
+# The buttons, menus and tips of the new look, by mouse and by keyboard alone.
+$wrong = $null
+Remove-Item $settings
+Start-App "`"$names`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Start-Sleep 1
+Point 158 97
+Start-Sleep 1
+Shot 'look-tip'
+Click 875 97
+Shot 'look-sort'
+# The second entry is "Changed", which puts the oldest first or last, but folders always before files.
+foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
+Send '{HOME}'
+Send '{ENTER}'
+Expect 'Projects 2026' 'sorted from the menu, oldest first'
+Send '%{LEFT}'
+Expect 'names' 'back to the sorted folder'
+Click 875 97
+Send '{ESC}'
+Send '{ESC}'
+Send '{F10}'
+Send '{DOWN}'
+Shot 'look-focus'
+Send '{ESC}'
+# From the files with Tab to the status line and on to the tabs, and Enter on the button for a new one.
+Send '{F10}'
+Send '{END}'
+Shot 'look-focus-last'
+Send '{ENTER}'
+Start-Sleep 1
+Shot 'look-preview'
+Send '{ESC}'
+Click 927 97
+GoTo "$root\second" 'second'
+Shot 'look-two-panes'
+Click 927 97
+Expect 'second' 'the button for two panes leaves the one in use'
+GoTo $names 'names'
+Point 270 200
+Start-Sleep 1.6
+Shot 'look-card'
+Click ((Width) - 129) ((Height) - 14)
+Shot 'look-list'
+Click ((Width) - 157) ((Height) - 14)
+Drag ((Width) - 97) ((Height) - 14) @(@(((Width) - 70), ((Height) - 14)), @(((Width) - 30), ((Height) - 14)))
+Start-Sleep 1
+Shot 'look-large'
+Stop-App 'after the buttons'
+Check (Select-String -Path $settings -Pattern '^size (176|256)$') 'the slider makes the pictures larger'
+Check (Select-String -Path $settings -Pattern '^preview open') 'the keys opened the preview'
+
+# Dark, light and contrast follow Windows, also while the program runs.
+Add-Type -Namespace Native -Name Tell -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr a, string b, uint how, uint wait, out IntPtr answer);'
+$personal = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+function Ground {
+    $picture = [Drawing.Bitmap]::new(1, 1)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(812, 604, 0, 0, $picture.Size)
+    $picture.GetPixel(0, 0).GetBrightness()
+}
+function Choose-Look($light) {
+    if (-not (Test-Path $personal)) { New-Item $personal -Force | Out-Null }
+    Set-ItemProperty $personal AppsUseLightTheme $light -Type DWord
+    $answer = [IntPtr]::Zero
+    [Native.Tell]::SendMessageTimeoutW([IntPtr]0xFFFF, 0x1A, 0, 'ImmersiveColorSet', 2, 2000, [ref]$answer) | Out-Null
+    Start-Sleep 1.5
+}
+$lookBefore = (Get-ItemProperty $personal -ErrorAction Ignore).AppsUseLightTheme
+$env:FILE_EXPLORER_LOOK = $null
+Choose-Look 1
+Start-App "`"$names`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Start-Sleep 1
+Shot 'look-light'
+Check ((Ground) -gt 0.9) 'light when Windows is light'
+Choose-Look 0
+Shot 'look-dark'
+Check ((Ground) -lt 0.2) 'dark as soon as Windows is dark'
+Choose-Look 1
+Check ((Ground) -gt 0.9) 'and light again'
+Stop-App 'after changing the look of Windows'
+if ($null -ne $lookBefore) { Choose-Look $lookBefore }
+foreach ($look in 'light', 'contrast') {
+    $env:FILE_EXPLORER_LOOK = $look
+    Start-App "`"$pane`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    Pick 'photo'
+    Send '%p'
+    Start-Sleep 2
+    Click 335 97
+    Shot "look-$look-pane"
+    Send '{ESC}'
+    Send '%p'
+    Stop-App "after the look $look"
+}
+$env:FILE_EXPLORER_LOOK = 'dark'
+$wrong = [Collections.Generic.List[string]]::new()
 
 Bench 'bench' "$root/big" '' | Tee-Object -Variable report
 if ("$report" -notmatch 'items: 50000') { throw "Wrong number of items: $report" }

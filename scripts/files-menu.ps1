@@ -6,7 +6,7 @@ $play = "$root\play"
 New-Item -ItemType Directory "$play\folder" | Out-Null
 foreach ($n in 'apple', 'banana', 'cherry', 'damson') { "text of $n" | Set-Content "$play\$n.txt" }
 # folder, apple, banana, cherry, damson
-$at = @{ folder = 272, 155; apple = 398, 155; banana = 524, 155; cherry = 650, 155; damson = 776, 155; empty = 500, 450 }
+$at = @{ folder = 270, 190; apple = 377, 190; banana = 484, 190; cherry = 591, 190; damson = 698, 190; empty = 500, 450 }
 Add-Type -TypeDefinition '
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
 public class Entry { public string Name; public int X, Y; }
@@ -127,7 +127,7 @@ function At-Mouse($name, $dpi) {
     foreach ($try in 1..2) {
         $by = $dpi / 96
         # High up in its tile. Windows moves a menu up that would not fit above the taskbar, and at 125% it only just fits.
-        Point ($at.folder[0] * $by) (132 * $by)
+        Point ($at.folder[0] * $by) (158 * $by)
         [long] $spot = 0
         [Native.Under]::GetCursorPos([ref]$spot) | Out-Null
         $x, $y = ($spot -band 0xFFFFFFFFL), ($spot -shr 32)
@@ -148,7 +148,8 @@ function Scale($on, $dpi) {
     [Native.Screen]::SystemParametersInfoW(0x9F, $on, 0, 1) | Out-Null
     Start-Sleep 3
     Check ([Native.Screen]::GetDpiForWindow((Window)) -eq $dpi) "the screen has $dpi dots per inch"
-    [Native.Mouse]::MoveWindow((Window), 4, 4, 1000, 700, $true) | Out-Null
+    # At 125% the window goes up a little, or the menu would not fit below the first items.
+    [Native.Mouse]::MoveWindow((Window), 4, $(if ($dpi -gt 96) { -44 } else { 4 }), 1000, 700, $true) | Out-Null
     Start-Sleep 1
 }
 function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'file-explorer.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }
@@ -192,9 +193,9 @@ Right 'apple' 'for deleting'
 Choose 'Delete'
 Until { -not (Test-Path "$play\apple.txt") } 'deleted'
 Undo 'our own undo brings it back'
-Click 398 155
+Click 377 190
 [Native.Mouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-Click 650 155
+Click 591 190
 [Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Right 'cherry' 'for two files'
 Choose 'Delete'

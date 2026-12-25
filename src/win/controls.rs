@@ -186,8 +186,13 @@ impl App {
         add(Tool::Delete, chosen > 0);
         add(Tool::Undo, self.works.can_undo());
         add(Tool::Sort, folder);
-        add(Tool::Preview, self.frame().previews());
+        add(Tool::Preview, self.can_preview());
         out
+    }
+
+    /// Home has no preview, and a narrow window no room for it.
+    fn can_preview(&self) -> bool {
+        self.frame().previews() && *self.tabs.now.pane().here() != Location::Home
     }
 
     pub fn tab_icon(&self, pane: &Pane) -> TabIcon {
@@ -483,7 +488,7 @@ impl App {
             Row::new(Act::Dual, "Two panes", "Ctrl+P").checked(self.tabs.now.panes.len() > 1),
             Row::new(Act::Preview, "Preview", "Alt+P")
                 .checked(self.preview.open)
-                .only_if(self.frame().previews()),
+                .only_if(self.can_preview()),
             Row::Line,
             Row::new(Act::LastTabs, LAST_TABS, "").checked(self.restore),
         ]

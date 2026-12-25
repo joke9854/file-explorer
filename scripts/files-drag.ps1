@@ -12,7 +12,7 @@ foreach ($n in 'gift', 'present') { "text of $n" | Set-Content "$gifts\$n.txt" }
 'inside' | Set-Content "$play\Alpha\One\inside.txt"
 
 # Where the items are: Alpha, Beta, apple, banana, cherry, damson, and a place without any.
-$at = @{ Alpha = 272, 155; Beta = 398, 155; apple = 524, 155; banana = 650, 155; cherry = 776, 155; damson = 902, 155; empty = 500, 450 }
+$at = @{ Alpha = 270, 190; Beta = 377, 190; apple = 484, 190; banana = 591, 190; cherry = 698, 190; damson = 805, 190; empty = 500, 450 }
 function Lift($name) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = "lifting $name"
     $x, $y = $at[$name]
@@ -38,10 +38,10 @@ $all = Look $play
 
 # What is no drag.
 In $play
-Point 524 155
+Point 484 190
 Button 2
-Point 526 156
-Point 524 157
+Point 486 191
+Point 484 192
 LetGo
 Check ((Copied) -eq 'apple.txt') 'a small slip is a click'
 Lift 'apple'
@@ -83,9 +83,9 @@ Until { (Test-Path "$play\Beta\Alpha\One\inside.txt") -and -not (Test-Path "$pla
 Undo 'the folder is back'
 
 # Several.
-Click 524 155
+Click 484 190
 Key 0x11 0
-Click 776 155
+Click 698 190
 Key 0x11 2
 Lift 'cherry'
 Upon 'Beta'
@@ -93,19 +93,19 @@ Shot 'drag-several'
 LetGo
 Until { (Test-Path "$play\Beta\apple.txt") -and (Test-Path "$play\Beta\cherry.txt") -and (Test-Path "$play\banana.txt") } 'two at once'
 Undo 'both are back'
-Click 524 155
+Click 484 190
 Key 0x11 0
-Click 776 155
-Click 524 155
+Click 698 190
+Click 484 190
 Key 0x11 2
 Check ((Copied) -eq 'cherry.txt') 'a click with Ctrl takes one out again'
 Key 0x11 0
-Click 524 155
+Click 484 190
 Key 0x11 2
-Click 776 155
+Click 698 190
 Check ((Copied) -eq 'cherry.txt') 'a click on one of several selects it alone'
 Key 0x11 0
-Click 524 155
+Click 484 190
 Key 0x11 2
 Click 500 450
 Check ((Copied) -eq '') 'a click beside them selects nothing'
@@ -114,14 +114,14 @@ Check ((Copied) -eq 'apple.txt,cherry.txt') 'Ctrl+Shift+A brings the selection b
 
 # Through the panels. Pressing again too soon would be a double click.
 In $play
-Click 524 155
+Click 484 190
 Start-Sleep 1
 Lift 'apple'
 Upon 'Alpha' 1000
 Shot 'drag-panel'
-Over 400 134 1000
+Over 400 169 1000
 Shot 'drag-panel-deeper'
-Over 540 134
+Over 540 169
 Shot 'drag-panel-deepest'
 LetGo
 Until { Test-Path "$play\Alpha\One\Deep\apple.txt" } 'moved to a folder two panels deep'
@@ -208,12 +208,12 @@ Check ((Look "$root\crowd") -eq $crowd) 'all 800 as they were'
 GoTo $play 'play'
 
 # Two panes.
-Click 932 56
+Click 927 97
 Start-Sleep 1
 GoTo $other 'other'
 Shot 'drag-two-panes'
 $single = $at
-$at = @{ apple = 296, 301 }
+$at = @{ apple = 522, 230 }
 Lift 'apple'
 Over 800 560
 Shot 'drag-other-pane'
@@ -221,7 +221,7 @@ LetGo
 Until { (Test-Path "$other\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'to the other pane'
 Undo 'and back to the first'
 $at = $single
-Click 932 56
+Click 927 97
 Start-Sleep 1
 GoTo $play 'play'
 

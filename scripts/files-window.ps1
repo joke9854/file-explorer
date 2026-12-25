@@ -14,7 +14,7 @@ New-Item -ItemType Junction "$play\folder\link" -Target $around | Out-Null
 $aroundBefore = Look $around
 
 $settings = "$root\settings\settings.txt"
-Start-App "`"$play`""
+Start-Sized "`"$play`""
 Expect 'play' 'start'
 $all = Look $play
 
@@ -48,16 +48,16 @@ Same $play $all 'all three are back'
 Start-Sleep 1
 
 # With the mouse: single items with Ctrl, and a frame from an empty place around some.
-Click 260 200
+Click 270 200
 [Native.Mouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
-Click 510 200
+Click 484 200
 [Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
 Send '^c'
 $list = [Windows.Forms.Clipboard]::GetFileDropList()
 Check (($list | Split-Path -Leaf) -join ',' -eq 'folder,banana.txt') "a click and one with Ctrl: $list"
-Point 700 420
+Point 900 420
 Button 2
-foreach ($p in @(680, 400), @(560, 340), @(480, 300), @(300, 260)) { Point $p[0] $p[1] }
+foreach ($p in @(880, 400), @(800, 340), @(740, 300), @(690, 260)) { Point $p[0] $p[1] }
 Shot 'files-frame'
 Button 4
 Start-Sleep -Milliseconds 400
@@ -65,6 +65,53 @@ Send '^c'
 $list = [Windows.Forms.Clipboard]::GetFileDropList()
 Check (($list | Split-Path -Leaf) -join ',' -eq 'damson.txt,elder.txt') "a frame: $list"
 Check ((Look $play) -eq $all) 'selecting changes nothing'
+
+# The buttons of the toolbar go the same way as the keys, and a double click counts once.
+function Twice($x, $y) { Point $x $y; foreach ($i in 1..2) { Button 2; Button 4; Start-Sleep -Milliseconds 30 }; Start-Sleep -Milliseconds 400 }
+In $play
+Click 377 200
+Twice 257 97
+Until { -not (Test-Path "$play\apple.txt") } 'the button deletes'
+Start-Sleep 1.5
+Shot 'files-button-deleted'
+Check ((Test-Path "$play\banana.txt") -and (Test-Path "$play\cherry.txt")) 'a double click deletes once'
+Click 302 97
+Same $play $all 'the button for undoing brings it back'
+Start-Sleep 1
+Click 377 200
+Click 158 97
+GoToKeeping $other
+In $other
+Twice 191 97
+Until { Test-Path "$other\apple.txt" } 'the buttons copy and paste'
+Start-Sleep 1.5
+Check (@(Dialogs).Count -eq 0 -and @(Get-ChildItem $other -Name).Count -eq 1) 'a double click pastes once'
+Send '^z'
+Until { @(Get-ChildItem $other -Name).Count -eq 0 } 'the pasted one is gone again'
+Start-Sleep 1
+GoToKeeping $play
+Click 377 200
+Click 224 97
+Send 'ananas'
+Send '{ENTER}'
+Until { (Test-Path "$play\ananas.txt") -and -not (Test-Path "$play\apple.txt") } 'the button renames'
+Start-Sleep 1
+Click 302 97
+Same $play $all 'and back'
+Start-Sleep 1
+Click 52 97
+Shot 'files-menu-new'
+Send '{DOWN}'
+Send '{ENTER}'
+Start-Sleep 1
+Send 'made with the button'
+Send '{ENTER}'
+Until { Test-Path "$play\made with the button" } 'a new folder from the menu'
+Start-Sleep 1
+Send '^z'
+Send '^z'
+Same $play $all 'which is gone again'
+Start-Sleep 1
 
 # Permanently: the question comes first, and Enter means no.
 Send 'cherry'

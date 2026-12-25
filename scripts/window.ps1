@@ -1,6 +1,8 @@
 # What the scripts that try the program share: keys, mouse, pictures and checks. The script that
 # loads this sets $exe, the program, and $root, its own folder for everything it makes.
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+# The checks know the colours of the dark look. One test takes this away and lets it follow Windows.
+$env:FILE_EXPLORER_LOOK = 'dark'
 Add-Type -Namespace Native -Name Mouse -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
