@@ -41,8 +41,6 @@ const PREVIEW_LESS: f32 = 290.0;
 const NARROWEST_PREVIEW: f32 = 180.0;
 /// The items get this much at least; with less, there is no preview.
 const LEAST_ITEMS: f32 = 220.0;
-/// The icon in the preview pane.
-pub const PREVIEW_ICON: f32 = 96.0;
 /// A message in the corner: its text, the lines of it, and the room around it.
 pub const NOTICE_TEXT: f32 = 13.0;
 pub const NOTICE_LINE: f32 = 18.0;

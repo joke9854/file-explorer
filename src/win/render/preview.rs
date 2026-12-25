@@ -8,17 +8,22 @@ use windows::Win32::Graphics::DirectWrite::*;
 use windows::core::{Result, w};
 
 use super::super::icons::{Picture, Want};
-use super::super::preview::{Contents, Player, Subject};
+use super::super::preview::{Contents, Player, Several, Subject};
 use super::super::thumbs::{self, Stamp, Thumb};
 use super::super::{shell, system};
 use super::*;
 use file_explorer::picture;
-use file_explorer::preview::{Parts, clock};
+use file_explorer::preview::{self, Parts, Shape, clock};
 
 /// The number of the "folder" that the larger thumbnails for the pane belong to.
 pub const STILL: u64 = u64::MAX;
 /// Their size. Windows has none between 256 and 768, and those of 1280 take too much memory.
+const FACT_GAP: f32 = 5.0;
+/// A value over more lines than this is cut.
+const FACT_LINES: usize = 3;
 const STILL_PIXELS: u32 = 768;
+/// Of the corners of pictures and frames of videos.
+const ROUNDING: f32 = 8.0;
 const CUT: &str = "Only the start of this file is shown.";
 
 /// The parts of the preview pane.
@@ -50,11 +55,16 @@ pub struct PreviewScene<'a> {
     pub volume: f32,
 }
 
+/// What it is and its value. Without the first, the value belongs to the one before.
+type Fact = (&'static str, String);
+
 /// What is prepared for the pane.
 #[derive(Default)]
 pub struct Kept {
     /// The name, with the width it was divided for.
     name: Option<(Vec<u16>, f32, Name)>,
+    /// What is known about the file, with the width that the lines are divided for.
+    facts: Vec<(Fact, f32, Name)>,
     /// For text, with the width of its letters.
     code: Option<(IDWriteTextFormat, f32)>,
     /// The rows on screen.
@@ -74,23 +84,101 @@ impl Renderer {
         self.preview.rows.clear();
     }
 
-    /// Divides the name for this width, and says how many lines it takes.
-    pub fn preview_name(&mut self, title: &[u16], width: f32) -> usize {
+    /// Prepares the name and the facts for this width. Says how many lines the name takes, and how high the facts are.
+    pub fn describe(&mut self, subject: &Subject, contents: &Contents, width: f32) -> (usize, f32) {
+        let title: Cow<[u16]> = match &subject.several {
+            Some(several) => several.title().encode_utf16().collect(),
+            None => Cow::Borrowed(&subject.title),
+        };
         let name = self.preview.name.take();
-        let name = name.filter(|n| n.1 == width && n.0 == title);
-        let name = name.or_else(|| {
+        let name = name.filter(|n| n.1 == width && n.0 == *title);
+        self.preview.name = name.or_else(|| {
             let name = self
-                .name_layout(title, "", width.max(20.0), usize::MAX)
+                .wrapped_in(&title, width, 12, &self.strong[2].clone())
                 .ok()?;
-            unsafe {
-                name.layout
-                    .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)
-                    .ok()?
-            };
-            Some((title.to_vec(), width, name))
+            Some((title.into_owned(), width, name))
         });
-        self.preview.name = name;
-        self.preview.name.as_ref().map_or(1, |n| n.2.lines)
+        let mut old = std::mem::take(&mut self.preview.facts);
+        let room = (width - preview::LABEL).max(40.0);
+        let mut height = 0.0;
+        for fact in self.known(contents, subject) {
+            let kept = old.iter().position(|f| f.0 == fact && f.1 == room);
+            let new = match kept {
+                Some(n) => Ok(old.swap_remove(n)),
+                None => {
+                    let text: Vec<u16> = fact.1.encode_utf16().collect();
+                    let format = self.name_format.clone();
+                    let made = self.wrapped_in(&text, room, FACT_LINES, &format);
+                    made.map(|m| (fact, room, m))
+                }
+            };
+            if let Ok(new) = new {
+                height += new.2.lines as f32 * LINE_HEIGHT + FACT_GAP;
+                self.preview.facts.push(new);
+            }
+        }
+        let lines = self.preview.name.as_ref().map_or(1, |n| n.2.lines);
+        (lines, (height - FACT_GAP).max(0.0))
+    }
+
+    fn wrapped_in(
+        &mut self,
+        text: &[u16],
+        width: f32,
+        lines: usize,
+        format: &IDWriteTextFormat,
+    ) -> Result<Name> {
+        let clusters = self.measure_in(text, format)?;
+        let wrapped = names::wrap(text, &clusters, width.max(20.0), lines, self.ellipsis * 1.2);
+        let layout = unsafe {
+            let layout = self
+                .write
+                .CreateTextLayout(&wrapped.text, format, width + 4.0, 1e4)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
+            if format == &self.strong[2] {
+                let line = preview::TITLE_LINE;
+                layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, 14.5)?;
+            }
+            layout
+        };
+        Ok(Name {
+            layout,
+            lines: wrapped.lines,
+            shortened: wrapped.shortened,
+        })
+    }
+
+    /// The shape of what there is to see, or nothing if that is not known yet.
+    pub fn preview_shape(
+        &self,
+        subject: &Subject,
+        contents: &Contents,
+        late: bool,
+    ) -> Option<Shape> {
+        if subject.here {
+            return Some(Shape::Nothing);
+        }
+        if subject.several.is_some() {
+            return Some(Shape::Stack);
+        }
+        let scale = self.dpi / 96.0;
+        let picture = |(w, h): (u32, u32)| Shape::Picture(w as f32 / scale, h as f32 / scale);
+        let known = match contents {
+            Contents::Text(_) => return Some(Shape::Text),
+            Contents::Document(_) => return Some(Shape::Pages),
+            Contents::Picture(full) => *full,
+            Contents::Player(player) => player.size,
+            _ => (0, 0),
+        };
+        if known.0 > 0 {
+            return Some(picture(known));
+        }
+        if let Some((_, _, full)) = self.kept_still(subject) {
+            return Some(picture(full));
+        }
+        let waiting = matches!(contents, Contents::Nothing | Contents::Picture(_));
+        (!waiting || late).then_some(Shape::Icon)
     }
 
     /// The width of a letter in a text.
@@ -168,34 +256,20 @@ impl Renderer {
         let Some(pane) = &scene.preview else {
             return Ok(());
         };
+        self.fill(pane.area, self.theme.pane);
         if let Some(space) = scene.frame.preview_edge() {
             self.edge(space, pane.hot_edge);
         }
-        self.fill(pane.area, self.theme.pane);
         unsafe {
             self.context
                 .PushAxisAlignedClip(&d2d(pane.area), D2D1_ANTIALIAS_MODE_ALIASED);
         }
         let result = match pane.subject {
             Some(subject) => self.preview_of(pane, subject),
-            None => {
-                self.nothing_selected(pane.area);
-                Ok(())
-            }
+            None => Ok(()),
         };
         unsafe { self.context.PopAxisAlignedClip() };
         result
-    }
-
-    fn nothing_selected(&self, area: Rect) {
-        let w = self.text_width(NOTHING_SELECTED).min(area.w);
-        let r = Rect {
-            x: area.x + (area.w - w) / 2.0,
-            y: area.y + 40.0,
-            w: w + 2.0,
-            h: 30.0,
-        };
-        self.text(NOTHING_SELECTED, &self.ui_format, r, self.theme.faint);
     }
 
     fn preview_of(&mut self, pane: &PreviewScene, subject: &Subject) -> Result<()> {
@@ -204,13 +278,31 @@ impl Renderer {
             let (x, y) = (self.snap(parts.name.x), self.snap(parts.name.y));
             self.layout(&name.layout, x, y, self.theme.text);
         }
-        for (n, text) in self.known(pane, subject).iter().enumerate() {
+        let mut y = parts.facts.y;
+        for ((label, _), _, value) in &self.preview.facts {
             let line = Rect {
-                y: self.snap(parts.facts.y + n as f32 * LINE_HEIGHT),
+                y: self.snap(y),
+                w: preview::LABEL - 8.0,
                 h: LINE_HEIGHT,
                 ..parts.facts
             };
-            self.text(text, &self.cell_format, line, self.theme.dim);
+            self.text(label, &self.cell_format, line, self.theme.dim);
+            let x = self.snap(parts.facts.x + preview::LABEL);
+            self.layout(&value.layout, x, line.y, self.theme.text);
+            y += value.lines as f32 * LINE_HEIGHT + FACT_GAP;
+        }
+        if let Contents::Plain(Some(why)) = pane.contents {
+            let y = parts.facts.y + parts.facts.h + 14.0;
+            let r = Rect {
+                y,
+                h: (pane.area.y + pane.area.h - y).max(0.0),
+                ..parts.facts
+            };
+            self.text(why, &self.hint_format, r, self.theme.dim);
+        }
+        if parts.frame.h > 0.0 {
+            self.round(parts.frame, 4.0, self.theme.ground);
+            self.outline_round(parts.frame, 4.0, self.theme.line);
         }
         let room = parts.contents;
         if room.h > 0.0 {
@@ -242,54 +334,83 @@ impl Renderer {
         Ok(())
     }
 
-    /// The lines below the name: the type, how large it is, and when it was changed.
-    fn known(&mut self, pane: &PreviewScene, subject: &Subject) -> [String; 3] {
+    /// The lines below the name.
+    fn known(&mut self, contents: &Contents, subject: &Subject) -> Vec<Fact> {
         let facts = &subject.facts;
-        let drive = matches!(facts.kind, Kind::Drive | Kind::Computer);
-        let ext = facts
-            .kind
-            .is_file()
-            .then(|| folded_extension(&subject.title));
-        let kind = match shell::known_type(ext.as_deref()) {
-            _ if drive => String::new(),
-            Some(name) => String::from_utf16_lossy(&name),
-            None => {
-                self.want(Want::TypeName(ext));
-                String::new()
+        let mut out: Vec<Fact> = Vec::new();
+        if let Some(several) = &subject.several {
+            if let Some(bytes) = several.bytes {
+                out.push(("Size", format::bytes(bytes)));
             }
-        };
-        let mut large = Vec::new();
-        if facts.kind.is_file() && facts.modified != 0 {
-            large.push(format::bytes(facts.size));
-        }
-        let mut picture = |size: (u32, u32)| {
-            if size.0 > 0 {
-                large.push(format!("{} × {}", size.0, size.1));
-            }
-        };
-        match pane.contents {
-            Contents::Picture(full) => picture(*full),
-            Contents::Player(player) => {
-                picture(player.size);
-                if player.seconds > 0.0 {
-                    large.push(clock(player.seconds));
+            for (ext, n) in &several.types {
+                if let Some(name) = self.type_of(ext.clone()).filter(|n| !n.is_empty()) {
+                    let label = if out.iter().any(|f| f.0 == "Types") {
+                        ""
+                    } else {
+                        "Types"
+                    };
+                    out.push((label, format!("{} × {name}", format::grouped(*n))));
                 }
             }
-            Contents::Document(doc) => large.push(match doc.pages.len() {
-                1 => "1 page".into(),
-                n => format!("{} pages", format::grouped(n)),
-            }),
+            return out;
+        }
+        let drive = matches!(facts.kind, Kind::Drive | Kind::Computer);
+        if !drive && !subject.here {
+            let file = facts.kind.is_file();
+            let ext = file.then(|| folded_extension(&subject.title));
+            // Its line is there from the start, so that the others do not move when it comes.
+            let name = self.type_of(ext);
+            if name.as_ref().is_none_or(|n| !n.is_empty()) {
+                out.push(("Type", name.unwrap_or_default()));
+            }
+        }
+        if let Some(contains) = &subject.contains {
+            out.push(("Contains", contains.clone()));
+        }
+        if !subject.free.is_empty() {
+            out.push(("Free", subject.free.clone()));
+        }
+        if facts.kind.is_file() && facts.modified != 0 {
+            out.push(("Size", format::bytes(facts.size)));
+        }
+        let mut size = |size: (u32, u32)| {
+            if size.0 > 0 {
+                out.push(("Dimensions", format!("{} × {}", size.0, size.1)));
+            }
+        };
+        match contents {
+            Contents::Picture(full) => size(*full),
+            Contents::Player(player) => {
+                size(player.size);
+                if player.seconds > 0.0 {
+                    out.push(("Duration", clock(player.seconds)));
+                }
+            }
+            Contents::Document(doc) => {
+                let pages = match doc.pages.len() {
+                    1 => "1 page".into(),
+                    n => format!("{} pages", format::grouped(n)),
+                };
+                out.push(("Length", pages));
+            }
             _ => {}
         }
-        if drive {
-            return [subject.free.clone(), String::new(), String::new()];
+        if facts.modified != 0 {
+            out.push(("Changed", system::long_date(facts.modified)));
         }
-        let large = large.join("  ·  ");
-        let date = system::date(facts.modified);
-        match large.is_empty() {
-            true => [kind, date, String::new()],
-            false => [kind, large, date],
+        if let Some(folder) = &subject.folder {
+            out.push(("Folder", String::from_utf16_lossy(folder)));
         }
+        out
+    }
+
+    /// The name of a type. Windows tells it a moment later.
+    fn type_of(&mut self, ext: Option<Vec<u16>>) -> Option<String> {
+        let known = shell::known_type(ext.as_deref());
+        if known.is_none() {
+            self.want(Want::TypeName(ext));
+        }
+        known.map(|name| String::from_utf16_lossy(&name))
     }
 
     fn want(&mut self, want: Want) {
@@ -298,22 +419,44 @@ impl Renderer {
         }
     }
 
+    /// The first of several items, partly behind each other.
+    fn stack(&mut self, room: Rect, subject: &Subject, several: &Several) {
+        const WIDTH: f32 = 176.0;
+        const HEIGHT: f32 = 142.0;
+        const APART: f32 = 46.0;
+        let last = several.stack.len().max(1) - 1;
+        for (n, (what, thumb)) in several.stack.iter().enumerate().rev() {
+            let less = 1.0 - n as f32 * 0.14;
+            let x = room.x + room.w / 2.0 + (n as f32 - last as f32 / 2.0) * APART;
+            let y = room.y + room.h / 2.0;
+            let ready = self.thumbs.get(thumb).and_then(|t| t.picture.clone());
+            if let Some((bitmap, w, h)) = ready {
+                let part = (WIDTH / w as f32).min(HEIGHT / h as f32) * less;
+                let (w, h) = (w as f32 * part, h as f32 * part);
+                let r = Rect {
+                    x: x - w / 2.0,
+                    y: y - h / 2.0,
+                    w,
+                    h,
+                };
+                self.round(grown(r, 3.0), ROUNDING + 3.0, self.theme.pane);
+                self.picture(&bitmap, r, false, ROUNDING, 1.0);
+            } else {
+                let size = 96.0 * less;
+                let at = (x - size / 2.0, y - size / 2.0);
+                self.icon(Some(&subject.place), what, at.0, at.1, size);
+            }
+        }
+    }
+
     fn contents(&mut self, pane: &PreviewScene, subject: &Subject) -> Result<()> {
-        let room = pane.parts.contents;
+        if let Some(several) = &subject.several {
+            self.stack(pane.parts.contents, subject, several);
+            return Ok(());
+        }
         match pane.contents {
             Contents::Nothing => self.still(pane, subject, (0, 0)),
-            Contents::Plain(why) => {
-                let below = self.still(pane, subject, (0, 0));
-                if let (Some(y), Some(why)) = (below, why) {
-                    let r = Rect {
-                        y: y + 12.0,
-                        h: (room.y + room.h - y - 12.0).max(0.0),
-                        ..room
-                    };
-                    self.text(why, &self.hint_format, r, self.theme.dim);
-                }
-                None
-            }
+            Contents::Plain(_) => self.still(pane, subject, (0, 0)),
             Contents::Picture(full) => {
                 if !self.final_picture(pane, *full) {
                     self.still(pane, subject, *full);
@@ -354,10 +497,9 @@ impl Renderer {
         } else {
             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
         };
-        unsafe {
-            self.context
-                .DrawBitmap(bitmap, Some(&d2d(r)), 1.0, how, None, None);
-        }
+        let exact = how == D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+        self.picture(bitmap, r, exact, ROUNDING, 1.0);
+        self.picture_edge(r, ROUNDING, false);
         r.y + r.h
     }
 
@@ -382,43 +524,48 @@ impl Renderer {
             if asked || matches!(pane.contents, Contents::Player(_)) {
                 self.want_still(subject);
             }
-            let large = Thumb {
-                folder: STILL,
-                name: listing::wide(subject.path.as_os_str()),
-            };
-            let mut ready = |thumb: &Thumb| {
-                let ready = self.thumbs.get(thumb)?;
-                let (bitmap, w, h) = ready.picture.clone()?;
-                // Whatever fills all it could have is probably larger.
-                Some((
-                    bitmap,
-                    (w, h),
-                    w >= ready.stamp.room.0 || h >= ready.stamp.room.1,
-                ))
-            };
-            found = ready(&large).or_else(|| ready(&subject.thumb));
+            found = self.kept_still(subject);
         }
-        if let Some((bitmap, has, larger)) = found {
-            let full = match full {
-                (0, _) if larger => (has.0 * 100, has.1 * 100),
-                (0, _) => has,
-                full => full,
-            };
+        if let Some((bitmap, has, may)) = found {
+            let full = if full.0 == 0 { may } else { full };
             return Some(self.place(&bitmap, has, full, room));
         }
         if waiting && !pane.late {
             return None;
         }
-        let size = frame::PREVIEW_ICON.min(room.w).min(room.h);
+        let size = preview::ICON.min(room.w).min(room.h);
         let mut what = subject.what.clone();
         if let Some(own) = &subject.own
             && let Some(Some(_)) = self.find_icon(None, own, size)
         {
             what = own.clone();
         }
-        let (x, y) = (room.x + (room.w - size) / 2.0, room.y + 8.0);
+        let (x, y) = (
+            room.x + (room.w - size) / 2.0,
+            room.y + (room.h - size) / 2.0,
+        );
         self.icon(Some(&subject.place), &what, x, y, size);
         Some(y + size)
+    }
+
+    /// The best thumbnail there is, with its size and that of the picture it may be of.
+    fn kept_still(&self, subject: &Subject) -> Option<(ID2D1Bitmap1, (u32, u32), (u32, u32))> {
+        if !subject.facts.kind.is_file() {
+            return None;
+        }
+        let large = Thumb {
+            folder: STILL,
+            name: listing::wide(subject.path.as_os_str()),
+        };
+        let ready = |thumb: &Thumb| {
+            let ready = self.thumbs.peek(thumb)?;
+            let (bitmap, w, h) = ready.picture.clone()?;
+            // Whatever fills all it could have is probably larger.
+            let larger = w >= ready.stamp.room.0 || h >= ready.stamp.room.1;
+            let full = if larger { (w * 100, h * 100) } else { (w, h) };
+            Some((bitmap, (w, h), full))
+        };
+        ready(&large).or_else(|| ready(&subject.thumb))
     }
 
     /// Asks Windows for a larger thumbnail than those of the items.
@@ -652,4 +799,11 @@ impl Renderer {
     }
 }
 
-const NOTHING_SELECTED: &str = "Nothing is selected.";
+fn grown(r: Rect, by: f32) -> Rect {
+    Rect {
+        x: r.x - by,
+        y: r.y - by,
+        w: r.w + 2.0 * by,
+        h: r.h + 2.0 * by,
+    }
+}

@@ -6,7 +6,8 @@ pub mod link;
 
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Globalization::{CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, MultiByteToWideChar};
@@ -14,16 +15,20 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::icons::{Picture, What};
+use super::pane::Message;
 use super::render::{self, Hit, InPreview, PreviewScene};
 use super::thumbs::Thumb;
 use super::{App, News};
+use file_explorer::format;
 use file_explorer::frame::Frame;
 use file_explorer::grid::{LINE_HEIGHT, Rect};
 use file_explorer::listing::{self, Facts, Kind, Location};
 use file_explorer::messages::{Ask, Pixels, Tell, Why};
 use file_explorer::picture;
-use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller};
+use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller, Shape};
+use file_explorer::sidebar::DriveKind;
 use file_explorer::text::{self, Page};
+use file_explorer::view::Total;
 use link::Link;
 
 /// Loading starts when nothing else was selected for this long, so that holding an arrow key loads
@@ -76,6 +81,14 @@ pub struct Subject {
     pub facts: Facts,
     /// The free space of a drive.
     pub free: String,
+    /// How many things are in it.
+    pub contains: Option<String>,
+    /// Where it lies, if that is not the folder on screen.
+    pub folder: Option<Vec<u16>>,
+    /// It is the folder on screen itself, because nothing is selected.
+    pub here: bool,
+    /// Several items are selected, and the others above are about one of them.
+    pub several: Option<Rc<Several>>,
     pub kind: preview::Kind,
     /// Its icon, a better one if it has that, and the folder for icons of single items.
     pub what: What,
@@ -83,6 +96,17 @@ pub struct Subject {
     pub place: Location,
     /// How its thumbnail is known among the items.
     pub thumb: Thumb,
+}
+
+/// What several selected items have together.
+pub struct Several {
+    /// Tells whether this is still about the same ones.
+    of: (u64, usize, Total, Option<usize>),
+    pub bytes: Option<u64>,
+    /// The types by the end of the name, with how many there are; `None` for folders.
+    pub types: Vec<(Option<Vec<u16>>, usize)>,
+    /// The first few.
+    pub stack: Vec<(What, Thumb)>,
 }
 
 pub enum Contents {
@@ -149,6 +173,9 @@ pub struct Preview {
     room: (u32, u32),
     pub scroll: Scroller,
     pub parts: Parts,
+    /// What there was to see last, for as long as nothing is known of the next.
+    shape: Shape,
+    several: Option<Rc<Several>>,
     drag: Option<Drag>,
     link: Option<Link>,
     links: u64,
@@ -179,6 +206,17 @@ enum Found {
     Nothing(Option<&'static str>),
 }
 
+impl Several {
+    pub fn title(&self) -> String {
+        format!("{} items selected", format::grouped(self.of.2.items))
+    }
+}
+
+/// Of more items than this, the types are not counted.
+const MOST_TYPED: usize = 5000;
+/// So many of them are told.
+const MOST_TYPES: usize = 5;
+
 impl Preview {
     pub fn new(open: bool, width: Option<f32>) -> Self {
         Preview {
@@ -193,6 +231,8 @@ impl Preview {
             room: (0, 0),
             scroll: Scroller::default(),
             parts: Parts::default(),
+            shape: Shape::Icon,
+            several: None,
             drag: None,
             link: None,
             links: 0,
@@ -415,17 +455,24 @@ impl App {
     }
 
     /// What is selected in the active pane.
-    fn subject(&self) -> Option<Subject> {
+    fn subject(&mut self) -> Option<Subject> {
         let pane = self.tabs.now.pane();
-        let i = pane.view.selected?;
+        let Some(i) = pane.view.selected else {
+            return self.subject_here();
+        };
         let (kind, path) = pane.item(i)?;
         let items = &pane.view.items;
         let (what, own) = render::icon_of(&pane.shown, items, &self.sidebar, i);
         let drive = (kind == Kind::Drive).then(|| self.sidebar.drive(items.name(i)));
-        Some(Subject {
+        let mut out = Subject {
             title: render::title_of(items, &self.sidebar, i).into_owned(),
             facts: items.facts(i),
-            free: drive.flatten().map_or(String::new(), |d| d.free()),
+            free: drive.flatten().map_or(String::new(), |d| d.free_of()),
+            contains: None,
+            folder: (pane.shows_results() || kind.pinned())
+                .then(|| listing::folder_of(&listing::wide(path.as_os_str())).to_vec()),
+            here: false,
+            several: None,
             kind: match kind.is_file() {
                 true => preview::kind(listing::last_part(items.name(i))),
                 false => preview::Kind::Plain,
@@ -438,7 +485,108 @@ impl App {
                 name: items.path(i).into_owned(),
             },
             path,
+        };
+        if pane.view.count_selected() > 1 {
+            out.several = self.several();
+            out.kind = preview::Kind::Plain;
+        } else if kind != Kind::Drive && kind != Kind::Computer && !kind.is_file() {
+            out.contains = self.count(&out.path);
+        }
+        Some(out)
+    }
+
+    /// How many things are in a folder of this PC, as soon as that is known.
+    pub fn count(&mut self, path: &Path) -> Option<String> {
+        let drive = self.sidebar.drive_of(path)?;
+        if !matches!(drive.kind, DriveKind::Fixed | DriveKind::Removable) {
+            return None;
+        }
+        self.counts.of(path, self.show_hidden, &self.post)
+    }
+
+    /// The folder on screen, which the pane is about when nothing is selected.
+    fn subject_here(&self) -> Option<Subject> {
+        let pane = self.tabs.now.pane();
+        if pane.loading || pane.message.as_ref().is_some_and(|m| *m != Message::Empty) {
+            return None;
+        }
+        let path = match pane.here() {
+            Location::Folder(path) => path.clone(),
+            Location::Drives => PathBuf::new(),
+            Location::Home => return None,
+        };
+        let drive = self.sidebar.drive(&listing::wide(path.as_os_str()));
+        let kind = match pane.here() {
+            _ if drive.is_some() => Kind::Drive,
+            Location::Drives => Kind::Computer,
+            _ => Kind::Folder,
+        };
+        let title = match drive {
+            Some(d) => d.title(),
+            None => pane.label(),
+        };
+        Some(Subject {
+            title: title.encode_utf16().collect(),
+            facts: Facts::new(kind),
+            free: drive.map_or(String::new(), |d| d.free_of()),
+            contains: Some(match pane.view.items.len() {
+                1 => "1 item".into(),
+                n => format!("{} items", format::grouped(n)),
+            }),
+            folder: None,
+            here: true,
+            several: None,
+            kind: preview::Kind::Plain,
+            what: What::Folder,
+            own: None,
+            place: pane.shown.1.clone(),
+            thumb: Thumb {
+                folder: u64::MAX,
+                name: Vec::new(),
+            },
+            path,
         })
+    }
+
+    fn several(&mut self) -> Option<Rc<Several>> {
+        let pane = self.tabs.now.pane();
+        let view = &pane.view;
+        let total = view.total();
+        let of = (pane.shown.0, view.items.len(), total, view.selected);
+        if let Some(kept) = self.preview.several.as_ref().filter(|s| s.of == of) {
+            return Some(kept.clone());
+        }
+        let marks = view.all_selected();
+        let stack = marks.iter().take(3).map(|i| {
+            let (what, own) = render::icon_of(&pane.shown, &view.items, &self.sidebar, i);
+            let thumb = Thumb {
+                folder: pane.shown.0,
+                name: view.items.path(i).into_owned(),
+            };
+            (own.unwrap_or(what), thumb)
+        });
+        let stack = stack.collect();
+        let mut types: Vec<(Option<Vec<u16>>, usize)> = Vec::new();
+        if total.items <= MOST_TYPED {
+            for i in marks.iter() {
+                let file = view.items.kind(i).is_file();
+                let ext = file.then(|| render::folded_extension(view.items.name(i)));
+                match types.iter_mut().find(|t| t.0 == ext) {
+                    Some(t) => t.1 += 1,
+                    None => types.push((ext, 1)),
+                }
+            }
+            types.sort_by_key(|t| std::cmp::Reverse(t.1));
+            types.truncate(MOST_TYPES);
+        }
+        let new = Rc::new(Several {
+            of,
+            bytes: (total.folders < total.items).then_some(total.bytes),
+            types,
+            stack,
+        });
+        self.preview.several = Some(new.clone());
+        Some(new)
     }
 
     fn drop_subject(&mut self) {
@@ -464,6 +612,8 @@ impl App {
         let p = &mut self.preview;
         if let Some(old) = &mut p.subject
             && old.path == new.path
+            && old.here == new.here
+            && old.several.is_some() == new.several.is_some()
         {
             let known = new.facts.modified != 0 || new.facts.size != 0;
             let changed = known
@@ -519,7 +669,9 @@ impl App {
         let path = listing::wide(subject.path.as_os_str());
         let facts = subject.facts;
         // Favourites and folders on the Home page are only known by their path.
-        let look_at = facts.modified == 0 && !matches!(facts.kind, Kind::Drive | Kind::Computer);
+        let look_at = facts.modified == 0
+            && !matches!(facts.kind, Kind::Drive | Kind::Computer)
+            && subject.several.is_none();
         let read = subject.kind == preview::Kind::Unknown;
         if look_at || read {
             let (post, file) = (self.post.clone(), subject.path.clone());
@@ -576,7 +728,11 @@ impl App {
 
     /// The room for a picture, in real pixels.
     fn preview_room(&self) -> (u32, u32) {
-        let c = self.preview.parts.contents;
+        let parts = &self.preview.parts;
+        let c = match self.preview.contents {
+            Contents::Text(_) | Contents::Document(_) => parts.contents,
+            _ => parts.most,
+        };
         let scale = self.dpi() / 96.0;
         let px = |v: f32| (v * scale).floor().max(1.0) as u32;
         (px(c.w), px(c.h))
@@ -587,12 +743,18 @@ impl App {
         let p = &mut self.preview;
         let Some(subject) = &p.subject else { return };
         let width = area.w - 2.0 * preview::PAD;
-        let lines = self
-            .renderer
-            .as_mut()
-            .map_or(1, |r| r.preview_name(&subject.title, width));
+        let (mut lines, mut facts) = (1, 0.0);
+        if let Some(r) = &mut self.renderer {
+            (lines, facts) = r.describe(subject, &p.contents, width);
+            let shape = r.preview_shape(subject, &p.contents, p.late);
+            p.shape = shape.unwrap_or(match p.shape {
+                // These would take away the place of the name for a moment.
+                Shape::Text | Shape::Pages | Shape::Nothing | Shape::Stack => Shape::Icon,
+                old => old,
+            });
+        }
         let player = matches!(p.contents, Contents::Player(_));
-        p.parts = preview::parts(area, lines, player);
+        p.parts = preview::parts(area, lines, facts, p.shape, player);
         let room = p.parts.contents;
         match &mut p.contents {
             Contents::Text(page) => {
@@ -776,7 +938,7 @@ impl App {
         let Some(subject) = p.subject.as_mut().filter(|_| p.ticket == ticket) else {
             return;
         };
-        if subject.facts.modified == 0 {
+        if subject.facts.modified == 0 && !subject.here || subject.here && look.modified != 0 {
             (subject.facts.modified, subject.facts.size) = (look.modified, look.size);
         }
         if subject.kind == preview::Kind::Unknown {

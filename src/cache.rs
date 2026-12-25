@@ -38,6 +38,11 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
         Some(&slot.value)
     }
 
+    /// Without noting that it is still in use.
+    pub fn peek(&self, key: &K) -> Option<&V> {
+        self.slots.get(key).map(|s| &s.value)
+    }
+
     pub fn len(&self) -> usize {
         self.slots.len()
     }

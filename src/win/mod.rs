@@ -4,6 +4,7 @@ mod choose;
 mod clipboard;
 mod controls;
 mod copying;
+mod counts;
 mod dragging;
 mod dropping;
 mod files;
@@ -148,6 +149,8 @@ enum News {
     Found(u64, shell::Target),
     /// About the file in the preview pane.
     Looked(u64, preview::Look),
+    /// How many things are in a folder, if that could be found out.
+    Counted(PathBuf, Option<usize>),
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
@@ -311,6 +314,7 @@ struct App {
     /// The key that is being handled was held down, and this is not the first time it says so.
     repeated: bool,
     controls: controls::Controls,
+    counts: counts::Counts,
     mouse: (f32, f32),
     tracking: bool,
     /// The same for the title bar.
@@ -600,6 +604,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             copying: copying::Copying::default(),
             repeated: false,
             controls: controls::Controls::new(),
+            counts: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
             tracking_title: false,
@@ -1482,6 +1487,10 @@ impl App {
             }
             News::Found(ticket, target) => self.found(ticket, target),
             News::Looked(ticket, look) => self.looked(ticket, look),
+            News::Counted(path, number) => {
+                self.counts.counted(path, number);
+                self.redraw();
+            }
             News::Helper(id, tell) => self.helper_told(id, tell),
             News::HelperEnded(id) => self.helper_ended(id),
             News::Done(id, done) => self.done(id, done),
@@ -1922,6 +1931,7 @@ impl App {
     }
 
     fn refresh(&mut self) {
+        self.counts.forget();
         self.drives_asked = None;
         self.ask_drives();
         let active = self.tabs.now.active;
@@ -2764,6 +2774,7 @@ impl App {
 
     fn switch_hidden(&mut self) {
         self.show_hidden = !self.show_hidden;
+        self.counts.forget();
         self.refresh_where(|_| true);
     }
 
@@ -2860,6 +2871,7 @@ impl App {
             return;
         }
         self.typed.push(c);
+        self.controls.keys = true;
         let p = self.tabs.now.active;
         // On the Home page the items are known by their titles.
         let mut titles = Vec::new();
@@ -3066,6 +3078,10 @@ impl App {
     fn draw(&mut self, size: (u32, u32), dpi: f32) -> Result<bool> {
         let started = Instant::now();
         self.fit_path();
+        let mut counts: Vec<Vec<String>> = Vec::new();
+        for p in 0..self.tabs.now.panes.len() {
+            counts.push(self.home_counts(p));
+        }
         let active = self.tabs.now.pane();
         let here = active.here();
         let bar = match &self.edit {
@@ -3130,6 +3146,7 @@ impl App {
             rename: renaming.and_then(|r| r.scene(pane)),
             cut,
             widths: &pane.widths,
+            counts: std::mem::take(&mut counts[p]),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });
         let scene = Scene {
@@ -3180,6 +3197,22 @@ impl App {
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         renderer.present()
+    }
+
+    /// What the places on Home tell about themselves.
+    fn home_counts(&mut self, p: usize) -> Vec<String> {
+        let pane = &self.tabs.now.panes[p];
+        if *pane.here() != Location::Home || pane.loading {
+            return Vec::new();
+        }
+        let places = 0..pane.view.grid.groups[0].min(pane.view.items.len());
+        let paths: Vec<_> = places.map(|i| pane.item(i).map(|item| item.1)).collect();
+        let count = |path: Option<PathBuf>| path.and_then(|path| self.count(&path));
+        paths
+            .into_iter()
+            .map(count)
+            .map(Option::unwrap_or_default)
+            .collect()
     }
 
     /// How evenly the page moved the last times, not counting the touchpad, whose own pauses

@@ -196,6 +196,8 @@ pub struct PaneScene<'a> {
     pub rename: Option<RenameScene<'a>>,
     /// What was cut and waits to be put somewhere.
     pub cut: Option<&'a Cut>,
+    /// How many things are in the places on Home.
+    pub counts: Vec<String>,
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
@@ -1462,6 +1464,7 @@ impl Renderer {
         let own = prepared.own_icon.clone();
         let box_x = r.x + grid::CARD_PAD;
         let middle = (box_x + grid::CARD_BOX / 2.0, r.y + r.h / 2.0);
+        let is_place = matches!(what, What::Place(_));
         let place = self.theme.place;
         match &what {
             What::Place(path) => {
@@ -1483,13 +1486,22 @@ impl Renderer {
         }
         let x = box_x + grid::CARD_BOX + 11.0;
         let item = &self.texts[p].items[&i];
-        let below = item.folder.is_some();
+        let below = item.folder.is_some() || is_place;
         let lines = item.name.lines.max(1 + below as usize) as f32;
         let y = self.snap(r.y + (r.h - lines * CARD_LINE) / 2.0);
         if let Some((folder, _)) = &item.folder {
             // Its layout is as high as a row, with the text in the middle.
             let y = y + CARD_LINE - (ROW_HEIGHT - CARD_LINE) / 2.0;
             self.layout(folder, x, self.snap(y), self.theme.dim);
+        }
+        if let Some(count) = pane.counts.get(i).filter(|_| is_place) {
+            let line = Rect {
+                x,
+                y: self.snap(y + CARD_LINE),
+                w: r.x + r.w - x - grid::CARD_PAD,
+                h: CARD_LINE,
+            };
+            self.text(count, &self.cell_format, line, self.theme.dim);
         }
         (x, y)
     }
@@ -2204,7 +2216,7 @@ pub fn icon_of(
     (icon, own)
 }
 
-fn folded_extension(name: &[u16]) -> Vec<u16> {
+pub fn folded_extension(name: &[u16]) -> Vec<u16> {
     let mut out = Vec::new();
     sort::fold_into(listing::extension(name), &mut out);
     out

@@ -6,7 +6,8 @@ use std::path::Path;
 
 use windows::Win32::Foundation::{FILETIME, HANDLE, SYSTEMTIME};
 use windows::Win32::Globalization::{
-    DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS,
+    DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx,
+    TIME_NOSECONDS,
 };
 use windows::Win32::Graphics::Dxgi::{
     DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL,
@@ -131,6 +132,15 @@ pub fn since_launch() -> f64 {
 
 /// A date and time the way this PC writes them.
 pub fn date(modified: u64) -> String {
+    date_as(modified, DATE_SHORTDATE, " ")
+}
+
+/// The same with the names of the day and the month.
+pub fn long_date(modified: u64) -> String {
+    date_as(modified, DATE_LONGDATE, ", ")
+}
+
+fn date_as(modified: u64, how: ENUM_DATE_FORMATS_FLAGS, between: &str) -> String {
     if modified == 0 {
         return String::new();
     }
@@ -148,7 +158,7 @@ pub fn date(modified: u64) -> String {
         }
         GetDateFormatEx(
             PCWSTR::null(),
-            DATE_SHORTDATE,
+            how,
             Some(&local),
             PCWSTR::null(),
             Some(&mut day),
@@ -162,7 +172,7 @@ pub fn date(modified: u64) -> String {
             Some(&mut clock),
         );
     }
-    format!("{} {}", text(&day), text(&clock))
+    format!("{}{between}{}", text(&day), text(&clock))
 }
 
 /// The text before the zero that ends it.

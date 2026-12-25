@@ -213,6 +213,18 @@ impl Sidebar {
         places.find(|p| wide(p.path.as_os_str()) == path)
     }
 
+    /// The drive that something lies on.
+    pub fn drive_of(&self, path: &std::path::Path) -> Option<&Drive> {
+        let letter = crate::listing::Location::Folder(path.into()).drive()?;
+        let is = |d: &&Drive| {
+            d.root
+                .chars()
+                .next()
+                .is_some_and(|c| c.eq_ignore_ascii_case(&letter))
+        };
+        self.drives.iter().find(is)
+    }
+
     pub fn drive(&self, root: &[u16]) -> Option<&Drive> {
         self.drives
             .iter()

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use crate::grid::{LINE_HEIGHT, Rect};
+use crate::grid::Rect;
 use crate::listing;
 use crate::motion;
 use crate::sort;
@@ -60,13 +60,27 @@ pub fn clock(seconds: f64) -> String {
 
 // Places --------------------------------------------------------------------
 
-/// The space around everything in the pane.
-pub const PAD: f32 = 12.0;
-/// The type; size and dimensions; and the date.
-pub const FACTS: usize = 3;
-const FACTS_ABOVE: f32 = 6.0;
-const CONTENTS_ABOVE: f32 = 10.0;
-const PLAYER: f32 = 40.0;
+/// The space at the left and right of everything in the pane.
+pub const PAD: f32 = 16.0;
+const TOP: f32 = 14.0;
+const BOTTOM: f32 = 20.0;
+const GAP: f32 = 12.0;
+/// The name in the pane, for a line of it.
+pub const TITLE_LINE: f32 = 19.0;
+/// The part of a fact before its value, with the space between them.
+pub const LABEL: f32 = 94.0;
+/// A picture is never higher than this.
+const HIGHEST: f32 = 400.0;
+/// Nor does a name with many lines leave less than this for it.
+const LOWEST: f32 = 96.0;
+/// The icon of a file without a picture, and the space above and below it.
+pub const ICON: f32 = 110.0;
+const ICON_ROOM: f32 = 130.0;
+/// Pictures of several items, partly behind each other.
+const STACK: f32 = 150.0;
+/// The space between the border of a text and its letters.
+const TEXT_PAD: (f32, f32) = (12.0, 10.0);
+const PLAYER: f32 = 30.0;
 const VOLUME: f32 = 56.0;
 /// Below this width the volume can only be turned off and on.
 const VOLUME_FROM: f32 = 280.0;
@@ -78,6 +92,10 @@ pub const PAGE_GAP: f32 = 8.0;
 pub struct Parts {
     pub name: Rect,
     pub facts: Rect,
+    /// The border around a text, with its scrollbar.
+    pub frame: Rect,
+    /// The most room that a picture can have.
+    pub most: Rect,
     /// The picture, text, pages or video.
     pub contents: Rect,
     /// Plays or pauses, moves in the video, and tells the time; without height for other files.
@@ -98,36 +116,70 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     }
 }
 
-/// Divides the pane for a name of so many lines.
-pub fn parts(pane: Rect, lines: usize, player: bool) -> Parts {
+/// What is shown of a file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// Only what is known about it.
+    Nothing,
+    Icon,
+    Stack,
+    /// A picture of this size, or a video.
+    Picture(f32, f32),
+    /// These go on to the bottom of the pane, below the facts.
+    Text,
+    Pages,
+}
+
+/// Divides the pane for a name of so many lines and facts of this height. Pictures come first, and text and pages
+/// last, since they take all the room there is.
+pub fn parts(pane: Rect, lines: usize, facts: f32, shape: Shape, player: bool) -> Parts {
     let (x, w) = (pane.x + PAD, pane.w - 2.0 * PAD);
     let end = pane.y + pane.h;
-    // A very long name in a low window must not cover everything else.
-    let name = rect(x, pane.y + PAD, w, lines as f32 * LINE_HEIGHT);
-    let facts = rect(
-        x,
-        name.y + name.h + FACTS_ABOVE,
-        w,
-        FACTS as f32 * LINE_HEIGHT,
-    );
-    let top = facts.y + facts.h + CONTENTS_ABOVE;
-    let bar = if player { PLAYER } else { 0.0 };
-    let bottom = if player { end - bar } else { end - PAD };
-    let mut out = Parts {
-        name,
-        facts,
-        contents: rect(x, top.min(end), w, bottom - top),
-        ..Parts::default()
+    let title = lines as f32 * TITLE_LINE;
+    let bar = if player { PLAYER + GAP / 2.0 } else { 0.0 };
+    let mut out = Parts::default();
+    let mut y = pane.y + TOP;
+    let below = bar + GAP + title + GAP + facts + BOTTOM;
+    let most = (end - y - below).clamp(LOWEST, HIGHEST);
+    // In a very low window, what plays a video is still there.
+    out.most = rect(x, y, w, most.min(end - y - bar));
+    let height = match shape {
+        Shape::Picture(pw, ph) if pw > 0.0 && ph > 0.0 => {
+            let scale = (out.most.w / pw).min(out.most.h / ph).min(1.0);
+            Some((ph * scale).ceil())
+        }
+        Shape::Picture(..) | Shape::Icon => Some(ICON_ROOM),
+        Shape::Stack => Some(STACK),
+        Shape::Nothing | Shape::Text | Shape::Pages => None,
     };
-    if player && end - bar >= top {
-        let y = end - bar;
-        out.button = rect(x - 6.0, y + 4.0, 32.0, 32.0);
-        let volume = if pane.w >= VOLUME_FROM { VOLUME } else { 0.0 };
-        out.volume = rect(x + w - volume, y, volume, bar);
-        out.sound = rect(out.volume.x - 32.0, y + 4.0, 28.0, 32.0);
-        out.time = rect(out.sound.x - 82.0, y, 80.0, bar);
-        let left = out.button.x + out.button.w + 6.0;
-        out.seek = rect(left, y, out.time.x - 8.0 - left, bar);
+    if let Some(height) = height {
+        out.contents = rect(x, y, w, height.min(out.most.h));
+        y += out.contents.h;
+        if player {
+            y += GAP / 2.0;
+            out.button = rect(x, y, 32.0, PLAYER);
+            let volume = if pane.w >= VOLUME_FROM { VOLUME } else { 0.0 };
+            out.volume = rect(x + w - volume, y, volume, PLAYER);
+            out.sound = rect(out.volume.x - 32.0, y, 28.0, PLAYER);
+            out.time = rect(out.sound.x - 82.0, y, 80.0, PLAYER);
+            let left = out.button.x + out.button.w + 6.0;
+            out.seek = rect(left, y, out.time.x - 8.0 - left, PLAYER);
+            y += PLAYER;
+        }
+        y += GAP;
+    }
+    out.name = rect(x, y, w, title);
+    out.facts = rect(x, y + title + GAP, w, facts);
+    let top = (out.facts.y + facts + GAP).min(end);
+    match shape {
+        Shape::Text => {
+            out.frame = rect(x, top, w, end - GAP - top);
+            let (h, v) = TEXT_PAD;
+            let f = out.frame;
+            out.contents = rect(f.x + h, f.y + v, f.w - 2.0 * h, f.h - 2.0 * v);
+        }
+        Shape::Pages => out.contents = rect(x, top, w, end - GAP - top),
+        _ => {}
     }
     out
 }
@@ -482,23 +534,53 @@ mod tests {
             (200.0, 60.0),
         ] {
             for lines in [1, 3, 30] {
-                for player in [false, true] {
+                for (shape, player) in [
+                    (Shape::Nothing, false),
+                    (Shape::Icon, true),
+                    (Shape::Stack, false),
+                    (Shape::Picture(4000.0, 3000.0), false),
+                    (Shape::Picture(300.0, 9000.0), true),
+                    (Shape::Text, false),
+                    (Shape::Pages, false),
+                ] {
                     let pane = rect(500.0, 80.0, w, h);
-                    let p = parts(pane, lines, player);
-                    for r in [p.contents, p.button, p.time, p.seek, p.sound, p.volume] {
+                    let p = parts(pane, lines, 80.0, shape, player);
+                    for r in [
+                        p.contents, p.most, p.frame, p.button, p.time, p.seek, p.sound, p.volume,
+                    ] {
                         assert!(r.w >= 0.0 && r.h >= 0.0);
-                        if r.h > 0.0 {
-                            assert!(r.y >= 80.0 && r.y + r.h <= 80.0 + h, "{r:?}");
+                        if r.h > 0.0 && r.w > 0.0 {
+                            assert!(r.y >= 80.0 && r.y + r.h <= 80.0 + h, "{r:?} {shape:?}");
                             assert!(r.x >= 500.0 && r.x + r.w <= 500.0 + w, "{r:?}");
                         }
                     }
-                    if p.button.h > 0.0 {
+                    assert_eq!(p.button.h > 0.0, player);
+                    if player {
                         assert!(p.contents.y + p.contents.h <= p.button.y);
                         assert!(p.seek.x + p.seek.w <= p.time.x || p.seek.w == 0.0);
+                        assert!(p.name.y >= p.button.y + p.button.h);
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn pictures_come_first_and_texts_last() {
+        let pane = rect(0.0, 100.0, 332.0, 700.0);
+        let p = parts(pane, 2, 100.0, Shape::Picture(3000.0, 2000.0), false);
+        assert_eq!((p.contents.y, p.contents.h), (114.0, 200.0));
+        assert_eq!(p.name, rect(16.0, 326.0, 300.0, 38.0));
+        assert_eq!(p.facts.y, 376.0);
+        // Small ones are not made larger, and high ones leave room for the rest.
+        let p = parts(pane, 2, 100.0, Shape::Picture(48.0, 32.0), false);
+        assert_eq!(p.contents.h, 32.0);
+        let p = parts(pane, 2, 100.0, Shape::Picture(100.0, 900.0), false);
+        assert_eq!(p.contents.h, 400.0);
+        let p = parts(pane, 2, 100.0, Shape::Text, false);
+        assert_eq!(p.name.y, 114.0);
+        assert!(p.contents.y > p.frame.y && p.frame.y > p.facts.y + p.facts.h);
+        assert_eq!(p.frame.y + p.frame.h, 788.0);
     }
 
     #[test]

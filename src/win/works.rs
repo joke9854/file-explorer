@@ -472,6 +472,7 @@ impl App {
     /// Whatever is open would keep Windows from renaming or deleting it.
     fn let_go_of(&mut self, sources: &[Vec<u16>]) -> Vec<LetGo> {
         let mut waits: Vec<LetGo> = Vec::new();
+        self.counts.stop();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))
@@ -565,6 +566,7 @@ impl App {
             until: Instant::now() + EXPECTED,
         });
         if !done.changes.is_empty() {
+            self.counts.forget();
             self.refresh_where(super::pane::Pane::unwatched);
             self.drives_asked = None;
             self.ask_drives();
