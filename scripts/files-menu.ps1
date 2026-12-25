@@ -103,7 +103,7 @@ function Choose($name) {
     Check $false "there is no '$name' among: $((Names) -join ' | ')"
     Press 0x1B
 }
-# Menus do not listen to the keys of SendKeys, only to those of a keyboard.
+# A key that is down for a moment, as on a keyboard.
 function Press($key) {
     [Native.Mouse]::keybd_event($key, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 40
@@ -130,6 +130,7 @@ foreach ($n in 'Cut', 'Copy', 'Delete', 'Rename', 'Properties') { Check (@($name
 Check ((Makers).Count -eq 1) 'it is made by another process'
 Makers | ForEach-Object { "That takes $([int]((Get-Process -Id $_.ProcessId).PrivateMemorySize64 / 1MB)) MB of memory" }
 Press 0x1B
+Check (@(Menus).Count -eq 0) 'Esc closes this one too'
 Start-Sleep 1
 [Front]::Tell()
 Check (@(Menus).Count -eq 0 -and (Look $play) -eq $all) 'Esc closes it and changes nothing'
@@ -187,6 +188,7 @@ Right 'empty' 'the menu of the folder itself'
 Shot 'menu-inside'
 "The folder itself: $((Names) -join ' | ')"
 Press 0x1B
+Check (@(Menus).Count -eq 0) 'Esc closes this one too'
 Right 'banana' 'for copying again'
 Choose 'Copy'
 Until { (Copied) -eq 'banana.txt' } 'copied again'
@@ -263,6 +265,7 @@ Start-Sleep 1
 Check (-not $app.HasExited -and @(Menus).Count -eq 0) 'the window goes on when the other process ends'
 Right 'apple' 'a new one takes its place'
 Press 0x1B
+Check (@(Menus).Count -eq 0) 'Esc closes this one too'
 Start-Sleep -Milliseconds 500
 Stop-App 'at the end'
 # A menu that is open must not outlive the window.

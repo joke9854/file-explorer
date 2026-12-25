@@ -86,6 +86,7 @@ safety rules. Read it first, and keep it up to date when something is decided or
 - Dragging has a loop of its own inside Windows, and asking for what is dragged can let messages through. So `dropping.rs` asks Windows outside of `with_app`, and nothing else may.
 - The process for the right-click menu must never be ended while an entry runs in it, and must not get into a job object: programs that were started from the menu would end with it.
 - `Item` paths that are not `guard::exact` must not reach the shell: Windows would take another file for them.
+- A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` in `maker.rs` sets that right.
 - On GitHub the console that runs the job lies beside our window. A click there stops the whole job without a word, so tests click through `Button` in `files-shared.ps1`, which looks first.
 - Wine cannot drag files out of our window (`BindToHandler` and `SHDoDragDrop` are missing there). Dragging is tested by `scripts/files-drag.ps1`.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.

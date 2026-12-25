@@ -404,6 +404,7 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
         // Otherwise the menu gets no keys, and a click elsewhere does not close it.
         let before = GetForegroundWindow();
         let _ = SetForegroundWindow(owner);
+        forget_released_keys();
         FILLER.set(Some(menu.from.clone()));
         UP.set(true);
         let how = TPM_RETURNCMD | TPM_RIGHTBUTTON;
@@ -461,6 +462,23 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
         } else {
             out.tell(MenuTell::Closed(ticket));
         }
+    }
+}
+
+/// This process starts while the right button is down, and the window hears of its release, not we. Windows would
+/// take it for down still, and a menu ignores all keys and the first click until the button is up.
+fn forget_released_keys() {
+    let mut keys = [0u8; 256];
+    unsafe {
+        if GetKeyboardState(&mut keys).is_err() {
+            return;
+        }
+        for (key, state) in keys.iter_mut().enumerate() {
+            if GetAsyncKeyState(key as i32) >= 0 {
+                *state &= 0x7F;
+            }
+        }
+        let _ = SetKeyboardState(&keys);
     }
 }
 
