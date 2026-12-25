@@ -41,6 +41,8 @@ $before = Snapshot
 
 . "$PSScriptRoot/window.ps1"
 Start-App "`"$names`""
+# Every place that is clicked is for a window of this size.
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Start-Sleep 3
 Expect 'names' 'start'
 Send '^i'
