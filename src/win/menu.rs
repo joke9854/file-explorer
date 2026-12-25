@@ -164,7 +164,7 @@ impl App {
         let Some(Hit::Pane(p, on)) = hit else { return };
         if !matches!(
             on,
-            On::Item(_) | On::Folder(_) | On::Empty | On::StateButton
+            On::Item(_) | On::Star(_) | On::Folder(_) | On::Empty | On::StateButton
         ) {
             return;
         }
@@ -175,7 +175,7 @@ impl App {
         self.activate(p);
         let view = &mut self.tabs.now.panes[p].view;
         match on {
-            On::Item(i) | On::Folder(i) if !view.is_selected(i) => {
+            On::Item(i) | On::Star(i) | On::Folder(i) if !view.is_selected(i) => {
                 view.select(Some(i));
                 self.selection_changed(p, true);
             }

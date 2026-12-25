@@ -1101,7 +1101,16 @@ impl Pane {
             let grid = &self.view.grid;
             let item = grid.hit(x - items.x, y - items.y, self.view.scroll);
             return Some(match item.filter(|_| !self.loading) {
-                Some(i) => On::Item(i),
+                Some(i) => {
+                    let tile = grid.tile(i, self.view.scroll);
+                    let star = grid.star(tile, frame::names_end(&self.columns()));
+                    let on_star = star.contains(x - items.x, y - items.y);
+                    if on_star && can_be_pinned(self.view.items.kind(i)) {
+                        On::Star(i)
+                    } else {
+                        On::Item(i)
+                    }
+                }
                 None => On::Empty,
             });
         }

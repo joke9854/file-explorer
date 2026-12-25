@@ -1009,7 +1009,10 @@ impl App {
                     }
                     // Twice in a row, a button for files counts once: nothing may be deleted or pasted twice.
                     Some(Hit::Tool(_) | Hit::Entry(_) | Hit::NoticeButton) => self.pressed = None,
-                    Some(Hit::Pane(_, On::Close | On::StateButton | On::NoteButton)) => {
+                    Some(Hit::Pane(
+                        _,
+                        On::Star(_) | On::Close | On::StateButton | On::NoteButton,
+                    )) => {
                         self.pressed = None;
                     }
                     Some(Hit::Divider) => {
@@ -2039,7 +2042,7 @@ impl App {
             let (x, y) = self.to_view(p);
             let on_item = |hit: &Hit| {
                 let Hit::Pane(_, on) = hit else { return false };
-                matches!(on, On::Item(_) | On::Folder(_))
+                on.item().is_some()
             };
             let hit = self.hit(x, y);
             let hit = hit.filter(|hit| !(self.scrolling && on_item(hit)));
@@ -2298,7 +2301,7 @@ impl App {
             On::Empty if !pane.loading => {
                 self.press_empty(p, x, y);
             }
-            On::Empty | On::Column(_) | On::Title | On::Close => {}
+            On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Close => {}
             On::Note | On::NoteButton | On::StateButton => {}
         }
     }
@@ -2443,11 +2446,7 @@ impl App {
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
         if let Some(Hit::Pane(p, on)) = self.hit(x, y).filter(|_| steps != 0) {
-            let at = match on {
-                On::Item(i) | On::Folder(i) => Some(i),
-                _ => None,
-            };
-            self.zoom(p, steps, at);
+            self.zoom(p, steps, on.item());
         }
     }
 
@@ -3150,6 +3149,7 @@ impl App {
             rename: renaming.and_then(|r| r.scene(pane)),
             cut,
             widths: &pane.widths,
+            star: self.star_of(p),
             counts: std::mem::take(&mut counts[p]),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });

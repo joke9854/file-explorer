@@ -119,9 +119,9 @@ Start-Sleep 1
 Lift 'apple'
 Upon 'Alpha' 1000
 Shot 'drag-panel'
-Over 400 169 1000
+Over 400 139 1000
 Shot 'drag-panel-deeper'
-Over 540 169
+Over 540 139
 Shot 'drag-panel-deepest'
 LetGo
 Until { Test-Path "$play\Alpha\One\Deep\apple.txt" } 'moved to a folder two panels deep'

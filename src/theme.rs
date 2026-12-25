@@ -69,6 +69,8 @@ pub struct Theme {
     /// The icon of either.
     pub on_icon: u32,
     pub on_place: u32,
+    /// The star of a favourite.
+    pub star: u32,
     pub selected: u32,
     pub selected_hover: u32,
     pub selected_line: u32,
@@ -185,6 +187,7 @@ impl Theme {
             place: mix(accent, 0xFFFFFF, 0.8),
             on_icon: mix(accent, 0xFFFFFF, 0.8),
             on_place: mix(accent, 0xFFFFFF, 0.8),
+            star: 0xF2C14E,
             bad: 0xFF99A4,
             edge: (0xFFFFFF, 0.2),
             shadow: 0.45,
@@ -237,6 +240,7 @@ impl Theme {
             place: accent,
             on_icon: accent,
             on_place: accent,
+            star: 0xA86A00,
             bad: 0xC42B1C,
             edge: (0, 0.14),
             shadow: 0.2,
@@ -284,6 +288,7 @@ impl Theme {
             place: c.text,
             on_icon: c.on_selected,
             on_place: c.on_selected,
+            star: c.selected,
             bad: c.link,
             edge: (c.text, 1.0),
             shadow: 0.0,

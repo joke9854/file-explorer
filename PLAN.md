@@ -754,6 +754,7 @@ Chosen by the person. The order is not fixed. "Glint" and "Cajonera" say whose w
 | **Color tags** | Kept with the file itself, so that they survive renaming, moving and other programs. USB sticks often cannot keep them that way and need a small hidden file in the folder. OneDrive and Dropbox do not carry them to other PCs; that has to be said | Glint's "marks" |
 | **Folder sizes** | Counted when asked for, by workers of low priority | |
 | **Instant folder sizes** | Only as an option, off by default: it needs a service in the background with administrator rights that keeps a list of all files. Glint reports 168 MB for a drive with 3 million files. The same list would make searching a whole drive instant | Glint's instant search |
+| **Results by kind** | All, folders, pictures, videos and so on, above the results of a search. They are in the approved model; where they go is still to be asked | The model |
 | **Photo timeline** | Much later. The pictures of a folder uncropped, by date, with a bar to jump to a month or year | Cajonera's Photos view |
 
 ## Not in version 1

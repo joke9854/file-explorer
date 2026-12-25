@@ -57,7 +57,7 @@ $list = [Windows.Forms.Clipboard]::GetFileDropList()
 Check (($list | Split-Path -Leaf) -join ',' -eq 'folder,banana.txt') "a click and one with Ctrl: $list"
 Point 900 420
 Button 2
-foreach ($p in @(880, 400), @(800, 340), @(740, 300), @(690, 260)) { Point $p[0] $p[1] }
+foreach ($p in @(880, 400), @(800, 340), @(740, 260), @(690, 200)) { Point $p[0] $p[1] }
 Shot 'files-frame'
 Button 4
 Start-Sleep -Milliseconds 400

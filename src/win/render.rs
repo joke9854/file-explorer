@@ -109,6 +109,8 @@ pub enum On {
     /// The line at the right of a column's title.
     Line(Column),
     Item(usize),
+    /// The star of an item, which makes it a favourite.
+    Star(usize),
     /// The name of the folder that a result is in.
     Folder(usize),
     /// Beside the items.
@@ -119,6 +121,16 @@ pub enum On {
     NoteButton,
     /// The button of what is said in place of files.
     StateButton,
+}
+
+impl On {
+    /// The item that something belongs to.
+    pub fn item(self) -> Option<usize> {
+        match self {
+            On::Item(i) | On::Star(i) | On::Folder(i) => Some(i),
+            _ => None,
+        }
+    }
 }
 
 pub enum PathBar<'a> {
@@ -199,6 +211,8 @@ pub struct PaneScene<'a> {
     pub rename: Option<RenameScene<'a>>,
     /// What was cut and waits to be put somewhere.
     pub cut: Option<&'a Cut>,
+    /// Whether the item below the mouse is a favourite; none if it cannot be one.
+    pub star: Option<bool>,
     /// How many things are in the places on Home.
     pub counts: Vec<String>,
     pub widths: &'a Widths,
@@ -2053,7 +2067,7 @@ impl Renderer {
                 on_top = Some((i, r));
                 continue;
             }
-            let hot = matches!(pane.hover, Some(On::Item(h) | On::Folder(h)) if h == i);
+            let hot = pane.hover.and_then(On::item) == Some(i);
             let mut rgb = t.text;
             if selected {
                 rgb = self.mark(pane, r, round, hot);
@@ -2068,6 +2082,7 @@ impl Renderer {
             if view.grid.below {
                 self.folder(p, pane, i, r);
             }
+            self.star(p, pane, i, r);
         }
         if view.grid.hint {
             let mut r = view.grid.hint_place(scroll);
@@ -2102,6 +2117,7 @@ impl Renderer {
             if view.grid.below {
                 self.folder(p, pane, i, place(i));
             }
+            self.star(p, pane, i, place(i));
         }
         if let Some(rename) = &pane.rename {
             self.name_field(pane, rename, place(rename.i))?;
@@ -2294,6 +2310,53 @@ impl Renderer {
     }
 
     /// A line of one unit inside the edge of a shape with round corners.
+    /// The star of the item below the mouse, filled when that is a favourite.
+    fn star(&self, p: usize, pane: &PaneScene, i: usize, tile: Rect) {
+        let here = pane.rename.is_none() && pane.hover.and_then(On::item) == Some(i);
+        let Some(on) = pane.star.filter(|_| here) else {
+            return;
+        };
+        let t = &self.theme;
+        let names = pane.area.items.x + frame::names_end(&self.texts[p].shape.1);
+        let r = pane.view.grid.star(tile, names);
+        // It may lie on a picture or on the end of a name.
+        let hot = pane.hover == Some(On::Star(i));
+        self.round(r, 5.0, t.menu);
+        if hot {
+            self.outline_round(r, 5.0, if t.contrast { t.selected } else { t.menu_line });
+        }
+        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + 0.5);
+        let points: Vec<_> = star_points().map(|(a, b)| (x + a, y + b)).collect();
+        if on {
+            self.fill_star(&points, t.star);
+        }
+        let rgb = match (on, hot) {
+            (true, _) => t.star,
+            (_, true) => t.text,
+            _ => t.dim,
+        };
+        self.stroke(&points, rgb, 1.1);
+    }
+
+    fn fill_star(&self, points: &[(f32, f32)], rgb: u32) {
+        let at = |p: &(f32, f32)| Vector2 { x: p.0, y: p.1 };
+        let filled = || -> Result<()> {
+            unsafe {
+                let shape = self.context.GetFactory()?.CreatePathGeometry()?;
+                let outline = shape.Open()?;
+                outline.BeginFigure(at(&points[0]), D2D1_FIGURE_BEGIN_FILLED);
+                points[1..].iter().for_each(|p| outline.AddLine(at(p)));
+                outline.EndFigure(D2D1_FIGURE_END_CLOSED);
+                outline.Close()?;
+                self.brush.SetColor(&color(rgb));
+                self.context.FillGeometry(&shape, &self.brush, None);
+            }
+            Ok(())
+        };
+        // Without it, the outline still has the colour.
+        let _ = filled();
+    }
+
     /// The ground of what the mouse is on, among the files. Gives the colour of its text. Contrast themes have no softer
     /// colour than that of what is selected, so there it is only a line around it.
     fn hovered(&self, r: Rect, radius: f32) -> u32 {
@@ -2351,7 +2414,16 @@ fn fonts(write: &IDWriteFactory) -> (PCWSTR, PCWSTR) {
 
 /// Between the lines of a card on Home.
 const CARD_LINE: f32 = 17.0;
-const NO_FAVOURITES: &str = "No favourites yet. To add one, select a file or folder and press Ctrl+D, or choose Add to favourites in the menu with the three dots.";
+const NO_FAVOURITES: &str = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.";
+
+fn star_points() -> impl Iterator<Item = (f32, f32)> {
+    const SIZE: f32 = 6.5;
+    (0..=10).map(|n| {
+        let size = if n % 2 == 0 { SIZE } else { SIZE * 0.42 };
+        let angle = n as f32 * std::f32::consts::PI / 5.0;
+        (size * angle.sin(), -size * angle.cos())
+    })
+}
 
 /// Drives show their own name rather than just the letter, and in the grid their free space.
 /// The usual folders have a name in the user's language.

@@ -395,6 +395,7 @@ impl App {
             }
             Hit::Pane(p, On::NoteButton) => self.search_button(p),
             Hit::Pane(p, On::Folder(i)) => self.open_folder_of(p, i),
+            Hit::Pane(p, On::Star(i)) => self.pin(p, i),
             Hit::Pane(p, On::Column(c)) => self.sort_by(p, c),
             Hit::Pane(p, On::StateButton) => self.state_button(p),
             Hit::Title(Part::New) => {
@@ -561,9 +562,29 @@ impl App {
 
     /// Adds something to the favourites, or takes it off.
     pub fn pin_chosen(&mut self) {
-        let Some((path, folder, _)) = self.pinned() else {
-            return;
+        if let Some((path, folder, _)) = self.pinned() {
+            self.toggle_favourite(path, folder);
+        }
+    }
+
+    /// The same for the item whose star was clicked.
+    fn pin(&mut self, p: usize, i: usize) {
+        if let Some((kind, path)) = self.tabs.now.panes[p].item(i) {
+            self.toggle_favourite(listing::wide(path.as_os_str()), !kind.is_file());
+        }
+    }
+
+    /// Whether what the mouse is on in this pane is a favourite, if it can be one.
+    pub fn star_of(&self, p: usize) -> Option<bool> {
+        let Some(Hit::Pane(q, on)) = self.hover else {
+            return None;
         };
+        let (kind, path) = self.tabs.now.panes[p].item(on.item().filter(|_| p == q)?)?;
+        let path = listing::wide(path.as_os_str());
+        pane::can_be_pinned(kind).then(|| favourites::contains(&self.sidebar.favourites, &path))
+    }
+
+    fn toggle_favourite(&mut self, path: Vec<u16>, folder: bool) {
         favourites::toggle(&mut self.sidebar.favourites, path, folder);
         for p in 0..self.tabs.now.panes.len() {
             self.items_replaced(p);
@@ -940,6 +961,10 @@ impl App {
             Hit::SearchCross => ("End the search", "Esc"),
             Hit::Title(Part::New) => ("New tab", "Ctrl+T"),
             Hit::Title(Part::Cross(_)) => ("Close this tab", "Ctrl+W"),
+            Hit::Pane(p, On::Star(_)) => match self.star_of(p)? {
+                true => (UNPIN, "Ctrl+D"),
+                false => (PIN, "Ctrl+D"),
+            },
             Hit::Pane(_, On::Close) => ("Close this pane", "Ctrl+P"),
             Hit::View(false) => ("Grid", "Ctrl+G"),
             Hit::View(true) => ("List", "Ctrl+G"),

@@ -127,7 +127,7 @@ function At-Mouse($name, $dpi) {
     foreach ($try in 1..2) {
         $by = $dpi / 96
         # High up in its tile. Windows moves a menu up that would not fit above the taskbar, and at 125% it only just fits.
-        Point ($at.folder[0] * $by) (158 * $by)
+        Point ($at.folder[0] * $by) (132 * $by)
         [long] $spot = 0
         [Native.Under]::GetCursorPos([ref]$spot) | Out-Null
         $x, $y = ($spot -band 0xFFFFFFFFL), ($spot -shr 32)
@@ -148,8 +148,7 @@ function Scale($on, $dpi) {
     [Native.Screen]::SystemParametersInfoW(0x9F, $on, 0, 1) | Out-Null
     Start-Sleep 3
     Check ([Native.Screen]::GetDpiForWindow((Window)) -eq $dpi) "the screen has $dpi dots per inch"
-    # At 125% the window goes up a little, or the menu would not fit below the first items.
-    [Native.Mouse]::MoveWindow((Window), 4, $(if ($dpi -gt 96) { -44 } else { 4 }), 1000, 700, $true) | Out-Null
+    [Native.Mouse]::MoveWindow((Window), 4, 4, 1000, 700, $true) | Out-Null
     Start-Sleep 1
 }
 function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'file-explorer.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }

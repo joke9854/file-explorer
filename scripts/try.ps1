@@ -439,7 +439,7 @@ Start-App ''
 Expect 'Home' 'a damaged file means the usual start'
 Stop-App 'after a damaged file'
 
-# Favourites, pinned with the key and from the menu, and shown on the Home page.
+# Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
 function Favourites { @((Get-Content $settings) -match '^favourite ') }
 Remove-Item $settings
 Start-App "`"$names`""
@@ -449,9 +449,17 @@ Send '^d'
 Send 'projects'
 Send '^d'
 Click 270 200
+Point 308 140
+Start-Sleep 1
+Shot 'star'
+Click 308 140
 Click 335 97
 Shot 'favourite-menu'
+# It was one, thanks to the star. The menu takes it off, and the star brings it back.
 Click 410 136
+Point 270 200
+Shot 'star-off'
+Click 308 140
 Send '{ESC}'
 Send '%{HOME}'
 Expect 'Home' 'to the favourites'
@@ -1250,6 +1258,16 @@ if ($dpi -ne 96) {
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Start-Sleep 2
     Shot 'sharp-125'
+    GoTo $names 'names'
+    Send 'quart'
+    Start-Sleep 1
+    Shot 'look-125'
+    Send '%p'
+    Send '^p'
+    Send '%{HOME}'
+    Start-Sleep 1
+    Shot 'look-125-two-panes'
+    Send '^p'
     [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
     Start-Sleep 3
     Check ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 96) 'back at the usual scaling'
@@ -1347,15 +1365,35 @@ Stop-App 'after changing the look of Windows'
 if ($null -ne $lookBefore) { Choose-Look $lookBefore }
 foreach ($look in 'light', 'contrast') {
     $env:FILE_EXPLORER_LOOK = $look
-    Start-App "`"$pane`""
+    Start-App "`"$names`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
-    Pick 'photo'
-    Send '%p'
-    Start-Sleep 2
+    [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+    Send 'projects'
+    Point 377 200
+    Start-Sleep 1.6
+    Shot "look-$look-grid"
     Click 335 97
-    Shot "look-$look-pane"
+    Shot "look-$look-menu"
     Send '{ESC}'
+    Send '^g'
+    Shot "look-$look-list"
+    Send 'quart'
+    Send '{F2}'
+    Start-Sleep -Milliseconds 300
+    Shot "look-$look-rename"
+    Send '{ESC}'
+    Send '^g'
+    Send '^p'
+    GoTo $pane 'pane'
+    Start-Sleep 1
+    Shot "look-$look-two-panes"
+    Send '^p'
     Send '%p'
+    foreach ($n in 'photo', 'text') { Pick $n; Start-Sleep 2; Shot "look-$look-$n" }
+    Send '%p'
+    Send '%{HOME}'
+    Start-Sleep 1
+    Shot "look-$look-home"
     Stop-App "after the look $look"
 }
 $env:FILE_EXPLORER_LOOK = 'dark'

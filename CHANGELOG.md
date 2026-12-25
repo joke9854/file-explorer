@@ -15,6 +15,7 @@ The code in brackets is the commit it was built from.
   right you switch between grid and list, and a slider makes the pictures larger.
 - Rest the mouse on a file for a second and a small card shows its full name, size, date and folder. For a folder it also says how many items are in it.
 - The preview shows the picture first, with the name and what is known below it. It also tells about folders, and about several selected items together.
+- The star of a favourite is still in the corner of an item, now only while the mouse is on it.
 - Home shows your folders with the number of items in them, and your favourites.
 - After copying, moving, renaming or deleting, a message at the bottom right says what was done, with a button to undo it.
 - Everything can be reached with the keys: F10 goes to the row of buttons, and with one pane Tab goes on to the next part of the window. The arrows move

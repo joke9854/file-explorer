@@ -36,7 +36,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+Enter, or a click on the folder of a result | Open the folder that a result is in |
 | Ctrl+G, or the two buttons at the bottom right | Switch between grid and list |
 | Ctrl and the mouse wheel, or Ctrl and + or -, or the slider at the bottom right | Larger or smaller tiles; below the smallest is the list |
-| Ctrl+D, or the menu with three dots | Add to the favourites on the Home page, or take off |
+| Ctrl+D, a click on the star of an item, or the menu with three dots | Add to the favourites on the Home page, or take off |
 | Alt+1, 2, 3, 4, or the button with two arrows, or a click on a column title | Sort by name, date, type or size; again to reverse |
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close tab, open the last closed one again |

@@ -40,6 +40,8 @@ pub const CARD_PAD: f32 = 10.0;
 /// The icon of a card, in the middle of a box.
 pub const CARD_ICON: f32 = 28.0;
 pub const CARD_BOX: f32 = 40.0;
+/// The star of an item, which makes it a favourite.
+const STAR: f32 = 22.0;
 /// How wide a hint is in one line, with something to spare. It gets more lines in a narrow window.
 const HINT_WIDTH: f32 = 700.0;
 
@@ -318,6 +320,22 @@ impl Grid {
         let titles = if self.cards { self.title_step() } else { 0.0 };
         let row = |y: f64| ((y - self.top() as f64) / self.step() as f64).max(0.0);
         row(y - titles as f64).floor() as usize..row(end).ceil() as usize
+    }
+
+    /// Where the star of an item can be clicked: in the corner of its tile, or at the end of its
+    /// name in the list, where the column of names ends at `names`.
+    pub fn star(&self, tile: Rect, names: f32) -> Rect {
+        let (x, y) = if self.rows_only() {
+            (names - STAR - 4.0, tile.y + (tile.h - STAR) / 2.0)
+        } else {
+            (tile.x + tile.w - STAR - 4.0, tile.y + 4.0)
+        };
+        Rect {
+            x,
+            y,
+            w: STAR,
+            h: STAR,
+        }
     }
 
     pub fn visible(&self, scroll: f64) -> Range<usize> {
