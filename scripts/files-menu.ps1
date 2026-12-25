@@ -101,7 +101,14 @@ function Choose($name) {
         Start-Sleep -Milliseconds 100
     }
     Check $false "there is no '$name' among: $((Names) -join ' | ')"
-    Send '{ESC}'
+    Press 0x1B
+}
+# Menus do not listen to the keys of SendKeys, only to those of a keyboard.
+function Press($key) {
+    [Native.Mouse]::keybd_event($key, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+    [Native.Mouse]::keybd_event($key, 0, 2, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 400
 }
 function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'file-explorer.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }
 function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
@@ -122,7 +129,7 @@ $names = Names
 foreach ($n in 'Cut', 'Copy', 'Delete', 'Rename', 'Properties') { Check (@($names | Where-Object { $_ -like "$n*" }).Count -gt 0) "it has '$n'" }
 Check ((Makers).Count -eq 1) 'it is made by another process'
 Makers | ForEach-Object { "That takes $([int]((Get-Process -Id $_.ProcessId).PrivateMemorySize64 / 1MB)) MB of memory" }
-Send '{ESC}'
+Press 0x1B
 Start-Sleep 1
 [Front]::Tell()
 Check (@(Menus).Count -eq 0 -and (Look $play) -eq $all) 'Esc closes it and changes nothing'
@@ -179,7 +186,7 @@ Check ((Look $play) -eq $all) 'which moves nothing yet'
 Right 'empty' 'the menu of the folder itself'
 Shot 'menu-inside'
 "The folder itself: $((Names) -join ' | ')"
-Send '{ESC}'
+Press 0x1B
 Right 'banana' 'for copying again'
 Choose 'Copy'
 Until { (Copied) -eq 'banana.txt' } 'copied again'
@@ -218,6 +225,23 @@ Expect 'folder' 'a folder opens in our window'
 Send '%{LEFT}'
 Expect 'play' 'back again'
 
+Right 'folder' 'for choosing with keys'
+Press 0x28
+Press 0x0D
+Expect 'folder' 'the first entry, chosen with the keyboard'
+Send '%{LEFT}'
+Expect 'play' 'back once more'
+Right 'empty' 'for a new text'
+Choose 'New'
+Start-Sleep 1
+Choose 'Text Document'
+Until { Test-Path "$play\New Text Document.txt" } 'Windows makes a new text'
+Start-Sleep 1
+Shot 'menu-new-text'
+Remove-Item "$play\New Text Document.txt"
+Same $play $all 'all is as it was'
+Start-Sleep 1
+
 # An entry of Windows, with a window that has to stay.
 Right 'apple' 'for the properties'
 Choose 'Properties'
@@ -238,7 +262,7 @@ Makers | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep 1
 Check (-not $app.HasExited -and @(Menus).Count -eq 0) 'the window goes on when the other process ends'
 Right 'apple' 'a new one takes its place'
-Send '{ESC}'
+Press 0x1B
 Start-Sleep -Milliseconds 500
 Stop-App 'at the end'
 # A menu that is open must not outlive the window.
