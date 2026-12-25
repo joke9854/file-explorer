@@ -172,6 +172,8 @@ pub struct Scene<'a> {
     pub card: Option<CardScene<'a>>,
     /// A message to the person, with a button.
     pub notice: Option<(&'a str, Option<&'static str>)>,
+    /// How far the menu and the message have appeared, from 0 to 1.
+    pub appeared: [f32; 2],
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
 }
@@ -1166,6 +1168,37 @@ impl Renderer {
         m.widthIncludingTrailingWhitespace
     }
 
+    /// Draws something as far as it has appeared, a little beside its place until it is there.
+    fn appearing<T>(&mut self, seen: f32, from: f32, draw: impl FnOnce(&mut Self) -> T) -> T {
+        if seen >= 1.0 {
+            return draw(self);
+        }
+        let everywhere = D2D_RECT_F {
+            left: -1e6,
+            top: -1e6,
+            right: 1e6,
+            bottom: 1e6,
+        };
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: everywhere,
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+            maskTransform: Matrix3x2::identity(),
+            opacity: seen,
+            ..Default::default()
+        };
+        unsafe {
+            self.context.SetTransform(&Matrix3x2 {
+                m32: from * (1.0 - seen),
+                ..Matrix3x2::identity()
+            });
+            self.context.PushLayer(&layer, None);
+            let out = draw(self);
+            self.context.PopLayer();
+            self.context.SetTransform(&Matrix3x2::identity());
+            out
+        }
+    }
+
     pub fn draw(&mut self, scene: &Scene) -> Result<()> {
         unsafe {
             self.context.BeginDraw();
@@ -1193,9 +1226,12 @@ impl Renderer {
                 self.ring(r);
             }
             self.path_problem(scene);
-            let said = self.name_problem(scene).and(self.notice(scene));
+            let [menu_seen, notice_seen] = scene.appeared;
+            let said = self.name_problem(scene);
+            // A message rises to its place, and a menu comes down to it.
+            let said = said.and(self.appearing(notice_seen, 4.0, |r| r.notice(scene)));
             if let Some(menu) = scene.menu {
-                self.menu(menu);
+                self.appearing(menu_seen, -4.0, |r| r.menu(menu));
             }
             let tip = self.card(scene).and(self.tip(scene));
             let said = said.and(self.held(scene));

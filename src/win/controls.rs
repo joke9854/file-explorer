@@ -1,5 +1,7 @@
 //! Our own buttons and menus: what can be used now, what a click or a key on them does, and what is said about them.
 
+use std::time::Instant;
+
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -23,6 +25,9 @@ pub const TIMER_LOOK: usize = 20;
 const LOOK_AGAIN: u32 = 300;
 /// How long the mouse rests on a file before what is known about it is shown.
 const CARD_AFTER: u32 = 1000;
+/// Draws the steps in which menus and messages appear.
+pub const TIMER_APPEAR: usize = 21;
+const APPEARS_IN: f32 = 0.15;
 
 #[derive(Default)]
 pub struct Controls {
@@ -41,6 +46,15 @@ pub struct Controls {
     pub sliding: bool,
     pub tip: Option<Tip>,
     pub card: Option<Card>,
+    /// When the menu and the message appeared, for as long as they do.
+    appeared: [Option<Instant>; 2],
+}
+
+/// What appears softly.
+#[derive(Clone, Copy)]
+pub enum Fresh {
+    Menu,
+    Notice,
 }
 
 pub struct Tip {
@@ -79,6 +93,15 @@ impl Controls {
 
     pub fn theme(&self) -> Theme {
         Theme::new(&self.look)
+    }
+
+    /// How far the menu and the message have appeared, from 0 to 1.
+    pub fn appeared(&self) -> [f32; 2] {
+        self.appeared.map(|since| {
+            let part = since.map_or(1.0, |t| t.elapsed().as_secs_f32() / APPEARS_IN);
+            // Fast at first, then slower.
+            1.0 - (1.0 - part.min(1.0)).powi(2)
+        })
     }
 
     pub fn tip_scene(&self) -> Option<TipScene<'_>> {
@@ -444,6 +467,25 @@ impl App {
             ..Rect::default()
         };
         self.controls.menu = Some(Menu::new(tool, rows, button, text, key, window));
+        self.appears(Fresh::Menu);
+        self.redraw();
+    }
+
+    /// Lets something appear softly, unless animations are turned off in Windows.
+    pub fn appears(&mut self, what: Fresh) {
+        if !self.controls.look.still {
+            self.controls.appeared[what as usize] = Some(Instant::now());
+            unsafe { SetTimer(Some(self.hwnd), TIMER_APPEAR, 15, None) };
+        }
+    }
+
+    pub fn appear_step(&mut self) {
+        for since in &mut self.controls.appeared {
+            *since = since.filter(|t| t.elapsed().as_secs_f32() < APPEARS_IN);
+        }
+        if self.controls.appeared == [None; 2] {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_APPEAR) };
+        }
         self.redraw();
     }
 

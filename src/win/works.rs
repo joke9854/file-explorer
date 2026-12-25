@@ -10,6 +10,7 @@ use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockR
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, w};
 
+use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, shell};
 use file_explorer::guard::{self, Steps};
@@ -194,6 +195,9 @@ impl Works {
 
 impl App {
     pub fn notify(&mut self, text: impl Into<String>) {
+        if self.works.notice().is_none() {
+            self.appears(Fresh::Notice);
+        }
         self.works.notice = Some(text.into());
         self.works.undoes = false;
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };

@@ -964,6 +964,7 @@ impl App {
                     self.redraw();
                 }
             }
+            WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
             WM_TIMER if wp.0 == TIMER_MENU => self.menu_late(),
@@ -3187,6 +3188,7 @@ impl App {
             can_up: here.parent().is_some(),
             tip: self.controls.tip_scene(),
             card: self.controls.card_scene(),
+            appeared: self.controls.appeared(),
             notice: self.works.notice().map(|n| (n, self.works.notice_button())),
             held: self.dragging.scene(),
         };
