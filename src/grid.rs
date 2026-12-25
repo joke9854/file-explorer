@@ -125,9 +125,18 @@ impl Grid {
         ICONS[self.level]
     }
 
-    /// How wide a picture may be when it is `icon` high.
+    fn least_width(&self) -> f32 {
+        if self.cards {
+            CARD_WIDTH
+        } else {
+            TILE_WIDTH.max((self.icon() * 1.4 + 14.0).round())
+        }
+    }
+
+    /// How wide a picture may be when it is `icon` high. It depends on that alone, so that pictures need not be
+    /// made again for every width of the window.
     pub fn art_width(&self) -> f32 {
-        self.text_width()
+        self.least_width() - 2.0 * TILE_PAD
     }
 
     /// Whole units, so that all tiles are equal and their edges sharp.
@@ -173,11 +182,7 @@ impl Grid {
         if self.rows_only() {
             return 1;
         }
-        let least = if self.cards {
-            CARD_WIDTH
-        } else {
-            TILE_WIDTH.max((self.icon() * 1.4 + 14.0).round())
-        };
+        let least = self.least_width();
         (((self.room() + self.gap()) / (least + self.gap())) as usize).max(1)
     }
 

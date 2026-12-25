@@ -27,7 +27,7 @@ pub struct Stamp {
     pub modified: u64,
     pub size: u64,
     /// The largest width and height in real pixels.
-    pub pixels: u32,
+    pub room: (u32, u32),
 }
 
 /// Which types have thumbnails, by folded extension.
@@ -87,14 +87,14 @@ const SMALL: u32 = 96;
 pub struct Source(Option<IThumbnailCache>);
 
 impl Source {
-    pub fn load(&mut self, path: &Path, pixels: u32) -> Option<Picture> {
+    pub fn load(&mut self, path: &Path, room: (u32, u32)) -> Option<Picture> {
         // Asked now, since a file may have moved online after the folder was read. Making a
         // thumbnail reads the file, which would download it.
         let online = listing::only_online(attributes(path)?);
         let how = if online { WTS_INCACHEONLY } else { WTS_EXTRACT };
         // Of a file that is only online, Windows may have nothing but a smaller one, which is
         // still better than an icon.
-        let size = pixels.clamp(LEAST, MOST);
+        let size = room.0.max(room.1).clamp(LEAST, MOST);
         let sizes = [size, LEAST, SMALL];
         let sizes = if online { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path).ok()?;
@@ -118,7 +118,7 @@ impl Source {
             picture::multiply_alpha(&mut found.pixels);
         }
         let old = (found.width, found.height);
-        let new = picture::fit(old.0, old.1, pixels);
+        let new = picture::fit_box(old.0, old.1, room);
         let mut small = Picture {
             width: new.0,
             height: new.1,

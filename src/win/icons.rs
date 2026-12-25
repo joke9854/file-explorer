@@ -263,7 +263,7 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::TypeName);
             }
             Want::Thumb(thumb, stamp, path) => {
-                let picture = thumbs.load(path, stamp.pixels);
+                let picture = thumbs.load(path, stamp.room);
                 post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
