@@ -2059,7 +2059,10 @@ impl Renderer {
             let r = place(i);
             let selected = view.is_selected(i);
             let texts = &self.texts[p];
+            // The box for renaming shows the whole name, and nothing of it may look out below.
+            let renaming = pane.rename.as_ref().is_some_and(|r| r.i == i);
             if view.selected == Some(i)
+                && !renaming
                 && texts.items[&i].name.shortened
                 && texts.full.as_ref().is_some_and(|f| f.0 == i)
             {
@@ -2076,8 +2079,10 @@ impl Renderer {
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
             let name = &self.texts[p].items[&i].name;
-            self.layout(&name.layout, x, y, rgb);
-            self.draw_marks(name, x, y, selected || (hot && !t.contrast));
+            if !renaming {
+                self.layout(&name.layout, x, y, rgb);
+                self.draw_marks(name, x, y, selected || (hot && !t.contrast));
+            }
             if view.grid.below {
                 self.folder(p, pane, i, r);
             }
@@ -2231,17 +2236,16 @@ impl Renderer {
                 .PushAxisAlignedClip(&d2d(clip), D2D1_ANTIALIAS_MODE_ALIASED);
         }
         let chosen = field.selection();
-        if typing && !chosen.is_empty() {
+        let mark = (typing && !chosen.is_empty()).then(|| {
             let (from, to) = (x_of(chosen.start), x_of(chosen.end));
-            let mark = Rect {
+            Rect {
                 x: left + from,
                 y: r.y + 5.0,
                 w: to - from,
                 h: r.h - 10.0,
-            };
-            self.fill(mark, self.marked());
-        }
-        self.layout(&layout, left, r.y, self.theme.text);
+            }
+        });
+        self.markable(&layout, left, r.y, mark);
         if typing && caret {
             let line = Rect {
                 x: self.snap(left + at_caret),
@@ -2298,13 +2302,22 @@ impl Renderer {
         }
     }
 
-    /// The ground of marked text, with the text on it as before.
-    fn marked(&self) -> u32 {
+    /// Text that may be marked in one place.
+    fn markable(&self, layout: &IDWriteTextLayout, x: f32, y: f32, mark: Option<Rect>) {
         let t = &self.theme;
-        if t.contrast {
-            t.selected
-        } else {
-            theme::mix(t.accent, t.field, 0.4)
+        if let Some(mark) = mark.filter(|_| !t.contrast) {
+            self.fill(mark, theme::mix(t.accent, t.field, 0.4));
+        }
+        self.layout(layout, x, y, t.text);
+        // In contrast themes the marked letters have a colour of their own.
+        if let Some(mark) = mark.filter(|_| t.contrast) {
+            unsafe {
+                self.context
+                    .PushAxisAlignedClip(&d2d(mark), D2D1_ANTIALIAS_MODE_ALIASED);
+            }
+            self.fill(mark, t.selected);
+            self.layout(layout, x, y, t.on_selected);
+            unsafe { self.context.PopAxisAlignedClip() };
         }
     }
 

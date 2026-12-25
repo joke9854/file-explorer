@@ -101,16 +101,15 @@ impl Renderer {
         let marked = scene.field.selection();
         for (row, line, width) in &rows {
             let (from, to) = (marked.start.max(line.start), marked.end.min(line.end));
-            if from < to {
+            let mark = (from < to).then(|| {
                 let (from, to) = (row.x_of(from), row.x_of(to));
-                let mark = Rect {
+                Rect {
                     x: from,
                     y: row.y,
                     w: to - from,
                     h: LINE_HEIGHT,
-                };
-                self.fill(mark, self.marked());
-            }
+                }
+            });
             let layout = unsafe {
                 self.write.CreateTextLayout(
                     &name[line.clone()],
@@ -120,7 +119,7 @@ impl Renderer {
                 )?
             };
             unsafe { layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)? };
-            self.layout(&layout, row.stops[0].1, row.y, t.text);
+            self.markable(&layout, row.stops[0].1, row.y, mark);
         }
         let rows = rows.into_iter().map(|r| r.0).collect();
         let field = NameField { space, rows };

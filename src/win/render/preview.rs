@@ -616,6 +616,7 @@ impl Renderer {
             };
             let y = room.y + (n as f64 * LINE_HEIGHT as f64 - scroll) as f32;
             let units = page.row_range(n);
+            let mut marked = None;
             if let Some(mark) = &mark
                 && mark.start <= units.end
                 && mark.end > units.start
@@ -629,15 +630,14 @@ impl Renderer {
                 let (from, to) = (x_of(mark.start), x_of(mark.end));
                 // The end of the line is marked too.
                 let beyond = if mark.end > units.end { 5.0 } else { 0.0 };
-                let r = Rect {
+                marked = Some(Rect {
                     x: room.x + from,
                     y,
                     w: to - from + beyond,
                     h: LINE_HEIGHT,
-                };
-                self.fill(r, self.marked());
+                });
             }
-            self.layout(row, room.x, y, self.theme.text);
+            self.markable(row, room.x, y, marked);
         }
         if page.cut {
             let y = (page.rows() as f64 + 0.5) * LINE_HEIGHT as f64 - scroll;

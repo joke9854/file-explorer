@@ -999,7 +999,10 @@ function Bench($name, $folder, $options) {
 # The very first PDF on this machine, with the start of the helper. Its password asks for the same part of Windows.
 New-Item -ItemType Directory "$root/first" | Out-Null
 Copy-Item "$pane/password.pdf" "$root/first"
-Bench 'bench-first-pdf' "$root/first" '--preview'
+# In a window of the size that Windows chooses on this screen there is no room for the pane.
+"file-explorer settings 1`nstart tabs`nshown 0`nwindow 4 4 1000 700 96 normal" | Set-Content "$root/pane.txt"
+Bench 'bench-first-pdf' "$root/first" "--preview --settings `"$root/pane.txt`""
+Check ((Get-Content out/bench-first-pdf.txt -Raw) -notmatch 'nothing shown') 'the pane was open while it was measured'
 function InPane($colour, $seconds = 10) { Seen $colour $seconds 706 }
 function Helpers { @(Get-Process file-explorer -ErrorAction Ignore).Count - 1 }
 # Whether another program could rename, replace or delete it: nobody may have it open.
@@ -1378,6 +1381,8 @@ Stop-App 'after changing the look of Windows'
 if ($null -ne $lookBefore) { Choose-Look $lookBefore }
 foreach ($look in 'light', 'contrast') {
     $env:FILE_EXPLORER_LOOK = $look
+    # Without the preview and large tiles of the pictures before.
+    Remove-Item $settings -ErrorAction Ignore
     Start-App "`"$names`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
@@ -1445,11 +1450,11 @@ Bench 'bench-find-few' "$root/deep" '--find report'
 Bench 'bench-find-all' "$root/deep" '--find *'
 # Every kind of file in the preview pane, one after the other.
 Remove-Item "$pane/online.jpg", "$pane/data.xyz", "$pane/empty.txt", "$pane/a folder", "$pane/broken.jpg"
-Bench 'bench-preview' $pane '--preview' | Tee-Object -Variable report
+Bench 'bench-preview' $pane "--preview --settings `"$root/pane.txt`"" | Tee-Object -Variable report
 # The same videos in the way that is used with a graphics card, which these machines do not have.
 $env:FILE_EXPLORER_TEST_CARD = 1
 Get-ChildItem $pane -Exclude *.mp4, *.wav | Remove-Item
-Bench 'bench-preview-card' $pane '--preview'
+Bench 'bench-preview-card' $pane "--preview --settings `"$root/pane.txt`""
 $env:FILE_EXPLORER_TEST_CARD = $null
 "sound devices: $((Get-CimInstance Win32_SoundDevice).Name -join ', '), service $((Get-Service Audiosrv).Status)"
 foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 3000 x 4000', 'document.pdf: document of 41 pages', 'text.txt: text of', 'password.pdf: icon') {
