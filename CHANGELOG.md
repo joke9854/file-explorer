@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.4: the right-click menu on a screen with scaling, and undo without a Recycle Bin
+## 0.7.4 (1e852df): the right-click menu on a screen with scaling, and undo without a Recycle Bin
 
 - On a screen with scaling, such as a laptop at 125%, the right-click menu opened too far from the mouse and was blurred. It now opens at the mouse and is sharp, and so are
   windows that its entries open, such as Properties.

@@ -637,6 +637,10 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
 - **0.7.4: undo without a Recycle Bin.** What can go to the Recycle Bin goes there, and one question is about the rest. After a yes, the number, size and times of all of the rest are compared
   once more, and if any of it has changed, none of it is deleted. After a no the step stays, and that is not a failed try. What Ctrl+Z brought back from the Recycle Bin may be an original, so
   Ctrl+Y never offers to delete it for good: it stays, as before. What was deleted for good this way cannot be done again with Ctrl+Y.
+- **0.7.4 on GitHub** (1e852df): all tests pass, at 100% and 125% in both directions. Compared with 0.7.3 in turns: drawing and memory the same; the start of a folder of 50,000 files 169 and 171 ms
+  instead of 165 and 167, which is as much as reading the folder differed by chance.
+- **Not tested (0.7.4):** two screens with different scaling at once, a real USB stick without a Recycle Bin or a drive of another computer (a share of the same machine stood in for them), and
+  copies changed by another computer while the question is open.
 - **There is no menu yet** for the sidebar, the path bar and tabs.
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 
