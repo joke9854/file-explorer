@@ -5,6 +5,8 @@ The code in brackets is the commit it was built from.
 
 ## 0.7.4 (1e852df): the right-click menu on a screen with scaling, and undo without a Recycle Bin
 
+Tried on the test PC and approved on 25 December 2026.
+
 - On a screen with scaling, such as a laptop at 125%, the right-click menu opened too far from the mouse and was blurred. It now opens at the mouse and is sharp, and so are
   windows that its entries open, such as Properties.
 - Ctrl+Z after copying to a place without a Recycle Bin, such as many USB sticks, now asks whether to delete the copy permanently. Before, it left the copy there. Enter and

@@ -85,7 +85,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 6 are done and in `main` (0.6.0). All were tried on the test PC. Milestone 7 is being built.
+Status: milestones 1 to 7 are done and in `main` (0.7.4). All were tried on the test PC. Milestone 8 has not begun.
 
 Version 0.5.0 on the test PC:
 
@@ -641,7 +641,8 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
   instead of 165 and 167, which is as much as reading the folder differed by chance.
 - **Not tested (0.7.4):** two screens with different scaling at once, a real USB stick without a Recycle Bin or a drive of another computer (a share of the same machine stood in for them), and
   copies changed by another computer while the question is open.
-- **There is no menu yet** for the sidebar, the path bar and tabs.
+- **0.7.4 on the test PC** (25 December 2026): all 11 steps work. The menu is at the mouse and sharp on the screen with 125% and the one with 100%, after moving the window between both, and near
+  the lower edge; so is Properties. On a real USB stick: the question, Esc, OK, a new folder, and a changed copy that stays. In a folder with a Recycle Bin there is no question. **Approved.**
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 
 **Measured on GitHub's Windows machines (0.7.0, 05ea331)**
@@ -651,6 +652,31 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
 - 1,000 small files: 6.2 s to the Recycle Bin, 6.8 s back, 6.7 s to copy. In earlier runs about half of this was Windows itself, and the machines differ a lot.
 
 **Not tested (0.7.0):** a network drive of another computer, files that need an administrator, the dialogs in Italian, and two large operations at once.
+
+**What milestone 7 leaves open** (25 December 2026)
+
+Everything in the list at the top is built. Three things differ from its words, or go less far:
+
+- Closing during an operation does not ask. The window says that files are still being changed and closes when that is finished.
+- Operations go one after the other, as the person decided for now (see 0.7.1). Several at the same time come after milestone 8.
+- Renaming several items at once was allowed to wait and is planned for after milestone 8.
+
+Not there:
+
+- A right-click menu for the sidebar, the path bar and tabs.
+- View, Sort by and Refresh in the menu of an empty place. The keys and buttons for them work.
+
+Not explained: in one test run of many (51691777569, before 0.7.3), Ctrl+L did not open the path bar right after a new drive had appeared. It has not happened again. No cause was found in the code;
+a key press lost on the test machine is likely but not proved.
+
+Never tested, by us or on the test PC as far as reported:
+
+- Drives of another computer: copying, undo and its question, a copy changed from there while the question is open, and renaming above an open folder.
+- Files that need an administrator, and a real failure in the middle of several items.
+- A program whose menu entries hang. Only a menu process that fails or ends was tried.
+- Clipboard managers that put back what was copied, Ctrl+Y that fails, and Ctrl+Z on an operation that is already going on, with real keys.
+- "Safely remove" after the folder on the drive was let go of and opened again.
+- OneDrive: the test PC has none.
 
 ### Safety rules for milestone 7
 
