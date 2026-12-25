@@ -257,7 +257,8 @@ impl App {
         let shown = pane.view.items.len();
         let all = pane.whole().len();
         let folders = pane.view.folders;
-        out.counts = Some((folders, shown - folders));
+        // Drives are no folders.
+        out.counts = (*pane.here() != Location::Drives).then_some((folders, shown - folders));
         let chosen = pane.view.total();
         if chosen.items > 0 {
             let number = format!("{} selected", format::grouped(chosen.items));
