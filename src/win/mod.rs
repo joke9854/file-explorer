@@ -3547,7 +3547,8 @@ impl App {
             (v[v.len() / 2], v[v.len() * 99 / 100], v[v.len() - 1])
         };
         let (f, i) = (summary(&mut b.frames), summary(&mut b.intervals));
-        let list = self.tabs.now.pane().view.grid.list;
+        // Home has only its cards, which are measured twice, so that it can be compared with older versions.
+        let list = self.tabs.now.pane().view.grid.list || !b.report.is_empty();
         let view = if list { "list" } else { "grid" };
         let before = std::mem::take(&mut b.report);
         let before = if before.is_empty() {
