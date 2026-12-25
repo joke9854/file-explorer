@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.3: dragging and the right-click menu
+## 0.7.3 (3a0931c): dragging and the right-click menu
 
 - Files and folders can be dragged with the mouse: into a folder, to the other pane, to a tab, a place or drive at the left, or a part of the path, and to
   and from other programs. On the same drive they are moved, to another drive they are copied. Ctrl always copies, Shift always moves. What will happen

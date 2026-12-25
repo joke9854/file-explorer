@@ -620,6 +620,14 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
   without use. If it does not answer within 2.5 seconds or fails, there is a simple menu of our own (`src/win/menu.rs`).
 - **Entries of apps from the Store** (`store_apps.rs`) are read from their manifests, each asked on a thread of its own, and left out if they take more than a second longer than the rest.
 - **The menu is dark when Windows is,** as in File Explorer. Windows has no official way for that, so it is asked for by the number of a function, in that process only. If that fails, it is light.
+- **In the menu of an empty place** Windows only gives what programs, "New" and "Properties" add; the rest belongs to the window of File Explorer. Paste is therefore added by us. View, Sort by
+  and Refresh are not there.
+- **Tested on real Windows (0.7.3, 3a0931c):** about 300 checks in the file tests. Dragging: into folders, through the small lists, to tabs, the other pane and another drive, Ctrl, Shift, Esc, 800 files at
+  once, to and from another program, files with the same name, and undo. The menu: all our own entries with undo, Shift+Delete, keys, Properties, New, a process that fails or ends, and a menu that is open
+  while the window closes. The first menu came after 0.4 seconds, later ones after 0.04 to 0.16.
+- **Compared with 0.7.2** in turns: start, reading and drawing the same, memory 0.2 to 0.3 MB more. The process of the menu takes 8 MB while it is there.
+- **Not tested (0.7.3):** the dark menu, a program whose entries hang, entries of apps that only Windows 11 has, dragging with a real touchpad or between two monitors, and dragging to a
+  browser or a mail program.
 - **There is no menu yet** for the sidebar, the path bar and tabs.
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 
