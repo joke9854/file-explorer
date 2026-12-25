@@ -112,9 +112,10 @@ Check ((Copied) -eq '') 'a click beside them selects nothing'
 Send '^+a'
 Check ((Copied) -eq 'apple.txt,cherry.txt') 'Ctrl+Shift+A brings the selection back'
 
-# Through the panels.
+# Through the panels. Pressing again too soon would be a double click.
 In $play
 Click 524 155
+Start-Sleep 1
 Lift 'apple'
 Upon 'Alpha' 1000
 Shot 'drag-panel'

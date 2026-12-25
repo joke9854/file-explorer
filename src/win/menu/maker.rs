@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::IBindCtx;
 use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -26,7 +27,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, IUnknown, Interface, PCSTR, PCWSTR, PSTR, Result, implement, w};
+use windows::core::{
+    BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, Result, implement, w,
+};
 
 use super::super::dropping::{ids_of, items_of};
 use super::super::store;
@@ -43,6 +46,8 @@ pub const MAKER: &str = "--menu-helper";
 const FIRST: u32 = 1;
 const LAST: u32 = 0x7FFF;
 const ADDED: u32 = LAST + 1;
+/// Our own entry, which Windows leaves out of the menu for an empty place: there its window adds it.
+const PASTE: u32 = 0xF000;
 
 /// The window has asked for something.
 const ASKED: u32 = WM_APP + 1;
@@ -131,12 +136,14 @@ pub fn run() {
         let Some(owner) = window() else { return };
         let to = owner.0 as usize;
         std::thread::spawn(move || {
+            let wake = || PostMessageW(Some(HWND(to as *mut _)), ASKED, WPARAM(0), LPARAM(0));
             let mut from = BufReader::new(std::io::stdin());
             while let Ok(ask) = MenuAsk::receive(&mut from) {
                 WAITING.lock().unwrap().push_back(ask);
-                let _ = PostMessageW(Some(HWND(to as *mut _)), ASKED, WPARAM(0), LPARAM(0));
+                let _ = wake();
             }
             ALONE.store(true, Ordering::Relaxed);
+            let _ = wake();
         });
         SetTimer(Some(owner), 1, LOOKS, None);
         let mut menu = None;
@@ -230,8 +237,11 @@ fn window() -> Option<HWND> {
 
 unsafe extern "system" fn procedure(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        // Something newer is wanted than the menu that is shown.
-        ASKED if UP.get() && !WAITING.lock().unwrap().is_empty() => {
+        // Something newer is wanted than the menu that is shown, or its window is gone.
+        ASKED
+            if UP.get()
+                && (ALONE.load(Ordering::Relaxed) || !WAITING.lock().unwrap().is_empty()) =>
+        {
             let _ = unsafe { EndMenu() };
         }
         WM_INITMENUPOPUP | WM_DRAWITEM | WM_MEASUREITEM | WM_MENUCHAR => {
@@ -364,6 +374,18 @@ fn make(owner: HWND, ticket: u64, paths: Vec<PathBuf>, inside: bool, more: bool)
         };
         let before = inner();
         let added = reading.add_to(menu.popup, ADDED);
+        if inside && !has_paste(&menu) {
+            let files = IsClipboardFormatAvailable(CF_HDROP.0.into()).is_ok();
+            let how = MF_BYPOSITION | if files { MF_STRING } else { MF_GRAYED };
+            let _ = InsertMenuW(
+                menu.popup,
+                0,
+                how,
+                PASTE as usize,
+                &HSTRING::from(super::PASTE),
+            );
+            let _ = InsertMenuW(menu.popup, 1, MF_BYPOSITION | MF_SEPARATOR, 0, None);
+        }
         let mut others = inner();
         others.retain(|m| !before.contains(m));
         OTHERS.set(others);
@@ -397,7 +419,9 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
             BUSY.fetch_sub(1, Ordering::Relaxed);
             done.tell(MenuTell::Closed(ticket));
         };
-        if chosen >= ADDED {
+        if chosen == PASTE {
+            out.tell(MenuTell::Own(ticket, Own::Paste, shift));
+        } else if chosen >= ADDED {
             BUSY.fetch_add(1, Ordering::Relaxed);
             out.tell(MenuTell::Runs(ticket));
             let again = done.clone();
@@ -455,6 +479,13 @@ impl Drop for Back {
             let _ = ShowWindow(self.owner, SW_HIDE);
         }
     }
+}
+
+fn has_paste(menu: &Menu) -> bool {
+    let count = unsafe { GetMenuItemCount(Some(menu.popup)) }.max(0);
+    let ids = (0..count).map(|i| unsafe { GetMenuItemID(menu.popup, i) });
+    let mut theirs = ids.filter(|id| (FIRST..=LAST).contains(id));
+    theirs.any(|id| Own::of(&verb(&menu.from, (id - FIRST) as usize), false) == Some(Own::Paste))
 }
 
 /// The name of an entry that is the same in every language, or nothing.

@@ -60,6 +60,32 @@ function Right($name, $what) {
     Button 0x10
     Opens $what
 }
+Add-Type -TypeDefinition '
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Front {
+    [StructLayout(LayoutKind.Sequential)] struct INFO { public int Size, Flags; public IntPtr Active, Focus, Capture, Menu, Move, Caret; public int L, T, R, B; }
+    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref INFO info);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string kind, string title);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr w, StringBuilder text, int most);
+    static string Name(IntPtr w) {
+        if (w == IntPtr.Zero) return "none";
+        var text = new StringBuilder(200); uint process;
+        GetClassNameW(w, text, 200); GetWindowThreadProcessId(w, out process);
+        return text + "/" + process;
+    }
+    static string Thread(uint thread) {
+        var i = new INFO(); i.Size = Marshal.SizeOf(typeof(INFO));
+        if (!GetGUIThreadInfo(thread, ref i)) return "unknown";
+        return "flags " + i.Flags + " active " + Name(i.Active) + " focus " + Name(i.Focus) + " capture " + Name(i.Capture) + " menu " + Name(i.Menu);
+    }
+    public static string Tell() {
+        var owner = FindWindowW("file-explorer-menu", null); uint process;
+        var thread = owner == IntPtr.Zero ? 0 : GetWindowThreadProcessId(owner, out process);
+        return "in front: " + Name(GetForegroundWindow()) + " | its thread: " + Thread(0) + " | the menu process: " + (thread == 0 ? "none" : Thread(thread));
+    }
+}'
 # Clicks on an entry, as a person does.
 function Choose($name) {
     foreach ($try in 1..20) {
@@ -87,7 +113,9 @@ Expect 'play' 'start'
 $all = Look $play
 Check ((Makers).Count -eq 0) 'nothing is started for the menu before it is needed'
 
+[Front]::Tell()
 Right 'apple' 'the first menu of a file'
+[Front]::Tell()
 Shot 'menu-file'
 $names = Names
 "A file: $($names -join ' | ')"
@@ -96,13 +124,17 @@ Check ((Makers).Count -eq 1) 'it is made by another process'
 Makers | ForEach-Object { "That takes $([int]((Get-Process -Id $_.ProcessId).PrivateMemorySize64 / 1MB)) MB of memory" }
 Send '{ESC}'
 Start-Sleep 1
+[Front]::Tell()
 Check (@(Menus).Count -eq 0 -and (Look $play) -eq $all) 'Esc closes it and changes nothing'
 Check ([Native.Mouse]::GetForegroundWindow() -eq (Window)) 'our window is in front again'
 Right 'folder' 'the second menu, of a folder'
 Shot 'menu-folder'
 "A folder: $((Names) -join ' | ')"
-Click 500 450
+[Front]::Tell()
+# Beside the menu.
+Click 800 450
 Start-Sleep -Milliseconds 500
+[Front]::Tell()
 Check (@(Menus).Count -eq 0) 'a click elsewhere closes it'
 
 # Our own entries.
@@ -189,11 +221,11 @@ Expect 'play' 'back again'
 # An entry of Windows, with a window that has to stay.
 Right 'apple' 'for the properties'
 Choose 'Properties'
-Until { [Native.Mouse]::FindWindowW('#32770', 'apple.txt Properties') -ne 0 } 'the properties of the file'
+Until { [Native.Mouse]::FindWindowW('#32770', 'apple Properties') -ne 0 } 'the properties of the file'
 Shot 'menu-properties'
 Stop-App 'while an entry still has a window'
 Start-Sleep 12
-$sheet = [Native.Mouse]::FindWindowW('#32770', 'apple.txt Properties')
+$sheet = [Native.Mouse]::FindWindowW('#32770', 'apple Properties')
 Check ($sheet -ne 0) 'that window stays when ours is closed'
 [Native.Mouse]::PostMessageW($sheet, 0x10, 0, 0) | Out-Null
 Until { (Makers).Count -eq 0 } 'then the other process ends by itself' 25
@@ -209,6 +241,12 @@ Right 'apple' 'a new one takes its place'
 Send '{ESC}'
 Start-Sleep -Milliseconds 500
 Stop-App 'at the end'
+# A menu that is open must not outlive the window.
+Start-Sized "`"$play`""
+Expect 'play' 'start for a menu that is left open'
+Right 'apple' 'a menu that is left open'
+Stop-App 'with an open menu'
+Until { @(Menus).Count -eq 0 } 'the menu closes with the window'
 $env:FILE_EXPLORER_TEST_CRASH = 'menu'
 Start-Sized "`"$play`""
 Remove-Item Env:FILE_EXPLORER_TEST_CRASH
