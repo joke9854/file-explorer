@@ -495,8 +495,9 @@ menu on a right click. The rest are sensible defaults; a better way is welcome, 
 - **Dragging** works within a pane, to the other pane, tabs, folders, the sidebar and the path bar, and to and from other programs. As in Windows, it
   moves on the same drive and copies to another; Ctrl and Shift change that. What will happen, and where, is written at the mouse before letting go. Esc
   cancels, and a small slip of the mouse is not a drag.
-- **Undo** knows what this window did. It never deletes anything for good and never overwrites: undoing a copy moves the copies to the Recycle Bin,
-  undoing a delete brings the items back from there. When things have changed meanwhile, it says so and does nothing.
+- **Undo** knows what this window did. It never deletes for good without asking, and never overwrites: undoing a copy moves the copies to the Recycle Bin,
+  undoing a delete brings the items back from there. When things have changed meanwhile, it says so and does nothing. Where there is no Recycle Bin, it asks
+  whether to delete the copies permanently (decided by the person on 25 December 2026; before, it left them there).
 - **The right-click menu** is the classic one with the entries of other programs, made by a helper process that is started on demand. Rename, delete,
   cut, copy and paste in it go through our own way, so that the same rules and undo hold. If the helper fails or takes long, there is a basic menu of our own.
 - **On the Home page, Del never deletes files:** favourites there are only references. Drives and the folders of Windows cannot be deleted or renamed from it.
@@ -633,6 +634,9 @@ also Ctrl+C directly followed by Ctrl+V. **Approved.** The person does not want 
   undo, Ctrl+Shift+A, the nearest folder and the larger message. **One fault:** at 125% the menu opened too far from the mouse and was blurred.
 - **0.7.4: scaling of the menu.** Its process had not told Windows that it follows the scaling of each screen, so Windows stretched the menu and its place. It does so first of all now. The pictures of
   entries from the Store have the size for the screen on which the menu opens. The helper for the preview has no windows and gets all sizes in real dots, so it stays as it is.
+- **0.7.4: undo without a Recycle Bin.** What can go to the Recycle Bin goes there, and one question is about the rest. After a yes, the number, size and times of all of the rest are compared
+  once more, and if any of it has changed, none of it is deleted. After a no the step stays, and that is not a failed try. What Ctrl+Z brought back from the Recycle Bin may be an original, so
+  Ctrl+Y never offers to delete it for good: it stays, as before. What was deleted for good this way cannot be done again with Ctrl+Y.
 - **There is no menu yet** for the sidebar, the path bar and tabs.
 - **Wine** has no way to drag files out of a program with the calls we use, so only real Windows can tell.
 

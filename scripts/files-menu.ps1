@@ -126,7 +126,8 @@ $sizes = @{}
 function At-Mouse($name, $dpi) {
     foreach ($try in 1..2) {
         $by = $dpi / 96
-        Point ($at.folder[0] * $by) ($at.folder[1] * $by)
+        # High up in its tile. Windows moves a menu up that would not fit above the taskbar, and at 125% it only just fits.
+        Point ($at.folder[0] * $by) (132 * $by)
         [long] $spot = 0
         [Native.Under]::GetCursorPos([ref]$spot) | Out-Null
         $x, $y = ($spot -band 0xFFFFFFFFL), ($spot -shr 32)

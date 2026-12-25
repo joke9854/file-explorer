@@ -511,7 +511,7 @@ fn nothing_is_replaced_without_an_answer() {
             assert!(done.message.is_some());
             assert!(!matches!(
                 done.undo,
-                Some((Step::Recycle(_) | Step::Move(_), _))
+                Some((Step::Recycle(..) | Step::Move(_), _))
             ));
         }
     }
@@ -840,15 +840,178 @@ fn where_there_is_no_bin() {
     assert_eq!(room.names("in").len(), 3);
     assert_eq!(asked.lock().unwrap().len(), 1);
     assert!(done.changes.is_empty() && done.undo.is_none());
-    let copied = run(Task::Copy(items(), root.join("out")), &quiet());
-    let kept = run(Task::Back(copied.undo.unwrap().0), &quiet());
-    assert!(
-        kept.message.is_some() && room.names("out").len() == 3,
-        "{kept:?}"
-    );
     let (done, _) = run_closing(Task::Recycle(items()), &answering(true, &asked));
     assert!(room.names("in").is_empty());
     assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
+/// The same folder as a server shows it, if this machine does that.
+fn as_server(room: &Room) -> Option<PathBuf> {
+    let root = room.root.to_str().unwrap();
+    let server = PathBuf::from(format!(r"\\localhost\{}${}", &root[..1], &root[2..]));
+    if server.join("in").is_dir() {
+        return Some(server);
+    }
+    println!("    this machine does not offer its drives to itself");
+    None
+}
+
+/// Undoing a copy where there is no Recycle Bin asks first, and only a yes deletes, and only what was made here.
+#[test]
+fn undoing_a_copy_without_a_bin_asks() {
+    let room = Room::new("undo server");
+    let Some(server) = as_server(&room) else {
+        return;
+    };
+    room.write("in/a.txt", "one");
+    room.write("in/folder/deep/b.txt", "two");
+    room.write("out/other.txt", "not ours");
+    let before = room.all("in");
+    let copy = || {
+        let items = vec![room.item("in/a.txt"), room.item("in/folder")];
+        let done = run(Task::Copy(items, server.join("out")), &quiet());
+        good(&done);
+        done.undo.unwrap().0
+    };
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let questions = || asked.lock().unwrap().len();
+
+    // No, and once more no.
+    let mut step = copy();
+    let copied = room.all("out");
+    for time in 1..=2 {
+        let (done, seen) = run_closing(Task::Back(step), &answering(false, &asked));
+        assert!(done.changes.is_empty() && done.undo.is_none() && done.message.is_none());
+        assert!(done.declined && questions() == time && seen.is_empty());
+        assert_eq!(room.all("out"), copied);
+        step = done.left.expect("it can be asked again");
+        assert_eq!(step.len(), 2);
+    }
+    // Yes takes away the copies and nothing else.
+    let (done, seen) = run_closing(Task::Back(step), &answering(true, &asked));
+    good(&done);
+    assert!(questions() == 3 && seen.is_empty(), "only we ask: {seen:?}");
+    assert!(asked.lock().unwrap()[2].contains("2 copies"));
+    assert!(done.changes.len() == 2 && done.left.is_none() && done.undo.is_none());
+    assert_eq!(room.names("out"), ["other.txt"]);
+    assert_eq!(room.all("in"), before);
+
+    // One that was changed before is not even asked about, and neither are the others.
+    let step = copy();
+    room.write("out/folder/deep/b.txt", "worked on");
+    let copied = room.all("out");
+    let done = run(Task::Back(step), &quiet());
+    assert!(done.message.unwrap().contains("folder") && done.left.is_none());
+    assert_eq!(room.all("out"), copied);
+    fs::remove_dir_all(room.path("out/folder")).unwrap();
+    fs::remove_file(room.path("out/a.txt")).unwrap();
+
+    // Changed, added to, or replaced by another file while the question is there.
+    for way in 0..3 {
+        let step = copy();
+        let (file, inside) = (room.path("out/a.txt"), room.path("out/folder/deep/new.txt"));
+        let aside = room.path("out/aside.txt");
+        let desk = Desk {
+            owner: HWND::default(),
+            ask: Box::new(move |_| {
+                match way {
+                    0 => fs::write(&file, "worked on").unwrap(),
+                    1 => fs::write(&inside, "new").unwrap(),
+                    _ => {
+                        fs::rename(&file, &aside).unwrap();
+                        fs::write(&file, "one").unwrap();
+                    }
+                }
+                true
+            }),
+        };
+        let (done, _) = run_closing(Task::Back(step), &desk);
+        assert!(done.message.is_some() && done.changes.is_empty() && done.left.is_none());
+        assert!(room.path("out/a.txt").exists() && room.path("out/folder/deep/b.txt").exists());
+        assert_eq!(room.path("out/folder/deep/new.txt").exists(), way == 1);
+        assert_eq!(room.path("out/aside.txt").exists(), way == 2);
+        assert_eq!(room.all("in"), before);
+        fs::remove_dir_all(room.path("out/folder")).unwrap();
+        for name in ["out/a.txt", "out/aside.txt"] {
+            let _ = fs::remove_file(room.path(name));
+        }
+    }
+    assert_eq!(room.names("out"), ["other.txt"]);
+}
+
+#[test]
+fn undoing_a_new_folder_without_a_bin_asks() {
+    let room = Room::new("folder server");
+    let Some(server) = as_server(&room) else {
+        return;
+    };
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let new = || {
+        run(Task::NewFolder(server.join("in")), &quiet())
+            .undo
+            .unwrap()
+            .0
+    };
+    let (done, _) = run_closing(Task::Back(new()), &answering(false, &asked));
+    assert!(done.declined && room.names("in") == [NEW_FOLDER]);
+    let (done, seen) = run_closing(Task::Back(done.left.unwrap()), &answering(true, &asked));
+    good(&done);
+    assert!(room.names("in").is_empty() && seen.is_empty());
+    let asked = asked.lock().unwrap();
+    assert!(asked.len() == 2 && asked[0].contains("new folder “New folder”"));
+    // Something is in it now.
+    let step = new();
+    room.write("in/New folder/x.txt", "x");
+    let done = run(Task::Back(step), &quiet());
+    assert!(done.message.is_some() && room.path("in/New folder/x.txt").exists());
+}
+
+/// Some copies have a Recycle Bin and others have none. What came back from there may be an original and is never
+/// deleted for good.
+#[test]
+fn undoing_with_and_without_a_bin() {
+    let room = Room::new("undo mixed");
+    let Some(server) = as_server(&room) else {
+        return;
+    };
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    for yes in [false, true] {
+        for name in ["a", "b", "c"] {
+            room.write(&format!("out/{name}.txt"), name);
+        }
+        let on_server = [server.join("out\\b.txt"), server.join("out\\c.txt")];
+        let here = room.path("out/a.txt");
+        let paths = || {
+            [&here, &on_server[0], &on_server[1]]
+                .into_iter()
+                .map(|p| p.as_path())
+        };
+        let (done, _) = run_closing(
+            Task::Back(made(paths(), New::Copies)),
+            &answering(yes, &asked),
+        );
+        assert!(!here.exists(), "it is in the Recycle Bin");
+        assert!(asked.lock().unwrap().last().unwrap().contains("2 copies"));
+        in_bin(&done);
+        if yes {
+            good(&done);
+            assert!(room.names("out").is_empty() && done.left.is_none());
+        } else {
+            assert_eq!(room.names("out"), ["b.txt", "c.txt"]);
+            assert!(done.message.is_some() && done.left.as_ref().unwrap().len() == 2);
+        }
+        good(&undo(done));
+        assert_eq!(fs::read_to_string(&here).unwrap(), "a");
+    }
+    // Deleting again what was brought back.
+    room.write("out/b.txt", "b");
+    let step = made(
+        [server.join("out\\b.txt").as_path()].into_iter(),
+        New::Returned,
+    );
+    let (done, _) = run_closing(Task::Back(step), &quiet());
+    assert!(done.message.is_some() && done.changes.is_empty() && done.left.is_none());
+    assert_eq!(room.names("out"), ["a.txt", "b.txt"]);
 }
 
 /// Some items go to the Recycle Bin and others cannot. Whatever happens while the question about the

@@ -139,10 +139,20 @@ impl Works {
     }
 
     /// Something could not be undone or done again, or only `some` of it. The rest can be tried again,
-    /// but not for ever. Returns what to tell the person about that.
-    fn keep(&mut self, running: &Running, step: Step, some: bool) -> Option<&'static str> {
+    /// but not for ever. Saying no to it does not count. Returns what to tell the person about that.
+    fn keep(
+        &mut self,
+        running: &Running,
+        step: Step,
+        some: bool,
+        declined: bool,
+    ) -> Option<&'static str> {
         let (of, before) = running.back;
-        let failed = if some { 0 } else { before + 1 };
+        let failed = match (some, declined) {
+            (true, _) => 0,
+            (false, true) => before,
+            (false, false) => before + 1,
+        };
         let redo = running.way == Way::Redo;
         if redo && running.outdated {
             return None;
@@ -155,7 +165,7 @@ impl Works {
         // What was done meanwhile comes first.
         let later = |b: &Back| !redo && b.of > of;
         steps.put_back(Back { of, step, failed }, items, later);
-        Some(if redo { AGAIN_REDO } else { AGAIN_UNDO })
+        (!declined).then_some(if redo { AGAIN_REDO } else { AGAIN_UNDO })
     }
 
     /// The items of this task will not be selected when it is done.
@@ -499,7 +509,7 @@ impl App {
         }
         let mut message = done.message;
         if let Some(step) = done.left {
-            let hint = works.keep(&running, step, some);
+            let hint = works.keep(&running, step, some, done.declined);
             if let Some(hint) = hint {
                 message = Some(message.map_or(hint.into(), |m| format!("{m} {hint}")));
             }

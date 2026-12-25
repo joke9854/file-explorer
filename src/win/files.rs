@@ -7,7 +7,8 @@
 //! - What to act on is fixed before it starts, as whole paths, and looked at again right before.
 //! - If anything about it is not as expected, nothing is done and the person is told why.
 //! - Nothing is deleted for good without a question, and nothing is replaced without one of Windows.
-//! - Undoing never deletes for good and never replaces anything.
+//! - Undoing never replaces anything. It deletes for good only after a question, and only copies and folders that were
+//!   made here and are still as they were made.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::Metadata;
@@ -66,7 +67,7 @@ impl Task {
             Task::Given(paths, _, true) => paths.iter().map(one).collect(),
             Task::Rename(item, _) => of(std::slice::from_ref(item)),
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
-            Task::Back(Step::Recycle(all)) => all.iter().map(|m| one(&m.path)).collect(),
+            Task::Back(Step::Recycle(all, _)) => all.iter().map(|m| one(&m.path)).collect(),
             _ => Vec::new(),
         }
     }
@@ -77,10 +78,19 @@ impl Task {
 pub enum Step {
     Move(Vec<Moved>),
     /// Copies and new folders go to the Recycle Bin.
-    Recycle(Vec<Made>),
+    Recycle(Vec<Made>, New),
     Restore(Vec<Binned>),
     /// It cannot be undone, for this reason.
     Never(&'static str),
+}
+
+/// Where the items of `Step::Recycle` came from, which decides whether they may ever be deleted for good.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum New {
+    Copies,
+    Folder,
+    /// Brought back from the Recycle Bin, so they may be all there is of something.
+    Returned,
 }
 
 #[derive(Clone, Debug)]
@@ -110,7 +120,7 @@ impl Step {
     pub fn len(&self) -> usize {
         match self {
             Step::Move(all) => all.len(),
-            Step::Recycle(all) => all.len(),
+            Step::Recycle(all, _) => all.len(),
             Step::Restore(all) => all.len(),
             Step::Never(_) => 1,
         }
@@ -129,6 +139,8 @@ pub struct Done {
     pub undo: Option<(Step, usize)>,
     /// What is left of a step that was to be undone, when trying again may work.
     pub left: Option<Step>,
+    /// The person answered no to what it takes, so this did not fail.
+    pub declined: bool,
 }
 
 impl Done {
@@ -198,6 +210,12 @@ const NEVER_UNKNOWN: &str = "This cannot be undone here.";
 const UNDO_CHANGED: &str = "“{}” has changed or is no longer there, so nothing was undone.";
 const UNDO_TAKEN: &str = "There is something else at “{}” now, so nothing was undone.";
 const UNDO_NO_FOLDER: &str = "The folder of “{}” is no longer there, so nothing was undone.";
+const UNDO_COPY: &str = "Delete the copy “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this \
+place, or it is too small. The copy cannot be brought back.";
+const UNDO_COPIES: &str = "Delete these {} copies permanently?\n\nThey cannot go to the Recycle Bin: there is none for \
+this place, or it is too small. The copies cannot be brought back.";
+const UNDO_FOLDER: &str = "Delete the new folder “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for \
+this place. The folder cannot be brought back.";
 const UNDO_NO_BIN: &str = "This place has no Recycle Bin, so nothing more was undone.";
 const OTHER_NAME: &str = "Something else had this name, so it is now called “{}”.";
 pub const NEW_FOLDER: &str = "New folder";
@@ -1207,7 +1225,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let step = match mixed {
         true => Step::Never(NEVER_REPLACED),
         false if moving => moved_back(&results),
-        false => made(results.iter().map(|r| r.1.as_path())),
+        false => made(results.iter().map(|r| r.1.as_path()), New::Copies),
     };
     if !results.is_empty() {
         done.undo_by(step);
@@ -1272,7 +1290,7 @@ fn moved_back(moves: &[(PathBuf, PathBuf)]) -> Step {
 }
 
 /// How to undo making something new.
-fn made<'a>(paths: impl Iterator<Item = &'a Path>) -> Step {
+fn made<'a>(paths: impl Iterator<Item = &'a Path>, new: New) -> Step {
     let mut left = MOST_LOOKED_AT;
     let one = |path: &Path| {
         Some(Made {
@@ -1282,7 +1300,7 @@ fn made<'a>(paths: impl Iterator<Item = &'a Path>) -> Step {
         })
     };
     let all: Option<Vec<_>> = paths.map(one).collect();
-    all.map_or(Step::Never(NEVER_UNKNOWN), Step::Recycle)
+    all.map_or(Step::Never(NEVER_UNKNOWN), |all| Step::Recycle(all, new))
 }
 
 /// Undoing a copy of more files than this would mean looking at too many of them.
@@ -1384,7 +1402,7 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
             .unwrap_or_else(|| NOT_DONE.into()));
     };
     let mut done = Done::default();
-    done.undo_by(made([new.as_path()].into_iter()));
+    done.undo_by(made([new.as_path()].into_iter(), New::Folder));
     done.changes = vec![(None, Some(new))];
     Ok(done)
 }
@@ -1406,6 +1424,17 @@ fn free(was: &Path, id: Id) -> std::result::Result<(), String> {
 fn stayed(results: &[(PathBuf, PathBuf)]) -> impl Fn(&Path, Id) -> bool + use<> {
     let moved: HashSet<_> = results.iter().map(|r| folded(&r.0)).collect();
     move |path, id| !moved.contains(&folded(path)) && id_of(path) == Some(id)
+}
+
+/// Makes sure that new items are the very same ones and as they were made, with all that is in them.
+fn unchanged<'a>(all: impl Iterator<Item = &'a Made>) -> std::result::Result<(), String> {
+    let mut left = MOST_LOOKED_AT;
+    for m in all {
+        if id_of(&m.path) != Some(m.id) || print_of(&m.path, &mut left) != Some(m.print) {
+            return Err(about(UNDO_CHANGED, &m.path));
+        }
+    }
+    Ok(())
 }
 
 /// Undoes something. What has changed since is given up. Whatever else keeps it from being done may
@@ -1465,62 +1494,91 @@ fn back(step: Step, desk: &Desk) -> Outcome {
                 left: (!left.is_empty()).then_some(Step::Restore(left)),
                 ..Done::default()
             };
-            done.undo_by(made(results.iter().map(|r| r.1.as_path())));
+            let paths = results.iter().map(|r| r.1.as_path());
+            done.undo_by(made(paths, New::Returned));
             done.changes = results
                 .into_iter()
                 .map(|(_, to)| (None, Some(to)))
                 .collect();
             Ok(done)
         }
-        Step::Recycle(all) => {
-            let mut left = MOST_LOOKED_AT;
-            let mut items = Vec::new();
-            for m in &all {
-                let same =
-                    id_of(&m.path) == Some(m.id) && print_of(&m.path, &mut left) == Some(m.print);
-                let Some(folder) = m.path.symlink_metadata().ok().filter(|_| same) else {
-                    return Err(about(UNDO_CHANGED, &m.path));
-                };
-                items.push(Item {
-                    folder: is_folder(&folder),
-                    path: m.path.clone(),
-                });
-            }
-            check_protected(&items)?;
-            let refs: Vec<&Item> = items.iter().collect();
-            let mut bin = Bin::default();
-            let Binning {
-                cannot,
-                report,
-                trouble,
-            } = match to_bin(&refs, desk, &mut bin) {
-                Ok(binning) => binning,
-                Err(why) => return Ok(Done::kept(why, Step::Recycle(all))),
-            };
-            // Where there is no Recycle Bin, trying again does not help.
-            let cannot: HashSet<_> = cannot.iter().map(|i| folded(&i.path)).collect();
-            let stayed = stayed(&[]);
-            let left = all.into_iter();
-            let left = left.filter(|m| !cannot.contains(&folded(&m.path)) && stayed(&m.path, m.id));
-            let left: Vec<_> = left.collect();
-            let gone = items.iter().filter(|i| !exists(&i.path));
-            let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
-            let mut done = Done {
-                message: match trouble {
-                    Some(why) => Some(stopped_by(why, changes.len(), items.len())),
-                    None if cannot.is_empty() => {
-                        report.message(Verb::Deleted, changes.len(), items.len())
-                    }
-                    None => Some(UNDO_NO_BIN.into()),
-                },
-                left: (!left.is_empty()).then_some(Step::Recycle(left)),
-                changes,
-                ..Done::default()
-            };
-            done.undo_by(Step::Restore(bin.binned));
-            Ok(done)
+        Step::Recycle(all, new) => unmake(all, new, desk),
+    }
+}
+
+/// Takes away what was made here. What cannot go to the Recycle Bin is deleted for good, if the person says yes to it.
+fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
+    unchanged(all.iter())?;
+    let items = as_they_are(all.iter().map(|m| m.path.clone()).collect());
+    look_at_all(&items)?;
+    check_protected(&items)?;
+    let refs: Vec<&Item> = items.iter().collect();
+    let mut bin = Bin::default();
+    let Binning {
+        cannot,
+        mut report,
+        mut trouble,
+    } = match to_bin(&refs, desk, &mut bin) {
+        Ok(binning) => binning,
+        Err(why) => return Ok(Done::kept(why, Step::Recycle(all, new))),
+    };
+    let names: HashSet<_> = cannot.iter().map(|i| folded(&i.path)).collect();
+    let refused = |m: &&Made| names.contains(&folded(&m.path));
+    let words = match new {
+        New::Copies => Some((UNDO_COPY, UNDO_COPIES)),
+        New::Folder => Some((UNDO_FOLDER, UNDO_FOLDER)),
+        // These may be originals.
+        New::Returned => None,
+    };
+    let asks = words.filter(|_| trouble.is_none() && !cannot.is_empty());
+    let agreed = asks.is_some_and(|(one, many)| (desk.ask)(&question(one, many, &cannot)));
+    let mut changed = None;
+    if agreed {
+        // The question may have been there for an hour, so everything is looked at again.
+        match unchanged(all.iter().filter(refused)) {
+            Ok(()) => match delete_now(&cannot, desk) {
+                Ok(last) => report = last,
+                Err(why) => trouble = Some(why),
+            },
+            Err(why) => changed = Some(why),
         }
     }
+    let declined = asks.is_some() && !agreed;
+    let gone = items.iter().filter(|i| !exists(&i.path));
+    let changes: Vec<_> = gone.map(|i| (Some(i.path.clone()), None)).collect();
+    let message = if let Some(why) = trouble.or(changed.clone()) {
+        Some(stopped_by(why, changes.len(), items.len()))
+    } else if declined && changes.is_empty() {
+        None
+    } else if declined && changes.len() + cannot.len() >= items.len() {
+        let tally = Tally {
+            wanted: items.len(),
+            done: changes.len(),
+            skipped: cannot.len(),
+            ..Tally::default()
+        };
+        tally.message(Verb::Deleted)
+    } else if words.is_none() && !cannot.is_empty() {
+        Some(UNDO_NO_BIN.into())
+    } else {
+        report.message(Verb::Deleted, changes.len(), items.len())
+    };
+    // What has changed is given up, and so is what can only be deleted for good and must not be.
+    let gives_up = changed.is_some() || words.is_none();
+    let stayed = stayed(&[]);
+    let left = all
+        .iter()
+        .filter(|m| !(gives_up && refused(m)) && stayed(&m.path, m.id));
+    let left: Vec<_> = left.cloned().collect();
+    let mut done = Done {
+        message,
+        left: (!left.is_empty()).then_some(Step::Recycle(left, new)),
+        changes,
+        declined,
+        ..Done::default()
+    };
+    done.undo_by(Step::Restore(bin.binned));
+    Ok(done)
 }
 
 /// Moves each to an exact place. Something that appears there meanwhile is not replaced: then

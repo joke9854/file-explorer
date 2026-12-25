@@ -375,6 +375,54 @@ if (Test-Path "$play\lemon.txt") { Rename-Item "$play\lemon.txt" 'damson.txt' }
 Same $play $all 'and all is as before'
 Start-Sleep 1
 
+# Where there is no Recycle Bin, undoing a copy asks first. This machine is its own server, which has none.
+$stick = "$root\stick"
+$server = "\\localhost\$($stick[0])`$$($stick.Substring(2))"
+New-Item -ItemType Directory $stick, "$root\source" | Out-Null
+'was there before' | Set-Content "$stick\before.txt"
+foreach ($n in 'one', 'two') { "source $n" | Set-Content "$root\source\$n.txt" }
+if (-not (Test-Path "$server\before.txt")) { throw 'This machine does not offer its drives to itself' }
+$sources = Look "$root\source"
+$empty = Look $stick
+GoTo $server 'stick'
+$files = [Windows.Forms.DataObject]::new()
+$files.SetFileDropList([Collections.Specialized.StringCollection]@("$root\source\one.txt", "$root\source\two.txt"))
+[Windows.Forms.Clipboard]::SetDataObject($files, $true)
+In $stick
+Send '^v'
+Until { (Test-Path "$stick\one.txt") -and (Test-Path "$stick\two.txt") } 'copied to a place without a Recycle Bin'
+Start-Sleep 1
+$copied = Look $stick
+# More often than something may fail.
+foreach ($no in '{ENTER}', '{ESC}', '{ENTER}', '{ESC}') {
+    Send '^z'
+    Asked "undoing asks first, answered with $no"
+    Shot 'files-undo-asks'
+    Send $no
+    Start-Sleep 1
+    Check ((Look $stick) -eq $copied -and @(Dialogs).Count -eq 0) 'which means no, and nothing is deleted'
+}
+Shot 'files-undo-declined'
+Send '^z'
+Asked 'it still asks'
+Send '{LEFT}'
+Send '{ENTER}'
+Until { (Look $stick) -eq $empty } 'yes deletes the copies and nothing else'
+Start-Sleep 1
+Check ((Look "$root\source") -eq $sources) 'the originals are as they were'
+Check (@(Dialogs).Count -eq 0) 'and it asked only once'
+Send '^+n'
+Until { Test-Path "$stick\New folder" } 'a new folder there'
+Start-Sleep 1
+Send '{ESC}'
+Send '^z'
+Asked 'undoing that asks too'
+Shot 'files-undo-asks-folder'
+Send '{LEFT}'
+Send '{ENTER}'
+Until { (Look $stick) -eq $empty } 'and it is gone'
+Start-Sleep 1
+
 # Another program renames the folder above the one that is shown.
 New-Item -ItemType Directory "$root\project\photos" | Out-Null
 'photo' | Set-Content "$root\project\photos\one.txt"

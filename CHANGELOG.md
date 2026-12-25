@@ -3,10 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.7.4: the right-click menu on a screen with scaling
+## 0.7.4: the right-click menu on a screen with scaling, and undo without a Recycle Bin
 
 - On a screen with scaling, such as a laptop at 125%, the right-click menu opened too far from the mouse and was blurred. It now opens at the mouse and is sharp, and so are
   windows that its entries open, such as Properties.
+- Ctrl+Z after copying to a place without a Recycle Bin, such as many USB sticks, now asks whether to delete the copy permanently. Before, it left the copy there. Enter and
+  Esc mean no, and after a no Ctrl+Z asks again. The same holds for a new folder made there.
+- Only copies and folders that the explorer made are deleted this way, and only if they have not changed since, also not while the question is open. The originals are never touched.
 
 ## 0.7.3 (3a0931c): dragging and the right-click menu
 
