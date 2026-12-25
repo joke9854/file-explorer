@@ -2,6 +2,8 @@
 
 A light, fast Windows file explorer in Rust. `PLAN.md` has the goals, decisions, milestones and
 safety rules. Read it first, and keep it up to date when something is decided or measured.
+`DESIGN.md` says how everything looks and behaves, with a working model in `design/prototype/index.html` that the person approved.
+Both only change when the person agrees. `PRODUCT.md` says who it is for.
 
 ## The person you work for
 

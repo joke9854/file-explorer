@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>File explorer design</title>
+<meta name="claude:search" content="A clickable design of a Windows 11 file explorer: tabs, a toolbar, a sidebar, a grid with whole file names over several lines, a list with folder sizes, two panes, a preview, tags, command search and renaming many files. A person clicks through it as if it were the real program; the files are made up. It looks like Windows Explorer or Files, in dark and light.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="demo"><label>Show <select id="show"></select></label><p>A design you can click through. The files are made up and nothing touches your PC.</p></header>
+<main class="win dark" tabindex="-1" aria-label="File explorer"><div class="title"></div><div class="addr"></div><div class="tools" role="toolbar" aria-label="Commands"></div><div class="body"><nav class="side" aria-label="Places"></nav><div class="panes"></div><aside class="prev" aria-label="Preview"></aside></div><div class="stat"></div></main>
+<script src="icons.js"></script><script src="art.js"></script><script src="data.js"></script><script src="app.js"></script>
+</body>
+</html>

@@ -85,7 +85,7 @@ Each one ends with an `.exe` to try. The next starts only when the current one f
 | 7 | **File operations:** copy, move, rename, delete, new folder, undo, drag and drop, right-click menu | Every safety test below passes |
 | 8 | **Finish:** settings, including icon size, text size and the distance per click of the wheel, recent files on the Home page as an option, themes, the language of Windows (Italian on the test PC, English when there is no translation), installer | It can replace your current explorer |
 
-Status: milestones 1 to 7 are done and in `main` (0.7.4). All were tried on the test PC. Milestone 8 has not begun.
+Status: milestones 1 to 7 are done and in `main` (0.7.4). All were tried on the test PC. Milestone 8 is being built, in the parts listed under "Milestone 8 in detail".
 
 Version 0.5.0 on the test PC:
 
@@ -468,7 +468,30 @@ The graphics memory of the helper is not measured yet.
 
 **Not known to be tried yet:** photos of phones in HEIC format, and taking out a real USB stick during a video.
 
-### Milestone 8, added so far
+### Milestone 8 in detail
+
+Written by the hub. The person agreed to this order on 25 December 2026. How everything looks and behaves is in `DESIGN.md`, and `design/prototype/index.html` is the working
+model that the person approved. Where the two differ, the model counts.
+
+| Version | What the person gets |
+|---|---|
+| **0.8.0: the new look** | The colours, sizes and shapes of `DESIGN.md` in dark and light, following Windows; the toolbar that is always visible; the status line with the numbers of folders and files; softer corners of pictures; details after 1 second; messages at the bottom right |
+| **0.8.1: settings** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme, bars under "What takes the most space" |
+| **0.8.2: language and extras** | Italian, following Windows; pictures that look out of a folder; the next picture ready in the preview |
+| **0.8.3: installer** | Installing and removing like other programs |
+
+It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
+
+- **A small set of our own controls comes first** (button, button with a menu, menu, switch, choice, slider, text field, tip), with their states and keys in one place. The toolbar, the menus and
+  the settings window all use them. We keep drawing everything ourselves: GPUI was built and measured on the test PC on 24 December 2026 and needed about three times the memory
+  and start time.
+- **All colours and sizes come from one place**, so that the other theme, another accent and later another text size need no change anywhere else. The accent and dark or light come from
+  Windows, also when they change while the program runs. The contrast themes of Windows must stay readable.
+- **Buttons only for what works.** Tags, folder sizes, command search and renaming many files come after milestone 8, so they are not shown before.
+- **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows.
+- **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
+- **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.2.
+- **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
 
 Agreed with the person on 24 December 2026, besides what the table says:
 
