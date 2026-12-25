@@ -1,0 +1,133 @@
+//! What Windows is set to: dark or light, the accent colour, contrast themes and animations. All of this is only
+//! read from the settings that Windows has at hand already, so it may be asked on the window's thread.
+
+use std::mem::size_of;
+
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Gdi::{
+    COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, GetSysColor, SYS_COLOR_INDEX,
+};
+use windows::Win32::System::Registry::*;
+use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, PCWSTR, w};
+
+use file_explorer::theme::{Contrast, Look};
+
+/// Tests can choose with this: "dark", "light" or "contrast".
+const CHOICE: &str = "FILE_EXPLORER_LOOK";
+
+fn setting<const N: usize>(key: PCWSTR, name: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    let mut size = N as u32;
+    let asked = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key,
+            name,
+            kind,
+            None,
+            Some(out.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    (asked.is_ok() && size as usize == N).then_some(out)
+}
+
+fn system_colour(which: SYS_COLOR_INDEX) -> u32 {
+    let c = unsafe { GetSysColor(which) };
+    (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF)
+}
+
+fn contrast() -> Option<Contrast> {
+    let mut asked = HIGHCONTRASTW {
+        cbSize: size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    let known = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            asked.cbSize,
+            Some((&raw mut asked).cast()),
+            Default::default(),
+        )
+    };
+    let on = known.is_ok() && asked.dwFlags.contains(HCF_HIGHCONTRASTON);
+    on.then(|| Contrast {
+        ground: system_colour(COLOR_WINDOW),
+        text: system_colour(COLOR_WINDOWTEXT),
+        selected: system_colour(COLOR_HIGHLIGHT),
+        on_selected: system_colour(COLOR_HIGHLIGHTTEXT),
+        off: system_colour(COLOR_GRAYTEXT),
+        link: system_colour(COLOR_HOTLIGHT),
+    })
+}
+
+/// The accent in the shades that Windows itself uses on dark and on light ground.
+fn accent() -> Option<(u32, u32)> {
+    let shades: [u8; 32] = setting(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+        w!("AccentPalette"),
+        RRF_RT_REG_BINARY,
+    )?;
+    let shade = |n: usize| {
+        let [r, g, b, _] = *shades.as_chunks::<4>().0.get(n)?;
+        Some((r as u32) << 16 | (g as u32) << 8 | b as u32)
+    };
+    // From the lightest to the darkest, with the chosen colour itself in the middle.
+    Some((shade(1)?, shade(4)?))
+}
+
+pub fn read() -> Look {
+    let light: Option<[u8; 4]> = setting(
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+        w!("AppsUseLightTheme"),
+        RRF_RT_REG_DWORD,
+    );
+    let mut moves = BOOL(1);
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            Some((&raw mut moves).cast()),
+            Default::default(),
+        )
+    };
+    let mut look = Look {
+        light: light.is_none_or(|v| u32::from_le_bytes(v) != 0),
+        accent: accent(),
+        contrast: contrast(),
+        still: !moves.as_bool(),
+    };
+    match std::env::var(CHOICE).as_deref() {
+        Ok("dark") => (look.light, look.contrast) = (false, None),
+        Ok("light") => (look.light, look.contrast) = (true, None),
+        Ok("contrast") => {
+            look.contrast = Some(Contrast {
+                ground: 0x000000,
+                text: 0xFFFFFF,
+                selected: 0x1AEBFF,
+                on_selected: 0x000000,
+                off: 0x3FF23F,
+                link: 0xFFFF00,
+            })
+        }
+        _ => {}
+    }
+    look
+}
+
+/// Tells Windows whether its own parts of the window, such as the edge and its menus, are dark.
+pub fn set_frame(hwnd: HWND, light: bool) {
+    let dark = BOOL::from(!light);
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&raw const dark).cast(),
+            size_of::<BOOL>() as u32,
+        );
+    }
+}

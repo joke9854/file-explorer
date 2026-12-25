@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::folder::{self, Folder, Loaded, Results};
-use super::render::{self, LINE_BEFORE, On};
-use super::{News, Post, explain};
+use super::render::{self, On, State, glyph};
+use super::{News, Post};
 use file_explorer::field::Field;
 use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
@@ -43,7 +43,7 @@ pub struct Pane {
     /// Reads the folder and follows its changes.
     pub folder: Option<Folder>,
     pub loading: bool,
-    pub message: Option<String>,
+    pub message: Option<Message>,
     pub widths: Widths,
     /// How long reading the folder took, in milliseconds.
     pub took: f64,
@@ -155,6 +155,33 @@ pub enum Change {
     },
 }
 
+/// Why there are no files to see.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Message {
+    /// It takes a while.
+    Loading,
+    Empty,
+    Denied,
+    Gone,
+    /// A drive without anything in it.
+    NotReady,
+    Failed(String),
+    NothingMatches,
+    NothingFound,
+}
+
+impl Message {
+    fn of(e: &std::io::Error) -> Message {
+        const NOT_READY: i32 = 21;
+        match e.kind() {
+            std::io::ErrorKind::PermissionDenied => Message::Denied,
+            std::io::ErrorKind::NotFound => Message::Gone,
+            _ if e.raw_os_error() == Some(NOT_READY) => Message::NotReady,
+            _ => Message::Failed(e.to_string()),
+        }
+    }
+}
+
 /// The usual folders are on the Home page anyway, and drives are in the sidebar.
 pub fn can_be_pinned(kind: Kind) -> bool {
     !kind.usual() && kind != Kind::Drive
@@ -205,7 +232,7 @@ impl Pane {
         pane
     }
 
-    pub fn state(&self) -> session::Pane {
+    pub fn saved(&self) -> session::Pane {
         session::Pane {
             place: self.here().clone(),
             list: self.view.grid.list,
@@ -222,7 +249,7 @@ impl Pane {
     pub fn like(&self, first: Visit) -> Self {
         Pane {
             history: History::new(first),
-            ..Pane::restore(&self.state())
+            ..Pane::restore(&self.saved())
         }
     }
 
@@ -409,10 +436,10 @@ impl Pane {
         self.took = loaded.took.as_secs_f64() * 1000.0;
         let (items, message) = match loaded.result {
             Ok(items) if items.is_empty() && *self.here() != Location::Home => {
-                (items, Some("This folder is empty.".into()))
+                (items, Some(Message::Empty))
             }
             Ok(items) => (items, None),
-            Err(e) => (Listing::default(), Some(explain(&e))),
+            Err(e) => (Listing::default(), Some(Message::of(&e))),
         };
         let filtered = self.search.as_mut().filter(|s| s.wanted().is_some());
         if let Some(s) = filtered.filter(|_| !items.is_empty()) {
@@ -648,7 +675,7 @@ impl Pane {
         // The hint about favourites is about all of the Home page.
         let part = self.search.as_ref().is_some_and(|s| s.whole.is_some());
         self.view.grid.hint &= !part;
-        self.message = empty.then(|| NOTHING_MATCHES.into());
+        self.message = empty.then(|| Message::NothingMatches);
         change
     }
 
@@ -748,8 +775,8 @@ impl Pane {
             return Change::Nothing;
         };
         match &s.end {
-            Some(End::Failed(e)) => self.message = Some(explain(e)),
-            Some(_) if self.view.items.is_empty() => self.message = Some(NOTHING_FOUND.into()),
+            Some(End::Failed(e)) => self.message = Some(Message::of(e)),
+            Some(_) if self.view.items.is_empty() => self.message = Some(Message::NothingFound),
             _ => {}
         }
         if s.end.is_some()
@@ -792,7 +819,7 @@ impl Pane {
         if self.loading {
             // The page still shows what was there before.
             self.back_to(Listing::default(), None, None);
-            self.message = Some(NOTHING_FOUND.into());
+            self.message = Some(Message::NothingFound);
             return Change::Opened { reveal: false };
         }
         Change::More
@@ -849,6 +876,72 @@ impl Pane {
         }
     }
 
+    /// How the search goes, with what its button does. `None` while there is nothing to say.
+    pub fn note(&self) -> Option<(String, Option<&'static str>)> {
+        let s = self.search.as_ref()?;
+        let any = s.results || !s.field.text().is_empty();
+        let button = self.button().filter(|_| any)?;
+        Some((self.status(), Some(button)))
+    }
+
+    /// What is said in place of files, if there are none.
+    pub fn state(&self) -> Option<State> {
+        let name = || self.label();
+        let typed = || {
+            let field = self.search.as_ref().map(|s| s.field.text());
+            String::from_utf16_lossy(field.unwrap_or_default())
+        };
+        let says = |icon: u16, title: String, text: String, button| {
+            Some(State::Says {
+                icon,
+                title,
+                text,
+                button,
+            })
+        };
+        let fill = |text: &str, what: String| text.replacen("{}", &what, 1);
+        match self.message.as_ref()? {
+            Message::Loading => Some(State::Loading),
+            Message::Empty if self.sortable() => says(
+                glyph::FOLDER,
+                EMPTY.into(),
+                EMPTY_HOW.into(),
+                Some(NEW_FOLDER),
+            ),
+            Message::Empty => says(glyph::PC, NO_DRIVES.into(), String::new(), None),
+            Message::Denied => {
+                let why = fill(DENIED_WHY, name());
+                says(glyph::LOCK, DENIED.into(), why, Some(GO_UP))
+            }
+            Message::Gone => {
+                let why = fill(GONE_WHY, name());
+                says(glyph::WARNING, GONE.into(), why, Some(GO_HOME))
+            }
+            Message::NotReady => says(
+                glyph::DISC,
+                NOT_READY.into(),
+                NOT_READY_WHY.into(),
+                Some(TRY_AGAIN),
+            ),
+            Message::Failed(why) => {
+                let why = fill(FAILED_WHY, why.clone());
+                says(glyph::WARNING, FAILED.into(), why, Some(TRY_AGAIN))
+            }
+            Message::NothingMatches => {
+                let title = fill(&fill(NOTHING_IN, name()), typed());
+                if self.button() == Some(SUBFOLDERS) {
+                    says(glyph::LENS, title, WIDER.into(), Some(SEARCH_BELOW))
+                } else {
+                    says(glyph::LENS, title, SPELLING.into(), None)
+                }
+            }
+            Message::NothingFound => {
+                let title = fill(&fill(NOTHING_IN, name()), typed());
+                says(glyph::LENS, title, SPELLING.into(), None)
+            }
+        }
+    }
+
     /// What the button beside the box does. Home and This PC have no subfolders to search.
     pub fn button(&self) -> Option<&'static str> {
         let s = self.search.as_ref()?;
@@ -879,6 +972,18 @@ impl Pane {
                 *order = order.click(column);
             }
         }
+        if let Some(s) = &mut self.search {
+            s.sorts = true;
+        }
+        self.sort_if_needed(post, true);
+    }
+
+    /// Sorts in an order that was chosen in the menu.
+    pub fn sort_as(&mut self, order: Order, post: &Post) {
+        if !self.sortable() {
+            return;
+        }
+        *self.order.lock().unwrap() = order;
         if let Some(s) = &mut self.search {
             s.sorts = true;
         }
@@ -948,64 +1053,47 @@ impl Pane {
 
     // Places on screen ------------------------------------------------------
 
-    /// The columns with their places from the left edge of the items.
+    /// The columns with their places from the left edge of the items; none in the grid.
     pub fn columns(&self) -> Vec<Shown> {
         let grid = &self.view.grid;
-        frame::columns(grid.list, grid.width, &self.widths, grid.below)
+        if !grid.rows_only() {
+            return Vec::new();
+        }
+        frame::columns(grid.width, &self.widths)
     }
 
-    pub fn hit(&self, area: &Area, x: f32, y: f32) -> Option<On> {
+    /// What is at a place. `note` is the width of the button beside what is said about a search, and `state` where
+    /// that of an empty folder is.
+    pub fn hit(&self, area: &Area, x: f32, y: f32, note: f32, state: Option<Rect>) -> Option<On> {
         if area.title.contains(x, y) {
-            return Some(On::Title);
+            let close = area.cross().contains(x, y);
+            return Some(if close { On::Close } else { On::Title });
         }
-        if area.search.contains(x, y) {
-            let parts = area.search_parts()?;
-            return Some(if parts.cross.contains(x, y) {
-                On::SearchCross
-            } else if parts.field.contains(x, y) {
-                On::SearchBox
-            } else if parts.button.contains(x, y) && self.button().is_some() {
-                On::SearchButton
-            } else {
-                On::Search
-            });
+        if area.note.contains(x, y) {
+            let on = area.note_parts(note).1.contains(x, y);
+            return Some(if on { On::NoteButton } else { On::Note });
         }
         if area.header.contains(x, y) {
             let x = x - area.header.x;
             let columns = self.columns();
-            let near = |c: &&Shown| (x - (c.1 + c.2 - LINE_BEFORE)).abs() <= 5.0;
-            if self.view.grid.list
-                && let Some(line) = columns.iter().find(near)
-            {
+            let near = |c: &&Shown| (x - (c.1 + c.2)).abs() <= 5.0;
+            if let Some(line) = columns.iter().find(near) {
                 return Some(On::Line(line.0));
-            }
-            if *self.here() == Location::Home {
-                return None;
             }
             let title = columns.into_iter().find(|c| x >= c.1 && x < c.1 + c.2);
             return title.map(|c| On::Column(c.0));
         }
+        if self.message.is_some() && state.is_some_and(|r| r.contains(x, y)) {
+            return Some(On::StateButton);
+        }
         let items = area.items;
         if items.contains(x, y) {
-            let item = self
-                .view
-                .grid
-                .hit(x - items.x, y - items.y, self.view.scroll);
-            let Some(i) = item.filter(|_| !self.loading) else {
-                return Some(On::Empty);
-            };
             let grid = &self.view.grid;
-            let tile = grid.tile(i, self.view.scroll);
-            let star = grid.star(tile, frame::names_end(&self.columns()));
-            let on_star =
-                can_be_pinned(self.view.items.kind(i)) && star.contains(x - items.x, y - items.y);
-            return Some(if on_star { On::Star(i) } else { On::Item(i) });
-        }
-        if let Some(answers) = area.answers() {
-            let on = |n: usize| answers[n].contains(x, y);
-            if on(0) || on(1) {
-                return Some(On::Start(on(1)));
-            }
+            let item = grid.hit(x - items.x, y - items.y, self.view.scroll);
+            return Some(match item.filter(|_| !self.loading) {
+                Some(i) => On::Item(i),
+                None => On::Empty,
+            });
         }
         area.scrollbar().contains(x, y).then_some(On::Scrollbar)
     }
@@ -1029,8 +1117,27 @@ impl Pane {
     }
 }
 
-const NOTHING_MATCHES: &str = "Nothing here matches.";
-const NOTHING_FOUND: &str = "Nothing was found.";
+const EMPTY: &str = "This folder is empty";
+const EMPTY_HOW: &str = "Drag files here, paste them with Ctrl+V, or start with a new folder.";
+const NO_DRIVES: &str = "No drive was found";
+const DENIED: &str = "You are not allowed to open this folder";
+const DENIED_WHY: &str =
+    "Windows keeps “{}” for itself or for someone else. Nothing is wrong with your files.";
+const GONE: &str = "This folder is not here anymore";
+const GONE_WHY: &str = "“{}” was moved, renamed or deleted.";
+const NOT_READY: &str = "This drive is empty or not ready";
+const NOT_READY_WHY: &str = "Put something in it, then try again.";
+const FAILED: &str = "This folder could not be opened";
+const FAILED_WHY: &str = "Windows says: {}";
+const NOTHING_IN: &str = "Nothing in {} is called “{}”";
+const SPELLING: &str = "Check the spelling, or look for only a part of the name.";
+const WIDER: &str = "Check the spelling, or search the folders in it too.";
+/// The buttons of these messages.
+pub const NEW_FOLDER: &str = "New folder";
+pub const GO_UP: &str = "Go up one folder";
+pub const GO_HOME: &str = "Go to Home";
+pub const TRY_AGAIN: &str = "Try again";
+pub const SEARCH_BELOW: &str = "Search the subfolders";
 const ENTER_HINT: &str = "Enter searches the subfolders.";
 const SUBFOLDERS: &str = "Subfolders";
 const ONLY_HERE: &str = "This folder";

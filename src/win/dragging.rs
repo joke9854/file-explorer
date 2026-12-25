@@ -496,15 +496,19 @@ impl App {
                 let name = match spot {
                     Side::Place(i) => self.sidebar.places.get(i)?.name.clone(),
                     Side::Drive(i) => self.sidebar.drives.get(i)?.title(),
+                    Side::Favourite(i) => {
+                        let path = &self.sidebar.favourites.get(i)?.path;
+                        String::from_utf16_lossy(listing::last_part(path))
+                    }
                     _ => return None,
                 };
                 let side = self.frame().sidebar();
-                let mut spots = self.sidebar.spots(side.w);
-                let mut place = spots.find(|s| s.0 == spot)?.1;
+                let spots = self.sidebar.spots(side.w);
+                let mut place = spots.into_iter().find(|s| s.0 == spot)?.1;
                 place.y += side.y;
                 (name, shared(place, side), hit)
             }
-            Hit::Pane(p, On::Item(i) | On::Star(i) | On::Folder(i)) => {
+            Hit::Pane(p, On::Item(i) | On::Folder(i)) => {
                 let pane = &self.tabs.now.panes[p];
                 // Files stand for the folder they are in.
                 let Some((kind, _)) = pane.item(i).filter(|(kind, _)| !kind.is_file()) else {
@@ -520,7 +524,7 @@ impl App {
                 let name = String::from_utf16_lossy(&name);
                 (name, shared(place, items), Hit::Pane(p, On::Item(i)))
             }
-            Hit::Pane(p, On::Empty | On::Title | On::Column(_) | On::Line(_)) => {
+            Hit::Pane(p, On::Empty | On::Title | On::StateButton | On::Column(_) | On::Line(_)) => {
                 return self.pane_goal(p);
             }
             _ => return None,

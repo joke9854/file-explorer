@@ -162,7 +162,10 @@ impl App {
         }
         let hit = self.hit(x, y);
         let Some(Hit::Pane(p, on)) = hit else { return };
-        if !matches!(on, On::Item(_) | On::Star(_) | On::Folder(_) | On::Empty) {
+        if !matches!(
+            on,
+            On::Item(_) | On::Folder(_) | On::Empty | On::StateButton
+        ) {
             return;
         }
         self.stop_editing();
@@ -172,7 +175,7 @@ impl App {
         self.activate(p);
         let view = &mut self.tabs.now.panes[p].view;
         match on {
-            On::Item(i) | On::Star(i) | On::Folder(i) if !view.is_selected(i) => {
+            On::Item(i) | On::Folder(i) if !view.is_selected(i) => {
                 view.select(Some(i));
                 self.selection_changed(p, true);
             }
@@ -197,7 +200,7 @@ impl App {
         }
         let mut at = p;
         let _ = unsafe { ClientToScreen(self.hwnd, &mut at) };
-        self.ask_menu(on == On::Empty, at);
+        self.ask_menu(matches!(on, On::Empty | On::StateButton), at);
     }
 
     /// The key for the menu, or Shift+F10.

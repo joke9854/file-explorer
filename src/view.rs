@@ -31,6 +31,8 @@ pub struct Place {
 
 #[derive(Default)]
 pub struct View {
+    /// How many of the items are not files.
+    pub folders: usize,
     pub items: Listing,
     pub grid: Grid,
     pub scroll: f64,
@@ -52,6 +54,12 @@ pub struct Total {
     pub folders: usize,
     /// Of the files; what is in folders is not known.
     pub bytes: u64,
+}
+
+fn folders(items: &Listing) -> usize {
+    (0..items.len())
+        .filter(|&i| !items.kind(i).is_file())
+        .count()
 }
 
 impl View {
@@ -76,6 +84,7 @@ impl View {
         self.grid.groups = items.groups();
         self.grid.cards = self.grid.groups[1] > 0;
         self.grid.hint = items.lacks_favourites();
+        self.folders = folders(&items);
         self.items = items;
     }
 
@@ -95,6 +104,7 @@ impl View {
     pub fn append(&mut self, more: &Listing) {
         self.items.append(more);
         self.grid.count = self.items.len();
+        self.folders += folders(more);
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {

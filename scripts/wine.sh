@@ -2,7 +2,8 @@
 # Builds and runs the program on Linux with Wine, for quick checks by screenshot.
 #   scripts/wine.sh setup            install what is needed (once per machine, about 2 minutes)
 #   scripts/wine.sh build            build the Windows program
-#   scripts/wine.sh start [folder]   open a window on an invisible 1000x700 screen
+#   scripts/wine.sh start [folder]   open a window of 1000x700 on an invisible screen. With LOOK=light or
+#                                    LOOK=contrast in other colours, with SIZE=1280x720 in another size
 #   scripts/wine.sh do <xdotool...>  send input, e.g. `do key Down` or `do mousemove 80 90 click 1`
 #   scripts/wine.sh shot <file.png>  take a picture of the screen
 #   scripts/wine.sh stop             close it
@@ -15,7 +16,8 @@ mkdir -p "$work/home"
 # Wine crashes at start with some variables cloud containers set, so it gets a clean environment.
 clean() {
     env -i HOME="$work/home" PATH=/usr/bin:/bin DISPLAY=:77 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
-        WINEARCH=win64 WINEPREFIX="$work/prefix" WINEDEBUG="${WINEDEBUG:--all}" "$@"
+        WINEARCH=win64 WINEPREFIX="$work/prefix" WINEDEBUG="${WINEDEBUG:--all}" \
+        FILE_EXPLORER_LOOK="${LOOK:-dark}" "$@"
 }
 case ${1:-} in
 setup)
@@ -34,7 +36,8 @@ build)
 start)
     # After a restart of the machine a stale lock may be left without a screen.
     pgrep -f 'Xvfb :77' >/dev/null || rm -f /tmp/.X77-lock /tmp/.X11-unix/X77
-    [ -e /tmp/.X77-lock ] || { setsid Xvfb :77 -screen 0 1000x700x24 >/dev/null 2>&1 & sleep 1; }
+    [ -e /tmp/.X77-lock ] || { setsid Xvfb :77 -screen 0 1400x900x24 >/dev/null 2>&1 & sleep 1; }
+    size=${SIZE:-1000x700}
     folder=${2:+$(realpath "$2")}
     title=$(basename "${folder:-${TITLE:-Home}}")
     # With KEEP=1 it starts with the tabs of the last time.
@@ -47,11 +50,14 @@ start)
         [ -n "$window" ] && break
     done
     [ -n "$window" ] || { echo "no window appeared, see $work/run.log"; exit 1; }
-    clean xdotool windowmove "$window" 0 0 windowsize "$window" 1000 700 windowfocus "$window"
-    sleep 0.7
+    clean xdotool windowmove "$window" 0 0 windowsize "$window" "${size%x*}" "${size#*x}" windowfocus "$window"
+    sleep 0.5
+    # The program places its window itself just after it appears, which may come last.
+    clean xdotool windowmove "$window" 0 0 windowsize "$window" "${size%x*}" "${size#*x}"
+    sleep 0.5
     ;;
 do) shift; clean xdotool "$@"; sleep 0.4 ;;
-shot) clean import -window root "$(realpath -m "$2")" ;;
+shot) clean import -window root -crop "${SIZE:-1000x700}+0+0" +repage "$(realpath -m "$2")" ;;
 stop) pkill -P "$(cat "$work/pid")" 2>/dev/null || true ;;
-*) sed -n '2,10p' "$0" ;;
+*) sed -n '2,11p' "$0" ;;
 esac

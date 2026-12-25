@@ -19,8 +19,6 @@ use file_explorer::preview::{Parts, clock};
 pub const STILL: u64 = u64::MAX;
 /// Their size. Windows has none between 256 and 768, and those of 1280 take too much memory.
 const STILL_PIXELS: u32 = 768;
-/// Marked text.
-const MARKED: u32 = 0x2F6EA3;
 const CUT: &str = "Only the start of this file is shown.";
 
 /// The parts of the preview pane.
@@ -173,7 +171,7 @@ impl Renderer {
         if let Some(space) = scene.frame.preview_edge() {
             self.edge(space, pane.hot_edge);
         }
-        self.fill(pane.area, BACKGROUND);
+        self.fill(pane.area, self.theme.pane);
         unsafe {
             self.context
                 .PushAxisAlignedClip(&d2d(pane.area), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -197,14 +195,14 @@ impl Renderer {
             w: w + 2.0,
             h: 30.0,
         };
-        self.text(NOTHING_SELECTED, &self.ui_format, r, FAINT);
+        self.text(NOTHING_SELECTED, &self.ui_format, r, self.theme.faint);
     }
 
     fn preview_of(&mut self, pane: &PreviewScene, subject: &Subject) -> Result<()> {
         let parts = pane.parts;
         if let Some((_, _, name)) = &self.preview.name {
             let (x, y) = (self.snap(parts.name.x), self.snap(parts.name.y));
-            self.layout(&name.layout, x, y, TEXT);
+            self.layout(&name.layout, x, y, self.theme.text);
         }
         for (n, text) in self.known(pane, subject).iter().enumerate() {
             let line = Rect {
@@ -212,7 +210,7 @@ impl Renderer {
                 h: LINE_HEIGHT,
                 ..parts.facts
             };
-            self.text(text, &self.cell_format, line, DIM);
+            self.text(text, &self.cell_format, line, self.theme.dim);
         }
         let room = parts.contents;
         if room.h > 0.0 {
@@ -226,7 +224,15 @@ impl Renderer {
         }
         if let Some(thumb) = pane.thumb {
             let hot = pane.hover == Some(InPreview::Scrollbar);
-            self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
+            self.round(
+                thumb,
+                thumb.w / 2.0,
+                if hot {
+                    self.theme.dim
+                } else {
+                    self.theme.faint
+                },
+            );
         }
         if let Contents::Player(player) = pane.contents
             && parts.button.h > 0.0
@@ -304,7 +310,7 @@ impl Renderer {
                         h: (room.y + room.h - y - 12.0).max(0.0),
                         ..room
                     };
-                    self.text(why, &self.hint_format, r, DIM);
+                    self.text(why, &self.hint_format, r, self.theme.dim);
                 }
                 None
             }
@@ -384,7 +390,11 @@ impl Renderer {
                 let ready = self.thumbs.get(thumb)?;
                 let (bitmap, w, h) = ready.picture.clone()?;
                 // Whatever fills all it could have is probably larger.
-                Some((bitmap, (w, h), w.max(h) >= ready.stamp.pixels))
+                Some((
+                    bitmap,
+                    (w, h),
+                    w >= ready.stamp.room.0 || h >= ready.stamp.room.1,
+                ))
             };
             found = ready(&large).or_else(|| ready(&subject.thumb));
         }
@@ -429,7 +439,7 @@ impl Renderer {
         let stamp = Stamp {
             modified: subject.facts.modified,
             size: subject.facts.size,
-            pixels: STILL_PIXELS,
+            room: (STILL_PIXELS, STILL_PIXELS),
         };
         if self.thumbs.get(&thumb).is_none_or(|t| t.stamp != stamp) {
             self.want(Want::Thumb(thumb, stamp, subject.path.clone()));
@@ -475,9 +485,9 @@ impl Renderer {
                     w: to - from + beyond,
                     h: LINE_HEIGHT,
                 };
-                self.fill(r, MARKED);
+                self.fill(r, self.marked());
             }
-            self.layout(row, room.x, y, TEXT);
+            self.layout(row, room.x, y, self.theme.text);
         }
         if page.cut {
             let y = (page.rows() as f64 + 0.5) * LINE_HEIGHT as f64 - scroll;
@@ -487,7 +497,7 @@ impl Renderer {
                     h: LINE_HEIGHT,
                     ..room
                 };
-                self.text(CUT, &self.cell_format, r, DIM);
+                self.text(CUT, &self.cell_format, r, self.theme.dim);
             }
         }
         Ok(())
@@ -534,7 +544,7 @@ impl Renderer {
         let parts = &pane.parts;
         let back = |on: InPreview, r: Rect| {
             if pane.hover == Some(on) {
-                self.round(r, 5.0, HOVER_BAR);
+                self.round(r, 5.0, self.theme.hover);
             }
             (r.x + r.w / 2.0, r.y + r.h / 2.0)
         };
@@ -547,7 +557,7 @@ impl Renderer {
                     w: 3.5,
                     h: 12.0,
                 };
-                self.fill(r, TEXT);
+                self.fill(r, self.theme.text);
             }
         } else {
             self.triangle(x, y);
@@ -561,13 +571,13 @@ impl Renderer {
                 h: 4.0,
                 ..r
             };
-            self.round(line, 2.0, FAINT);
+            self.round(line, 2.0, self.theme.faint);
             let part = part.clamp(0.0, 1.0);
             let done = Rect {
                 w: line.w * part,
                 ..line
             };
-            self.round(done, 2.0, ACCENT);
+            self.round(done, 2.0, self.theme.accent);
             if hot {
                 let knob = Rect {
                     x: line.x + line.w * part - 5.0,
@@ -575,7 +585,7 @@ impl Renderer {
                     w: 10.0,
                     h: 10.0,
                 };
-                self.round(knob, 5.0, TEXT);
+                self.round(knob, 5.0, self.theme.text);
             }
         };
         let part = if player.seconds > 0.0 {
@@ -595,7 +605,7 @@ impl Renderer {
             w: w.min(parts.time.w),
             ..parts.time
         };
-        self.text(&time, &self.cell_format, place, DIM);
+        self.text(&time, &self.cell_format, place, self.theme.dim);
         let (x, y) = back(InPreview::Sound, parts.sound);
         let box_ = [
             (x - 7.0, y - 2.5),
@@ -606,16 +616,24 @@ impl Renderer {
             (x - 7.0, y + 2.5),
             (x - 7.0, y - 2.5),
         ];
-        self.stroke(&box_, TEXT, 1.3);
+        self.stroke(&box_, self.theme.text, 1.3);
         if pane.volume > 0.0 {
             self.stroke(
                 &[(x + 3.0, y - 3.0), (x + 4.5, y), (x + 3.0, y + 3.0)],
-                TEXT,
+                self.theme.text,
                 1.3,
             );
         } else {
-            self.stroke(&[(x + 3.0, y - 2.5), (x + 8.0, y + 2.5)], TEXT, 1.3);
-            self.stroke(&[(x + 3.0, y + 2.5), (x + 8.0, y - 2.5)], TEXT, 1.3);
+            self.stroke(
+                &[(x + 3.0, y - 2.5), (x + 8.0, y + 2.5)],
+                self.theme.text,
+                1.3,
+            );
+            self.stroke(
+                &[(x + 3.0, y + 2.5), (x + 8.0, y - 2.5)],
+                self.theme.text,
+                1.3,
+            );
         }
         bar(
             parts.volume,
@@ -629,7 +647,7 @@ impl Renderer {
         for n in 0..11 {
             let half = 6.0 - n as f32 * 0.55;
             let x = x - 4.0 + n as f32;
-            self.stroke(&[(x, y - half), (x, y + half)], TEXT, 1.2);
+            self.stroke(&[(x, y - half), (x, y + half)], self.theme.text, 1.2);
         }
     }
 }

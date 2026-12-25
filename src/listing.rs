@@ -191,6 +191,11 @@ pub fn last_part(path: &[u16]) -> &[u16] {
     slash.map_or(path, |at| &path[at + 1..])
 }
 
+/// The folder in a path, without its last part.
+pub fn folder_of(path: &[u16]) -> &[u16] {
+    &path[..(path.len() - last_part(path).len()).saturating_sub(1)]
+}
+
 /// Gives the name people see for a type, from a folded extension; `None` means folders.
 pub type TypeNames<'a> = &'a mut dyn FnMut(Option<&[u16]>) -> Vec<u16>;
 

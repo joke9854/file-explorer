@@ -1,0 +1,984 @@
+//! Our own buttons and menus: what can be used now, what a click or a key on them does, and what is said about them.
+
+use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
+use windows::Win32::System::Ole::CF_HDROP;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use super::pane::{self, Pane};
+use super::render::{self, Hit, On, StatusScene, TabIcon, TipScene};
+use super::{App, Tab, held, look, system};
+use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
+use file_explorer::favourites;
+use file_explorer::format;
+use file_explorer::grid::Rect;
+use file_explorer::listing::{self, Column, Kind, Location, Order};
+use file_explorer::path;
+use file_explorer::sidebar::Spot;
+use file_explorer::tabs::{Part, Strip};
+use file_explorer::theme::{Look, Theme};
+
+/// A second look at the colours of Windows, which changes some of them a moment after it said so.
+pub const TIMER_LOOK: usize = 20;
+const LOOK_AGAIN: u32 = 300;
+/// How long the mouse rests on a file before what is known about it is shown.
+const CARD_AFTER: u32 = 1000;
+
+#[derive(Default)]
+pub struct Controls {
+    pub look: Look,
+    /// Where the buttons for files are, and the words that this was made for.
+    pub bar: Bar,
+    words: Option<(&'static str, Words)>,
+    pub menu: Option<Menu>,
+    /// What the keys are at, when they are not in the files.
+    pub focus: Option<Hit>,
+    /// Whether an arrow key was used after the last click.
+    pub keys: bool,
+    /// There are files to paste.
+    can_paste: bool,
+    /// The size of the pictures is being dragged.
+    pub sliding: bool,
+    pub tip: Option<Tip>,
+    pub card: Option<Card>,
+}
+
+pub struct Tip {
+    pub text: Vec<u16>,
+    pub key: &'static str,
+    pub about: Rect,
+}
+
+/// What is known about the file below the mouse.
+pub struct Card {
+    name: Vec<u16>,
+    facts: Vec<(&'static str, String)>,
+    how: Option<(&'static str, &'static str)>,
+    at: (f32, f32),
+}
+
+/// The parts of the window that Tab goes through.
+#[derive(Clone, Copy, PartialEq)]
+enum Group {
+    Tabs,
+    Path,
+    Tools,
+    Side,
+    Files,
+    Status,
+}
+
+impl Controls {
+    pub fn new() -> Self {
+        Controls {
+            look: look::read(),
+            can_paste: something_to_paste(),
+            ..Controls::default()
+        }
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::new(&self.look)
+    }
+
+    pub fn tip_scene(&self) -> Option<TipScene<'_>> {
+        self.tip.as_ref().map(|t| TipScene {
+            text: &t.text,
+            key: t.key,
+            about: t.about,
+        })
+    }
+
+    pub fn card_scene(&self) -> Option<render::CardScene<'_>> {
+        self.card.as_ref().map(|c| render::CardScene {
+            name: &c.name,
+            facts: &c.facts,
+            how: c.how,
+            at: c.at,
+        })
+    }
+}
+
+fn something_to_paste() -> bool {
+    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok()
+}
+
+fn utf16(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+/// A place without size, for tips about what is below the mouse.
+fn spot(x: f32, y: f32) -> Rect {
+    Rect {
+        x,
+        y,
+        w: 0.0,
+        h: 0.0,
+    }
+}
+
+impl App {
+    // Looks -----------------------------------------------------------------
+
+    /// Windows may have other colours now.
+    pub fn look_again(&mut self, first: bool) {
+        if first {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_LOOK, LOOK_AGAIN, None) };
+        } else {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_LOOK) };
+        }
+        let now = look::read();
+        if now != self.controls.look {
+            self.controls.look = now;
+            let theme = self.controls.theme();
+            look::set_frame(self.hwnd, theme.light);
+            if let Some(r) = &mut self.renderer {
+                r.theme = theme;
+            }
+            self.redraw();
+        }
+    }
+
+    pub fn paste_changed(&mut self) {
+        self.controls.can_paste = something_to_paste();
+        self.redraw();
+    }
+
+    // What there is ---------------------------------------------------------
+
+    /// Finds the places of the buttons for the present size of the window.
+    pub fn fit_tools(&mut self) {
+        let sort = render::title(self.tabs.now.pane().order().by);
+        let Some(r) = &self.renderer else { return };
+        if self.controls.words.is_none_or(|w| w.0 != sort) {
+            self.controls.words = Some((sort, r.words(sort)));
+        }
+        if let Some((_, words)) = self.controls.words {
+            self.controls.bar = Bar::new(&self.frame(), &words);
+        }
+    }
+
+    pub fn sort_word(&self) -> &'static str {
+        self.controls.words.map_or("", |w| w.0)
+    }
+
+    /// The buttons that do something now. The others stay where they are, but grey.
+    pub fn usable(&self) -> Vec<Tool> {
+        let pane = self.tabs.now.pane();
+        let folder = matches!(pane.here(), Location::Folder(_));
+        let own = folder && !pane.shows_results();
+        let chosen = if folder && pane.message.is_none() {
+            pane.view.count_selected()
+        } else {
+            0
+        };
+        let mut out = vec![Tool::More, Tool::Dual];
+        let mut add = |tool, can: bool| {
+            if can {
+                out.push(tool);
+            }
+        };
+        add(Tool::New, own);
+        add(Tool::Cut, chosen > 0);
+        add(Tool::Copy, chosen > 0);
+        add(Tool::Paste, own && self.controls.can_paste);
+        add(Tool::Rename, chosen == 1);
+        add(Tool::Delete, chosen > 0);
+        add(Tool::Undo, self.works.can_undo());
+        add(Tool::Sort, folder);
+        add(Tool::Preview, self.frame().previews());
+        out
+    }
+
+    pub fn tab_icon(&self, pane: &Pane) -> TabIcon {
+        use super::icons::What;
+        match pane.here() {
+            _ if pane.shows_results() => TabIcon::Lens,
+            Location::Home => TabIcon::Home,
+            Location::Drives => TabIcon::Icon(What::Computer),
+            Location::Folder(path) => {
+                let drive = self.sidebar.drive(&listing::wide(path.as_os_str()));
+                TabIcon::Icon(drive.map_or(What::Folder, |d| What::Drive(d.kind)))
+            }
+        }
+    }
+
+    pub fn tab_scene(&self, tab: &Tab) -> (String, TabIcon) {
+        (tab.label(), self.tab_icon(tab.pane()))
+    }
+
+    pub fn search_hint(&self) -> String {
+        SEARCH_HINT.replacen("{}", &path::label(self.tabs.now.pane().here()), 1)
+    }
+
+    /// The line at the bottom of the window.
+    pub fn status_scene(&self) -> StatusScene {
+        let pane = self.tabs.now.pane();
+        let home = *pane.here() == Location::Home;
+        let mut out = StatusScene {
+            views: (!home).then_some(pane.view.grid.list),
+            ..StatusScene::default()
+        };
+        if pane.loading {
+            out.text = matches!(pane.message, Some(pane::Message::Loading)).then(|| READING.into());
+            return out;
+        }
+        if home {
+            return out;
+        }
+        let shown = pane.view.items.len();
+        let all = pane.whole().len();
+        let folders = pane.view.folders;
+        out.counts = Some((folders, shown - folders));
+        let chosen = pane.view.total();
+        if chosen.items > 0 {
+            let number = format!("{} selected", format::grouped(chosen.items));
+            let size = format::bytes(chosen.bytes);
+            let rest = match chosen.folders {
+                n if n == chosen.items => String::new(),
+                0 => format!(", {size}"),
+                _ => format!(", {size} in files"),
+            };
+            out.selected = Some((number, rest));
+        } else if shown != all {
+            let (shown, all) = (format::grouped(shown), format::grouped(all));
+            out.text = Some(format!("{shown} of {all} items"));
+        }
+        out
+    }
+
+    // Places ----------------------------------------------------------------
+
+    /// What of the bars is at a place, above the panes and below them.
+    pub fn hit_bars(&self, x: f32, y: f32) -> Option<Hit> {
+        let frame = self.frame();
+        let status = frame.status();
+        if status.contains(x, y) {
+            if self.tabs.now.pane().here() != &Location::Home {
+                if let Some(n) = (0..2).find(|&n| frame.views()[n].contains(x, y)) {
+                    return Some(Hit::View(n == 1));
+                }
+                if frame.slider().is_some_and(|s| s.contains(x, y)) {
+                    return Some(Hit::Slider);
+                }
+            }
+            return (x < 110.0).then_some(Hit::Counts);
+        }
+        if frame.tools().contains(x, y) {
+            return self.controls.bar.hit(x, y).map(Hit::Tool);
+        }
+        let buttons = [Hit::Back, Hit::Forward, Hit::Up];
+        if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
+            return Some(buttons[n]);
+        }
+        let search = frame.search();
+        if search.field.contains(x, y) {
+            let typed = self.search_text();
+            let cross = typed && !frame.search_is_button() && search.cross.contains(x, y);
+            return Some(if cross { Hit::SearchCross } else { Hit::Search });
+        }
+        if self.edit.is_none()
+            && let Some((i, _)) = self.part_places.iter().find(|p| p.1.contains(x, y))
+        {
+            return Some(Hit::Part(*i));
+        }
+        self.path_box.contains(x, y).then_some(Hit::Path)
+    }
+
+    /// What of the menu or the message in the corner is at a place. They lie above everything else.
+    pub fn hit_above(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some(menu) = &self.controls.menu
+            && menu.place.contains(x, y)
+        {
+            return Some(menu.hit(x, y).map_or(Hit::Menu, Hit::Entry));
+        }
+        let (all, button) = self.renderer.as_ref()?.notice_places?;
+        self.works.notice()?;
+        if button.is_some_and(|r| r.contains(x, y)) {
+            return Some(Hit::NoticeButton);
+        }
+        all.contains(x, y).then_some(Hit::Notice)
+    }
+
+    /// Whether something is typed in the search of the active pane.
+    pub fn search_text(&self) -> bool {
+        let search = self.tabs.now.pane().search.as_ref();
+        search.is_some_and(|s| !s.field.text().is_empty())
+    }
+
+    /// Where something is, for the line around it and for tips.
+    pub fn place_of_hit(&self, hit: Hit) -> Option<Rect> {
+        let frame = self.frame();
+        let strip = self.strip();
+        Some(match hit {
+            Hit::Title(Part::Tab(i)) => strip.tab(i),
+            Hit::Title(Part::Cross(i)) => Strip::cross(strip.tab(i)),
+            Hit::Title(Part::New) => strip.plus(),
+            Hit::Back => frame.button(0),
+            Hit::Forward => frame.button(1),
+            Hit::Up => frame.button(2),
+            Hit::Path => self.path_box,
+            Hit::Search => frame.search().field,
+            Hit::SearchCross => frame.search().cross,
+            Hit::Tool(tool) => self.controls.bar.place(tool)?,
+            Hit::Side(spot) => {
+                let side = frame.sidebar();
+                let all = self.sidebar.spots(side.w);
+                let mut r = all.into_iter().find(|s| s.0 == spot)?.1;
+                r.y += side.y;
+                r
+            }
+            Hit::View(list) => frame.views()[list as usize],
+            Hit::Slider => frame.slider()?,
+            Hit::Pane(p, On::Close) => self.area(p).cross(),
+            _ => return None,
+        })
+    }
+
+    // Clicks ----------------------------------------------------------------
+
+    /// What a click does, or Enter while the keys are there.
+    pub fn click(&mut self, hit: Hit) {
+        match hit {
+            Hit::Back => self.back(),
+            Hit::Forward => self.forward(),
+            Hit::Up => self.up(),
+            Hit::Path => self.edit_path(),
+            Hit::Search => self.open_search(),
+            Hit::SearchCross => self.close_search(self.tabs.now.active),
+            Hit::Tool(tool) => self.use_tool(tool),
+            Hit::Entry(i) => {
+                if let Some(menu) = &mut self.controls.menu {
+                    menu.chosen = Some(i);
+                }
+                self.use_entry();
+            }
+            Hit::View(list) => {
+                if self.tabs.now.pane().view.grid.list != list {
+                    self.switch_view();
+                }
+            }
+            Hit::Preview(on) => self.preview_click(on),
+            Hit::Pane(p, On::Close) => {
+                // The other one is the one that stays.
+                self.activate(1 - p);
+                self.switch_dual();
+            }
+            Hit::Pane(p, On::NoteButton) => self.search_button(p),
+            Hit::Pane(p, On::Folder(i)) => self.open_folder_of(p, i),
+            Hit::Pane(p, On::Column(c)) => self.sort_by(p, c),
+            Hit::Pane(p, On::StateButton) => self.state_button(p),
+            Hit::Title(Part::New) => {
+                self.tab_key(VK_T);
+            }
+            Hit::Title(Part::Tab(i)) => self.show_tab(i),
+            Hit::Title(Part::Cross(i)) => self.close_tab(i),
+            Hit::NoticeButton => {
+                self.notice_ends();
+                self.undo(false);
+            }
+            Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
+            _ => {}
+        }
+    }
+
+    fn use_tool(&mut self, tool: Tool) {
+        if !self.usable().contains(&tool) {
+            return;
+        }
+        match tool {
+            Tool::New | Tool::Sort | Tool::More => self.open_menu(tool),
+            Tool::Cut => self.copy_selected(true),
+            Tool::Copy => self.copy_selected(false),
+            Tool::Paste => self.paste(),
+            Tool::Rename => self.rename_selected(),
+            Tool::Delete => self.delete_selected(false),
+            Tool::Undo => self.undo(false),
+            Tool::Dual => self.switch_dual(),
+            Tool::Preview => self.toggle_preview(),
+        }
+    }
+
+    fn state_button(&mut self, p: usize) {
+        self.activate(p);
+        let Some(render::State::Says {
+            button: Some(button),
+            ..
+        }) = self.tabs.now.panes[p].state()
+        else {
+            return;
+        };
+        match button {
+            pane::NEW_FOLDER => self.new_folder(),
+            pane::GO_UP => self.up(),
+            pane::GO_HOME => self.go_to(Some(Location::Home)),
+            pane::SEARCH_BELOW => {
+                self.start_search(p);
+            }
+            _ => self.refresh(),
+        }
+    }
+
+    // Menus -----------------------------------------------------------------
+
+    fn open_menu(&mut self, tool: Tool) {
+        self.hide_tip();
+        let rows = match tool {
+            Tool::New => vec![Row::new(Act::NewFolder, "New folder", "Ctrl+Shift+N")],
+            Tool::Sort => self.sort_rows(),
+            _ => self.more_rows(),
+        };
+        let (Some(r), Some(button)) = (&self.renderer, self.controls.bar.place(tool)) else {
+            return;
+        };
+        let (text, key) = r.menu_widths(&rows);
+        let frame = self.frame();
+        let window = Rect {
+            w: frame.width,
+            h: frame.height,
+            ..Rect::default()
+        };
+        self.controls.menu = Some(Menu::new(tool, rows, button, text, key, window));
+        self.redraw();
+    }
+
+    fn sort_rows(&self) -> Vec<Row> {
+        let pane = self.tabs.now.pane();
+        let order = pane.visible_order();
+        let mut rows = Vec::new();
+        let columns = [
+            (Column::Name, "Alt+1"),
+            (Column::Date, "Alt+2"),
+            (Column::Type, "Alt+3"),
+            (Column::Size, "Alt+4"),
+            (Column::Folder, ""),
+        ];
+        for (column, key) in columns {
+            if column != Column::Folder || pane.shows_results() {
+                let on = order.is_some_and(|o| o.by == column);
+                rows.push(Row::new(Act::SortBy(column), render::title(column), key).checked(on));
+            }
+        }
+        rows.push(Row::Line);
+        for (down, text) in [(false, UPWARDS), (true, DOWNWARDS)] {
+            let on = order.is_some_and(|o| o.descending == down);
+            rows.push(Row::new(Act::Descending(down), text, "").checked(on));
+        }
+        rows
+    }
+
+    fn more_rows(&self) -> Vec<Row> {
+        let pane = self.tabs.now.pane();
+        let text = match self.pinned() {
+            Some((_, _, true)) => UNPIN,
+            _ => PIN,
+        };
+        let list = !pane.view.items.is_empty();
+        vec![
+            Row::new(Act::Favourite, text, "Ctrl+D").only_if(self.pinned().is_some()),
+            Row::new(Act::SelectAll, "Select all", "Ctrl+A").only_if(list),
+            Row::new(Act::Refresh, "Refresh", "F5"),
+            Row::Line,
+            Row::new(Act::Hidden, "Hidden files", "Ctrl+H").checked(self.show_hidden),
+            Row::new(Act::Dual, "Two panes", "Ctrl+P").checked(self.tabs.now.panes.len() > 1),
+            Row::new(Act::Preview, "Preview", "Alt+P")
+                .checked(self.preview.open)
+                .only_if(self.frame().previews()),
+            Row::Line,
+            Row::new(Act::LastTabs, LAST_TABS, "").checked(self.restore),
+        ]
+    }
+
+    /// What the entry about favourites is for: the selected item, or the folder itself when nothing is selected. With
+    /// whether it is a folder, and whether it is a favourite already.
+    fn pinned(&self) -> Option<(Vec<u16>, bool, bool)> {
+        let pane = self.tabs.now.pane();
+        let (path, folder) = match pane.view.selected {
+            Some(i) => {
+                let (kind, path) = pane.item(i)?;
+                if !pane::can_be_pinned(kind) {
+                    return None;
+                }
+                (path, !kind.is_file())
+            }
+            None => match pane.here() {
+                Location::Folder(path) if path.parent().is_some() => (path.clone(), true),
+                _ => return None,
+            },
+        };
+        let path = listing::wide(path.as_os_str());
+        let on = favourites::contains(&self.sidebar.favourites, &path);
+        Some((path, folder, on))
+    }
+
+    /// Adds something to the favourites, or takes it off.
+    pub fn pin_chosen(&mut self) {
+        let Some((path, folder, _)) = self.pinned() else {
+            return;
+        };
+        favourites::toggle(&mut self.sidebar.favourites, path, folder);
+        for p in 0..self.tabs.now.panes.len() {
+            self.items_replaced(p);
+            self.measure_selection(p);
+        }
+        self.sidebar_changed();
+    }
+
+    pub fn close_menu(&mut self) -> bool {
+        let open = self.controls.menu.take().is_some();
+        if open {
+            self.redraw();
+        }
+        open
+    }
+
+    fn use_entry(&mut self) {
+        let Some(act) = self.controls.menu.as_ref().and_then(Menu::act) else {
+            return;
+        };
+        self.close_menu();
+        let p = self.tabs.now.active;
+        let sort = |app: &mut App, change: &dyn Fn(Order) -> Order| {
+            let pane = &mut app.tabs.now.panes[p];
+            let order = change(pane.order());
+            pane.sort_as(order, &app.post);
+            app.redraw();
+        };
+        match act {
+            Act::NewFolder => self.new_folder(),
+            Act::SortBy(by) => sort(self, &|o| if o.by == by { o } else { o.click(by) }),
+            Act::Descending(descending) => sort(self, &|o| Order { descending, ..o }),
+            Act::Favourite => self.pin_chosen(),
+            Act::SelectAll => self.select_all(),
+            Act::Refresh => self.refresh(),
+            Act::Hidden => self.switch_hidden(),
+            Act::Dual => self.switch_dual(),
+            Act::Preview => self.toggle_preview(),
+            Act::LastTabs => {
+                self.restore = !self.restore;
+                self.redraw();
+            }
+        }
+    }
+
+    fn menu_keys(&mut self, key: VIRTUAL_KEY) {
+        let Some(menu) = &mut self.controls.menu else {
+            return;
+        };
+        let of = menu.of;
+        match key {
+            VK_UP => menu.step(true),
+            VK_DOWN | VK_TAB => menu.step(false),
+            VK_HOME | VK_END => {
+                menu.chosen = None;
+                menu.step(key == VK_END);
+            }
+            VK_RETURN | VK_SPACE => {
+                self.controls.focus = None;
+                return self.use_entry();
+            }
+            VK_LEFT | VK_RIGHT => {
+                self.close_menu();
+                self.controls.focus = Some(Hit::Tool(of));
+                self.step_focus(key == VK_LEFT);
+            }
+            VK_ESCAPE => {
+                self.close_menu();
+            }
+            _ => {}
+        }
+        self.redraw();
+    }
+
+    // Keys ------------------------------------------------------------------
+
+    fn group_of(hit: Option<Hit>) -> Group {
+        match hit {
+            Some(Hit::Title(_)) => Group::Tabs,
+            Some(Hit::Back | Hit::Forward | Hit::Up | Hit::Path | Hit::Search) => Group::Path,
+            Some(Hit::Tool(_)) => Group::Tools,
+            Some(Hit::Side(_)) => Group::Side,
+            Some(Hit::View(_) | Hit::Slider) => Group::Status,
+            _ => Group::Files,
+        }
+    }
+
+    /// What the keys can be at in a part of the window, from the left or the top.
+    fn stops(&self, group: Group) -> Vec<Hit> {
+        let pane = self.tabs.now.pane();
+        match group {
+            Group::Tabs => {
+                let tabs = (0..self.tabs.len()).map(|i| Hit::Title(Part::Tab(i)));
+                tabs.chain([Hit::Title(Part::New)]).collect()
+            }
+            Group::Path => {
+                let mut out = Vec::new();
+                let ways = [
+                    (Hit::Back, pane.history.can_back()),
+                    (Hit::Forward, pane.history.can_forward()),
+                    (Hit::Up, pane.here().parent().is_some()),
+                ];
+                out.extend(ways.iter().filter(|w| w.1).map(|w| w.0));
+                out.extend([Hit::Path, Hit::Search]);
+                out
+            }
+            Group::Tools => {
+                let usable = self.usable();
+                let mut all = self.controls.bar.buttons.clone();
+                all.sort_by(|a, b| a.place.x.total_cmp(&b.place.x));
+                let all = all.iter().filter(|b| usable.contains(&b.tool));
+                all.map(|b| Hit::Tool(b.tool)).collect()
+            }
+            Group::Side => {
+                let side = self.frame().sidebar();
+                if side.w == 0.0 {
+                    return Vec::new();
+                }
+                let all = self.sidebar.spots(side.w);
+                all.into_iter().map(|s| Hit::Side(s.0)).collect()
+            }
+            Group::Files => Vec::new(),
+            Group::Status if *pane.here() == Location::Home => Vec::new(),
+            Group::Status => {
+                let mut out = vec![Hit::View(false), Hit::View(true)];
+                if self.frame().slider().is_some() && !pane.view.grid.list {
+                    out.push(Hit::Slider);
+                }
+                out
+            }
+        }
+    }
+
+    /// Goes to the next part of the window, or the one before.
+    fn next_group(&mut self, back: bool) {
+        const ALL: [Group; 6] = [
+            Group::Tabs,
+            Group::Path,
+            Group::Tools,
+            Group::Side,
+            Group::Files,
+            Group::Status,
+        ];
+        let now = Self::group_of(self.controls.focus);
+        let mut n = ALL.iter().position(|&g| g == now).unwrap_or(0);
+        loop {
+            n = (n + if back { ALL.len() - 1 } else { 1 }) % ALL.len();
+            if ALL[n] == Group::Files {
+                self.controls.focus = None;
+                self.controls.keys = true;
+                break;
+            }
+            let stops = self.stops(ALL[n]);
+            // The tab that is shown, and the place where we are.
+            let here = match ALL[n] {
+                Group::Tabs => Some(Hit::Title(Part::Tab(self.tabs.at()))),
+                Group::Side => stops
+                    .iter()
+                    .copied()
+                    .find(|&h| self.place_of(h).as_ref() == Some(self.tabs.now.pane().here())),
+                _ => None,
+            };
+            if let Some(hit) = here.or(stops.first().copied()) {
+                self.focus_on(hit);
+                break;
+            }
+        }
+        self.redraw();
+    }
+
+    fn focus_on(&mut self, hit: Hit) {
+        self.controls.focus = Some(hit);
+        if let Hit::Side(_) = hit
+            && let Some(r) = self.place_of_hit(hit)
+        {
+            let side = self.frame().sidebar();
+            let below = r.y + r.h - side.y - side.h;
+            let above = side.y - r.y;
+            if below > 0.0 {
+                self.scroll_sidebar(below + 8.0);
+            } else if above > 0.0 {
+                self.scroll_sidebar(-above - 8.0);
+            }
+        }
+        if let Hit::Title(Part::Tab(i)) = hit {
+            let mut strip = self.strip();
+            strip.reveal(i);
+            self.tabs_scroll = strip.scroll;
+        }
+    }
+
+    fn step_focus(&mut self, back: bool) {
+        let Some(now) = self.controls.focus else {
+            return;
+        };
+        let stops = self.stops(Self::group_of(Some(now)));
+        let at = stops.iter().position(|&h| h == now);
+        let next = match at {
+            Some(i) if back => i.checked_sub(1),
+            Some(i) => Some(i + 1).filter(|&i| i < stops.len()),
+            None => Some(0),
+        };
+        if let Some(&hit) = next.and_then(|i| stops.get(i)) {
+            self.focus_on(hit);
+        }
+        self.redraw();
+    }
+
+    /// Puts the keys on the buttons for files.
+    pub fn focus_tools(&mut self) {
+        self.close_menu();
+        self.stop_editing();
+        self.leave_search();
+        let first = self.stops(Group::Tools).first().copied();
+        self.controls.focus = first;
+        self.redraw();
+    }
+
+    /// Lets go of a button that the keys were at.
+    pub fn leave_controls(&mut self) {
+        if self.controls.focus.take().is_some() {
+            self.redraw();
+        }
+    }
+
+    /// A key while a menu is open or the keys are at a button. Returns false for those that have nothing to do with
+    /// either.
+    pub fn control_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) -> bool {
+        if self.controls.menu.is_some() {
+            if ctrl {
+                self.close_menu();
+                return false;
+            }
+            self.menu_keys(key);
+            return true;
+        }
+        let two = self.tabs.now.panes.len() > 1;
+        if key == VK_TAB && !ctrl && (self.controls.focus.is_some() || !two) {
+            self.leave_search();
+            self.next_group(held(VK_SHIFT));
+            return true;
+        }
+        let Some(focus) = self.controls.focus else {
+            return false;
+        };
+        if ctrl {
+            self.leave_controls();
+            return false;
+        }
+        match key {
+            VK_LEFT | VK_RIGHT if focus == Hit::Slider => {
+                let level = self.tabs.now.pane().view.grid.level as i32;
+                let to = level + if key == VK_LEFT { -1 } else { 1 };
+                self.set_level(to.max(0) as usize);
+            }
+            VK_LEFT | VK_UP => self.step_focus(true),
+            VK_RIGHT | VK_DOWN => self.step_focus(false),
+            VK_HOME | VK_END => {
+                let stops = self.stops(Self::group_of(Some(focus)));
+                let end = if key == VK_HOME {
+                    stops.first()
+                } else {
+                    stops.last()
+                };
+                if let Some(&hit) = end {
+                    self.focus_on(hit);
+                }
+                self.redraw();
+            }
+            // Held down, they count once: nothing may be deleted or pasted twice.
+            VK_RETURN | VK_SPACE if self.repeated => {}
+            VK_RETURN | VK_SPACE => {
+                self.click(focus);
+                match focus {
+                    Hit::Tool(tool) if self.controls.menu.is_some() => {
+                        self.controls.focus = Some(Hit::Tool(tool));
+                        if let Some(menu) = &mut self.controls.menu {
+                            menu.step(false);
+                        }
+                    }
+                    Hit::Tool(Tool::Dual | Tool::Preview) | Hit::View(_) | Hit::Slider => {}
+                    _ => self.controls.focus = None,
+                }
+            }
+            VK_ESCAPE => self.leave_controls(),
+            // The files are not where the keys are.
+            VK_DELETE => {}
+            _ => {
+                self.leave_controls();
+                return false;
+            }
+        }
+        true
+    }
+
+    // The size of pictures --------------------------------------------------
+
+    pub fn set_level(&mut self, level: usize) {
+        let p = self.tabs.now.active;
+        if self.tabs.now.panes[p].view.set_level(level) {
+            self.measure_selection(p);
+            self.rehover();
+            self.redraw();
+        }
+    }
+
+    /// Follows the mouse on the slider.
+    pub fn slide(&mut self, x: f32) {
+        if let Some(level) = self.frame().level_at(x) {
+            self.set_level(level);
+        }
+    }
+
+    // Tips ------------------------------------------------------------------
+
+    /// How long the mouse has to rest before something is said about what is below it.
+    pub fn tip_after(&self) -> u32 {
+        match self.hover {
+            Some(Hit::Pane(_, On::Item(_))) => CARD_AFTER,
+            _ => super::tip_delay(),
+        }
+    }
+
+    pub fn show_text(&mut self, text: &str, x: f32, y: f32) {
+        self.controls.tip = Some(Tip {
+            text: utf16(text),
+            key: "",
+            about: spot(x, y),
+        });
+        self.redraw();
+    }
+
+    /// The mouse has rested for a moment.
+    pub fn show_tip(&mut self) {
+        let (x, y) = self.mouse;
+        if self.tab_drag.is_some()
+            || self.divider_drag.is_some()
+            || self.drag.is_some()
+            || self.grab.is_some()
+            || self.framing.is_some()
+            || self.controls.sliding
+            || self.controls.menu.is_some()
+            || self.renaming.is_some()
+            || self.preview.dragging()
+        {
+            return;
+        }
+        let Some(hit) = self.hover else { return };
+        if let Hit::Pane(p, On::Item(i)) = hit {
+            self.controls.card = self.card(p, i, (x, y));
+        } else if let Some((text, key)) = self.button_tip(hit) {
+            self.controls.tip = Some(Tip {
+                text: utf16(&text),
+                key,
+                about: self.place_of_hit(hit).unwrap_or(spot(x, y)),
+            });
+        } else if let Some(text) = self.tip_text(hit) {
+            self.controls.tip = Some(Tip {
+                text,
+                key: "",
+                about: spot(x, y),
+            });
+        }
+        self.redraw();
+    }
+
+    /// What a button does, and its key.
+    fn button_tip(&self, hit: Hit) -> Option<(String, &'static str)> {
+        let (text, key) = match hit {
+            Hit::Back => ("Back", "Alt+Left"),
+            Hit::Forward => ("Forward", "Alt+Right"),
+            Hit::Up => ("Up one folder", "Alt+Up"),
+            Hit::Search => ("Search", "Ctrl+F"),
+            Hit::SearchCross => ("End the search", "Esc"),
+            Hit::Title(Part::New) => ("New tab", "Ctrl+T"),
+            Hit::Title(Part::Cross(_)) => ("Close this tab", "Ctrl+W"),
+            Hit::Pane(_, On::Close) => ("Close this pane", "Ctrl+P"),
+            Hit::View(false) => ("Grid", "Ctrl+G"),
+            Hit::View(true) => ("List", "Ctrl+G"),
+            Hit::Slider => ("Size of the pictures", "Ctrl++"),
+            Hit::Tool(tool) => match tool {
+                Tool::New => ("New folder", "Ctrl+Shift+N"),
+                Tool::Cut => ("Cut", "Ctrl+X"),
+                Tool::Copy => ("Copy", "Ctrl+C"),
+                Tool::Paste => ("Paste", "Ctrl+V"),
+                Tool::Rename => ("Rename", "F2"),
+                Tool::Delete => ("Delete", "Del"),
+                Tool::Undo => ("Undo", "Ctrl+Z"),
+                Tool::More => ("More", ""),
+                Tool::Sort => ("Sort", ""),
+                Tool::Dual => ("Two panes", "Ctrl+P"),
+                Tool::Preview => ("Preview", "Alt+P"),
+            },
+            Hit::Counts => {
+                let (folders, files) = self.status_scene().counts?;
+                let one = |n: usize, one: &str, more: &str| match n {
+                    1 => format!("1 {one}"),
+                    n => format!("{} {more}", format::grouped(n)),
+                };
+                let folders = one(folders, "folder", "folders");
+                return Some((format!("{folders}, {}", one(files, "file", "files")), ""));
+            }
+            _ => return None,
+        };
+        Some((text.into(), key))
+    }
+
+    /// What is known about an item without asking anyone.
+    fn card(&self, p: usize, i: usize, at: (f32, f32)) -> Option<Card> {
+        let pane = &self.tabs.now.panes[p];
+        let view = &pane.view;
+        let facts = view.items.facts(i);
+        let name = render::title_of(&view.items, &self.sidebar, i).into_owned();
+        let mut out = Vec::new();
+        if let Some(kind) = render::known_type(view, i) {
+            out.push(("Type", String::from_utf16_lossy(&kind)));
+        }
+        match facts.kind {
+            Kind::File => out.push(("Size", format::bytes(facts.size))),
+            Kind::Drive => {
+                out.clear();
+                let drive = self.sidebar.drive(view.items.name(i))?;
+                if drive.space.is_some() {
+                    out.push(("Free", drive.free_of()));
+                }
+            }
+            _ => {}
+        }
+        if facts.modified != 0 {
+            out.push(("Changed", system::date(facts.modified)));
+        }
+        if pane.shows_results() || facts.kind.pinned() {
+            let (_, path) = pane.item(i)?;
+            if let Some(folder) = path.parent() {
+                let folder = path::full(&Location::Folder(folder.into()));
+                out.push(("Folder", String::from_utf16_lossy(&folder)));
+            }
+        }
+        let how = (!facts.kind.is_file()).then_some((OPENS_TAB, "Middle click"));
+        Some(Card {
+            name,
+            facts: out,
+            how,
+            at,
+        })
+    }
+
+    /// The line around what the keys are at.
+    pub fn ring(&self) -> Option<Rect> {
+        let mut r = self.place_of_hit(self.controls.focus?)?;
+        if let Some(Hit::Side(Spot::Drives)) = self.controls.focus {
+            r.y += 9.0;
+            r.h = 26.0;
+        }
+        Some(r)
+    }
+}
+
+const SEARCH_HINT: &str = "Search {}";
+const READING: &str = "Reading the folder";
+const UPWARDS: &str = "A to Z, small to large";
+const DOWNWARDS: &str = "Z to A, large to small";
+const PIN: &str = "Add to favourites";
+const UNPIN: &str = "Remove from favourites";
+const LAST_TABS: &str = "Start with the tabs from last time";
+const OPENS_TAB: &str = "opens it in a new tab";

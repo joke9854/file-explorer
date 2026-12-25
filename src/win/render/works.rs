@@ -43,8 +43,6 @@ impl NameField {
     }
 }
 
-const MARKED: u32 = 0x2F6EA3;
-
 impl Renderer {
     /// The field over the name of an item.
     pub fn name_field(&mut self, pane: &PaneScene, scene: &RenameScene, tile: Rect) -> Result<()> {
@@ -52,12 +50,9 @@ impl Renderer {
         const LEAST: f32 = 116.0;
         let (area, grid) = (pane.area.items, &pane.view.grid);
         let (x, w) = if grid.list {
-            let columns = frame::columns(true, grid.width, pane.widths, grid.below);
+            let columns = frame::columns(grid.width, pane.widths);
             let width = frame::list_name_width(&columns).max(LEAST);
-            (
-                tile.x + ICON_LEFT + SMALL_ICON + 8.0 - PAD,
-                width + 2.0 * PAD,
-            )
+            (tile.x + frame::NAME_LEFT - PAD, width + 2.0 * PAD)
         } else {
             let width = grid.text_width().max(LEAST) + 2.0 * PAD;
             (tile.x + (tile.w - width) / 2.0, width)
@@ -69,14 +64,20 @@ impl Renderer {
         let lines = names::rows(name, &clusters, w - 2.0 * PAD - 1.0);
         let h = lines.len() as f32 * LINE_HEIGHT + 6.0;
         let y = if grid.list {
-            tile.y + (ROW_HEIGHT - LINE_HEIGHT - 6.0) / 2.0
+            tile.y + (ROW_HEIGHT - LINE_HEIGHT - 6.0) / 2.0 - if grid.below { 1.0 } else { 0.0 }
         } else {
             tile.y + grid.text_top() - 3.0
         };
         let y = self.snap(y.min(area.y + area.h - h).max(area.y));
         let space = Rect { x, y, w, h };
-        self.fill(space, BOX);
-        self.outline_square(space, ACCENT);
+        let t = self.theme;
+        let line = if scene.problem.is_some() {
+            t.bad
+        } else {
+            t.accent
+        };
+        self.round(space, 3.0, t.field);
+        self.outline_round(space, 3.0, line);
 
         let mut rows = Vec::new();
         let mut each = clusters.iter();
@@ -108,7 +109,7 @@ impl Renderer {
                     w: to - from,
                     h: LINE_HEIGHT,
                 };
-                self.fill(mark, MARKED);
+                self.fill(mark, self.marked());
             }
             let layout = unsafe {
                 self.write.CreateTextLayout(
@@ -119,7 +120,7 @@ impl Renderer {
                 )?
             };
             unsafe { layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)? };
-            self.layout(&layout, row.stops[0].1, row.y, TEXT);
+            self.layout(&layout, row.stops[0].1, row.y, t.text);
         }
         let rows = rows.into_iter().map(|r| r.0).collect();
         let field = NameField { space, rows };
@@ -131,7 +132,7 @@ impl Renderer {
                 w: 1.0,
                 h: LINE_HEIGHT,
             };
-            self.fill(line, TEXT);
+            self.fill(line, t.text);
         }
         self.named = Some(field);
         Ok(())
@@ -145,7 +146,7 @@ impl Renderer {
             return Ok(());
         };
         let middle = space.x + space.w / 2.0;
-        self.boxed(scene, problem, PROBLEM, false, |w, h| {
+        self.boxed(scene, problem, self.theme.bad, |w, h| {
             let below = space.y + space.h + 4.0;
             let y = if below + h > scene.frame.height {
                 space.y - h - 4.0
@@ -156,15 +157,81 @@ impl Renderer {
         })
     }
 
-    /// A message at the bottom of the window.
+    /// A message in the corner at the bottom, with a button if there is something to do about it.
     pub fn notice(&mut self, scene: &Scene) -> Result<()> {
-        let Some(text) = scene.notice else {
+        const RIGHT: f32 = 14.0;
+        const BOTTOM: f32 = 40.0;
+        const LEFT: f32 = 14.0;
+        const PAD: f32 = 9.0;
+        const BUTTON: f32 = 28.0;
+        let Some((text, button)) = scene.notice else {
             return Ok(());
         };
-        let (width, height) = (scene.frame.width, scene.frame.height);
-        self.boxed(scene, text, TEXT, true, |w, h| {
-            ((width - w) / 2.0, height - h - frame::NOTICE_BELOW)
-        })
+        let format = self.notice_format.clone();
+        let button_w = button.map_or(0.0, |b| (self.text_width(b) + 24.0).ceil());
+        let gap = if button.is_some() { 14.0 } else { 4.0 };
+        let beside = LEFT + gap + button_w + 10.0;
+        let most = (scene.frame.width - 2.0 * RIGHT).min(frame::NOTICE_WIDEST) - beside;
+        let (layout, width, lines) = self.wrapped(text, &format, most)?;
+        let words = lines as f32 * frame::NOTICE_LINE;
+        let (w, h) = (width + beside, words.max(BUTTON) + 2.0 * PAD);
+        let r = Rect {
+            x: self.snap(scene.frame.width - w - RIGHT),
+            y: self.snap((scene.frame.height - h - BOTTOM).max(0.0)),
+            w,
+            h,
+        };
+        self.sheet(r, 8.0);
+        let y = self.snap(r.y + (h - words) / 2.0);
+        self.layout(&layout, r.x + LEFT, y, self.theme.text);
+        let place = button.map(|words| {
+            let place = Rect {
+                x: r.x + w - 10.0 - button_w,
+                y: r.y + (h - BUTTON) / 2.0,
+                w: button_w,
+                h: BUTTON,
+            };
+            let hot = scene.hover == Some(Hit::NoticeButton);
+            self.word_button(words, place, hot, false);
+            place
+        });
+        self.notice_places = Some((r, place));
+        Ok(())
+    }
+
+    /// A text over as many lines as it needs: its width and the number of lines.
+    fn wrapped(
+        &mut self,
+        text: &str,
+        format: &IDWriteTextFormat,
+        most: f32,
+    ) -> Result<(IDWriteTextLayout, f32, usize)> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let clusters = self.measure_in(&units, format)?;
+        // Every line of the text is wrapped for itself.
+        let lines = units.split(|&c| c == b'\n' as u16).count();
+        let mut widest = 0.0_f32;
+        let mut line = 0.0;
+        let mut at = 0;
+        for c in &clusters {
+            if units[at] == b'\n' as u16 {
+                line = 0.0;
+            }
+            line += c.width;
+            widest = widest.max(line);
+            at += c.units as usize;
+        }
+        let width = (widest + 1.0).min(most.max(40.0)).ceil();
+        let wrapped = names::wrap(&units, &clusters, width, usize::MAX, self.ellipsis);
+        let layout = unsafe {
+            // Slightly wider, for differences in letter spacing.
+            let layout = self
+                .write
+                .CreateTextLayout(&wrapped.text, format, width + 4.0, 1e4)?;
+            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
+            layout
+        };
+        Ok((layout, width, wrapped.lines.max(lines)))
     }
 
     /// A text of any length in a box. `place` gets its size and says where it goes.
@@ -173,32 +240,14 @@ impl Renderer {
         scene: &Scene,
         text: &str,
         rgb: u32,
-        large: bool,
         place: impl FnOnce(f32, f32) -> (f32, f32),
     ) -> Result<()> {
-        let (format, line, pad, widest) = if large {
-            let format = self.notice_format.clone();
-            let widest = frame::NOTICE_WIDEST;
-            (format, frame::NOTICE_LINE, frame::NOTICE_PAD, widest)
-        } else {
-            (self.name_format.clone(), LINE_HEIGHT, (10.0, 9.0), 520.0)
-        };
-        let units: Vec<u16> = text.encode_utf16().collect();
-        let clusters = self.measure_in(&units, &format)?;
-        let full: f32 = clusters.iter().map(|c| c.width).sum();
-        let most = (scene.frame.width - 2.0 * pad.0 - 20.0).clamp(40.0, widest);
-        let width = (full + 1.0).min(most);
-        let wrapped = names::wrap(&units, &clusters, width, usize::MAX, self.ellipsis);
-        let layout = unsafe {
-            // Slightly wider, for differences in letter spacing.
-            let layout = self
-                .write
-                .CreateTextLayout(&wrapped.text, &format, width + 4.0, 1e4)?;
-            layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
-            layout
-        };
-        let w = width + 2.0 * pad.0;
-        let h = wrapped.lines as f32 * line + 2.0 * pad.1;
+        const PAD: (f32, f32) = (8.0, 5.0);
+        let most = (scene.frame.width - 2.0 * PAD.0 - 20.0).min(420.0);
+        let format = self.name_format.clone();
+        let (layout, width, lines) = self.wrapped(text, &format, most)?;
+        let w = width + 2.0 * PAD.0;
+        let h = lines as f32 * LINE_HEIGHT + 2.0 * PAD.1;
         let (x, y) = place(w, h);
         let r = Rect {
             x: self.snap(x.min(scene.frame.width - w - 4.0).max(4.0)),
@@ -206,9 +255,8 @@ impl Renderer {
             w,
             h,
         };
-        self.round(r, 5.0, TIP);
-        self.outline(r, FAINT);
-        self.layout(&layout, r.x + pad.0, r.y + pad.1, rgb);
+        self.sheet(r, 4.0);
+        self.layout(&layout, r.x + PAD.0, r.y + PAD.1, rgb);
         Ok(())
     }
 
@@ -218,10 +266,10 @@ impl Renderer {
         let Some(held) = &scene.held else {
             return Ok(());
         };
+        let t = self.theme;
         for panel in &held.panels {
             let place = panel.rows.place;
-            self.round(place, 5.0, TIP);
-            self.outline(place, FAINT);
+            self.sheet(place, 8.0);
             unsafe {
                 let mode = D2D1_ANTIALIAS_MODE_ALIASED;
                 let space = d2d(panel.rows.space());
@@ -231,30 +279,30 @@ impl Renderer {
                 let mut r = panel.rows.row(i);
                 r.y = self.snap(r.y);
                 if panel.open == Some(i) {
-                    self.fill(r, HOVER_BAR);
+                    self.round(r, 4.0, t.hover_menu);
                 }
                 let y = r.y + (r.h - SMALL_ICON) / 2.0;
-                self.icon(None, &What::Folder, r.x + ICON_LEFT, y, SMALL_ICON);
+                self.icon(None, &What::Folder, r.x + 8.0, y, SMALL_ICON);
                 let text = Rect {
                     x: r.x + frame::PANEL_NAME,
                     w: r.w - frame::PANEL_NAME - frame::PANEL_END / 2.0,
                     ..r
                 };
                 let name = String::from_utf16_lossy(panel.names.name(i));
-                self.text(&name, &self.cell_format, text, TEXT);
+                self.text(&name, &self.cell_format, text, t.text);
             }
             unsafe { self.context.PopAxisAlignedClip() };
         }
         if let Some(target) = held.target {
             unsafe { self.brush.SetOpacity(0.16) };
-            self.round(target, 5.0, ACCENT);
+            self.round(target, 5.0, t.accent);
             unsafe { self.brush.SetOpacity(1.0) };
-            self.outline(target, ACCENT);
+            self.outline_round(target, 5.0, t.accent);
         }
         let Some((words, x, y)) = &held.words else {
             return Ok(());
         };
-        self.boxed(scene, words, TEXT, false, |w, h| {
+        self.boxed(scene, words, t.text, |w, h| {
             // Beside the picture of what is dragged.
             let x = x + 20.0;
             let y = (y + 26.0).min(scene.frame.height - h - 4.0);

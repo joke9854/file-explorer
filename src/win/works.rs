@@ -26,6 +26,9 @@ const EXPECTED: Duration = Duration::from_secs(4);
 /// Enter opens at most this many files at once.
 const MOST_OPENED: usize = 15;
 
+const UNDO: &str = "Undo";
+const UNDONE: &str = "Undone.";
+const DONE_AGAIN: &str = "Done again.";
 const HOME_ITEMS: &str = "The Home page only shows where things are. Ctrl+D takes off a favourite.";
 const DRIVE_ITEMS: &str = "Drives cannot be changed here.";
 const NOT_HERE: &str = "This only works in a folder.";
@@ -119,10 +122,21 @@ pub struct Works {
     /// The window closes as soon as nothing is running any more.
     closing: bool,
     notice: Option<String>,
+    /// The message is about what `undo` would undo now.
+    undoes: bool,
 }
 
 impl Works {
     /// What the person is told at the moment. That something waits stays there as long as it does.
+    pub fn can_undo(&self) -> bool {
+        self.undo.last().is_some()
+    }
+
+    /// What can be done about the message on screen.
+    pub fn notice_button(&self) -> Option<&'static str> {
+        (self.notice.is_some() && self.undoes).then_some(UNDO)
+    }
+
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref().or(match self.turns.waiting() {
             0 => None,
@@ -181,6 +195,7 @@ impl Works {
 impl App {
     pub fn notify(&mut self, text: impl Into<String>) {
         self.works.notice = Some(text.into());
+        self.works.undoes = false;
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };
         self.redraw();
     }
@@ -496,7 +511,13 @@ impl App {
             works.running.iter_mut().for_each(|r| r.outdated = true);
         }
         let some = done.undo.is_some() || !done.changes.is_empty();
+        let mut told = None;
         if let Some((step, items)) = done.undo {
+            told = match running.way {
+                Way::New => step.tells(items),
+                Way::Undo => Some(UNDONE.into()),
+                Way::Redo => Some(DONE_AGAIN.into()),
+            };
             let back = Back {
                 of: id,
                 step,
@@ -507,7 +528,7 @@ impl App {
                 Way::New | Way::Redo => works.undo.push(back, items),
             }
         }
-        let mut message = done.message;
+        let mut message = done.message.or(told);
         if let Some(step) = done.left {
             let hint = works.keep(&running, step, some, done.declined);
             if let Some(hint) = hint {
@@ -522,6 +543,8 @@ impl App {
         let shown = self.renaming_ends(id, message.as_deref(), worked);
         if let Some(message) = message.filter(|_| !shown) {
             self.notify(message);
+            let last = self.works.undo.last();
+            self.works.undoes = running.way == Way::New && last.is_some_and(|b| b.of == id);
         }
         self.follow(&done.changes);
         let mut names = Vec::new();

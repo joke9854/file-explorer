@@ -2,6 +2,7 @@
 
 mod choose;
 mod clipboard;
+mod controls;
 mod copying;
 mod dragging;
 mod dropping;
@@ -9,6 +10,7 @@ mod files;
 mod folder;
 mod helper;
 mod icons;
+mod look;
 mod menu;
 mod pane;
 mod preview;
@@ -29,7 +31,6 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     HMONITOR, InvalidateRect, MONITOR_DEFAULTTONEAREST, MonitorFromWindow, ScreenToClient,
     ValidateRect,
@@ -46,9 +47,7 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
-use file_explorer::favourites;
 use file_explorer::field::{Field, Go};
-use file_explorer::format;
 use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::guard;
@@ -60,7 +59,7 @@ use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
-use file_explorer::view::{Move, Total};
+use file_explorer::view::Move;
 use file_explorer::walk::End;
 use file_explorer::wheel;
 use folder::{Loaded, Results};
@@ -68,8 +67,8 @@ use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
 use preview::Preview;
 use render::{
-    Bar, EDIT_PAD, Hit, InPreview, On, PART_GAP, PART_PAD, PATH_BAR, PaneScene, Renderer, Scene,
-    SearchScene, search_box,
+    Hit, InPreview, On, PART_GAP, PART_LEFT, PART_PAD, PATH_BAR, PaneScene, PathBar, Renderer,
+    SEARCH, Scene, SearchScene,
 };
 use store::Store;
 use thumbs::{Stamp, Thumb};
@@ -104,8 +103,6 @@ const TIDY_AFTER: u32 = 1000;
 /// The highlight under the mouse comes back this long after the last scrolling, in milliseconds.
 const STILL_AFTER: u32 = 200;
 const FOLDER_GONE: &str = "“{}” is no longer there. This is the nearest folder above it.";
-const PIN: &str = "Add to the favourites on the Home page (Ctrl+D)";
-const UNPIN: &str = "Remove from the favourites on the Home page (Ctrl+D)";
 /// In mouse messages: the Ctrl key is held.
 const MK_CONTROL: usize = 0x8;
 /// Folders that open faster than this never show "Loading", which would only flicker.
@@ -313,8 +310,7 @@ struct App {
     copying: copying::Copying,
     /// The key that is being handled was held down, and this is not the first time it says so.
     repeated: bool,
-    /// The full text that is shown, and where the mouse was.
-    tip: Option<(Vec<u16>, f32, f32)>,
+    controls: controls::Controls,
     mouse: (f32, f32),
     tracking: bool,
     /// The same for the title bar.
@@ -546,13 +542,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
             let _ = SetWindowPos(hwnd, None, 0, 0, w, h, how);
         }
-        let dark = 1u32;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_USE_IMMERSIVE_DARK_MODE,
-            (&raw const dark).cast(),
-            4,
-        );
+        look::set_frame(hwnd, look::read().light);
 
         // Without this, a card reader without a card would bring up a dialog.
         SetErrorMode(SEM_FAILCRITICALERRORS);
@@ -609,7 +599,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             cut: None,
             copying: copying::Copying::default(),
             repeated: false,
-            tip: None,
+            controls: controls::Controls::new(),
             mouse: (-1.0, -1.0),
             tracking: false,
             tracking_title: false,
@@ -651,7 +641,12 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             app.load(p);
         }
         app.ask_drives();
-        app.renderer = Some(Renderer::new(hwnd, app.client_size(), app.dpi())?);
+        app.renderer = Some(Renderer::new(
+            hwnd,
+            app.client_size(),
+            app.dpi(),
+            app.controls.theme(),
+        )?);
         app.fit();
         app.show_shown_tab();
         // The names of the drives, and maybe more, came while the graphics started.
@@ -832,7 +827,19 @@ impl App {
                 return None;
             }
             WM_QUERYENDSESSION => return Some(LRESULT(self.may_shut_down() as isize)),
-            WM_CLIPBOARDUPDATE => self.clipboard_changed(),
+            WM_CLIPBOARDUPDATE => {
+                self.clipboard_changed();
+                self.paste_changed();
+            }
+            // Dark or light, another accent colour or a contrast theme.
+            WM_SETTINGCHANGE
+            | WM_SYSCOLORCHANGE
+            | WM_THEMECHANGED
+            | WM_DWMCOLORIZATIONCOLORCHANGED => {
+                self.look_again(true);
+                return None;
+            }
+            WM_TIMER if wp.0 == controls::TIMER_LOOK => self.look_again(false),
             WM_ENDSESSION => {
                 // Windows is shutting down and will not wait for the window to be destroyed.
                 let session = self.session();
@@ -846,6 +853,9 @@ impl App {
             }
             WM_NCACTIVATE => {
                 self.focused = wp.0 != 0;
+                if !self.focused {
+                    self.close_menu();
+                }
                 self.redraw();
                 return None;
             }
@@ -864,6 +874,7 @@ impl App {
             // Left to Windows, a press on these would draw buttons of twenty years ago.
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
                 self.hide_tip();
+                self.close_menu();
                 self.pressed = Some(Hit::Title(button(wp)?));
             }
             WM_NCLBUTTONUP => {
@@ -887,7 +898,7 @@ impl App {
                     _ if self.preview.dragging_edge() => IDC_SIZEWE,
                     Some(Hit::Preview(InPreview::Contents)) if self.preview.is_text() => IDC_IBEAM,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
-                    Some(Hit::Pane(_, On::SearchBox)) => IDC_IBEAM,
+                    Some(Hit::Search) if !self.frame().search_is_button() => IDC_IBEAM,
                     _ if self.over_renaming(self.mouse.0, self.mouse.1) => IDC_IBEAM,
                     Some(Hit::Pane(_, On::Folder(_))) => IDC_HAND,
                     _ => return None,
@@ -960,7 +971,7 @@ impl App {
                 }
                 if wp.0 == TIMER_LOADING {
                     for pane in self.tabs.now.panes.iter_mut().filter(|p| p.loading) {
-                        pane.message = Some("Loading…".into());
+                        pane.message = Some(pane::Message::Loading);
                     }
                 }
                 self.redraw();
@@ -987,8 +998,13 @@ impl App {
                 match self.hit(x, y) {
                     _ if self.over_renaming(x, y) => self.renaming_key(VK_A, true),
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
-                    Some(Hit::Pane(p, On::SearchBox)) if p == self.tabs.now.active => {
+                    Some(Hit::Search) if self.typing.is_some() => {
                         self.search_key(VK_A, true);
+                    }
+                    // Twice in a row, a button for files counts once: nothing may be deleted or pasted twice.
+                    Some(Hit::Tool(_) | Hit::Entry(_) | Hit::NoticeButton) => self.pressed = None,
+                    Some(Hit::Pane(_, On::Close | On::StateButton | On::NoteButton)) => {
+                        self.pressed = None;
                     }
                     Some(Hit::Divider) => {
                         self.tabs.now.split = 0.5;
@@ -1009,8 +1025,6 @@ impl App {
                         self.selection_changed(p, false);
                         self.open_selected()
                     }
-                    // Twice in a row would undo it, or take off the favourite that moved here.
-                    Some(Hit::Pane(_, On::Star(_))) => self.pressed = None,
                     // A fast second click on a button is just another click.
                     _ => self.mouse_down(point(lp)),
                 }
@@ -1019,6 +1033,7 @@ impl App {
                 self.grab = None;
                 self.drag = None;
                 self.divider_drag = None;
+                self.controls.sliding = false;
                 self.preview_drag_ends();
                 self.press_ends(false);
                 self.frame_ends();
@@ -1029,6 +1044,7 @@ impl App {
             }
             WM_XBUTTONUP => {
                 let (x, y) = self.to_view(point(lp));
+                self.close_menu();
                 if let Some(Hit::Pane(p, _)) = self.hit(x, y) {
                     self.activate(p);
                 }
@@ -1053,6 +1069,7 @@ impl App {
                 self.typed.clear();
             }
             WM_SYSKEYDOWN => match VIRTUAL_KEY(wp.0 as u16) {
+                VK_F10 if !held(VK_SHIFT) && !held(VK_MENU) => self.focus_tools(),
                 VK_LEFT => self.back(),
                 VK_RIGHT => self.forward(),
                 VK_UP => self.up(),
@@ -1084,7 +1101,7 @@ impl App {
         let tab = |t: &Tab| session::Tab {
             split: t.split,
             active: t.active,
-            panes: t.panes.iter().map(Pane::state).collect(),
+            panes: t.panes.iter().map(Pane::saved).collect(),
         };
         Session {
             window: title::place(self.hwnd),
@@ -1161,7 +1178,9 @@ impl App {
     /// Changes which tab is shown. The one that was keeps only its places.
     fn change_tab(&mut self, change: impl FnOnce(&mut Tabs<Tab>)) {
         self.tabs.now.panes.iter_mut().for_each(Pane::sleep);
-        self.typing = None;
+        self.leave_search();
+        self.controls.focus = None;
+        self.close_menu();
         change(&mut self.tabs);
         self.grab = None;
         self.drag = None;
@@ -1250,8 +1269,8 @@ impl App {
     /// Makes keys, path bar and sidebar be about this pane.
     fn activate(&mut self, p: usize) {
         if p != self.tabs.now.active && p < self.tabs.now.panes.len() {
+            self.leave_search();
             self.tabs.now.active = p;
-            self.typing = None;
             self.active_changed();
             self.redraw();
         }
@@ -1272,6 +1291,7 @@ impl App {
 
     /// Shows a second pane, or only the active one. A new pane starts in the same folder.
     fn switch_dual(&mut self) {
+        self.leave_search();
         let tab = &mut self.tabs.now;
         let view = &tab.pane().view;
         let visible = view.grid.visible(view.scroll);
@@ -1295,7 +1315,6 @@ impl App {
         self.drag = None;
         self.divider_drag = None;
         self.hover = None;
-        self.typing = None;
         for p in 0..self.tabs.now.panes.len() {
             // What is prepared belongs to a place on screen, and these have changed places.
             self.items_replaced(p);
@@ -1323,6 +1342,10 @@ impl App {
             Hit::Side(Spot::Place(i)) => {
                 let place = self.sidebar.places.get(i)?;
                 Some(Location::Folder(place.path.clone()))
+            }
+            Hit::Side(Spot::Favourite(i)) => {
+                let path = &self.sidebar.favourites.get(i)?.path;
+                Some(Location::Folder(PathBuf::from(listing::os_string(path))))
             }
             Hit::Side(Spot::Drive(i)) => {
                 let drive = self.sidebar.drives.get(i)?;
@@ -1553,9 +1576,10 @@ impl App {
 
     // Searching -------------------------------------------------------------
 
-    /// Opens the search box of the active pane, or goes back to it.
+    /// Goes to the search, which is about the active pane.
     fn open_search(&mut self) {
         self.edit = None;
+        self.controls.focus = None;
         let pane = &mut self.tabs.now.panes[self.tabs.now.active];
         pane.open_search();
         if let Some(s) = &mut pane.search {
@@ -1572,6 +1596,18 @@ impl App {
             selecting,
         });
         self.blink();
+        self.redraw();
+    }
+
+    /// The keys go elsewhere. A search without anything typed is none.
+    fn leave_search(&mut self) {
+        if self.typing.take().is_none() {
+            return;
+        }
+        let pane = self.tabs.now.pane();
+        if pane.search.is_some() && !pane.shows_results() && !self.search_text() {
+            self.close_search(self.tabs.now.active);
+        }
         self.redraw();
     }
 
@@ -1673,7 +1709,8 @@ impl App {
 
     /// From the search box to the items.
     fn enter_items(&mut self) {
-        self.typing = None;
+        self.leave_search();
+        self.controls.keys = true;
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
         if pane.view.selected.is_none() && !pane.loading {
@@ -1683,10 +1720,10 @@ impl App {
     }
 
     fn place_caret(&mut self, p: usize, x: f32, select: bool) {
-        let parts = self.area(p).search_parts();
+        let parts = self.frame().search();
         let search = self.tabs.now.panes[p].search.as_mut();
-        if let (Some(parts), Some(s), Some(r)) = (parts, search, &self.renderer) {
-            let at = r.edit_hit(search_box(p), parts.text.x, &s.field, x);
+        if let (Some(s), Some(r)) = (search, &self.renderer) {
+            let at = r.edit_hit(SEARCH, parts.text.x, &s.field, x);
             s.field.place(at, select);
         }
         self.type_search();
@@ -1928,28 +1965,7 @@ impl App {
         let view = &self.tabs.now.pane().view;
         let Some(i) = view.selected else { return };
         let r = view.grid.tile(i, view.scroll);
-        let (x, y) = (items.x + r.x, items.y + r.y + r.h - 24.0);
-        self.tip = Some((text.encode_utf16().collect(), x, y));
-        self.redraw();
-    }
-
-    // Favourites ------------------------------------------------------------
-
-    /// Makes an item a favourite, or no longer. Changes nothing about the item itself.
-    fn pin(&mut self, p: usize, i: usize) {
-        let Some((kind, path)) = self.tabs.now.panes[p].item(i) else {
-            return;
-        };
-        if !pane::can_be_pinned(kind) {
-            return;
-        }
-        let path = listing::wide(path.as_os_str());
-        favourites::toggle(&mut self.sidebar.favourites, path, !kind.is_file());
-        for p in 0..self.tabs.now.panes.len() {
-            self.items_replaced(p);
-            self.measure_selection(p);
-        }
-        self.sidebar_changed();
+        self.show_text(text, items.x + r.x, items.y + r.y + r.h - 24.0);
     }
 
     // Input -----------------------------------------------------------------
@@ -1960,33 +1976,15 @@ impl App {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some(hit) = self.hit_above(x, y) {
+            return Some(hit);
+        }
         let frame = self.frame();
         if y < TITLE {
             return self.strip().hit(x, y).map(Hit::Title);
         }
-        if y < frame::TOP {
-            let buttons = [Hit::Back, Hit::Forward, Hit::Up];
-            if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
-                return Some(buttons[n]);
-            }
-            if frame.eye().contains(x, y) {
-                return Some(Hit::Eye);
-            }
-            if frame.lens().contains(x, y) {
-                return Some(Hit::Lens);
-            }
-            if frame.dual().contains(x, y) {
-                return Some(Hit::Dual);
-            }
-            if frame.switch().contains(x, y) {
-                return Some(Hit::Switch);
-            }
-            if self.edit.is_none()
-                && let Some((i, _)) = self.part_places.iter().find(|p| p.1.contains(x, y))
-            {
-                return Some(Hit::Part(*i));
-            }
-            return self.path_box.contains(x, y).then_some(Hit::Path);
+        if y < frame::TOP || frame.status().contains(x, y) {
+            return self.hit_bars(x, y);
         }
         let side = frame.sidebar();
         if side.contains(x, y) {
@@ -2001,7 +1999,10 @@ impl App {
         let mut panes = self.tabs.now.panes.iter().enumerate();
         panes.find_map(|(p, pane)| {
             let area = self.area(p);
-            let mut on = pane.hit(&area, x, y)?;
+            let r = self.renderer.as_ref();
+            let note = r.map_or(0.0, |r| r.note_button(pane.note().and_then(|n| n.1)));
+            let state = r.and_then(|r| r.state_buttons[p]);
+            let mut on = pane.hit(&area, x, y, note, state)?;
             if let On::Item(i) = on
                 && let Some(r) = &self.renderer
             {
@@ -2026,7 +2027,7 @@ impl App {
             let (x, y) = self.to_view(p);
             let on_item = |hit: &Hit| {
                 let Hit::Pane(_, on) = hit else { return false };
-                matches!(on, On::Item(_) | On::Star(_) | On::Folder(_))
+                matches!(on, On::Item(_) | On::Folder(_))
             };
             let hit = self.hit(x, y);
             let hit = hit.filter(|hit| !(self.scrolling && on_item(hit)));
@@ -2073,8 +2074,8 @@ impl App {
         // Windows also sends this when the mouse did not move.
         if self.mouse != (x, y) {
             self.mouse = (x, y);
-            if self.tip.is_none() {
-                let time = tip_delay();
+            if self.controls.tip.is_none() && self.controls.card.is_none() {
+                let time = self.tip_after();
                 unsafe { SetTimer(Some(self.hwnd), TIMER_TIP, time, None) };
             }
         }
@@ -2111,6 +2112,9 @@ impl App {
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
+        if self.controls.sliding {
+            return self.slide(x);
+        }
         if self.edit.as_ref().is_some_and(|e| e.selecting) {
             self.edit_mouse(x, true);
             return;
@@ -2140,6 +2144,21 @@ impl App {
         let (x, y) = self.to_view(p);
         let hit = self.hit(x, y);
         self.hide_tip();
+        self.controls.keys = false;
+        self.controls.focus = None;
+        if matches!(
+            hit,
+            Some(Hit::Entry(_) | Hit::Menu | Hit::Notice | Hit::NoticeButton)
+        ) {
+            self.pressed = hit;
+            self.redraw();
+            return;
+        }
+        // As in Windows, a click beside a menu closes it and does nothing else.
+        if self.close_menu() {
+            self.pressed = None;
+            return;
+        }
         self.typed.clear();
         if self.renaming_down(x, y) {
             self.pressed = None;
@@ -2162,19 +2181,24 @@ impl App {
             self.unmark_preview();
         }
         match hit {
-            Some(Hit::Pane(p, On::SearchBox)) => {
-                self.activate(p);
-                self.place_caret(p, x, held(VK_SHIFT));
+            Some(Hit::Search) => {
+                let p = self.tabs.now.active;
+                if self.typing.is_none() {
+                    self.open_search();
+                }
+                if self.search_text() {
+                    self.place_caret(p, x, held(VK_SHIFT));
+                }
                 if let Some(t) = &mut self.typing {
                     t.selecting = true;
                 }
                 unsafe { SetCapture(self.hwnd) };
                 return;
             }
-            Some(Hit::Pane(_, On::Search | On::SearchCross | On::SearchButton)) => {}
-            _ if self.typing.take().is_some() => self.redraw(),
-            _ => {}
+            Some(Hit::SearchCross) => {}
+            _ => self.leave_search(),
         }
+        self.redraw();
         match hit {
             Some(Hit::Pane(p, on)) => {
                 self.activate(p);
@@ -2185,6 +2209,11 @@ impl App {
                 unsafe { SetCapture(self.hwnd) };
             }
             Some(hit @ (Hit::PreviewEdge | Hit::Preview(_))) => self.preview_down(hit, x, y),
+            Some(Hit::Slider) => {
+                self.controls.sliding = true;
+                self.slide(x);
+                unsafe { SetCapture(self.hwnd) };
+            }
             Some(Hit::Title(Part::Tab(i))) => self.tab_down(i, x),
             // A finger has no way to see first that it is on a cross.
             Some(Hit::Title(Part::Cross(i))) if i != self.tabs.at() && touched() => {
@@ -2258,8 +2287,8 @@ impl App {
             On::Empty if !pane.loading => {
                 self.press_empty(p, x, y);
             }
-            On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Start(_) => {}
-            On::Search | On::SearchBox | On::SearchCross | On::SearchButton => {}
+            On::Empty | On::Column(_) | On::Title | On::Close => {}
+            On::Note | On::NoteButton | On::StateButton => {}
         }
     }
 
@@ -2280,7 +2309,9 @@ impl App {
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
             || self.renaming.as_ref().is_some_and(|r| r.selecting)
             || self.typing.as_ref().is_some_and(|t| t.selecting);
-        let dragging = self.tab_drag.take().is_some() || self.divider_drag.take().is_some();
+        let dragging = self.tab_drag.take().is_some()
+            || self.divider_drag.take().is_some()
+            || std::mem::take(&mut self.controls.sliding);
         if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
@@ -2293,32 +2324,12 @@ impl App {
         let hit = self.hit(x, y);
         if self.pressed.take() == hit {
             match hit {
-                Some(Hit::Back) => self.back(),
-                Some(Hit::Forward) => self.forward(),
-                Some(Hit::Up) => self.up(),
-                Some(Hit::Switch) => self.switch_view(),
-                Some(Hit::Lens) => self.open_search(),
-                Some(Hit::Dual) => self.switch_dual(),
-                Some(Hit::Eye) => self.toggle_preview(),
-                Some(Hit::Preview(on)) => self.preview_click(on),
-                Some(Hit::Pane(p, On::SearchCross)) => self.close_search(p),
-                Some(Hit::Pane(p, On::SearchButton)) => self.search_button(p),
-                Some(Hit::Pane(p, On::Folder(i))) => self.open_folder_of(p, i),
-                Some(Hit::Path) => self.edit_path(),
-                Some(Hit::Pane(p, On::Column(c))) => self.sort_by(p, c),
-                Some(Hit::Pane(p, On::Star(i))) => self.pin(p, i),
-                Some(Hit::Pane(_, On::Start(restore))) => {
-                    self.restore = restore;
-                    self.redraw();
-                }
-                Some(Hit::Title(Part::New)) => {
-                    self.tab_key(VK_T);
-                }
-                Some(Hit::Title(Part::Cross(i))) => self.close_tab(i),
-                Some(hit @ (Hit::Part(_) | Hit::Side(_))) => self.go_to(self.place_of(hit)),
-                _ => {}
+                // Shown already when it was pressed.
+                Some(Hit::Title(Part::Tab(_))) | None => {}
+                Some(hit) => self.click(hit),
             }
         }
+        self.redraw();
     }
 
     /// Goes somewhere, or reads it again when already there. Going up selects where we were.
@@ -2355,47 +2366,15 @@ impl App {
         }
     }
 
-    /// The mouse has rested for a moment: shows the full name if it had to be cut.
-    fn show_tip(&mut self) {
-        let (x, y) = self.mouse;
-        if self.tab_drag.is_some()
-            || self.divider_drag.is_some()
-            || self.drag.is_some()
-            || self.grab.is_some()
-            || self.framing.is_some()
-            || self.preview.dragging()
-        {
-            return;
-        }
-        if let Some(text) = self.hover.and_then(|h| self.tip_text(h, x)) {
-            self.tip = Some((text, x, y));
-            self.redraw();
-        }
-    }
-
-    fn tip_text(&self, hit: Hit, x: f32) -> Option<Vec<u16>> {
+    /// What there is to say about something that is not a button.
+    fn tip_text(&self, hit: Hit) -> Option<Vec<u16>> {
         match hit {
-            Hit::Pane(p, On::Item(i)) => {
-                let pane = &self.tabs.now.panes[p];
-                let name = *pane.columns().first()?;
-                let on_name = x < self.area(p).items.x + name.1 + name.2;
-                let cut = on_name && self.renderer.as_ref()?.is_cut(p, i);
-                cut.then(|| render::shown_name(&pane.view, &self.sidebar, i).0.into())
-            }
-            Hit::Pane(p, On::Star(i)) => {
-                let text = if self.renderer.as_ref()?.starred(p, i) {
-                    UNPIN
-                } else {
-                    PIN
-                };
-                Some(text.encode_utf16().collect())
-            }
             Hit::Pane(p, On::Folder(i)) => {
                 let folder = self.tabs.now.panes[p].folder_of(i)?;
                 Some(path::full(&folder.location))
             }
-            // In a narrow pane there is little or no room for it.
-            Hit::Pane(p, On::Search | On::SearchButton) => {
+            // In a narrow pane there is little room for it.
+            Hit::Pane(p, On::Note) => {
                 let status = self.tabs.now.panes[p].status();
                 (!status.is_empty()).then(|| status.encode_utf16().collect())
             }
@@ -2411,7 +2390,8 @@ impl App {
 
     fn hide_tip(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
-        if self.tip.take().is_some() {
+        let card = self.controls.card.take().is_some();
+        if self.controls.tip.take().is_some() || card {
             self.redraw();
         }
     }
@@ -2420,6 +2400,10 @@ impl App {
         self.hide_tip();
         let p = self.tabs.now.active;
         let view = &mut self.tabs.now.panes[p].view;
+        // Home has only one way to show things.
+        if view.grid.cards {
+            return;
+        }
         view.set_list(!view.grid.list);
         self.selection_changed(p, false);
         self.rehover();
@@ -2449,7 +2433,7 @@ impl App {
         let (x, y) = self.to_view(p);
         if let Some(Hit::Pane(p, on)) = self.hit(x, y).filter(|_| steps != 0) {
             let at = match on {
-                On::Item(i) | On::Star(i) | On::Folder(i) => Some(i),
+                On::Item(i) | On::Folder(i) => Some(i),
                 _ => None,
             };
             self.zoom(p, steps, at);
@@ -2463,7 +2447,8 @@ impl App {
     // Typing a path ---------------------------------------------------------
 
     fn edit_path(&mut self) {
-        self.typing = None;
+        self.leave_search();
+        self.controls.focus = None;
         let text = match self.tabs.now.pane().here() {
             Location::Home | Location::Drives => Vec::new(),
             Location::Folder(p) => listing::wide(p.as_os_str()),
@@ -2516,7 +2501,7 @@ impl App {
 
     fn edit_mouse(&mut self, x: f32, select: bool) {
         if let (Some(e), Some(r)) = (&mut self.edit, &self.renderer) {
-            let at = r.edit_hit(PATH_BAR, self.path_box.x + EDIT_PAD, &e.field, x);
+            let at = r.edit_hit(PATH_BAR, self.path_box.x + render::EDIT_PAD, &e.field, x);
             e.field.place(at, select);
         }
         self.edited();
@@ -2570,6 +2555,7 @@ impl App {
 
     fn wheel(&mut self, delta: i16, screen: POINT) {
         self.hide_tip();
+        self.close_menu();
         let mut lines = 3u32;
         unsafe {
             let _ = SystemParametersInfoW(
@@ -2691,10 +2677,11 @@ impl App {
         if ctrl && self.tab_key(key) {
             return true;
         }
+        if self.edit.is_none() && self.control_key(key, ctrl) {
+            return true;
+        }
         if key == VK_F6 || (key == VK_TAB && self.edit.is_none()) {
-            if self.typing.take().is_some() {
-                self.redraw();
-            }
+            self.leave_search();
             self.activate(1 - self.tabs.now.active);
             return true;
         }
@@ -2742,16 +2729,11 @@ impl App {
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
                     VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom(self.tabs.now.active, -1, None),
-                    VK_D if ctrl => {
-                        let p = self.tabs.now.active;
-                        if let Some(i) = self.tabs.now.pane().view.selected {
-                            self.pin(p, i);
-                        }
+                    // Only for something selected: with the menu one sees what it is about.
+                    VK_D if ctrl && self.tabs.now.pane().view.selected.is_some() => {
+                        self.pin_chosen();
                     }
-                    VK_H if ctrl => {
-                        self.show_hidden = !self.show_hidden;
-                        self.refresh_where(|_| true);
-                    }
+                    VK_H if ctrl => self.switch_hidden(),
                     _ if info => {
                         self.stats.shown = !self.stats.shown;
                         self.redraw();
@@ -2772,11 +2754,17 @@ impl App {
         };
         let p = self.tabs.now.active;
         let pane = &mut self.tabs.now.panes[p];
+        self.controls.keys = true;
         if !pane.loading {
             pane.view.go(step, held(VK_SHIFT));
             self.selection_changed(p, true);
         }
         true
+    }
+
+    fn switch_hidden(&mut self) {
+        self.show_hidden = !self.show_hidden;
+        self.refresh_where(|_| true);
     }
 
     /// Keys that change files or the clipboard. Held down, they count only once. While something is
@@ -2856,6 +2844,9 @@ impl App {
             }
             return;
         }
+        if self.controls.focus.is_some() || self.controls.menu.is_some() {
+            return;
+        }
         // A space can continue a name but not start one.
         if self.tabs.now.pane().loading || c < 0x20 || c == 0x7F || held(VK_CONTROL) {
             return;
@@ -2922,7 +2913,10 @@ impl App {
             width: w as f32 * scale,
             height: h as f32 * scale,
             split: (self.tabs.now.panes.len() > 1).then_some(self.tabs.now.split),
-            preview: (self.preview.open).then(|| self.preview.width.unwrap_or(frame::PREVIEW)),
+            preview: (self.preview.open && *self.tabs.now.pane().here() != Location::Home)
+                .then(|| self.preview.width.unwrap_or(frame::PREVIEW)),
+            active: self.tabs.now.active,
+            searching: self.typing.is_some() || self.search_text(),
         }
     }
 
@@ -2930,26 +2924,30 @@ impl App {
     fn area(&self, p: usize) -> Area {
         let area = self.frame().pane(p);
         let pane = &self.tabs.now.panes[p];
-        let area = if pane.search.is_some() {
-            area.with_search()
+        let area = if pane.note().is_some() {
+            area.with_note()
         } else {
             area
         };
-        match pane.here() {
-            Location::Home if pane.view.grid.list => area.with_footer(),
-            Location::Home => area.without_header().with_footer(),
-            _ => area,
+        if pane.view.grid.rows_only() && pane.message.is_none() {
+            area
+        } else {
+            area.without_header()
         }
     }
 
     /// Matches the contents to the window's current size.
     fn fit(&mut self) {
         self.scroll_sidebar(0.0);
+        self.fit_tools();
         let mut strip = self.strip();
         strip.scroll_by(0.0);
         self.tabs_scroll = strip.scroll;
         for p in 0..self.tabs.now.panes.len() {
             let items = self.area(p).items;
+            if items.w == 0.0 && self.frame().one_hidden() {
+                continue;
+            }
             let pane = &mut self.tabs.now.panes[p];
             pane.view.resize(items.w, items.h);
             // Names in the list are cut elsewhere when the window gets wider.
@@ -2961,23 +2959,30 @@ impl App {
     }
 
     /// Places the parts of the path that fit.
-    fn fit_path(&mut self, count: &str) {
+    fn fit_path(&mut self) {
         let frame = self.frame();
         let Some(r) = &self.renderer else { return };
         if self.part_widths.is_empty() {
             let width = |p: &(String, _)| (r.text_width(&p.0) + 2.0 * PART_PAD).ceil();
             self.part_widths = self.parts.iter().map(width).collect();
         }
-        self.path_box = frame.path(r.text_width(count).ceil());
+        self.path_box = frame.path();
         self.part_places.clear();
         let bar = self.path_box;
         let with_gaps: Vec<f32> = self.part_widths.iter().map(|w| w + PART_GAP).collect();
         // The end stays free, to click for typing.
         let room = bar.w - 60.0;
-        let first = path::first_part(&with_gaps, room);
-        let mut x = bar.x + if first > 0 { 22.0 } else { 4.0 };
+        let last = with_gaps.len().max(1) - 1;
+        let first = if frame.short_path() {
+            last
+        } else {
+            path::first_part(&with_gaps, room)
+        };
+        let more = first > 0 && !frame.short_path();
+        let mut x = bar.x + if more { 24.0 } else { PART_LEFT };
         for (i, w) in self.part_widths.iter().enumerate().skip(first) {
-            let w = w.min((bar.x + bar.w - 24.0 - x).max(0.0));
+            let end = bar.x + bar.w - if frame.short_path() { 4.0 } else { 24.0 };
+            let w = w.min((end - x).max(0.0));
             self.part_places.push((i, Rect { x, w, ..bar }));
             x += w + PART_GAP;
         }
@@ -3034,6 +3039,7 @@ impl App {
             && self.drag.is_none()
             && self.tab_drag.is_none()
             && self.divider_drag.is_none()
+            && !self.controls.sliding
             && self.framing.is_none()
             && !self.preview.dragging()
         {
@@ -3041,7 +3047,7 @@ impl App {
         }
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
-            self.renderer = Renderer::new(self.hwnd, size, dpi).ok();
+            self.renderer = Renderer::new(self.hwnd, size, dpi, self.controls.theme()).ok();
             self.preview_pictures_lost();
         }
         let result = self.draw(size, dpi);
@@ -3059,26 +3065,15 @@ impl App {
 
     fn draw(&mut self, size: (u32, u32), dpi: f32) -> Result<bool> {
         let started = Instant::now();
-        let all = self.tabs.now.pane().whole().len();
-        let count = match self.tabs.now.pane().view.items.len() {
-            _ if self.tabs.now.pane().loading => String::new(),
-            _ if self.tabs.now.pane().view.count_selected() > 1 => {
-                selected_text(self.tabs.now.pane().view.total())
-            }
-            n if n != all => format!("{} of {} items", format::grouped(n), format::grouped(all)),
-            0 => String::new(),
-            1 => "1 item".into(),
-            n => format!("{} items", format::grouped(n)),
-        };
-        self.fit_path(&count);
+        self.fit_path();
         let active = self.tabs.now.pane();
         let here = active.here();
         let bar = match &self.edit {
-            None => Bar::Parts {
+            None => PathBar::Parts {
                 parts: &self.parts,
                 places: &self.part_places,
             },
-            Some(e) => Bar::Edit {
+            Some(e) => PathBar::Edit {
                 field: &e.field,
                 caret: e.caret,
                 problem: e.problem.as_deref(),
@@ -3117,6 +3112,7 @@ impl App {
         let panes = self.tabs.now.panes.iter().enumerate();
         let panes = panes.map(|(p, pane)| PaneScene {
             title: pane.label(),
+            icon: self.tab_icon(pane),
             active: p == self.tabs.now.active,
             area: self.area(p),
             view: &pane.view,
@@ -3126,29 +3122,20 @@ impl App {
                 Some(Hit::Pane(q, on)) if p == q => Some(on),
                 _ => None,
             },
-            message: pane.message.as_deref(),
+            state: pane.state(),
+            keys: self.controls.keys && self.controls.focus.is_none(),
+            note: pane.note(),
             thumb: pane.thumb(&self.area(p)),
             frame: self.frame_place(p),
             rename: renaming.and_then(|r| r.scene(pane)),
             cut,
             widths: &pane.widths,
-            start: (*pane.here() == Location::Home).then_some(self.restore),
-            search: pane.search.as_ref().map(|s| {
-                let typing = self.typing.as_ref().filter(|_| p == self.tabs.now.active);
-                SearchScene {
-                    field: &s.field,
-                    typing: typing.is_some(),
-                    caret: typing.is_some_and(|t| t.caret),
-                    button: pane.button(),
-                    status: pane.status(),
-                }
-            }),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
         });
         let scene = Scene {
             frame,
             strip: self.strip(),
-            tabs: self.tabs.iter().map(Tab::label).collect(),
+            tabs: self.tabs.iter().map(|t| self.tab_scene(t)).collect(),
             tab: self.tabs.at(),
             tab_left: self.tab_drag.as_ref().and_then(|d| d.left),
             maximized: self.maximized(),
@@ -3156,19 +3143,31 @@ impl App {
             panes: panes.collect(),
             preview: self.preview.scene(&frame, self.hover),
             preview_open: self.preview.open,
-            list: active.view.grid.list,
             here,
             sidebar: &self.sidebar,
             hover: self.hover,
+            pressed: self.pressed.is_some() && self.pressed == self.hover,
+            ring: self.ring(),
             path: self.path_box,
             bar,
-            count: &count,
+            search: SearchScene {
+                field: active.search.as_ref().map(|s| &s.field),
+                typing: self.typing.is_some(),
+                caret: self.typing.as_ref().is_some_and(|t| t.caret),
+                hint: self.search_hint(),
+            },
+            tools: &self.controls.bar,
+            usable: self.usable(),
+            sort_word: self.sort_word(),
+            menu: self.controls.menu.as_ref(),
+            status: self.status_scene(),
             stats: stats.as_deref(),
             can_back: active.history.can_back(),
             can_forward: active.history.can_forward(),
             can_up: here.parent().is_some(),
-            tip: self.tip.as_ref().map(|t| (t.0.as_slice(), t.1, t.2)),
-            notice: self.works.notice(),
+            tip: self.controls.tip_scene(),
+            card: self.controls.card_scene(),
+            notice: self.works.notice().map(|n| (n, self.works.notice_button())),
             held: self.dragging.scene(),
         };
         let Some(renderer) = &mut self.renderer else {
@@ -3622,18 +3621,6 @@ fn field_key(field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
 }
 
 /// How many items are selected and how large the files among them are.
-fn selected_text(total: Total) -> String {
-    let items = format::grouped(total.items);
-    let size = format::bytes(total.bytes);
-    if total.folders == total.items {
-        format!("{items} selected")
-    } else if total.folders > 0 {
-        format!("{items} selected, {size} in files")
-    } else {
-        format!("{items} selected, {size}")
-    }
-}
-
 fn restore(session: &Session, asked: Option<Location>) -> Tabs<Tab> {
     let (tabs, shown) = session.first_tabs(asked);
     let mut tabs = tabs.iter().map(|t| Tab {

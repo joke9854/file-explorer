@@ -22,7 +22,6 @@ pub mod glyph {
     pub const FORWARD: u16 = 0xE72A;
     pub const UP: u16 = 0xE74A;
     pub const LENS: u16 = 0xE721;
-    pub const CROSS: u16 = 0xE711;
     pub const CLOSE: u16 = 0xE8BB;
     pub const MINIMIZE: u16 = 0xE921;
     pub const MAXIMIZE: u16 = 0xE922;
@@ -694,10 +693,7 @@ impl Renderer {
     /// How full a drive is. Less than a tenth free is worth a warning.
     fn meter(&self, r: Rect, used: f32) {
         self.round(r, r.h / 2.0, self.theme.line2);
-        let part = Rect {
-            w: r.w * used,
-            ..r
-        };
+        let part = Rect { w: r.w * used, ..r };
         let rgb = if used > 0.9 {
             self.theme.bad
         } else {
@@ -750,7 +746,12 @@ impl Renderer {
             x += w + more + 13.0;
         }
         if let Some(text) = &status.text {
-            self.text(text, &self.cell_format, place(x, (room - x).max(0.0)), t.dim);
+            self.text(
+                text,
+                &self.cell_format,
+                place(x, (room - x).max(0.0)),
+                t.dim,
+            );
         }
         unsafe { self.context.PopAxisAlignedClip() };
         let Some(list) = status.views else { return };
@@ -932,7 +933,11 @@ impl Renderer {
         });
         let name: f32 = self.measure(card.name)?.iter().map(|c| c.width).sum();
         let how_wide = how.map_or(0.0, |h| h.2);
-        let inner = (name * 1.08 + 2.0).max(facts).max(how_wide).min(most).ceil();
+        let inner = (name * 1.08 + 2.0)
+            .max(facts)
+            .max(how_wide)
+            .min(most)
+            .ceil();
         let title = self.name_layout(card.name, "", inner, 8)?;
         unsafe {
             title

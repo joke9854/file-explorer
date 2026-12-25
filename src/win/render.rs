@@ -1,5 +1,6 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
+mod chrome;
 mod preview;
 mod works;
 
@@ -17,53 +18,39 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::{Interface, Result, w};
+use windows::core::{BOOL, Interface, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::clipboard::Cut;
 use super::dragging::HeldScene;
 use super::icons::{Icon, Picture, Want, What};
-use super::pane::can_be_pinned;
 use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
+use file_explorer::bar::{self, Tool};
 use file_explorer::cache::Cache;
-use file_explorer::favourites;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, Area, CELL_BESIDES, CIRCLE, Frame, NAME_BESIDES, Shown, Widths};
+use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
-use file_explorer::grid::{self, Grid, ICON_LEFT, LINE_HEIGHT, ROW_HEIGHT, Rect};
+use file_explorer::grid::{self, Grid, LINE_HEIGHT, ROW_HEIGHT, Rect};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
 use file_explorer::sidebar::{Drive, Sidebar, Spot};
 use file_explorer::sort;
 use file_explorer::tabs::{Part, Strip, TITLE};
+use file_explorer::theme::{self, Theme};
 use file_explorer::view::View;
 
+use chrome::Size;
+pub use chrome::{
+    CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
+};
 pub use preview::{InPreview, PreviewScene, STILL};
 pub use works::RenameScene;
 
-const BACKGROUND: u32 = 0x1B1C20;
-const BEHIND_TABS: u32 = 0x15161A;
-const CLOSE: u32 = 0xC42B1C;
-const SIDE: u32 = 0x202126;
-const BAR: u32 = 0x24262B;
-const BOX: u32 = 0x191A1D;
-const TEXT: u32 = 0xE8E9EC;
-const DIM: u32 = 0x9A9DA6;
-const FAINT: u32 = 0x55585F;
-const HOVER: u32 = 0x2A2C32;
-const HOVER_BAR: u32 = 0x34373E;
-const SELECTED: u32 = 0x2C4A63;
-/// In the pane that is not active.
-const SELECTED_DIM: u32 = 0x33363E;
-const ACCENT: u32 = 0x5AA9E6;
-const ALMOST_FULL: u32 = 0xD9574A;
-const PROBLEM: u32 = 0xF0A39A;
-const TIP: u32 = 0x303238;
+/// Icons that are drawn here when Windows has none to give.
 const FOLDER: u32 = 0xD9A441;
-const STAR: u32 = 0xF2C14E;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
 
@@ -80,54 +67,60 @@ pub enum Hit {
     Back,
     Forward,
     Up,
-    /// Between grid and list.
-    Switch,
-    /// Opens the search box.
-    Lens,
-    /// Between one and two panes.
-    Dual,
-    /// The line between two panes.
-    Divider,
     /// A part of the path.
     Part(usize),
     /// The rest of the path bar.
     Path,
+    Search,
+    /// Ends the search.
+    SearchCross,
+    /// A button for files.
+    Tool(Tool),
+    /// An entry of the menu that is open, or something else in it.
+    Entry(usize),
+    Menu,
     Side(Spot),
     /// Something in the pane with this number.
     Pane(usize, On),
-    /// Opens and closes the preview pane.
-    Eye,
+    /// The line between two panes.
+    Divider,
     /// The line at the left of the preview pane.
     PreviewEdge,
     Preview(InPreview),
+    /// Shows a list, or a grid.
+    View(bool),
+    /// Changes the size of the pictures.
+    Slider,
+    /// The numbers of folders and files at the bottom.
+    Counts,
+    /// The message in the corner, and the button in it.
+    Notice,
+    NoticeButton,
 }
 
 /// The parts of a pane.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum On {
-    /// The name of the folder, when there are two panes.
+    /// The name of the folder, when there are two panes, and the cross that closes this one.
     Title,
+    Close,
     Column(Column),
     /// The line at the right of a column's title.
     Line(Column),
     Item(usize),
     /// The name of the folder that a result is in.
     Folder(usize),
-    /// The star of an item, which makes it a favourite.
-    Star(usize),
     /// Beside the items.
     Empty,
     Scrollbar,
-    SearchBox,
-    SearchCross,
-    SearchButton,
-    /// Beside the search box.
-    Search,
-    /// An answer to what the app starts with: the tabs from last time or not.
-    Start(bool),
+    /// What is said about a search, and the button there.
+    Note,
+    NoteButton,
+    /// The button of what is said in place of files.
+    StateButton,
 }
 
-pub enum Bar<'a> {
+pub enum PathBar<'a> {
     Parts {
         parts: &'a [(String, Location)],
         places: &'a [(usize, Rect)],
@@ -142,7 +135,7 @@ pub enum Bar<'a> {
 pub struct Scene<'a> {
     pub frame: Frame,
     pub strip: Strip,
-    pub tabs: Vec<String>,
+    pub tabs: Vec<(String, TabIcon)>,
     /// The tab that is shown, and where its left edge is while it is being dragged.
     pub tab: usize,
     pub tab_left: Option<f32>,
@@ -153,22 +146,31 @@ pub struct Scene<'a> {
     pub preview: Option<PreviewScene<'a>>,
     /// Whether the preview pane is open, even if there is no room for it.
     pub preview_open: bool,
-    /// The view of the pane that the toolbar is about, and its folder.
-    pub list: bool,
+    /// The folder that the bars are about.
     pub here: &'a Location,
     pub sidebar: &'a Sidebar,
     pub hover: Option<Hit>,
+    /// Whether the mouse button is down there.
+    pub pressed: bool,
+    /// Where the keys are, when they are not in the files.
+    pub ring: Option<Rect>,
     pub path: Rect,
-    pub bar: Bar<'a>,
-    pub count: &'a str,
+    pub bar: PathBar<'a>,
+    pub search: SearchScene<'a>,
+    pub tools: &'a bar::Bar,
+    /// The buttons that can be used now.
+    pub usable: Vec<Tool>,
+    pub sort_word: &'a str,
+    pub menu: Option<&'a bar::Menu>,
+    pub status: StatusScene,
     pub stats: Option<&'a str>,
     pub can_back: bool,
     pub can_forward: bool,
     pub can_up: bool,
-    /// A text to show in full, and where the mouse is.
-    pub tip: Option<(&'a [u16], f32, f32)>,
-    /// A message to the person.
-    pub notice: Option<&'a str>,
+    pub tip: Option<TipScene<'a>>,
+    pub card: Option<CardScene<'a>>,
+    /// A message to the person, with a button.
+    pub notice: Option<(&'a str, Option<&'static str>)>,
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
 }
@@ -176,6 +178,7 @@ pub struct Scene<'a> {
 pub struct PaneScene<'a> {
     /// The name of its folder.
     pub title: String,
+    pub icon: TabIcon,
     /// Whether this is the pane that keys and path bar are about.
     pub active: bool,
     pub area: Area,
@@ -185,7 +188,8 @@ pub struct PaneScene<'a> {
     /// `None` while the items are in no order.
     pub order: Option<Order>,
     pub hover: Option<On>,
-    pub message: Option<&'a str>,
+    /// What is said in place of files.
+    pub state: Option<State>,
     pub thumb: Option<Rect>,
     /// A frame being drawn around items.
     pub frame: Option<Rect>,
@@ -195,27 +199,39 @@ pub struct PaneScene<'a> {
     pub widths: &'a Widths,
     /// The line being dragged.
     pub dragged: Option<Column>,
-    /// On the Home page: whether the app starts with the tabs from last time.
-    pub start: Option<bool>,
-    pub search: Option<SearchScene<'a>>,
+    /// Whether the keys were used last, so that the item they are at gets a line around it.
+    pub keys: bool,
+    /// What is said about a search, and what its button does.
+    pub note: Option<(String, Option<&'static str>)>,
 }
 
-/// The search box of a pane.
+/// What is said in place of files.
+#[derive(Clone, Debug, PartialEq)]
+pub enum State {
+    /// The folder is still being read. Grey tiles stand where the files will be.
+    Loading,
+    Says {
+        icon: u16,
+        title: String,
+        text: String,
+        button: Option<&'static str>,
+    },
+}
+
+/// The search, which is about the active pane.
 pub struct SearchScene<'a> {
-    pub field: &'a Field,
+    pub field: Option<&'a Field>,
     /// Whether keys go there.
     pub typing: bool,
     pub caret: bool,
-    /// What the button does, if there is one.
-    pub button: Option<&'static str>,
-    pub status: String,
+    pub hint: String,
 }
 
 /// The texts of a pane, prepared for the items near the screen only.
 #[derive(Default)]
 struct Texts {
-    /// Whether names were prepared for the list, for which columns, and for which size of tiles.
-    shape: (bool, Vec<Shown>, usize, bool),
+    /// For which columns names were prepared if it was for the list, and for which width and lines otherwise.
+    shape: (bool, Vec<Shown>, u32, bool),
     items: HashMap<usize, Prepared>,
     /// The selected name in full, if it does not fit in its place.
     full: Option<(usize, Name)>,
@@ -240,8 +256,6 @@ struct Prepared {
     icon: What,
     /// A better icon to show as soon as it is there.
     own_icon: Option<What>,
-    /// Whether it is a favourite, or `None` if it cannot be one.
-    starred: Option<bool>,
     /// It was cut, so it looks as if it was half gone.
     cut: bool,
     /// The other columns, in the list only. The type may still be missing.
@@ -266,13 +280,21 @@ pub struct Renderer {
     adapter: Option<IDXGIAdapter3>,
     swap: IDXGISwapChain1,
     brush: ID2D1SolidColorBrush,
-    star: ID2D1PathGeometry1,
+    /// Paints with a picture, for those with round corners.
+    paint: ID2D1BitmapBrush1,
+    pub theme: Theme,
     write: IDWriteFactory,
     name_format: IDWriteTextFormat,
     ui_format: IDWriteTextFormat,
     cell_format: IDWriteTextFormat,
     hint_format: IDWriteTextFormat,
     notice_format: IDWriteTextFormat,
+    card_format: IDWriteTextFormat,
+    /// Heavier letters: of 12, 13, 14 and 16.
+    strong: [IDWriteTextFormat; 4],
+    /// Lines in the middle of their room.
+    centred: IDWriteTextFormat,
+    glyphs: [IDWriteTextFormat; 4],
     ellipsis: f32,
     size: (u32, u32),
     dpi: f32,
@@ -286,18 +308,20 @@ pub struct Renderer {
     pub missing: (usize, usize),
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
-    /// How far the text in the path bar and in the two search boxes is scrolled.
-    edit_scroll: [f32; 3],
+    /// How far the text in the path bar and in the search is scrolled.
+    edit_scroll: [f32; 2],
+    /// Where the button of a pane without files was drawn.
+    pub state_buttons: [Option<Rect>; 2],
+    /// Where the message in the corner was drawn, and its button.
+    pub notice_places: Option<(Rect, Option<Rect>)>,
     preview: preview::Kept,
     /// The field for a new name, if there is one.
     named: Option<works::NameField>,
 }
 
-/// The path bar for `edit_hit`, and the search box of a pane.
+/// The path bar for `edit_hit`, and the search.
 pub const PATH_BAR: usize = 0;
-pub fn search_box(p: usize) -> usize {
-    p + 1
-}
+pub const SEARCH: usize = 1;
 
 fn color(rgb: u32) -> D2D1_COLOR_F {
     let c = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
@@ -347,7 +371,7 @@ fn device() -> Result<ID3D11Device> {
 }
 
 impl Renderer {
-    pub fn new(hwnd: HWND, size: (u32, u32), dpi: f32) -> Result<Self> {
+    pub fn new(hwnd: HWND, size: (u32, u32), dpi: f32, theme: Theme) -> Result<Self> {
         unsafe {
             let dxgi: IDXGIDevice1 = device()?.cast()?;
             let _ = dxgi.SetMaximumFrameLatency(1);
@@ -380,20 +404,14 @@ impl Renderer {
                 None,
             )?;
             let _ = output.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
-            let brush = context.CreateSolidColorBrush(&color(TEXT), None)?;
-
-            let star = factory.CreatePathGeometry()?;
-            let outline = star.Open()?;
-            let points: Vec<_> = star_points().map(|(x, y)| at(x, y)).collect();
-            outline.BeginFigure(points[0], D2D1_FIGURE_BEGIN_FILLED);
-            outline.AddLines(&points[1..]);
-            outline.EndFigure(D2D1_FIGURE_END_CLOSED);
-            outline.Close()?;
+            let brush = context.CreateSolidColorBrush(&color(theme.text), None)?;
+            let paint = context.CreateBitmapBrush(None, None, None)?;
 
             let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let (letters, pictures) = fonts(&write);
             let format = |size, weight| {
                 write.CreateTextFormat(
-                    w!("Segoe UI"),
+                    letters,
                     None,
                     weight,
                     DWRITE_FONT_STYLE_NORMAL,
@@ -408,12 +426,42 @@ impl Renderer {
             // Fixed lines, so a name in another script cannot push the others around.
             name_format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_HEIGHT, 12.5)?;
             let notice_format = format(frame::NOTICE_TEXT, DWRITE_FONT_WEIGHT_NORMAL)?;
-            notice_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
-            notice_format.SetLineSpacing(uniform, frame::NOTICE_LINE, 15.0)?;
+            notice_format.SetLineSpacing(uniform, frame::NOTICE_LINE, 14.0)?;
             let ui_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let bold = |size| -> Result<IDWriteTextFormat> {
+                let f = format(size, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                Ok(f)
+            };
+            let strong = [bold(12.0)?, bold(13.0)?, bold(14.0)?, bold(16.0)?];
+            let centred = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
+            centred.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            centred.SetLineSpacing(uniform, 19.0, 14.5)?;
+            // The names on Home, over up to two lines.
+            let card_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
+            card_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            card_format.SetLineSpacing(uniform, CARD_LINE, 13.0)?;
+            let picture = |size: f32| -> Result<IDWriteTextFormat> {
+                let f = write.CreateTextFormat(
+                    pictures,
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                Ok(f)
+            };
+            let [a, b, c, d] = chrome::GLYPH_SIZES;
+            let glyphs = [picture(a)?, picture(b)?, picture(c)?, picture(d)?];
             // Text that is too long for its column ends in an ellipsis.
             let hint_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
             let cell_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -426,6 +474,9 @@ impl Renderer {
             };
             cell_format.SetTrimming(&trimming, &sign)?;
             ui_format.SetTrimming(&trimming, &sign)?;
+            for f in &strong {
+                f.SetTrimming(&trimming, &sign)?;
+            }
 
             let mut metrics = DWRITE_TEXT_METRICS::default();
             write
@@ -439,13 +490,18 @@ impl Renderer {
                 dxgi: dxgi.clone(),
                 swap,
                 brush,
-                star,
+                paint,
+                theme,
                 write,
                 name_format,
                 ui_format,
                 cell_format,
                 hint_format,
                 notice_format,
+                card_format,
+                strong,
+                centred,
+                glyphs,
                 ellipsis: metrics.width,
                 size,
                 dpi,
@@ -455,7 +511,9 @@ impl Renderer {
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
                 wants: Vec::new(),
-                edit_scroll: [0.0; 3],
+                edit_scroll: [0.0; 2],
+                state_buttons: [None; 2],
+                notice_places: None,
                 preview: Default::default(),
                 named: None,
             };
@@ -507,13 +565,13 @@ impl Renderer {
 
     /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
     pub fn set_shape(&mut self, p: usize, grid: &Grid, widths: &Widths) -> bool {
-        let columns = if grid.list {
-            frame::columns(true, grid.width, widths, grid.below)
+        let (columns, width) = if grid.rows_only() {
+            (frame::columns(grid.width, widths), 0)
         } else {
-            Vec::new()
+            (Vec::new(), grid.text_width() as u32 + grid.cards as u32)
         };
         let texts = &mut self.texts[p];
-        let shape = (grid.list, columns, grid.level, grid.below);
+        let shape = (grid.rows_only(), columns, width, grid.below);
         let changed = texts.shape != shape;
         if changed {
             texts.shape = shape;
@@ -664,18 +722,6 @@ impl Renderer {
         })
     }
 
-    /// Whether an item on screen is a favourite.
-    pub fn starred(&self, p: usize, i: usize) -> bool {
-        let item = self.texts[p].items.get(&i);
-        item.is_some_and(|item| item.starred == Some(true))
-    }
-
-    /// Whether the name of an item on screen in the list had to be cut.
-    pub fn is_cut(&self, p: usize, i: usize) -> bool {
-        let texts = &self.texts[p];
-        texts.shape.0 && texts.items.get(&i).is_some_and(|p| p.name.shortened)
-    }
-
     /// The width a column of the list needs for what is in it. In a big folder, only the longest
     /// names and what is on screen are measured, which may miss a name by a few letters.
     pub fn contents_width(
@@ -699,10 +745,8 @@ impl Renderer {
                     format::bytes(facts.size).encode_utf16().collect()
                 }
                 Column::Size => continue,
-                Column::Folder => match view.items.folder(i) {
-                    [] => continue,
-                    folder => folder.into(),
-                },
+                // It has no column of its own.
+                Column::Folder => continue,
                 Column::Type => match known_type(view, i) {
                     Some(name) => name.to_vec().into(),
                     None => continue,
@@ -729,7 +773,10 @@ impl Renderer {
         widths: &Widths,
     ) -> Result<f32> {
         self.set_shape(p, &view.grid, widths);
-        let Some(i) = view.selected.filter(|_| !view.grid.list) else {
+        let Some(i) = view
+            .selected
+            .filter(|_| !view.grid.list && !view.grid.cards)
+        else {
             self.texts[p].full = None;
             return Ok(0.0);
         };
@@ -774,12 +821,11 @@ impl Renderer {
         let item = texts.items.get(&i)?;
         let width = item.folder.as_ref()?.1;
         if grid.list {
-            let column = texts.shape.1.iter().find(|c| c.0 == Column::Folder)?;
-            let x = tile.x - grid::LIST_MARGIN + column.1;
             return Some(Rect {
-                x,
+                x: tile.x + frame::NAME_LEFT,
+                y: tile.y + tile.h / 2.0,
                 w: width,
-                ..tile
+                h: LINE_HEIGHT,
             });
         }
         let full = texts.full.as_ref().filter(|f| f.0 == i);
@@ -806,8 +852,11 @@ impl Renderer {
             return true;
         }
         const AIR: f32 = 4.0;
+        if grid.cards {
+            return true;
+        }
         if grid.list {
-            return at.0 < tile.x + ICON_LEFT + SMALL_ICON + 8.0 + m.width + AIR;
+            return at.0 < tile.x + frame::NAME_LEFT + m.width + AIR;
         }
         let (middle, icon) = (tile.x + tile.w / 2.0, grid.icon());
         let beside = (at.0 - middle).abs() - AIR;
@@ -828,7 +877,12 @@ impl Renderer {
             return;
         };
         let hot = pane.hover == Some(On::Folder(i));
-        let rgb = if hot { ACCENT } else { DIM };
+        let t = &self.theme;
+        let rgb = match (hot, pane.view.is_selected(i)) {
+            (true, false) => t.text,
+            (_, true) => t.dim_selected,
+            _ => t.dim,
+        };
         // Layouts are as high as a row, with their text in the middle.
         let y = self.snap(r.y + (r.h - ROW_HEIGHT) / 2.0);
         self.layout(layout, self.snap(r.x), y, rgb);
@@ -839,7 +893,7 @@ impl Renderer {
                 h: 1.0,
                 ..r
             };
-            self.fill(line, ACCENT);
+            self.fill(line, rgb);
         }
     }
 
@@ -852,25 +906,15 @@ impl Renderer {
         let (shown, below) = shown_name(view, scene.sidebar, i);
         let (icon, own_icon) = icon_of(pane.shown, &view.items, scene.sidebar, i);
         let mut out = Prepared {
-            name: if view.grid.list {
+            name: if view.grid.cards {
+                self.card_name(&shown, view.grid.text_width())?
+            } else if view.grid.list {
                 self.list_name(&shown, &columns)?
             } else {
                 self.name_layout(&shown, &below, view.grid.text_width(), grid::MAX_LINES)?
             },
             icon,
             own_icon,
-            starred: can_be_pinned(facts.kind).then(|| {
-                let all = &scene.sidebar.favourites;
-                facts.kind.pinned()
-                    || !all.is_empty()
-                        && match &pane.shown.1 {
-                            Location::Folder(folder) => {
-                                let path = folder.join(listing::os_string(&view.items.path(i)));
-                                favourites::contains(all, &listing::wide(path.as_os_str()))
-                            }
-                            _ => false,
-                        }
-            }),
             cut: match &pane.shown.1 {
                 Location::Folder(folder) if pane.cut.is_some() => {
                     let path = folder.join(listing::os_string(&view.items.path(i)));
@@ -883,13 +927,26 @@ impl Renderer {
             size: None,
             folder: None,
         };
-        if !view.grid.list {
-            if view.grid.below {
-                // The last part says most, and the rest is one rest of the mouse away.
-                let folder = listing::last_part(view.items.folder(i));
-                let width = view.grid.text_width() + 4.0;
-                out.folder = Some(self.folder_name(folder, &pane.shown.1, width)?);
+        if view.grid.cards {
+            // Which folder a favourite is in, while there is room for that.
+            let folder = listing::folder_of(name);
+            if facts.kind.pinned() && !folder.is_empty() && out.name.lines == 1 {
+                let layout = self.cell(listing::last_part(folder), view.grid.text_width())?;
+                out.folder = Some((layout, 0.0));
             }
+            return Ok(out);
+        }
+        if view.grid.below {
+            // The last part says most, and the rest is one rest of the mouse away.
+            let folder = listing::last_part(view.items.folder(i));
+            let width = if view.grid.list {
+                frame::list_name_width(&columns)
+            } else {
+                view.grid.text_width() + 4.0
+            };
+            out.folder = Some(self.folder_name(folder, &pane.shown.1, width)?);
+        }
+        if !view.grid.list {
             return Ok(out);
         }
         let utf16 = |s: String| s.encode_utf16().collect::<Vec<_>>();
@@ -898,10 +955,6 @@ impl Renderer {
             match column {
                 Column::Date => {
                     out.date = Some(self.cell(&utf16(system::date(facts.modified)), w)?)
-                }
-                Column::Folder => {
-                    let folder = view.items.folder(i);
-                    out.folder = Some(self.folder_name(folder, &pane.shown.1, w)?);
                 }
                 Column::Size if facts.kind == Kind::File => {
                     let size = self.cell(&utf16(format::bytes(facts.size)), w)?;
@@ -941,10 +994,6 @@ impl Renderer {
             };
             self.context.FillRoundedRectangle(&shape, &self.brush);
         }
-    }
-
-    fn line(&self, points: &[(f32, f32)], rgb: u32) {
-        self.stroke(points, rgb, 1.6);
     }
 
     fn stroke(&self, points: &[(f32, f32)], rgb: u32, width: f32) {
@@ -995,7 +1044,7 @@ impl Renderer {
     pub fn draw(&mut self, scene: &Scene) -> Result<()> {
         unsafe {
             self.context.BeginDraw();
-            self.context.Clear(Some(&color(BACKGROUND)));
+            self.context.Clear(Some(&color(self.theme.ground)));
             self.wants.clear();
             self.icons.next_frame();
             self.thumbs.next_frame();
@@ -1008,18 +1057,28 @@ impl Renderer {
             if let Some(space) = scene.frame.divider() {
                 self.edge(space, scene.hover == Some(Hit::Divider));
             }
+            self.notice_places = None;
             items = items.and(self.preview(scene));
             self.sidebar(scene);
+            self.status(scene);
             self.toolbar(scene);
+            self.path_row(scene);
             self.title(scene);
-            let tip = self.tip(scene);
-            let said = self.name_problem(scene).and(self.held(scene));
-            let said = said.and(self.notice(scene));
+            if let Some(r) = scene.ring {
+                self.ring(r);
+            }
+            self.path_problem(scene);
+            let said = self.name_problem(scene).and(self.notice(scene));
+            if let Some(menu) = scene.menu {
+                self.menu(menu);
+            }
+            let tip = self.card(scene).and(self.tip(scene));
+            let said = said.and(self.held(scene));
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {
                     x: scene.frame.width - 344.0,
-                    y: scene.frame.height - h - 12.0,
+                    y: scene.frame.height - h - 40.0,
                     w: 320.0,
                     h,
                 };
@@ -1035,7 +1094,7 @@ impl Renderer {
                             w: r.w - 24.0,
                             h: 22.0,
                         },
-                        TEXT,
+                        0xE8E9EC,
                     );
                 }
             }
@@ -1045,14 +1104,32 @@ impl Renderer {
     }
 
     /// A line between two parts of the window that can be dragged.
-    fn edge(&self, space: Rect, hot: bool) {
-        self.fill(space, SIDE);
+    pub(super) fn edge(&self, space: Rect, hot: bool) {
         let line = Rect {
-            x: self.snap(space.x + space.w / 2.0),
+            x: self.snap(space.x + (space.w - 1.0) / 2.0),
             w: 1.0,
             ..space
         };
-        self.fill(line, if hot { ACCENT } else { FAINT });
+        self.fill(
+            line,
+            if hot {
+                self.theme.accent
+            } else {
+                self.theme.line
+            },
+        );
+    }
+
+    /// Shows where the keys are.
+    fn ring(&self, r: Rect) {
+        let inner = Rect {
+            x: r.x + 0.5,
+            y: r.y + 0.5,
+            w: r.w - 1.0,
+            h: r.h - 1.0,
+        };
+        self.outline_round(inner, chrome::ROUND, self.theme.text);
+        self.outline_round(r, chrome::ROUND, self.theme.text);
     }
 
     /// The number of the last frame that was handed to the screen.
@@ -1119,6 +1196,17 @@ impl Renderer {
 
     /// Draws an icon if it is there.
     fn icon(&mut self, folder: Option<&Location>, what: &What, x: f32, y: f32, size: f32) {
+        self.icon_seen(folder, what, (x, y), size, 1.0);
+    }
+
+    fn icon_seen(
+        &mut self,
+        folder: Option<&Location>,
+        what: &What,
+        (x, y): (f32, f32),
+        size: f32,
+        seen: f32,
+    ) {
         let Some(ready) = self.find_icon(folder, what, size) else {
             return;
         };
@@ -1133,7 +1221,7 @@ impl Renderer {
                 self.context.DrawBitmap(
                     &bitmap,
                     Some(&d2d(r)),
-                    1.0,
+                    seen,
                     D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
                     None,
                     None,
@@ -1177,7 +1265,7 @@ impl Renderer {
         let stamp = Stamp {
             modified: facts.modified,
             size: facts.size,
-            pixels: (pane.view.grid.icon() * self.dpi / 96.0).round() as u32,
+            room: self.art_room(&pane.view.grid),
         };
         // An older one stays until the new one is there.
         if self.thumbs.get(&thumb).is_none_or(|t| t.stamp != stamp) {
@@ -1192,46 +1280,87 @@ impl Renderer {
         Some(thumb)
     }
 
-    /// Draws the thumbnail of an item in place of its icon. Returns false if there is none.
-    fn thumb(&mut self, pane: &PaneScene, i: usize, x: f32, y: f32, size: f32) -> bool {
-        let Some(thumb) = self.find_thumb(pane, i) else {
-            return false;
-        };
-        let Some(ready) = self.thumbs.get(&thumb) else {
-            return false;
-        };
-        let (stamp, picture) = (ready.stamp, ready.picture.clone());
-        let Some((bitmap, w, h)) = &picture else {
-            return false;
-        };
+    /// The room for a picture in a tile, in real pixels.
+    fn art_room(&self, grid: &Grid) -> (u32, u32) {
+        let px = |v: f32| (v * self.dpi / 96.0).round() as u32;
+        (px(grid.art_width()), px(grid.icon()))
+    }
+
+    /// Draws the thumbnail of an item in place of its icon. Returns where, or nothing if there is none.
+    fn thumb(&mut self, pane: &PaneScene, i: usize, tile: Rect, seen: f32) -> Option<Rect> {
+        let thumb = self.find_thumb(pane, i)?;
+        let ready = self.thumbs.get(&thumb)?;
+        let stamp = ready.stamp;
+        let (bitmap, w, h) = ready.picture.clone()?;
         let scale = self.dpi / 96.0;
         // One made for another size of tiles fills the new size, unless the picture is small.
-        let full = (*w).max(*h) == stamp.pixels;
-        let wanted = (size * scale).round();
-        let factor = if full {
-            wanted / stamp.pixels as f32
-        } else {
-            1f32.min(wanted / (*w).max(*h) as f32)
-        };
-        let exact = factor == 1.0;
-        let (w, h) = (*w as f32 * factor / scale, *h as f32 * factor / scale);
+        let room = self.art_room(&pane.view.grid);
+        let (w, h) = (w as f32, h as f32);
+        let mut factor = (room.0 as f32 / w).min(room.1 as f32 / h);
+        if w < stamp.room.0 as f32 && h < stamp.room.1 as f32 {
+            factor = factor.min(1.0);
+        }
+        // Rounding made one of the sides a little shorter than its share.
+        let exact = room == stamp.room || (factor - 1.0).abs() * w.max(h) < 1.0;
+        if exact {
+            factor = 1.0;
+        }
+        let (w, h) = (w * factor / scale, h * factor / scale);
         // At the bottom, next to its name.
+        let bottom = tile.y + grid::ICON_TOP + pane.view.grid.icon();
         let r = Rect {
-            x: self.snap(x + (size - w) / 2.0),
-            y: self.snap(y + size - h),
+            x: self.snap(tile.x + (tile.w - w) / 2.0),
+            y: self.snap(bottom - h),
             w,
             h,
         };
+        self.picture(&bitmap, r, exact, 6.0, seen);
+        Some(r)
+    }
+
+    /// Draws a picture with round corners.
+    fn picture(&self, bitmap: &ID2D1Bitmap1, r: Rect, exact: bool, radius: f32, seen: f32) {
+        let size = unsafe { bitmap.GetPixelSize() };
         let how = if exact {
-            D2D1_INTERPOLATION_MODE_LINEAR
+            D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR
         } else {
             D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
         };
+        let place = Matrix3x2 {
+            m11: r.w / size.width.max(1) as f32,
+            m12: 0.0,
+            m21: 0.0,
+            m22: r.h / size.height.max(1) as f32,
+            m31: r.x,
+            m32: r.y,
+        };
+        let radius = radius.min(r.w / 4.0).min(r.h / 4.0);
+        let shape = D2D1_ROUNDED_RECT {
+            rect: d2d(r),
+            radiusX: radius,
+            radiusY: radius,
+        };
         unsafe {
-            self.context
-                .DrawBitmap(bitmap, Some(&d2d(r)), 1.0, how, None, None);
+            self.paint.SetBitmap(bitmap);
+            self.paint.SetInterpolationMode1(how);
+            self.paint.SetOpacity(seen);
+            self.paint.SetTransform(&place);
+            self.context.FillRoundedRectangle(&shape, &self.paint);
+            // The brush must not keep the picture in memory.
+            self.paint.SetBitmap(None);
         }
-        true
+    }
+
+    /// The thin line inside a picture, so that one in the colour of the ground has an end too.
+    fn picture_edge(&self, r: Rect, radius: f32, selected: bool) {
+        let (rgb, part) = if selected {
+            (self.theme.text, 0.72)
+        } else {
+            self.theme.edge
+        };
+        unsafe { self.brush.SetOpacity(part) };
+        self.outline_round(r, radius.min(r.w / 4.0).min(r.h / 4.0), rgb);
+        unsafe { self.brush.SetOpacity(1.0) };
     }
 
     /// For when Windows has no icon to give.
@@ -1257,37 +1386,58 @@ impl Renderer {
 
     /// Icon and columns of one item; the name goes at the returned place.
     fn item(&mut self, p: usize, pane: &PaneScene, i: usize, r: Rect) -> (f32, f32) {
-        let list = pane.view.grid.list;
-        let mut what = self.texts[p].items[&i].icon.clone();
+        let grid = &pane.view.grid;
+        if grid.cards {
+            return self.home_card(p, pane, i, r);
+        }
+        let list = grid.list;
+        let prepared = &self.texts[p].items[&i];
+        let mut what = prepared.icon.clone();
+        let own_icon = prepared.own_icon.clone();
+        let seen = if prepared.cut { 0.45 } else { 1.0 };
         let (x, y, size) = if list {
             (
-                r.x + ICON_LEFT,
-                r.y + (ROW_HEIGHT - SMALL_ICON) / 2.0,
+                r.x + frame::CELL_PAD + (frame::ICON_BOX - SMALL_ICON) / 2.0,
+                r.y + (r.h - SMALL_ICON) / 2.0,
                 SMALL_ICON,
             )
         } else {
-            let size = pane.view.grid.icon();
+            let size = grid.icon();
             (r.x + (r.w - size) / 2.0, r.y + grid::ICON_TOP, size)
         };
-        if let Some(own) = self.texts[p].items[&i].own_icon.clone()
+        if let Some(own) = own_icon
             && let Some(Some(_)) = self.find_icon(None, &own, size)
         {
             what = own;
         }
-        if list || !self.thumb(pane, i, x, y, size) {
-            self.icon(Some(&pane.shown.1), &what, x, y, size);
+        let picture = if list {
+            None
+        } else {
+            self.thumb(pane, i, r, seen)
+        };
+        match picture {
+            Some(at) => {
+                let marked = pane.active && pane.view.is_selected(i);
+                self.picture_edge(at, 6.0, marked);
+            }
+            None => self.icon_seen(Some(&pane.shown.1), &what, (x, y), size, seen),
         }
         if is_shortcut(pane.view.items.name(i)) {
             self.shortcut_mark(x, y, size);
         }
         if !list {
-            let grid = &pane.view.grid;
             let x = r.x + (r.w - grid.text_width() - 4.0) / 2.0;
             return (x, r.y + grid.text_top());
         }
         let columns = self.texts[p].shape.1.clone();
         self.type_cell(p, pane, i, &columns);
-        let left = r.x - grid::LIST_MARGIN;
+        let left = r.x - grid::LIST_MARGIN + frame::CELL_PAD;
+        let y = r.y + (r.h - ROW_HEIGHT) / 2.0;
+        let rgb = if pane.view.is_selected(i) {
+            self.theme.dim_selected
+        } else {
+            self.theme.dim
+        };
         let item = &self.texts[p].items[&i];
         for (column, x, _) in columns {
             let cell = match column {
@@ -1297,10 +1447,67 @@ impl Renderer {
                 Column::Name | Column::Folder => continue,
             };
             if let Some(cell) = cell {
-                self.layout(cell, left + x, r.y, DIM);
+                self.layout(cell, left + x, y, rgb);
             }
         }
-        (x + size + 8.0, r.y)
+        // With a folder below it, the name stands a little higher.
+        let up = if grid.below { 8.0 } else { 0.0 };
+        (r.x + frame::NAME_LEFT, y - up)
+    }
+
+    /// One of the places or favourites on Home.
+    fn home_card(&mut self, p: usize, pane: &PaneScene, i: usize, r: Rect) -> (f32, f32) {
+        let prepared = &self.texts[p].items[&i];
+        let what = prepared.icon.clone();
+        let own = prepared.own_icon.clone();
+        let box_x = r.x + grid::CARD_PAD;
+        let middle = (box_x + grid::CARD_BOX / 2.0, r.y + r.h / 2.0);
+        let place = self.theme.place;
+        match &what {
+            What::Place(path) => {
+                let code = chrome::place_glyph(path);
+                self.glyph(code, Size::Large, middle, place);
+            }
+            What::Computer => self.glyph(glyph::PC, Size::Large, middle, place),
+            _ => {
+                let size = grid::CARD_ICON;
+                let mut what = what;
+                if let Some(own) = own
+                    && let Some(Some(_)) = self.find_icon(None, &own, size)
+                {
+                    what = own;
+                }
+                let at = (middle.0 - size / 2.0, middle.1 - size / 2.0);
+                self.icon(Some(&pane.shown.1), &what, at.0, at.1, size);
+            }
+        }
+        let x = box_x + grid::CARD_BOX + 11.0;
+        let item = &self.texts[p].items[&i];
+        let below = item.folder.is_some();
+        let lines = item.name.lines.max(1 + below as usize) as f32;
+        let y = self.snap(r.y + (r.h - lines * CARD_LINE) / 2.0);
+        if let Some((folder, _)) = &item.folder {
+            // Its layout is as high as a row, with the text in the middle.
+            let y = y + CARD_LINE - (ROW_HEIGHT - CARD_LINE) / 2.0;
+            self.layout(folder, x, self.snap(y), self.theme.dim);
+        }
+        (x, y)
+    }
+
+    /// A name on Home, over up to two lines.
+    fn card_name(&mut self, name: &[u16], width: f32) -> Result<Name> {
+        let format = self.card_format.clone();
+        let clusters = self.measure_in(name, &format)?;
+        let wrapped = names::wrap(name, &clusters, width, 2, self.ellipsis * 1.1);
+        let layout = unsafe {
+            self.write
+                .CreateTextLayout(&wrapped.text, &format, width + 4.0, 1e4)?
+        };
+        Ok(Name {
+            layout,
+            lines: wrapped.lines,
+            shortened: wrapped.shortened,
+        })
     }
 
     /// Names of types come from Windows a moment later.
@@ -1357,185 +1564,253 @@ impl Renderer {
     fn pane(&mut self, scene: &Scene, p: usize) -> Result<()> {
         let pane = &scene.panes[p];
         let area = pane.area;
+        self.state_buttons[p] = None;
+        if area.title.w <= 0.0 {
+            return Ok(());
+        }
         let whole = Rect {
-            h: area.title.h + area.search.h + area.header.h + area.items.h + area.footer.h,
+            h: area.title.h + area.note.h + area.header.h + area.items.h,
             ..area.title
         };
         unsafe {
             self.context
                 .PushAxisAlignedClip(&d2d(whole), D2D1_ANTIALIAS_MODE_ALIASED);
         }
-        let items = self.items(scene, p);
+        let items = match &pane.state {
+            Some(state) => self.state(pane, p, state),
+            None => self.items(scene, p),
+        };
         if let Some(frame) = pane.frame {
+            let accent = self.theme.accent;
             unsafe {
                 self.context
                     .PushAxisAlignedClip(&d2d(area.items), D2D1_ANTIALIAS_MODE_ALIASED);
                 self.brush.SetOpacity(0.18);
-                self.fill(frame, ACCENT);
+                self.fill(frame, accent);
                 self.brush.SetOpacity(1.0);
             }
-            self.outline_square(frame, ACCENT);
+            self.outline_square(frame, accent);
             unsafe { self.context.PopAxisAlignedClip() };
         }
         self.header(pane);
-        self.search(pane, p);
+        self.note(pane);
         self.pane_title(pane);
-        self.start_choice(pane);
         if let Some(thumb) = pane.thumb {
             let hot = pane.hover == Some(On::Scrollbar);
-            self.round(thumb, thumb.w / 2.0, if hot { DIM } else { FAINT });
+            self.scroll_thumb(thumb, hot);
         }
         unsafe { self.context.PopAxisAlignedClip() };
         items
     }
 
-    /// The search box of a pane, with its button and how it goes.
-    fn search(&mut self, pane: &PaneScene, p: usize) {
-        let (Some(search), Some(parts)) = (&pane.search, pane.area.search_parts()) else {
-            return;
-        };
-        self.fill(pane.area.search, BAR);
-        self.round(parts.field, 5.0, BOX);
-        let middle = parts.field.y + parts.field.h / 2.0;
-        self.lens(parts.field.x + 14.0, middle, DIM);
-        let empty = search.field.text().is_empty();
-        if empty {
-            self.text(SEARCH_HINT, &self.ui_format, parts.text, FAINT);
-        }
-        let field = Rect {
-            // As the text in the path bar, it keeps some distance from the edges.
-            x: parts.text.x - EDIT_PAD,
-            w: parts.text.w + 2.0 * EDIT_PAD,
-            ..parts.text
-        };
-        let _ = self.edit(
-            field,
-            search.field,
-            search.typing,
-            search.caret,
-            search_box(p),
-        );
-        if search.typing {
-            self.outline(parts.field, ACCENT);
-        }
-        let hot = pane.hover == Some(On::SearchCross);
-        let (x, y) = (parts.cross.x + parts.cross.w / 2.0, middle);
-        let rgb = if hot { TEXT } else { DIM };
-        self.stroke(&[(x - 4.0, y - 4.0), (x + 4.0, y + 4.0)], rgb, 1.3);
-        self.stroke(&[(x - 4.0, y + 4.0), (x + 4.0, y - 4.0)], rgb, 1.3);
-        if let Some(text) = search.button.filter(|_| parts.button.w > 0.0) {
-            let hot = pane.hover == Some(On::SearchButton);
-            self.round(parts.button, 5.0, if hot { SELECTED } else { HOVER_BAR });
-            let w = self.text_width_in(text, &self.cell_format);
-            let r = Rect {
-                x: parts.button.x + ((parts.button.w - w) / 2.0).max(4.0),
-                w: w + 1.0,
-                ..parts.button
-            };
-            self.text(text, &self.cell_format, r, if hot { TEXT } else { DIM });
-        }
-        let status = if search.button.is_some() {
-            parts.status
+    fn scroll_thumb(&self, thumb: Rect, hot: bool) {
+        let rgb = if hot {
+            self.theme.dim
         } else {
-            Rect {
-                x: parts.button.x,
-                w: parts.status.x + parts.status.w - parts.button.x,
-                ..parts.status
-            }
+            self.theme.faint
         };
-        self.text(&search.status, &self.cell_format, status, DIM);
+        self.round(thumb, thumb.w / 2.0, rgb);
     }
 
-    fn lens(&self, x: f32, y: f32, rgb: u32) {
-        let ring = D2D1_ELLIPSE {
-            point: at(x - 1.5, y - 1.5),
-            radiusX: 4.5,
-            radiusY: 4.5,
-        };
-        unsafe {
-            self.brush.SetColor(&color(rgb));
-            self.context.DrawEllipse(&ring, &self.brush, 1.5, None);
-        }
-        self.line(&[(x + 1.9, y + 1.9), (x + 5.5, y + 5.5)], rgb);
+    /// The width of the button in what is said about a search.
+    pub fn note_button(&self, text: Option<&str>) -> f32 {
+        text.map_or(0.0, |s| {
+            (self.text_width_in(s, &self.cell_format) + 20.0).ceil()
+        })
     }
 
-    /// The question at the bottom of the Home page.
-    fn start_choice(&self, pane: &PaneScene) {
-        let (Some(restore), Some(answers)) = (pane.start, pane.area.answers()) else {
+    /// How a search goes, with a button.
+    fn note(&self, pane: &PaneScene) {
+        let area = pane.area.note;
+        let Some((said, button)) = pane.note.as_ref().filter(|_| area.h > 0.0) else {
             return;
         };
-        let footer = pane.area.footer;
-        self.fill(footer, BACKGROUND);
-        self.fill(Rect { h: 1.0, ..footer }, HOVER);
-        self.text(START, &self.cell_format, pane.area.question(), DIM);
-        for (n, (r, answer)) in answers
-            .into_iter()
-            .zip([START_HOME, START_TABS])
-            .enumerate()
-        {
-            let chosen = restore == (n == 1);
-            let hot = pane.hover == Some(On::Start(n == 1));
-            let (x, y) = (r.x + CIRCLE / 2.0, r.y + r.h / 2.0);
-            let circle = |size: f32, rgb: u32| {
-                let r = Rect {
-                    x: x - size / 2.0,
-                    y: y - size / 2.0,
-                    w: size,
-                    h: size,
-                };
-                self.round(r, size / 2.0, rgb);
-            };
-            if chosen {
-                circle(CIRCLE, ACCENT);
-                circle(CIRCLE * 0.42, BACKGROUND);
-            } else {
-                circle(CIRCLE, if hot { TEXT } else { DIM });
-                circle(CIRCLE - 2.4, BACKGROUND);
+        let t = &self.theme;
+        self.fill(area, t.side);
+        let line = Rect {
+            y: area.y + area.h - 1.0,
+            h: 1.0,
+            ..area
+        };
+        self.fill(line, t.line);
+        let (text, place) = pane.area.note_parts(self.note_button(*button));
+        self.text(said, &self.cell_format, text, t.dim);
+        if let Some(words) = button.filter(|_| place.w > 0.0) {
+            let hot = pane.hover == Some(On::NoteButton);
+            if hot {
+                self.round(place, 4.0, t.hover_side);
             }
-            let text = Rect {
-                x: r.x + CIRCLE + 8.0,
-                w: (r.w - CIRCLE - 8.0).max(0.0),
-                ..r
+            self.outline_round(place, 4.0, t.line2);
+            let r = Rect {
+                x: place.x + 10.0,
+                w: place.w - 10.0,
+                ..place
             };
-            let rgb = if chosen || hot { TEXT } else { DIM };
-            self.text(answer, &self.cell_format, text, rgb);
+            let rgb = if hot { t.on_hover } else { t.text };
+            self.text(words, &self.cell_format, r, rgb);
+        }
+    }
+
+    /// What is said in place of files.
+    fn state(&mut self, pane: &PaneScene, p: usize, state: &State) -> Result<()> {
+        let area = pane.area.items;
+        let t = self.theme;
+        let State::Says {
+            icon,
+            title,
+            text,
+            button,
+        } = state
+        else {
+            self.waiting(pane);
+            return Ok(());
+        };
+        const WIDEST: f32 = 340.0;
+        const BUTTON: f32 = 32.0;
+        let all = area.w + frame::SCROLLBAR;
+        let w = (all - 48.0).clamp(40.0, WIDEST);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let below = unsafe {
+            self.write
+                .CreateTextLayout(&units, &self.centred, w, 1000.0)?
+        };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        unsafe { below.GetMetrics(&mut m)? };
+        let button_h = if button.is_some() { 16.0 + BUTTON } else { 0.0 };
+        let h = 36.0 + 8.0 + 24.0 + 8.0 + m.height + button_h;
+        let middle = area.x + all / 2.0;
+        let mut y = self.snap(area.y + ((area.h - h) / 2.0).max(8.0));
+        self.glyph(*icon, Size::Huge, (middle, y + 18.0), t.faint);
+        y += 44.0;
+        let wide = self.text_width_in(title, &self.strong[3]).min(all - 16.0);
+        let place = Rect {
+            x: middle - wide / 2.0,
+            y,
+            w: wide + 1.0,
+            h: 24.0,
+        };
+        self.text(title, &self.strong[3], place, t.text);
+        y += 32.0;
+        self.layout(&below, self.snap(middle - w / 2.0), y, t.dim);
+        y += m.height + 16.0;
+        if let Some(words) = button {
+            let w = (self.text_width(words) + 28.0).ceil();
+            let r = Rect {
+                x: self.snap(middle - w / 2.0),
+                y: self.snap(y),
+                w,
+                h: BUTTON,
+            };
+            let hot = pane.hover == Some(On::StateButton);
+            self.word_button(words, r, hot, true);
+            self.state_buttons[p] = Some(r);
+        }
+        Ok(())
+    }
+
+    /// Grey shapes where the files will be.
+    fn waiting(&self, pane: &PaneScene) {
+        const MOST: usize = 40;
+        let area = pane.area.items;
+        let grid = Grid {
+            count: MOST,
+            groups: [0, 0],
+            cards: false,
+            hint: false,
+            ..pane.view.grid
+        };
+        let rgb = self.theme.hover;
+        for i in grid.visible(0.0) {
+            let r = grid.tile(i, 0.0);
+            let (x, y) = (area.x + r.x, area.y + r.y);
+            let bar = |x: f32, y: f32, w: f32, h: f32, radius: f32| {
+                self.round(Rect { x, y, w, h }, radius, rgb)
+            };
+            if grid.list {
+                bar(x + 9.0, y + r.h / 2.0 - 8.0, 16.0, 16.0, 3.0);
+                let w = 90.0 + (i * 37 % 110) as f32;
+                bar(x + frame::NAME_LEFT, y + r.h / 2.0 - 5.0, w, 10.0, 3.0);
+            } else {
+                let icon = grid.icon();
+                let w = icon * 0.8;
+                bar(x + (r.w - w) / 2.0, y + grid::ICON_TOP, w, icon, 6.0);
+                let w = r.w * 0.6;
+                bar(x + (r.w - w) / 2.0, y + grid.text_top() + 3.0, w, 10.0, 3.0);
+            }
         }
     }
 
     /// Which folder it shows, and whether it is the active one.
-    fn pane_title(&self, pane: &PaneScene) {
+    fn pane_title(&mut self, pane: &PaneScene) {
         let r = pane.area.title;
         if r.h == 0.0 {
             return;
         }
-        self.fill(r, if pane.active { SELECTED } else { SIDE });
+        let t = self.theme;
+        self.fill(r, if pane.active { t.shell } else { t.side });
         if pane.active {
-            self.fill(Rect { h: 2.0, ..r }, ACCENT);
+            self.fill(Rect { h: 2.0, ..r }, t.accent);
         }
-        let text = Rect {
-            x: r.x + 12.0,
-            w: (r.w - 24.0).max(0.0),
+        let line = Rect {
+            y: r.y + r.h - 1.0,
+            h: 1.0,
             ..r
         };
-        let rgb = if pane.active { TEXT } else { DIM };
-        self.text(&pane.title, &self.cell_format, text, rgb);
+        self.fill(line, t.line);
+        let rgb = if pane.active { t.text } else { t.dim };
+        let y = r.y + r.h / 2.0;
+        let x = r.x + 12.0;
+        match &pane.icon {
+            TabIcon::Home => self.glyph(glyph::HOME, Size::Usual, (x + 8.0, y), rgb),
+            TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (x + 8.0, y), rgb),
+            TabIcon::Icon(what) => self.icon(None, what, x, y - 8.0, 16.0),
+        }
+        let cross = pane.area.cross();
+        let text = Rect {
+            x: x + 24.0,
+            w: (cross.x - x - 28.0).max(0.0),
+            ..r
+        };
+        let format = if pane.active {
+            &self.strong[1]
+        } else {
+            &self.ui_format
+        };
+        self.text(&pane.title, format, text, rgb);
+        let mut rgb = t.dim;
+        if pane.hover == Some(On::Close) {
+            self.round(cross, 4.0, t.hover_shell);
+            rgb = t.on_hover;
+        }
+        let at = (cross.x + cross.w / 2.0, cross.y + cross.h / 2.0);
+        self.glyph(glyph::CLOSE, Size::Small, at, rgb);
+    }
+
+    /// The ground of something selected. Returns the colour for the text on it.
+    fn mark(&self, pane: &PaneScene, r: Rect, round: f32, hot: bool) -> u32 {
+        let t = &self.theme;
+        if !pane.active {
+            self.round(r, round, t.selected_off);
+            return if t.contrast { t.on_selected } else { t.text };
+        }
+        self.round(r, round, if hot { t.selected_hover } else { t.selected });
+        if !pane.view.grid.rows_only() {
+            self.outline_round(r, round, t.selected_line);
+        }
+        t.on_selected
+    }
+
+    /// A line around the item that the keys are at, once they have been used.
+    fn keys_at(&self, pane: &PaneScene, i: usize, r: Rect, round: f32) {
+        if pane.keys && pane.active && pane.view.selected == Some(i) {
+            self.outline_round(r, round, self.theme.text);
+        }
     }
 
     fn items(&mut self, scene: &Scene, p: usize) -> Result<()> {
         let pane = &scene.panes[p];
         let view = pane.view;
         let area = pane.area.items;
-        if let Some(message) = pane.message {
-            let w = self.text_width(message).min(area.w);
-            let r = Rect {
-                x: area.x + (area.w - w) / 2.0,
-                y: area.y + 40.0,
-                w: w + 2.0,
-                h: 30.0,
-            };
-            self.text(message, &self.ui_format, r, DIM);
-            return Ok(());
-        }
         self.set_shape(p, &view.grid, pane.widths);
         // Whole pixels keep text crisp while scrolling.
         let scale = self.dpi as f64 / 96.0;
@@ -1550,7 +1825,22 @@ impl Renderer {
             r.y += area.y;
             r
         };
-        let mark = if pane.active { SELECTED } else { SELECTED_DIM };
+        let t = self.theme;
+        let round = if view.grid.rows_only() { 4.0 } else { 8.0 };
+        if view.grid.cards {
+            let [places, favourites] = view.grid.titles(scroll);
+            let pinned = view.items.groups()[0] < view.items.len();
+            for (mut r, words, shown) in [
+                (places, chrome::PLACES, view.items.groups()[0] > 0),
+                (favourites, chrome::FAVOURITES, pinned || view.grid.hint),
+            ] {
+                r.x += area.x;
+                r.y += area.y;
+                if shown {
+                    self.text(words, &self.strong[2], r, t.text);
+                }
+            }
+        }
         let mut on_top = None;
         let seen = visible.clone();
         let missing = self.missing.1;
@@ -1569,27 +1859,30 @@ impl Renderer {
                 on_top = Some((i, r));
                 continue;
             }
+            let hot = matches!(pane.hover, Some(On::Item(h) | On::Folder(h)) if h == i);
+            let mut rgb = t.text;
             if selected {
-                self.round(r, 6.0, mark);
-            } else if matches!(pane.hover, Some(On::Item(h) | On::Star(h) | On::Folder(h)) if h == i)
-            {
-                self.round(r, 6.0, HOVER);
+                rgb = self.mark(pane, r, round, hot);
+            } else if hot {
+                self.round(r, round, t.hover);
+                rgb = t.on_hover;
             }
+            self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
-            self.layout(&self.texts[p].items[&i].name.layout, x, y, TEXT);
-            self.folder(p, pane, i, r);
-            self.fade(p, i, r);
-            self.star(p, pane, i, r);
+            self.layout(&self.texts[p].items[&i].name.layout, x, y, rgb);
+            if view.grid.below {
+                self.folder(p, pane, i, r);
+            }
         }
         if view.grid.hint {
             let mut r = view.grid.hint_place(scroll);
             r.x += area.x;
             r.y += area.y;
-            self.text(NO_FAVOURITES, &self.hint_format, r, DIM);
+            self.text(NO_FAVOURITES, &self.hint_format, r, t.dim);
         }
         // The rows next to the screen get their thumbnails before they come into view, but after
         // those that can be seen.
-        if !view.grid.list {
+        if !view.grid.list && !view.grid.cards {
             self.missing.0 += self.missing.1 - missing;
             let columns = view.grid.columns();
             let after = seen.end..(seen.end + columns).min(view.items.len());
@@ -1602,14 +1895,17 @@ impl Renderer {
         if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
             let more = lines.saturating_sub(grid::MAX_LINES);
             r.h += more as f32 * LINE_HEIGHT;
-            self.round(r, 6.0, mark);
+            // Nothing may shine through.
+            self.round(r, round, t.ground);
+            let rgb = self.mark(pane, r, round, false);
+            self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
             if let Some((_, full)) = &self.texts[p].full {
-                self.layout(&full.layout, x, y, TEXT);
+                self.layout(&full.layout, x, y, rgb);
             }
-            self.folder(p, pane, i, place(i));
-            self.fade(p, i, r);
-            self.star(p, pane, i, place(i));
+            if view.grid.below {
+                self.folder(p, pane, i, place(i));
+            }
         }
         if let Some(rename) = &pane.rename {
             self.name_field(pane, rename, place(rename.i))?;
@@ -1617,160 +1913,64 @@ impl Renderer {
         Ok(())
     }
 
-    /// Lets an item that was cut look half gone.
-    fn fade(&self, p: usize, i: usize, r: Rect) {
-        if self.texts[p].items.get(&i).is_some_and(|item| item.cut) {
-            unsafe {
-                self.brush.SetOpacity(0.5);
-                self.round(r, 6.0, BACKGROUND);
-                self.brush.SetOpacity(1.0);
-            }
-        }
-    }
-
-    /// The star of an item: filled for favourites, and only an outline on others, where it
-    /// appears under the mouse and on the selected item.
-    fn star(&self, p: usize, pane: &PaneScene, i: usize, tile: Rect) {
-        let Some(starred) = self.texts[p].items.get(&i).and_then(|item| item.starred) else {
-            return;
-        };
-        let hot = pane.hover == Some(On::Star(i));
-        let seen = starred
-            || hot
-            || matches!(pane.hover, Some(On::Item(h) | On::Folder(h)) if h == i)
-            || { pane.active && pane.view.selected == Some(i) };
-        if !seen {
-            return;
-        }
-        let names = pane.area.items.x + frame::names_end(&self.texts[p].shape.1);
-        let r = pane.view.grid.star(tile, names);
-        if hot {
-            self.round(r, 4.0, HOVER_BAR);
-        } else if !pane.view.grid.list && pane.view.grid.level > 1 {
-            // There it may lie on a picture.
-            unsafe {
-                self.brush.SetOpacity(0.6);
-                self.round(r, 4.0, 0x000000);
-                self.brush.SetOpacity(1.0);
-            }
-        }
-        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0 + 0.5);
-        if starred {
-            unsafe {
-                self.brush.SetColor(&color(STAR));
-                self.context.SetTransform(&Matrix3x2::translation(x, y));
-                self.context.FillGeometry(&self.star, &self.brush, None);
-                self.context.SetTransform(&Matrix3x2::identity());
-            }
-        } else {
-            let points: Vec<_> = star_points().map(|(a, b)| (x + a, y + b)).collect();
-            self.stroke(&points, if hot { TEXT } else { DIM }, 1.1);
-        }
-    }
-
-    /// A full name, in a box near the mouse.
-    fn tip(&mut self, scene: &Scene) -> Result<()> {
-        const PAD: f32 = 8.0;
-        let Some((name, x, y)) = scene.tip else {
-            return Ok(());
-        };
-        let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
-        let most = (scene.frame.width - 4.0 * PAD).clamp(40.0, 520.0);
-        let width = (full + 1.0).min(most);
-        let text = self.name_layout(name, "", width, usize::MAX)?;
-        unsafe {
-            text.layout
-                .SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?
-        };
-        let (w, h) = (
-            width + 2.0 * PAD,
-            text.lines as f32 * LINE_HEIGHT + 2.0 * PAD - 2.0,
-        );
-        // Below the mouse, or above it where there is no room.
-        let below = y + 20.0;
-        let r = Rect {
-            x: self.snap((x + 8.0).min(scene.frame.width - w - 4.0).max(4.0)),
-            y: self.snap(if below + h > scene.frame.height {
-                (y - h - 6.0).max(0.0)
-            } else {
-                below
-            }),
-            w,
-            h,
-        };
-        self.round(r, 4.0, TIP);
-        self.outline(r, FAINT);
-        self.layout(&text.layout, r.x + PAD, r.y + PAD - 1.0, TEXT);
-        Ok(())
-    }
-
+    /// The titles of the columns, above a list only.
     fn header(&self, pane: &PaneScene) {
         let area = pane.area.header;
-        self.fill(area, BACKGROUND);
-        let list = pane.view.grid.list;
         if area.h == 0.0 {
             return;
         }
-        // The Home page has nothing to sort.
-        let home = pane.start.is_some();
-        for (column, x, w) in frame::columns(
-            list,
-            pane.view.grid.width,
-            pane.widths,
-            pane.view.grid.below,
-        ) {
+        let t = &self.theme;
+        self.fill(area, t.ground);
+        for (column, x, w) in frame::columns(pane.view.grid.width, pane.widths) {
             let r = Rect {
                 x: area.x + x,
                 y: area.y + 2.0,
-                w: w - LINE_BEFORE - 2.0,
-                h: area.h - 4.0,
+                w: w - 1.0,
+                h: area.h - 5.0,
             };
+            let mut rgb = t.dim;
             if pane.hover == Some(On::Column(column)) {
-                // Titles start where their text does, so leave them some air.
-                let air = if column == Column::Name { 0.0 } else { 6.0 };
-                let around = Rect { x: r.x - air, ..r };
-                self.round(around, 4.0, HOVER);
+                self.round(r, 4.0, t.hover);
+                rgb = t.on_hover;
             }
-            if list {
-                let line = Rect {
-                    x: self.snap(area.x + x + w - LINE_BEFORE),
-                    y: area.y + 7.0,
-                    w: 1.0,
-                    h: area.h - 14.0,
-                };
-                let used = pane.dragged == Some(column) || pane.hover == Some(On::Line(column));
-                self.fill(line, if used { ACCENT } else { FAINT });
-            }
+            let line = Rect {
+                x: self.snap(area.x + x + w - 1.0),
+                y: area.y + 8.0,
+                w: 1.0,
+                h: area.h - 17.0,
+            };
+            let used = pane.dragged == Some(column) || pane.hover == Some(On::Line(column));
+            self.fill(line, if used { t.accent } else { t.line2 });
             let title = title(column);
-            let chosen = pane.order.filter(|o| o.by == column && !home);
-            let descending = chosen.is_some_and(|o| o.descending);
-            let chosen = chosen.is_some();
-            let indent = if column == Column::Name { 8.0 } else { 0.0 };
-            // In the list, sizes stand at the right, and so does their title.
-            let room = r.w - indent - (CELL_BESIDES - LINE_BEFORE - 2.0).max(0.0);
-            let shift = if column == Column::Size && list {
-                let mark = if chosen { 14.0 } else { 0.0 };
-                (room - self.text_width_in(title, &self.cell_format) - mark).max(0.0)
+            let chosen = pane.order.filter(|o| o.by == column);
+            if chosen.is_some() && rgb == t.dim {
+                rgb = t.text;
+            }
+            let arrow = if chosen.is_some() { 16.0 } else { 0.0 };
+            let room = r.w - 2.0 * frame::CELL_PAD;
+            let wide = self
+                .text_width_in(title, &self.cell_format)
+                .min(room - arrow);
+            // Sizes stand at the right, and so does their title.
+            let shift = if column == Column::Size {
+                (room - wide - arrow).max(0.0)
             } else {
                 0.0
             };
-            let x = r.x + indent + shift;
             let text = Rect {
-                x,
-                w: room - shift,
+                x: r.x + frame::CELL_PAD + shift,
+                w: wide + 1.0,
                 ..r
             };
-            self.text(
-                title,
-                &self.cell_format,
-                text,
-                if chosen { TEXT } else { DIM },
-            );
-            if chosen {
-                let x = x + self.text_width_in(title, &self.cell_format) + 9.0;
-                let y = r.y + r.h / 2.0;
-                let d = if descending { 2.0 } else { -2.0 };
-                self.line(&[(x - 4.0, y - d), (x, y + d), (x + 4.0, y - d)], ACCENT);
+            self.text(title, &self.cell_format, text, rgb);
+            if let Some(order) = chosen {
+                let code = if order.descending {
+                    glyph::DOWN
+                } else {
+                    glyph::UP_SMALL
+                };
+                let at = (text.x + wide + 10.0, r.y + r.h / 2.0);
+                self.glyph(code, Size::Small, at, rgb);
             }
         }
         let edge = Rect {
@@ -1778,409 +1978,13 @@ impl Renderer {
             h: 1.0,
             ..area
         };
-        self.fill(edge, HOVER);
-    }
-
-    fn sidebar(&mut self, scene: &Scene) {
-        let area = scene.frame.sidebar();
-        if area.w == 0.0 {
-            return;
-        }
-        self.fill(area, SIDE);
-        for (spot, mut r) in scene.sidebar.spots(area.w) {
-            r.y += area.y;
-            if r.y > area.y + area.h || r.y + r.h < area.y {
-                continue;
-            }
-            let here = match (spot, scene.here) {
-                (Spot::Home, Location::Home) | (Spot::Drives, Location::Drives) => true,
-                (Spot::Place(i), Location::Folder(p)) => scene.sidebar.places[i].path == *p,
-                (Spot::Drive(i), Location::Folder(p)) => {
-                    p.as_os_str() == scene.sidebar.drives[i].root.as_str()
-                }
-                _ => false,
-            };
-            if here {
-                self.round(r, 5.0, SELECTED);
-            } else if scene.hover == Some(Hit::Side(spot)) {
-                self.round(r, 5.0, HOVER_BAR);
-            }
-            let icon_x = r.x + 10.0;
-            let line = |y: f32, h: f32| Rect {
-                x: icon_x + SMALL_ICON + 10.0,
-                y,
-                w: r.w - SMALL_ICON - 28.0,
-                h,
-            };
-            match spot {
-                Spot::Home => {
-                    self.house(icon_x, r.y + (r.h - SMALL_ICON) / 2.0);
-                    let text = line(r.y, r.h);
-                    self.text(file_explorer::path::HOME, &self.cell_format, text, TEXT);
-                }
-                Spot::Place(i) => {
-                    let place = &scene.sidebar.places[i];
-                    let y = r.y + (r.h - SMALL_ICON) / 2.0;
-                    self.icon(
-                        None,
-                        &What::Place(place.path.clone()),
-                        icon_x,
-                        y,
-                        SMALL_ICON,
-                    );
-                    self.text(&place.name, &self.cell_format, line(r.y, r.h), TEXT);
-                }
-                Spot::Drives => {
-                    let text = Rect { x: icon_x, ..r };
-                    self.text(file_explorer::path::DRIVES, &self.cell_format, text, DIM);
-                }
-                Spot::Drive(i) => {
-                    let drive = &scene.sidebar.drives[i];
-                    self.icon(
-                        None,
-                        &What::Drive(drive.kind),
-                        icon_x,
-                        r.y + 6.0,
-                        SMALL_ICON,
-                    );
-                    self.text(
-                        &drive.title(),
-                        &self.cell_format,
-                        line(r.y + 4.0, 20.0),
-                        TEXT,
-                    );
-                    if let Some(used) = drive.used() {
-                        let bar = Rect {
-                            h: 3.0,
-                            ..line(r.y + 25.0, 3.0)
-                        };
-                        self.round(bar, 1.5, FAINT);
-                        let part = Rect {
-                            w: bar.w * used,
-                            ..bar
-                        };
-                        let rgb = if used > 0.92 { ALMOST_FULL } else { ACCENT };
-                        self.round(part, 1.5, rgb);
-                    }
-                    self.text(
-                        &drive.free(),
-                        &self.cell_format,
-                        line(r.y + 28.0, 18.0),
-                        DIM,
-                    );
-                }
-            }
-        }
-    }
-
-    fn house(&self, x: f32, y: f32) {
-        let p = |px: f32, py: f32| (x + px * SMALL_ICON, y + py * SMALL_ICON);
-        self.line(&[p(0.06, 0.52), p(0.5, 0.12), p(0.94, 0.52)], ACCENT);
-        let walls = [p(0.2, 0.42), p(0.2, 0.9), p(0.8, 0.9), p(0.8, 0.42)];
-        self.line(&walls, ACCENT);
-        self.line(&[p(0.5, 0.9), p(0.5, 0.62)], ACCENT);
-    }
-
-    /// The title bar with the tabs.
-    fn title(&self, scene: &Scene) {
-        let strip = &scene.strip;
-        let whole = Rect {
-            w: scene.frame.width,
-            h: TITLE,
-            ..Rect::default()
-        };
-        self.fill(whole, BEHIND_TABS);
-        let room = strip.room();
-        unsafe {
-            self.context
-                .PushAxisAlignedClip(&d2d(room), D2D1_ANTIALIAS_MODE_ALIASED);
-        }
-        // The shown one is last, because it covers the others while it is dragged.
-        let others = (0..strip.count).filter(|&i| i != scene.tab);
-        for i in others.chain([scene.tab]) {
-            let mut r = strip.tab(i);
-            if let Some(left) = scene.tab_left.filter(|_| i == scene.tab) {
-                r.x = left;
-            }
-            if r.x < room.x + room.w && r.x + r.w > room.x {
-                self.tab(scene, i, r);
-            }
-        }
-        unsafe { self.context.PopAxisAlignedClip() };
-
-        let dim = if scene.focused { TEXT } else { DIM };
-        let plus = strip.plus();
-        if scene.hover == Some(Hit::Title(Part::New)) {
-            self.round(plus, 5.0, HOVER_BAR);
-        }
-        let (x, y) = (plus.x + plus.w / 2.0, plus.y + plus.h / 2.0);
-        self.stroke(&[(x - 5.0, y), (x + 5.0, y)], dim, 1.2);
-        self.stroke(&[(x, y - 5.0), (x, y + 5.0)], dim, 1.2);
-
-        for (n, part) in [Part::Minimize, Part::Maximize, Part::Close]
-            .into_iter()
-            .enumerate()
-        {
-            let r = strip.button(n);
-            let hot = scene.hover == Some(Hit::Title(part));
-            if hot {
-                let rgb = if part == Part::Close {
-                    CLOSE
-                } else {
-                    HOVER_BAR
-                };
-                self.fill(r, rgb);
-            }
-            let rgb = if hot { TEXT } else { dim };
-            let (x, y) = (self.snap(r.x + r.w / 2.0), self.snap(r.y + r.h / 2.0));
-            let line = |points: &[(f32, f32)]| {
-                let points: Vec<_> = points.iter().map(|p| (x + p.0, y + p.1)).collect();
-                self.stroke(&points, rgb, 1.0);
-            };
-            match part {
-                Part::Minimize => line(&[(-5.0, 0.5), (5.0, 0.5)]),
-                Part::Close => {
-                    line(&[(-4.5, -4.5), (5.0, 5.0)]);
-                    line(&[(-4.5, 5.0), (5.0, -4.5)]);
-                }
-                _ if scene.maximized => {
-                    square(&line, -4.5, -2.5, 7.0, 7.0);
-                    line(&[(-2.5, -4.5), (4.5, -4.5), (4.5, 2.5)]);
-                }
-                _ => square(&line, -4.5, -4.5, 9.0, 9.0),
-            }
-        }
-    }
-
-    fn tab(&self, scene: &Scene, i: usize, r: Rect) {
-        let shown = i == scene.tab;
-        let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
-        let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
-        if shown {
-            // Its lower corners are out of sight, so it grows out of the toolbar.
-            let r = Rect { h: r.h + 10.0, ..r };
-            self.round(r, 7.0, BAR);
-        } else if hot {
-            let r = Rect {
-                y: r.y + 1.0,
-                h: r.h - 5.0,
-                x: r.x + 2.0,
-                w: r.w - 4.0,
-            };
-            self.round(r, 5.0, HOVER);
-        }
-        // A line between two tabs that would otherwise run into each other.
-        if !shown && i + 1 != scene.tab {
-            let line = Rect {
-                x: self.snap(r.x + r.w - 1.0),
-                y: r.y + 9.0,
-                w: 1.0,
-                h: r.h - 18.0,
-            };
-            self.fill(line, HOVER_BAR);
-        }
-        let cross = Strip::cross(r);
-        let closing = shown || hot;
-        let end = if closing {
-            cross.x - 4.0
-        } else {
-            r.x + r.w - 10.0
-        };
-        let text = Rect {
-            x: r.x + 12.0,
-            w: (end - r.x - 12.0).max(0.0),
-            ..r
-        };
-        let rgb = if shown && scene.focused { TEXT } else { DIM };
-        self.text(&scene.tabs[i], &self.cell_format, text, rgb);
-        if closing {
-            if on_cross {
-                self.round(cross, 4.0, HOVER_BAR);
-            }
-            let (x, y) = (cross.x + cross.w / 2.0, cross.y + cross.h / 2.0);
-            self.stroke(&[(x - 3.5, y - 3.5), (x + 3.5, y + 3.5)], rgb, 1.1);
-            self.stroke(&[(x - 3.5, y + 3.5), (x + 3.5, y - 3.5)], rgb, 1.1);
-        }
-    }
-
-    fn toolbar(&mut self, scene: &Scene) {
-        let frame = scene.frame;
-        self.fill(
-            Rect {
-                x: 0.0,
-                y: TITLE,
-                w: frame.width,
-                h: frame::TOOLBAR,
-            },
-            BAR,
-        );
-        for (n, hit, enabled) in [
-            (0, Hit::Back, scene.can_back),
-            (1, Hit::Forward, scene.can_forward),
-            (2, Hit::Up, scene.can_up),
-        ] {
-            let r = frame.button(n);
-            if enabled && scene.hover == Some(hit) {
-                self.round(r, 5.0, HOVER_BAR);
-            }
-            let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-            let rgb = if enabled { TEXT } else { FAINT };
-            match hit {
-                Hit::Back => {
-                    self.line(&[(x + 2.5, y - 5.5), (x - 3.0, y), (x + 2.5, y + 5.5)], rgb)
-                }
-                Hit::Forward => {
-                    self.line(&[(x - 2.5, y - 5.5), (x + 3.0, y), (x - 2.5, y + 5.5)], rgb)
-                }
-                _ => {
-                    self.line(&[(x - 5.0, y - 0.5), (x, y - 5.5), (x + 5.0, y - 0.5)], rgb);
-                    self.line(&[(x, y - 5.0), (x, y + 6.0)], rgb);
-                }
-            }
-        }
-
-        let r = frame.eye();
-        if scene.hover == Some(Hit::Eye) {
-            self.round(r, 5.0, HOVER_BAR);
-        }
-        // A window with a pane at its right.
-        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let rgb = if scene.preview_open { ACCENT } else { TEXT };
-        square(&|p| self.line(p, rgb), x - 7.0, y - 5.5, 14.0, 11.0);
-        let right = Rect {
-            x: x + 1.5,
-            y: y - 3.0,
-            w: 3.5,
-            h: 6.0,
-        };
-        self.fill(right, rgb);
-
-        let r = frame.lens();
-        if scene.hover == Some(Hit::Lens) {
-            self.round(r, 5.0, HOVER_BAR);
-        }
-        let active = scene.panes.iter().find(|p| p.active);
-        let open = active.is_some_and(|p| p.search.is_some());
-        let rgb = if open { ACCENT } else { TEXT };
-        self.lens(r.x + r.w / 2.0, r.y + r.h / 2.0, rgb);
-
-        let r = frame.dual();
-        if scene.hover == Some(Hit::Dual) {
-            self.round(r, 5.0, HOVER_BAR);
-        }
-        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        let rgb = if scene.panes.len() > 1 { ACCENT } else { TEXT };
-        square(&|p| self.line(p, rgb), x - 7.0, y - 5.5, 14.0, 11.0);
-        self.line(&[(x, y - 5.0), (x, y + 5.0)], rgb);
-
-        // The picture shows what a click leads to.
-        let r = frame.switch();
-        if scene.hover == Some(Hit::Switch) {
-            self.round(r, 5.0, HOVER_BAR);
-        }
-        let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        if scene.list {
-            for (dx, dy) in [(-6.0, -6.0), (1.0, -6.0), (-6.0, 1.0), (1.0, 1.0)] {
-                let square = Rect {
-                    x: x + dx,
-                    y: y + dy,
-                    w: 5.0,
-                    h: 5.0,
-                };
-                self.round(square, 1.0, TEXT);
-            }
-        } else {
-            for dy in [-5.0, 0.0, 5.0] {
-                self.line(&[(x - 6.0, y + dy), (x + 6.0, y + dy)], TEXT);
-            }
-        }
-
-        let count = Rect {
-            x: scene.path.x + scene.path.w + 12.0,
-            y: TITLE,
-            w: 200.0,
-            h: frame::TOOLBAR,
-        };
-        self.text(scene.count, &self.ui_format, count, DIM);
-        self.path_bar(scene);
-    }
-
-    fn path_bar(&mut self, scene: &Scene) {
-        let r = scene.path;
-        if r.w < 20.0 {
-            return;
-        }
-        self.round(r, 5.0, BOX);
-        match &scene.bar {
-            Bar::Parts { parts, places } => {
-                if places.first().is_some_and(|p| p.0 > 0) {
-                    let hidden = Rect {
-                        x: r.x + 8.0,
-                        w: 14.0,
-                        ..r
-                    };
-                    self.text("…", &self.ui_format, hidden, DIM);
-                }
-                for &(i, p) in *places {
-                    let last = i + 1 == parts.len();
-                    if scene.hover == Some(Hit::Part(i)) {
-                        let r = Rect {
-                            y: p.y + 3.0,
-                            h: p.h - 6.0,
-                            ..p
-                        };
-                        self.round(r, 4.0, HOVER_BAR);
-                    }
-                    let text = Rect {
-                        x: p.x + PART_PAD,
-                        w: p.w - 2.0 * PART_PAD + 1.0,
-                        ..p
-                    };
-                    self.text(
-                        &parts[i].0,
-                        &self.ui_format,
-                        text,
-                        if last { TEXT } else { DIM },
-                    );
-                    if !last {
-                        let (x, y) = (p.x + p.w + PART_GAP / 2.0, p.y + p.h / 2.0);
-                        self.line(
-                            &[(x - 1.5, y - 3.0), (x + 1.5, y), (x - 1.5, y + 3.0)],
-                            FAINT,
-                        );
-                    }
-                }
-            }
-            Bar::Edit {
-                field,
-                caret,
-                problem,
-            } => {
-                let _ = self.edit(r, field, true, *caret, PATH_BAR);
-                self.outline(r, ACCENT);
-                if let Some(problem) = problem {
-                    let below = Rect {
-                        x: r.x,
-                        y: r.y + r.h + 4.0,
-                        w: self.text_width(problem) + 26.0,
-                        h: 30.0,
-                    };
-                    self.round(below, 5.0, 0x000000);
-                    let text = Rect {
-                        x: below.x + 12.0,
-                        w: below.w - 24.0,
-                        ..below
-                    };
-                    self.text(problem, &self.ui_format, text, PROBLEM);
-                }
-            }
-        }
+        self.fill(edge, t.line);
     }
 
     fn edit_layout(&self, text: &[u16]) -> Result<IDWriteTextLayout> {
         unsafe {
             self.write
-                .CreateTextLayout(text, &self.ui_format, 1e6, 30.0)
+                .CreateTextLayout(text, &self.ui_format, 1e6, 32.0)
         }
     }
 
@@ -2225,9 +2029,9 @@ impl Renderer {
                 w: to - from,
                 h: r.h - 10.0,
             };
-            self.fill(mark, 0x2F6EA3);
+            self.fill(mark, self.marked());
         }
-        self.layout(&layout, left, r.y, TEXT);
+        self.layout(&layout, left, r.y, self.theme.text);
         if typing && caret {
             let line = Rect {
                 x: self.snap(left + at_caret),
@@ -2235,7 +2039,7 @@ impl Renderer {
                 w: 1.0,
                 h: r.h - 12.0,
             };
-            self.fill(line, TEXT);
+            self.fill(line, self.theme.text);
         }
         unsafe { self.context.PopAxisAlignedClip() };
         Ok(())
@@ -2284,52 +2088,69 @@ impl Renderer {
         }
     }
 
-    fn outline(&self, r: Rect, rgb: u32) {
+    /// The ground of marked text, with the text on it as before.
+    fn marked(&self) -> u32 {
+        let t = &self.theme;
+        if t.contrast {
+            t.selected
+        } else {
+            theme::mix(t.accent, t.field, 0.4)
+        }
+    }
+
+    /// A line of one unit inside the edge of a shape with round corners.
+    fn outline_round(&self, r: Rect, radius: f32, rgb: u32) {
+        // Whole pixels, or the line gets blurred.
+        let one = self.snap(1.0).max(96.0 / self.dpi);
+        let (x, y) = (self.snap(r.x), self.snap(r.y));
         let shape = D2D1_ROUNDED_RECT {
             rect: d2d(Rect {
-                x: r.x + 0.5,
-                y: r.y + 0.5,
-                w: r.w - 1.0,
-                h: r.h - 1.0,
+                x: x + one / 2.0,
+                y: y + one / 2.0,
+                w: self.snap(r.x + r.w) - x - one,
+                h: self.snap(r.y + r.h) - y - one,
             }),
-            radiusX: 5.0,
-            radiusY: 5.0,
+            radiusX: radius - one / 2.0,
+            radiusY: radius - one / 2.0,
         };
         unsafe {
             self.brush.SetColor(&color(rgb));
             self.context
-                .DrawRoundedRectangle(&shape, &self.brush, 1.0, None);
+                .DrawRoundedRectangle(&shape, &self.brush, one, None);
         }
     }
 }
 
-/// The outline of a star around the point 0, ending where it began.
-fn star_points() -> impl Iterator<Item = (f32, f32)> {
-    const SIZE: f32 = 6.5;
-    (0..=10).map(|n| {
-        let size = if n % 2 == 0 { SIZE } else { SIZE * 0.42 };
-        let angle = n as f32 * std::f32::consts::PI / 5.0;
-        (size * angle.sin(), -size * angle.cos())
-    })
+/// The names of the fonts for text and for pictures. Those of Windows 11 may be missing elsewhere.
+fn fonts(write: &IDWriteFactory) -> (PCWSTR, PCWSTR) {
+    let mut installed = None;
+    let _ = unsafe { write.GetSystemFontCollection(&mut installed, false) };
+    let has = |name: PCWSTR| {
+        let mut found = BOOL(0);
+        let mut index = 0;
+        let asked = installed
+            .as_ref()
+            .map(|all: &IDWriteFontCollection| unsafe {
+                all.FindFamilyName(name, &mut index, &mut found)
+            });
+        asked.is_some_and(|r| r.is_ok()) && found.as_bool()
+    };
+    let first = |new: PCWSTR, old: PCWSTR| if has(new) { new } else { old };
+    (
+        first(w!("Segoe UI Variable Text"), w!("Segoe UI")),
+        first(w!("Segoe Fluent Icons"), w!("Segoe MDL2 Assets")),
+    )
 }
 
-/// How far the line between two titles stands before the next column's text.
-pub const LINE_BEFORE: f32 = 7.0;
-pub const EDIT_PAD: f32 = 10.0;
-pub const PART_PAD: f32 = 7.0;
-pub const PART_GAP: f32 = 10.0;
-
-const SEARCH_HINT: &str = "Search";
-const NO_FAVOURITES: &str = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.";
-const START: &str = "When the app starts, open";
-const START_HOME: &str = "Home";
-const START_TABS: &str = "The tabs from last time";
+/// Between the lines of a card on Home.
+const CARD_LINE: f32 = 17.0;
+const NO_FAVOURITES: &str = "No favourites yet. To add one, select a file or folder and press Ctrl+D, or choose Add to favourites in the menu with the three dots.";
 
 /// Drives show their own name rather than just the letter, and in the grid their free space.
 /// The usual folders have a name in the user's language.
 pub fn shown_name<'a>(view: &'a View, sidebar: &Sidebar, i: usize) -> (Cow<'a, [u16]>, String) {
     let below = |drive: Option<&Drive>| match drive {
-        Some(d) if !view.grid.list => d.free(),
+        Some(d) if !view.grid.list && !view.grid.cards => d.free(),
         _ => String::new(),
     };
     let drive = (view.items.kind(i) == Kind::Drive).then(|| sidebar.drive(view.items.name(i)));
@@ -2383,11 +2204,6 @@ pub fn icon_of(
     (icon, own)
 }
 
-fn square(line: &impl Fn(&[(f32, f32)]), x: f32, y: f32, w: f32, h: f32) {
-    let (right, below) = (x + w, y + h);
-    line(&[(x, y), (right, y), (right, below), (x, below), (x, y)]);
-}
-
 fn folded_extension(name: &[u16]) -> Vec<u16> {
     let mut out = Vec::new();
     sort::fold_into(listing::extension(name), &mut out);
@@ -2401,11 +2217,11 @@ fn is_shortcut(name: &[u16]) -> bool {
         .eq("lnk".encode_utf16())
 }
 
-fn title(column: Column) -> &'static str {
+pub fn title(column: Column) -> &'static str {
     match column {
         Column::Name => "Name",
         Column::Folder => "Folder",
-        Column::Date => "Date modified",
+        Column::Date => "Changed",
         Column::Type => "Type",
         Column::Size => "Size",
     }
@@ -2420,6 +2236,6 @@ fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
     }
 }
 
-fn known_type(view: &View, i: usize) -> Option<Arc<[u16]>> {
+pub fn known_type(view: &View, i: usize) -> Option<Arc<[u16]>> {
     shell::known_type(type_of(view, i).as_deref())
 }

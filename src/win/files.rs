@@ -84,6 +84,30 @@ pub enum Step {
     Never(&'static str),
 }
 
+impl Step {
+    /// What the operation did that this undoes, for the person. A new folder is seen anyway.
+    pub fn tells(&self, items: usize) -> Option<String> {
+        let count = |one: &str, more: &str| match items {
+            1 => one.to_owned(),
+            n => fill(more, file_explorer::format::grouped(n)),
+        };
+        match self {
+            Step::Move(all) => match &all[..] {
+                [one] if one.now.parent() == one.was.parent() => {
+                    Some(fill(RENAMED, name_of(&one.now)))
+                }
+                _ => Some(count("1 item moved.", "{} items moved.")),
+            },
+            Step::Recycle(_, New::Copies) => Some(count("1 item copied.", "{} items copied.")),
+            Step::Restore(_) => Some(count(
+                "1 item moved to the Recycle Bin.",
+                "{} items moved to the Recycle Bin.",
+            )),
+            Step::Recycle(..) | Step::Never(_) => None,
+        }
+    }
+}
+
 /// Where the items of `Step::Recycle` came from, which decides whether they may ever be deleted for good.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum New {
@@ -173,6 +197,7 @@ pub struct Desk {
     pub ask: Box<dyn Fn(&str) -> bool>,
 }
 
+const RENAMED: &str = "Renamed to “{}”.";
 const GONE: &str = "“{}” is no longer there. Nothing was done.";
 const CHANGED: &str = "“{}” has changed meanwhile. Nothing was done.";
 const NOT_EXACT: &str =
