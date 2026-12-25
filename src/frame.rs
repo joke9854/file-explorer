@@ -1,53 +1,60 @@
 //! How the window is divided. All sizes are in 1/96 inch units.
 
-use crate::grid::{ICON_LEFT, LIST_MARGIN, Rect, SMALL_ICON, SMALLEST_TILE_HEIGHT};
+use crate::grid::{ICONS, LIST_MARGIN, Rect};
 use crate::listing::Column;
 use crate::tabs::TITLE;
 
-pub const TOOLBAR: f32 = 44.0;
-/// Where the toolbar ends.
-pub const TOP: f32 = TITLE + TOOLBAR;
-pub const HEADER: f32 = 28.0;
+/// Where one is, with the search at its right.
+pub const PATH_ROW: f32 = 42.0;
+/// The row of buttons for files.
+pub const TOOLS: f32 = 40.0;
+/// Where everything between the bars begins.
+pub const TOP: f32 = TITLE + PATH_ROW + TOOLS;
+/// The line of text at the bottom of the window.
+pub const STATUS: f32 = 28.0;
+/// The titles of the columns, above a list.
+pub const HEADER: f32 = 30.0;
 pub const SCROLLBAR: f32 = 14.0;
-const SIDEBAR: f32 = 200.0;
-/// Below this width the items need the room more than the sidebar does.
-const SIDEBAR_FROM: f32 = 620.0;
-/// How much wider it must be for two panes.
-const SECOND_PANE: f32 = 220.0;
-const PANE_TITLE: f32 = 28.0;
-const SEARCH: f32 = 38.0;
-const DIVIDER: f32 = 7.0;
+/// Room at the sides of the bars, and all their buttons.
+pub const BAR_PAD: f32 = 8.0;
+pub const BUTTON: f32 = 32.0;
+const SIDEBAR: f32 = 208.0;
+/// Up to this width of the window the sidebar is gone, and of two panes only the active one is shown.
+const NARROW: f32 = 620.0;
+/// Up to this width there is no preview, and the search is a button.
+const MEDIUM: f32 = 860.0;
+/// Up to this width there is no preview beside two panes.
+const PREVIEW_AND_TWO: f32 = 1000.0;
+/// Up to this width the preview gets less, unless someone chose its width.
+const WIDE: f32 = 1180.0;
+/// Up to this width only the last part of the path is shown, and nothing that is used rarely.
+const NARROWEST: f32 = 480.0;
+const PANE_TITLE: f32 = 32.0;
+/// What is said about a search, with a button.
+const NOTE: f32 = 40.0;
+/// Lines between parts are thin, but can be grabbed this much beside them.
+const LINE: f32 = 1.0;
+const GRAB: f32 = 3.0;
 /// The preview pane when nobody has changed its width.
-pub const PREVIEW: f32 = 320.0;
+pub const PREVIEW: f32 = 330.0;
+const PREVIEW_LESS: f32 = 290.0;
 const NARROWEST_PREVIEW: f32 = 180.0;
-/// How much wider the window must be for the sidebar with a preview beside the items. The items may
-/// get narrower than they are without one.
-const WITH_PREVIEW: f32 = 260.0;
 /// The items get this much at least; with less, there is no preview.
 const LEAST_ITEMS: f32 = 220.0;
 /// The icon in the preview pane.
 pub const PREVIEW_ICON: f32 = 96.0;
+/// A message in the corner: its text, the lines of it, and the room around it.
+pub const NOTICE_TEXT: f32 = 13.0;
+pub const NOTICE_LINE: f32 = 18.0;
+pub const NOTICE_WIDEST: f32 = 480.0;
 /// Where the names begin in a panel with subfolders, and the room after them.
-pub const PANEL_NAME: f32 = ICON_LEFT + SMALL_ICON + 8.0;
+pub const PANEL_NAME: f32 = 32.0;
 pub const PANEL_END: f32 = 16.0;
-/// A message at the bottom of the window: its text, the lines of it, and the room around it.
-pub const NOTICE_TEXT: f32 = 14.0;
-pub const NOTICE_LINE: f32 = 20.0;
-pub const NOTICE_PAD: (f32, f32) = (18.0, 13.0);
-pub const NOTICE_WIDEST: f32 = 640.0;
-pub const NOTICE_BELOW: f32 = 20.0;
 const NARROWEST_PANE: f32 = 150.0;
-const BUTTON: f32 = 32.0;
-const PATH_LEFT: f32 = 124.0;
-/// The question below the items of the Home page: a line of text and two answers.
-const FOOTER: f32 = 92.0;
-const FOOTER_LEFT: f32 = 20.0;
-const FOOTER_TOP: f32 = 8.0;
-const FOOTER_TEXT: f32 = 24.0;
-const ANSWER: f32 = 26.0;
-const ANSWER_WIDTH: f32 = 280.0;
-/// The circle before an answer.
-pub const CIRCLE: f32 = 14.0;
+const SEARCH: f32 = 250.0;
+const SEARCH_LESS: f32 = 220.0;
+const SEARCH_BUTTON: f32 = 36.0;
+const SLIDER: f32 = 96.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
@@ -57,6 +64,10 @@ pub struct Frame {
     pub split: Option<f32>,
     /// The width someone wants for the preview pane, while that is open.
     pub preview: Option<f32>,
+    /// The pane that is used. In a narrow window it is the only one that is shown.
+    pub active: usize,
+    /// Whether the search is in use, which gives it room where it is a button otherwise.
+    pub searching: bool,
 }
 
 /// Where the parts of one pane are.
@@ -64,18 +75,16 @@ pub struct Frame {
 pub struct Area {
     /// The name of the folder; without height when there is a single pane.
     pub title: Rect,
-    /// The box to search from and what belongs to it; without height until it is opened.
-    pub search: Rect,
+    /// What is said about a search; without height unless there is one.
+    pub note: Rect,
     /// The titles of the columns.
     pub header: Rect,
     /// The items, without the scrollbar at their right.
     pub items: Rect,
-    /// Below the items; without height nearly everywhere.
-    pub footer: Rect,
 }
 
 impl Area {
-    /// For items that cannot be sorted: gives them the room of the column titles.
+    /// Without column titles: gives the items their room.
     pub fn without_header(mut self) -> Area {
         self.items.y -= self.header.h;
         self.items.h += self.header.h;
@@ -83,90 +92,55 @@ impl Area {
         self
     }
 
-    /// Makes room for the search box.
-    pub fn with_search(mut self) -> Area {
-        let h = SEARCH.min(self.items.h);
-        self.search = Rect { h, ..self.header };
+    /// Makes room for what is said about a search.
+    pub fn with_note(mut self) -> Area {
+        let h = NOTE.min(self.items.h);
+        self.note = Rect { h, ..self.header };
         self.header.y += h;
         self.items.y += h;
         self.items.h -= h;
         self
     }
 
-    /// Where the parts of the search are, or `None` where there is no search.
-    pub fn search_parts(&self) -> Option<SearchParts> {
-        const GAP: f32 = 6.0;
-        const BUTTON: f32 = 86.0;
-        const CROSS: f32 = 24.0;
-        let s = self.search;
-        if s.h < SEARCH {
-            return None;
-        }
-        let row = |x: f32, w: f32| rect(x, s.y + 4.0, w, s.h - 8.0);
-        let room = s.w - 2.0 * GAP;
-        // In a narrow pane the box is what matters; Enter does the same as the button.
-        let button_w = if room >= BUTTON + 130.0 { BUTTON } else { 0.0 };
-        let w = (room - button_w - GAP).clamp(0.0, 280.0);
-        let field = row(s.x + GAP, w);
-        let button = row(field.x + field.w + GAP, button_w);
-        let after = button.x + button.w + if button_w > 0.0 { 2.0 * GAP } else { 0.0 };
-        Some(SearchParts {
-            field,
-            text: rect(field.x + 26.0, field.y, w - 26.0 - CROSS, field.h),
-            cross: rect(field.x + w - CROSS, field.y, CROSS, field.h),
-            button,
-            status: row(after, s.x + s.w - GAP - after),
-        })
+    /// The text about the search, and its button when that is `button` wide.
+    pub fn note_parts(&self, button: f32) -> (Rect, Rect) {
+        let n = self.note;
+        let (x, w) = (n.x + 12.0, (n.w - 24.0).max(0.0));
+        let button = if n.h < NOTE { 0.0 } else { button.min(w) };
+        let gap = if button > 0.0 { 10.0 } else { 0.0 };
+        (
+            rect(x, n.y, w - button - gap, n.h - LINE),
+            rect(x + w - button, n.y + 6.0, button, n.h - LINE - 12.0),
+        )
     }
 
-    /// Makes room for the question, unless the items need it more.
-    pub fn with_footer(mut self) -> Area {
-        if self.items.h >= FOOTER + SMALLEST_TILE_HEIGHT {
-            self.items.h -= FOOTER;
-            let y = self.items.y + self.items.h;
-            self.footer = rect(self.header.x, y, self.header.w, FOOTER);
-        }
-        self
-    }
-
-    /// The text of the question.
-    pub fn question(&self) -> Rect {
-        let f = self.footer;
-        let w = f.w - 2.0 * FOOTER_LEFT;
-        rect(f.x + FOOTER_LEFT, f.y + FOOTER_TOP, w, FOOTER_TEXT)
-    }
-
-    /// The two answers, or `None` where there is no question.
-    pub fn answers(&self) -> Option<[Rect; 2]> {
-        let q = self.question();
-        let w = q.w.min(ANSWER_WIDTH);
-        let answer = |n: f32| rect(q.x, q.y + q.h + n * ANSWER, w, ANSWER);
-        (self.footer.h > 0.0).then(|| [answer(0.0), answer(1.0)])
+    /// The cross that closes this one of two panes.
+    pub fn cross(&self) -> Rect {
+        let t = self.title;
+        let h = 22.0_f32.min(t.h);
+        rect(t.x + t.w - 28.0, t.y + (t.h - h) / 2.0, h.min(t.w), h)
     }
 
     pub fn scrollbar(&self) -> Rect {
         Rect {
             x: self.items.x + self.items.w,
-            w: SCROLLBAR,
+            w: SCROLLBAR.min(self.header.w),
             ..self.items
         }
     }
 }
 
-/// The parts of the search in a pane.
+/// The parts of the search.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SearchParts {
     /// All of the box.
     pub field: Rect,
-    /// The text in it, between the picture of a lens and the cross that ends the search.
+    /// The text in it, between the lens and the cross that ends the search.
     pub text: Rect,
     pub cross: Rect,
-    /// Searches the subfolders too, or stops that. Without width where there is no room.
-    pub button: Rect,
-    pub status: Rect,
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect {
         x,
         y,
@@ -176,64 +150,83 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 }
 
 impl Frame {
+    /// The room between the bars.
+    fn middle(&self, x: f32, w: f32) -> Rect {
+        rect(x, TOP, w, self.height - TOP - STATUS)
+    }
+
     pub fn sidebar(&self) -> Rect {
-        let mut more = if self.split.is_some() {
-            SECOND_PANE
-        } else {
-            0.0
-        };
-        if self.preview.is_some() {
-            more += WITH_PREVIEW;
-        }
-        let w = if self.width >= SIDEBAR_FROM + more {
-            SIDEBAR
-        } else {
-            0.0
-        };
-        rect(0.0, TOP, w, self.height - TOP)
+        let w = if self.width > NARROW { SIDEBAR } else { 0.0 };
+        self.middle(0.0, w)
+    }
+
+    /// Whether the other one of two panes is hidden.
+    pub fn one_hidden(&self) -> bool {
+        self.split.is_some() && self.width <= NARROW
+    }
+
+    /// How the panes are divided, if both are shown.
+    fn shown_split(&self) -> Option<f32> {
+        self.split.filter(|_| !self.one_hidden())
     }
 
     /// Everything the panes share.
     fn room(&self) -> Rect {
         let x = self.sidebar().w;
-        let end = self.preview_edge().map_or(self.width, |r| r.x);
-        rect(x, TOP, end - x, self.height - TOP)
+        let end = self.preview().map_or(self.width, |r| r.x);
+        self.middle(x, end - x)
+    }
+
+    /// Whether a preview can be shown in a window of this width.
+    pub fn previews(&self) -> bool {
+        let from = if self.split.is_some() {
+            PREVIEW_AND_TWO
+        } else {
+            MEDIUM
+        };
+        self.width > from
     }
 
     fn preview_width(&self) -> Option<f32> {
         let least = match self.split {
-            Some(_) => 2.0 * NARROWEST_PANE + DIVIDER,
+            Some(_) => 2.0 * NARROWEST_PANE + LINE,
             None => LEAST_ITEMS,
         };
-        let most = self.width - self.sidebar().w - least - DIVIDER;
-        let wanted = self.preview?;
+        let most = self.width - self.sidebar().w - least;
+        let mut wanted = self.preview.filter(|_| self.previews())?;
+        if wanted == PREVIEW && self.width <= WIDE {
+            wanted = PREVIEW_LESS;
+        }
         (most >= NARROWEST_PREVIEW).then(|| wanted.round().clamp(NARROWEST_PREVIEW, most))
     }
 
-    /// The preview pane, if it is open and there is room for it.
+    /// The preview pane, if it is open and there is room for it. The line at its left belongs to it.
     pub fn preview(&self) -> Option<Rect> {
         let w = self.preview_width()?;
-        Some(rect(self.width - w, TOP, w, self.height - TOP))
+        Some(self.middle(self.width - w, w))
     }
 
-    /// The line at the left of the preview pane, which can be dragged.
+    /// Where the line at the left of the preview pane can be grabbed.
     pub fn preview_edge(&self) -> Option<Rect> {
-        let x = self.width - self.preview_width()? - DIVIDER;
-        Some(rect(x, TOP, DIVIDER, self.height - TOP))
+        let x = self.width - self.preview_width()?;
+        Some(self.middle(x - GRAB, 2.0 * GRAB + LINE))
     }
 
-    /// The width of the preview pane when its left edge is dragged to `x`.
+    /// The width of the preview pane when what can be grabbed of its edge is dragged to `x`.
     pub fn preview_at(&self, x: f32) -> f32 {
-        let wanted = Frame {
-            preview: Some(self.width - x - DIVIDER),
+        let mut wanted = Frame {
+            preview: Some(self.width - x - GRAB),
             ..*self
         };
+        if wanted.preview == Some(PREVIEW) && self.width <= WIDE {
+            wanted.preview = Some(PREVIEW + 1.0);
+        }
         wanted.preview_width().unwrap_or(PREVIEW)
     }
 
     /// The width for both panes together, without the line between them.
     fn both(&self) -> f32 {
-        (self.room().w - DIVIDER).max(0.0)
+        (self.room().w - LINE).max(0.0)
     }
 
     fn left_width(&self, split: f32) -> f32 {
@@ -243,84 +236,124 @@ impl Frame {
             .clamp(least, self.both() - least)
     }
 
-    /// The space between two panes, which can be dragged.
+    /// Where the line between two panes can be grabbed. The line is in the middle of it.
     pub fn divider(&self) -> Option<Rect> {
         let room = self.room();
-        let x = room.x + self.left_width(self.split?);
-        Some(rect(x, room.y, DIVIDER, room.h))
+        let x = room.x + self.left_width(self.shown_split()?);
+        Some(self.middle(x - GRAB, 2.0 * GRAB + LINE))
     }
 
     /// How the room is divided when the left edge of the divider is at `x`.
     pub fn split_at(&self, x: f32) -> f32 {
-        let part = (x - self.room().x) / self.both().max(1.0);
+        let part = (x + GRAB - self.room().x) / self.both().max(1.0);
         self.left_width(part) / self.both().max(1.0)
     }
 
-    /// The left pane is 0 and the right one 1.
+    /// The left pane is 0 and the right one 1. One that is hidden has no width.
     pub fn pane(&self, p: usize) -> Area {
         let room = self.room();
-        let (x, w, title) = match self.split {
-            None => (room.x, room.w, 0.0),
+        let title = if self.split.is_some() {
+            PANE_TITLE.min(room.h)
+        } else {
+            0.0
+        };
+        let (x, w) = match self.shown_split() {
+            None if self.split.is_some() && p != self.active => (room.x, 0.0),
+            None => (room.x, room.w),
             Some(split) => {
                 let left = self.left_width(split);
                 if p == 0 {
-                    (room.x, left, PANE_TITLE)
+                    (room.x, left)
                 } else {
-                    (room.x + left + DIVIDER, self.both() - left, PANE_TITLE)
+                    (room.x + left + LINE, self.both() - left)
                 }
             }
         };
-        let y = room.y + title + HEADER;
+        let header = HEADER.min(room.h - title);
+        let y = room.y + title + header;
         Area {
             title: rect(x, room.y, w, title),
-            search: rect(x, room.y + title, w, 0.0),
-            header: rect(x, room.y + title, w, HEADER),
-            items: rect(x, y, w - SCROLLBAR, self.height - y),
-            footer: Rect::default(),
+            note: rect(x, room.y + title, w, 0.0),
+            header: rect(x, room.y + title, w, header),
+            items: rect(x, y, w - SCROLLBAR, room.y + room.h - y),
         }
     }
 
     /// Back, forward and up.
     pub fn button(&self, n: usize) -> Rect {
-        rect(8.0 + n as f32 * 36.0, TITLE + 7.0, BUTTON, 30.0)
+        let x = BAR_PAD + n as f32 * (BUTTON + 2.0);
+        rect(x, TITLE + (PATH_ROW - BUTTON) / 2.0, BUTTON, BUTTON)
     }
 
-    /// Switches between grid and list.
-    pub fn switch(&self) -> Rect {
-        rect(self.width - BUTTON - 8.0, TITLE + 7.0, BUTTON, 30.0)
+    /// The bar with the path.
+    pub fn path(&self) -> Rect {
+        let up = self.button(2);
+        let x = up.x + up.w + 8.0;
+        rect(x, up.y, self.search().field.x - 8.0 - x, up.h)
     }
 
-    /// Shows one or two panes.
-    pub fn dual(&self) -> Rect {
-        let next = self.switch();
-        Rect {
-            x: next.x - BUTTON - 4.0,
-            ..next
+    /// Whether only the last part of the path has room.
+    pub fn short_path(&self) -> bool {
+        self.width <= NARROWEST
+    }
+
+    /// Whether the search is only a button at this moment.
+    pub fn search_is_button(&self) -> bool {
+        self.width <= MEDIUM && !self.searching
+    }
+
+    pub fn search(&self) -> SearchParts {
+        let w = match self.width {
+            w if w > MEDIUM => SEARCH,
+            _ if self.searching => SEARCH_LESS,
+            _ => SEARCH_BUTTON,
+        };
+        let up = self.button(2);
+        let f = rect(self.width - BAR_PAD - w, up.y, w, up.h);
+        let cross = f.h - 8.0;
+        SearchParts {
+            field: f,
+            text: rect(f.x + 33.0, f.y, f.w - 33.0 - cross - 6.0, f.h),
+            cross: rect(f.x + f.w - cross - 4.0, f.y + 4.0, cross.min(f.w), cross),
         }
     }
 
-    /// Opens the search box of the active pane.
-    pub fn lens(&self) -> Rect {
-        let next = self.dual();
-        Rect {
-            x: next.x - BUTTON - 4.0,
-            ..next
-        }
+    /// The row of buttons for files.
+    pub fn tools(&self) -> Rect {
+        rect(0.0, TITLE + PATH_ROW, self.width, TOOLS)
     }
 
-    /// Opens and closes the preview pane.
-    pub fn eye(&self) -> Rect {
-        let next = self.lens();
-        Rect {
-            x: next.x - BUTTON - 4.0,
-            ..next
-        }
+    pub fn status(&self) -> Rect {
+        rect(0.0, self.height - STATUS, self.width, STATUS)
     }
 
-    /// The path bar, with room for the number of items beside it.
-    pub fn path(&self, count_width: f32) -> Rect {
-        let right = self.eye().x - 12.0 - count_width;
-        rect(PATH_LEFT, TITLE + 7.0, right - 12.0 - PATH_LEFT, 30.0)
+    /// Changes the size of the pictures. Its ends are where the middle of the knob can go.
+    pub fn slider(&self) -> Option<Rect> {
+        let s = self.status();
+        let x = s.x + s.w - BAR_PAD - 6.0 - SLIDER;
+        (self.width > NARROWEST).then(|| rect(x, s.y + 1.0, SLIDER, s.h - 1.0))
+    }
+
+    /// Where the knob is for one of the sizes.
+    pub fn knob(&self, level: usize) -> Option<f32> {
+        let s = self.slider()?;
+        let part = level as f32 / (ICONS.len() - 1) as f32;
+        Some(s.x + 6.0 + part * (s.w - 12.0))
+    }
+
+    /// The size nearest to a place on the slider.
+    pub fn level_at(&self, x: f32) -> Option<usize> {
+        let s = self.slider()?;
+        let part = ((x - s.x - 6.0) / (s.w - 12.0)).clamp(0.0, 1.0);
+        Some((part * (ICONS.len() - 1) as f32).round() as usize)
+    }
+
+    /// Shows the files as a grid or as a list.
+    pub fn views(&self) -> [Rect; 2] {
+        let s = self.status();
+        let end = self.slider().map_or(s.x + s.w - BAR_PAD, |r| r.x - 6.0);
+        let one = |n: f32| rect(end - 54.0 + n * 28.0, s.y + 2.0, 26.0, 24.0);
+        [one(0.0), one(1.0)]
     }
 }
 
@@ -340,47 +373,30 @@ fn at_least(column: Column) -> f32 {
     }
 }
 
-/// The columns that fit. In the grid they are only titles to sort by, so they stand close
-/// together. Only `results` of a search have a column for the folder.
-pub fn columns(list: bool, width: f32, chosen: &Widths, results: bool) -> Vec<Shown> {
-    if !list {
-        let mut x = LIST_MARGIN;
-        return [
-            (Column::Name, 80.0),
-            (Column::Date, 130.0),
-            (Column::Type, 80.0),
-            (Column::Size, 80.0),
-            (Column::Folder, 80.0),
-        ]
-        .into_iter()
-        .filter(|c| results || c.0 != Column::Folder)
-        .map(|(column, w)| {
-            x += w;
-            (column, x - w, w)
-        })
-        .collect();
-    }
+/// The columns that fit in a list of this width.
+pub fn columns(width: f32, chosen: &Widths) -> Vec<Shown> {
+    let pane = width + SCROLLBAR;
     let width = room(width);
     // Someone who made another column wider accepts a shorter name.
     let name_at_least = if *chosen == Widths::default() {
-        200.0
+        140.0
     } else {
         at_least(Column::Name)
     };
     let of = |column: Column, automatic: f32| chosen.0[column as usize].unwrap_or(automatic);
-    let date = of(Column::Date, 134.0);
-    let size = of(Column::Size, 76.0);
-    // The longest texts are here, so this one grows with the window.
-    let kind = of(Column::Type, (width * 0.22).clamp(110.0, 200.0));
+    let date = of(Column::Date, 142.0);
+    let kind = of(Column::Type, 146.0);
+    let size = of(Column::Size, 100.0);
     // Half a unit of tolerance, because sums of fractions are not exact.
-    let folder = of(Column::Folder, (width * 0.28).clamp(110.0, 320.0));
-    let used = if results { folder } else { 0.0 };
-    let left = width - name_at_least + 0.5 - used;
+    let left = width - name_at_least + 0.5;
     let shown = [
-        (Column::Folder, folder, results && left >= 0.0),
-        (Column::Date, date, left >= size + date),
-        (Column::Type, kind, left >= size + date + kind),
-        (Column::Size, size, left >= size),
+        (Column::Date, date, pane > 420.0 && left >= size + date),
+        (
+            Column::Type,
+            kind,
+            pane > 980.0 && left >= size + date + kind,
+        ),
+        (Column::Size, size, pane > 300.0 && left >= size),
     ];
     let others = shown.iter().filter(|s| s.2);
     let rest = width - others.clone().map(|s| s.1).sum::<f32>();
@@ -395,7 +411,7 @@ pub fn columns(list: bool, width: f32, chosen: &Widths, results: bool) -> Vec<Sh
 }
 
 fn room(width: f32) -> f32 {
-    (width - 2.0 * LIST_MARGIN).max(0.0)
+    (width - LIST_MARGIN).max(0.0)
 }
 
 impl Widths {
@@ -462,60 +478,42 @@ pub fn names_end(columns: &[Shown]) -> f32 {
     columns.first().map_or(0.0, |c| c.1 + c.2)
 }
 
+/// Where a name starts in a row, behind the icon.
+pub const NAME_LEFT: f32 = CELL_PAD + ICON_BOX + 9.0;
+/// Room at the sides of what is in a column, and for the icon of a file.
+pub const CELL_PAD: f32 = 8.0;
+pub const ICON_BOX: f32 = 18.0;
 /// What a name takes besides its text: the icon and the space around it.
-pub const NAME_BESIDES: f32 = ICON_LEFT + SMALL_ICON + 8.0 + 16.0;
+pub const NAME_BESIDES: f32 = NAME_LEFT + CELL_PAD;
 /// The space kept free at the right of the other columns.
-pub const CELL_BESIDES: f32 = 12.0;
+pub const CELL_BESIDES: f32 = 2.0 * CELL_PAD;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_question_leaves_room_for_the_items() {
-        let of = |height: f32| {
-            let frame = Frame {
-                width: 900.0,
-                height,
-                split: Some(0.2),
-                preview: None,
-            };
-            frame.pane(0).without_header().with_footer()
-        };
-        let area = of(700.0);
-        assert_eq!(area.items.y, area.title.y + area.title.h);
-        assert_eq!(area.items.y + area.items.h, area.footer.y);
-        assert_eq!(area.footer.y + area.footer.h, 700.0);
-        for a in area.answers().unwrap() {
-            assert!(a.x >= area.footer.x && a.x + a.w <= area.footer.x + area.footer.w);
-            assert!(a.y > area.question().y && a.y + a.h <= 700.0);
-        }
-        assert_eq!(of(260.0).answers(), None);
-        assert!(of(260.0).items.h > 0.0);
-    }
-
-    #[test]
     fn columns_fill_the_width_and_hide_when_narrow() {
         for (width, count) in [
             (1200.0, 4),
-            (620.0, 4),
-            (500.0, 3),
-            (540.0, 4),
+            (960.0, 3),
+            (620.0, 3),
+            (410.0, 3),
+            (400.0, 2),
             (290.0, 2),
             (100.0, 1),
             (0.0, 1),
         ] {
-            let c = columns(true, width, &Widths::default(), false);
+            let c = columns(width, &Widths::default());
             assert_eq!(c.len(), count, "{width}");
             let last = c[c.len() - 1];
-            assert!((last.1 + last.2 - (width - LIST_MARGIN).max(LIST_MARGIN)).abs() < 0.01);
+            assert!((last.1 + last.2 - width.max(LIST_MARGIN)).abs() < 0.01);
             assert!(
                 c.windows(2)
                     .all(|p| (p[0].1 + p[0].2 - p[1].1).abs() < 0.01)
             );
             assert!(list_name_width(&c) > 0.0);
         }
-        assert_eq!(columns(false, 100.0, &Widths::default(), false).len(), 4);
     }
 
     fn end(c: &[Shown]) -> f32 {
@@ -525,30 +523,30 @@ mod tests {
     #[test]
     fn dragging_a_line_moves_what_is_behind_it() {
         let auto = Widths::default();
-        let now = columns(true, 1008.0, &auto, false);
+        let now = columns(1008.0, &auto);
         let name = now[0].2;
 
         // Narrower: the others keep their width, and room is left at the end.
         let w = auto.drag(&now, Column::Name, name - 200.0, 1008.0);
-        let c = columns(true, 1008.0, &w, false);
+        let c = columns(1008.0, &w);
         assert!((c[0].2 - (name - 200.0)).abs() < 0.1 && (c[1].2 - now[1].2).abs() < 0.1);
         assert!((end(&now) - end(&c) - 200.0).abs() < 0.1);
         // A smaller window takes that from the name, a larger one does not stretch it.
-        assert!((end(&columns(true, 708.0, &w, false)) - 704.0).abs() < 0.1);
-        assert!((columns(true, 1500.0, &w, false)[0].2 - c[0].2).abs() < 0.1);
+        assert!((end(&columns(600.0, &w)) - 600.0).abs() < 0.1);
+        assert!((columns(1500.0, &w)[0].2 - c[0].2).abs() < 0.1);
 
         // Wider: the others give room, but never disappear or go past the edge.
         for extra in [50.0, 5000.0] {
             let w = auto.drag(&now, Column::Name, name + extra, 1008.0);
-            let c = columns(true, 1008.0, &w, false);
+            let c = columns(1008.0, &w);
             assert_eq!(c.len(), 4);
-            assert!((end(&c) - 1004.0).abs() < 0.6);
+            assert!((end(&c) - 1008.0).abs() < 0.6);
             assert!(c[0].2 > name && c.iter().all(|c| c.2 >= at_least(c.0) - 0.1));
         }
 
         // Dragged to nothing, a column stays wide enough to grab again.
         for column in [Column::Name, Column::Date, Column::Type, Column::Size] {
-            let c = columns(true, 1008.0, &auto.drag(&now, column, -50.0, 1008.0), false);
+            let c = columns(1008.0, &auto.drag(&now, column, -50.0, 1008.0));
             let own = c.iter().find(|c| c.0 == column).unwrap();
             assert!((own.2 - at_least(column)).abs() < 0.1);
         }
@@ -558,10 +556,10 @@ mod tests {
     #[test]
     fn fitting_a_column_to_its_contents() {
         let auto = Widths::default();
-        let now = columns(true, 808.0, &auto, false);
+        let now = columns(1008.0, &auto);
         let fit = |column, contents| {
-            let c = columns(true, 808.0, &auto.fit(&now, column, contents, 808.0), false);
-            assert!(c.len() == 4 && end(&c) < 804.6);
+            let c = columns(1008.0, &auto.fit(&now, column, contents, 1008.0));
+            assert!(c.len() == 4 && end(&c) < 1008.6);
             c.into_iter().find(|c| c.0 == column).unwrap().2
         };
         assert_eq!(fit(Column::Name, 150.0), 150.0);
@@ -575,18 +573,7 @@ mod tests {
     }
 
     #[test]
-    fn results_have_a_column_for_the_folder() {
-        for (width, count) in [(1200.0, 5), (620.0, 4), (450.0, 3), (320.0, 2), (150.0, 1)] {
-            let c = columns(true, width, &Widths::default(), true);
-            assert_eq!(c.len(), count, "{width}");
-            assert!((end(&c) - (width - LIST_MARGIN)).abs() < 0.01);
-            assert_eq!(count > 1, c.get(1).is_some_and(|c| c.0 == Column::Folder));
-        }
-        assert_eq!(columns(false, 100.0, &Widths::default(), true).len(), 5);
-    }
-
-    #[test]
-    fn the_search_box_has_its_place() {
+    fn a_search_has_its_place() {
         for (width, height) in [
             (1200.0, 700.0),
             (900.0, 700.0),
@@ -598,25 +585,61 @@ mod tests {
                     width,
                     height,
                     split,
-                    preview: None,
+                    ..Frame::default()
                 };
                 let before = f.pane(0);
-                assert_eq!(before.search_parts(), None);
-                let a = before.with_search();
-                assert_eq!(a.header.y, a.search.y + a.search.h);
+                let a = before.with_note();
+                assert_eq!(a.header.y, a.note.y + a.note.h);
                 assert_eq!(a.items.y + a.items.h, before.items.y + before.items.h);
-                let Some(p) = a.search_parts() else {
-                    assert!(height < 200.0);
-                    continue;
-                };
-                for r in [p.field, p.text, p.cross, p.button, p.status] {
-                    assert!(r.w >= 0.0 && r.h > 0.0);
-                    assert!(r.w == 0.0 || r.x + r.w <= a.search.x + a.search.w);
+                for wanted in [0.0, 90.0, 900.0] {
+                    let (text, button) = a.note_parts(wanted);
+                    assert!(text.w >= 0.0 && button.w >= 0.0);
+                    assert!(text.x + text.w <= button.x + 0.01);
+                    assert!(button.x + button.w <= a.note.x + a.note.w.max(24.0));
                 }
-                assert!(p.field.x + p.field.w <= p.button.x);
-                assert!(p.button.x + p.button.w <= p.status.x);
+                for searching in [false, true] {
+                    let f = Frame { searching, ..f };
+                    let s = f.search();
+                    assert!(f.path().x + f.path().w <= s.field.x.max(f.path().x));
+                    assert_eq!(s.field.x + s.field.w, width - BAR_PAD);
+                    assert!(s.text.x + s.text.w <= s.cross.x || f.search_is_button());
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_narrow_window_shows_the_active_pane_only() {
+        let of = |width, active| Frame {
+            width,
+            height: 700.0,
+            split: Some(0.3),
+            active,
+            ..Frame::default()
+        };
+        for p in [0, 1] {
+            let f = of(600.0, p);
+            assert_eq!(f.pane(p).header.w, 600.0);
+            assert_eq!((f.pane(1 - p).header.w, f.pane(1 - p).items.w), (0.0, 0.0));
+            assert_eq!(f.divider(), None);
+            assert!(of(640.0, p).pane(1 - p).header.w >= NARROWEST_PANE);
+        }
+    }
+
+    #[test]
+    fn the_slider_has_a_place_for_every_size() {
+        let f = Frame {
+            width: 900.0,
+            height: 700.0,
+            ..Frame::default()
+        };
+        for level in 0..ICONS.len() {
+            assert_eq!(f.level_at(f.knob(level).unwrap()), Some(level));
+        }
+        assert_eq!(f.level_at(0.0), Some(0));
+        assert_eq!(f.level_at(5000.0), Some(ICONS.len() - 1));
+        assert!(f.views()[1].x + f.views()[1].w <= f.slider().unwrap().x);
+        assert_eq!(Frame { width: 400.0, ..f }.slider(), None);
     }
 
     #[test]
@@ -627,7 +650,7 @@ mod tests {
                     width,
                     height,
                     split,
-                    preview: None,
+                    ..Frame::default()
                 };
                 let (a, b) = (f.pane(0), f.pane(1));
                 for r in [
@@ -638,7 +661,7 @@ mod tests {
                     b.title,
                     b.header,
                     b.items,
-                    f.path(80.0),
+                    f.path(),
                 ] {
                     assert!(r.w >= 0.0 && r.h >= 0.0);
                 }
@@ -653,14 +676,14 @@ mod tests {
             width: 1200.0,
             height: 700.0,
             split: Some(0.5),
-            preview: None,
+            ..Frame::default()
         };
         for x in [-100.0, 420.0, 700.0, 5000.0] {
             f.split = Some(f.split_at(x));
             let (a, line, b) = (f.pane(0), f.divider().unwrap(), f.pane(1));
             assert!(a.header.w >= NARROWEST_PANE && b.header.w >= NARROWEST_PANE);
-            assert_eq!(a.header.x + a.header.w, line.x);
-            assert_eq!(line.x + line.w, b.header.x);
+            assert_eq!(a.header.x + a.header.w, line.x + GRAB);
+            assert_eq!(line.x + line.w - GRAB, b.header.x);
             assert!((b.header.x + b.header.w - 1200.0).abs() < 0.01);
             assert!((f.split_at(line.x) - f.split.unwrap()).abs() < 0.01);
         }
@@ -677,26 +700,36 @@ mod tests {
             height: 700.0,
             split,
             preview,
+            active: split.is_some() as usize,
+            ..Frame::default()
         };
         for split in [None, Some(0.5)] {
-            for width in [400.0, 560.0, 900.0, 1536.0] {
-                for wanted in [0.0, 320.0, 5000.0] {
+            for width in [400.0, 860.0, 900.0, 1010.0, 1536.0] {
+                for wanted in [0.0, PREVIEW, 5000.0] {
                     let f = of(width, split, Some(wanted));
                     let last = f.pane(split.is_some() as usize);
                     let end = last.header.x + last.header.w;
                     let Some(r) = f.preview() else {
-                        assert!(width < 560.0 && end == width);
+                        assert!(!f.previews() && end == width);
                         continue;
                     };
                     let edge = f.preview_edge().unwrap();
-                    assert_eq!((end, edge.x + edge.w, r.x + r.w), (edge.x, r.x, width));
+                    assert!(f.previews());
+                    assert_eq!((end, edge.x + GRAB, r.x + r.w), (r.x, r.x, width));
                     assert!(r.w >= NARROWEST_PREVIEW && f.pane(0).header.w >= NARROWEST_PANE);
                     assert_eq!(f.preview_at(edge.x), r.w);
                 }
             }
         }
-        assert_eq!(of(1536.0, None, Some(320.0)).preview().unwrap().w, 320.0);
+        assert_eq!(
+            of(1536.0, None, Some(PREVIEW)).preview().unwrap().w,
+            PREVIEW
+        );
+        assert_eq!(
+            of(1100.0, None, Some(PREVIEW)).preview().unwrap().w,
+            PREVIEW_LESS
+        );
         assert_eq!(of(1536.0, None, None).preview(), None);
-        assert_eq!(of(1536.0, None, Some(320.0)).sidebar().w, SIDEBAR);
+        assert_eq!(of(1536.0, None, Some(PREVIEW)).sidebar().w, SIDEBAR);
     }
 }

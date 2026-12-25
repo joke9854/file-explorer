@@ -5,27 +5,50 @@ use std::ops::Range;
 
 /// Icons in the grid come in these sizes, which someone chooses for each pane.
 pub const ICONS: [f32; 6] = [48.0, 72.0, 96.0, 128.0, 176.0, 256.0];
-/// Tiles are never narrower than this, for the names.
-const TILE_WIDTH: f32 = 124.0;
-/// How much wider and higher a tile is than its icon.
-const BESIDE_ICON: f32 = 20.0;
-const BELOW_ICON: f32 = 6.0 + LINE_HEIGHT * MAX_LINES as f32 + 8.0;
+/// Tiles are never narrower than this, for the names. They get wider to fill the rows.
+const TILE_WIDTH: f32 = 104.0;
+/// Between the edge of a tile and what is in it, and between its picture and the name.
+const TILE_PAD: f32 = 8.0;
+pub const ART_GAP: f32 = 7.0;
+const TILE_BOTTOM: f32 = 9.0;
+const BELOW_ICON: f32 = ART_GAP + LINE_HEIGHT * MAX_LINES as f32 + TILE_BOTTOM;
 pub const ICON_TOP: f32 = 12.0;
+/// The free space between tiles.
+const GAP: f32 = 2.0;
 pub const LINE_HEIGHT: f32 = 16.0;
 /// Of names and columns, and of the toolbar.
 pub const TEXT_SIZE: f32 = 12.0;
 pub const TOOLBAR_TEXT_SIZE: f32 = 13.0;
 pub const MAX_LINES: usize = 3;
-pub const SMALLEST_TILE_HEIGHT: f32 = ICON_TOP + ICONS[0] + BELOW_ICON;
-pub const MARGIN: f32 = 10.0;
+/// Around the tiles. There is more room at the right already, for the scrollbar.
+const LEFT: f32 = 10.0;
+const TOP: f32 = 7.0;
+/// Free space below the last ones, where a click or a drop is for the folder itself.
+const AFTER: f32 = 60.0;
+
+/// The Home page: cards in groups with a title each.
+const HOME_LEFT: f32 = 26.0;
+const HOME_TOP: f32 = 22.0;
+const HOME_RIGHT: f32 = 12.0;
+pub const HOME_TITLE: f32 = 20.0;
+const HOME_TITLE_GAP: f32 = 9.0;
+const HOME_BETWEEN: f32 = 28.0;
+const CARD_WIDTH: f32 = 168.0;
+const CARD_HEIGHT: f32 = 54.0;
+const CARD_GAP: f32 = 4.0;
+pub const CARD_PAD: f32 = 10.0;
+/// The icon of a card, in the middle of a box.
+pub const CARD_ICON: f32 = 28.0;
+pub const CARD_BOX: f32 = 40.0;
 /// How wide a hint is in one line, with something to spare. It gets more lines in a narrow window.
 const HINT_WIDTH: f32 = 700.0;
-const HINT_GAP: f32 = 12.0;
-const HINT_LEFT: f32 = 24.0;
 
 /// In the list, one row per item.
 pub const ROW_HEIGHT: f32 = 28.0;
-pub const LIST_MARGIN: f32 = 4.0;
+/// Rows of results have the folder below the name.
+const TALL_ROW: f32 = 42.0;
+pub const LIST_MARGIN: f32 = 8.0;
+const LIST_TOP: f32 = 3.0;
 /// Icons in the list and in the sidebar.
 pub const SMALL_ICON: f32 = 16.0;
 /// Where the icon starts in a row.
@@ -38,9 +61,6 @@ pub struct Rect {
     pub w: f32,
     pub h: f32,
 }
-
-/// The star of an item, which makes it a favourite.
-const STAR: f32 = 20.0;
 
 impl Rect {
     pub fn contains(&self, x: f32, y: f32) -> bool {
@@ -63,18 +83,41 @@ pub struct Grid {
     pub extra: f32,
     /// Whether tiles have another line below the name, for the folder of a result.
     pub below: bool,
-    /// Whether there is a hint below everything else.
+    /// The Home page. It shows cards, whatever the other settings are.
+    pub cards: bool,
+    /// Whether there is a hint in place of the favourites.
     pub hint: bool,
 }
 
 impl Grid {
+    /// Whether there is one item in each row.
+    pub fn rows_only(&self) -> bool {
+        self.list && !self.cards
+    }
+
+    /// The height of an item, without the space between two.
     pub fn row_height(&self) -> f32 {
-        if self.list {
-            ROW_HEIGHT
+        if self.cards {
+            CARD_HEIGHT
+        } else if self.list {
+            if self.below { TALL_ROW } else { ROW_HEIGHT }
         } else {
             let below = if self.below { LINE_HEIGHT } else { 0.0 };
             ICON_TOP + self.icon() + BELOW_ICON + below
         }
+    }
+
+    fn gap(&self) -> f32 {
+        match (self.cards, self.list) {
+            (true, _) => CARD_GAP,
+            (_, true) => 0.0,
+            _ => GAP,
+        }
+    }
+
+    /// From the top of a row to that of the next.
+    fn step(&self) -> f32 {
+        self.row_height() + self.gap()
     }
 
     /// The size of icons in the grid.
@@ -82,29 +125,83 @@ impl Grid {
         ICONS[self.level]
     }
 
+    /// How wide a picture may be when it is `icon` high.
+    pub fn art_width(&self) -> f32 {
+        self.text_width()
+    }
+
+    /// Whole units, so that all tiles are equal and their edges sharp.
     fn tile_width(&self) -> f32 {
-        TILE_WIDTH.max(self.icon() + BESIDE_ICON)
+        let columns = self.columns() as f32;
+        ((self.room() + self.gap()) / columns - self.gap())
+            .floor()
+            .max(20.0)
+    }
+
+    fn left(&self) -> f32 {
+        if self.cards { HOME_LEFT } else { LEFT }
+    }
+
+    fn room(&self) -> f32 {
+        let right = if self.cards { HOME_RIGHT } else { 0.0 };
+        self.width - self.left() - right
     }
 
     /// Of names in the grid.
     pub fn text_width(&self) -> f32 {
-        self.tile_width() - 14.0
+        if self.cards {
+            return (self.tile_width() - 2.0 * CARD_PAD - CARD_BOX - 11.0).max(10.0);
+        }
+        self.tile_width() - 2.0 * TILE_PAD
     }
 
     /// Where the name starts in a tile.
     pub fn text_top(&self) -> f32 {
-        ICON_TOP + self.icon() + 6.0
+        ICON_TOP + self.icon() + ART_GAP
     }
 
-    pub fn margin(&self) -> f32 {
-        if self.list { LIST_MARGIN } else { MARGIN }
+    /// Above the first item.
+    fn top(&self) -> f32 {
+        match (self.cards, self.list) {
+            (true, _) => HOME_TOP + HOME_TITLE + HOME_TITLE_GAP,
+            (_, true) => LIST_TOP,
+            _ => TOP,
+        }
     }
 
     pub fn columns(&self) -> usize {
-        if self.list {
+        if self.rows_only() {
             return 1;
         }
-        (((self.width - 2.0 * MARGIN) / self.tile_width()) as usize).max(1)
+        let least = if self.cards {
+            CARD_WIDTH
+        } else {
+            TILE_WIDTH.max((self.icon() * 1.4 + 14.0).round())
+        };
+        (((self.room() + self.gap()) / (least + self.gap())) as usize).max(1)
+    }
+
+    /// The room for titles above the group of an item, besides that of the first one.
+    fn titles_above(&self, i: usize) -> f32 {
+        let later = self.cards && i >= self.groups[0];
+        if later { self.title_step() } else { 0.0 }
+    }
+
+    fn title_step(&self) -> f32 {
+        HOME_BETWEEN - CARD_GAP + HOME_TITLE + HOME_TITLE_GAP
+    }
+
+    /// The titles on the Home page: of the places and of the favourites.
+    pub fn titles(&self, scroll: f64) -> [Rect; 2] {
+        let title = |y: f32| Rect {
+            x: HOME_LEFT,
+            y: y - scroll as f32,
+            w: self.room().max(0.0),
+            h: HOME_TITLE,
+        };
+        let rows = self.groups[0].div_ceil(self.columns()) as f32;
+        let second = self.top() + rows * self.step() - CARD_GAP + HOME_BETWEEN;
+        [title(HOME_TOP), title(second)]
     }
 
     /// The first item of each group and its place, when places are counted along the rows, also
@@ -150,77 +247,78 @@ impl Grid {
 
     // Positions use f64: with hundreds of thousands of files, f32 would make scrolling jitter.
     pub fn max_scroll(&self) -> f64 {
-        let content = self.rows() as f64 * self.row_height() as f64
-            + (2.0 * self.margin() + self.extra + self.hint_height()) as f64;
+        let end = match self.count.checked_sub(1) {
+            Some(last) => self.row_top(last) + self.row_height() as f64,
+            None => self.top() as f64,
+        };
+        let hint = if self.hint {
+            let r = self.hint_place(0.0);
+            (r.y + r.h) as f64
+        } else {
+            0.0
+        };
+        let after = if self.cards { HOME_TOP } else { AFTER };
+        let content = end.max(hint) + (after + self.extra) as f64;
         (content - self.height as f64).max(0.0)
-    }
-
-    fn hint_height(&self) -> f32 {
-        if !self.hint {
-            return 0.0;
-        }
-        let lines = HINT_WIDTH / (self.width - 2.0 * HINT_LEFT).max(1.0);
-        HINT_GAP + lines.ceil().min(5.0) * LINE_HEIGHT
     }
 
     /// Where the hint is, relative to the top left of the grid area.
     pub fn hint_place(&self, scroll: f64) -> Rect {
-        let below = self.rows() as f64 * self.row_height() as f64 + self.margin() as f64;
+        let title = self.titles(scroll)[1];
+        let lines = HINT_WIDTH / title.w.max(1.0);
         Rect {
-            x: HINT_LEFT,
-            y: (below - scroll) as f32 + self.extra + HINT_GAP,
-            w: (self.width - 2.0 * HINT_LEFT).max(0.0),
-            h: self.hint_height() - HINT_GAP,
+            y: title.y + title.h + HOME_TITLE_GAP,
+            h: lines.ceil().min(5.0) * LINE_HEIGHT,
+            ..title
         }
     }
 
     pub fn row_top(&self, i: usize) -> f64 {
-        self.row(i) as f64 * self.row_height() as f64 + self.margin() as f64
+        self.row(i) as f64 * self.step() as f64 + (self.top() + self.titles_above(i)) as f64
+    }
+
+    /// How far to scroll so that an item is the first one, with what is above it when that is the start.
+    pub fn scroll_to(&self, i: usize) -> f64 {
+        if self.row(i) == 0 {
+            0.0
+        } else {
+            self.row_top(i) - self.gap().max(LIST_TOP) as f64
+        }
     }
 
     /// The tile on screen, relative to the top left of the grid area.
     pub fn tile(&self, i: usize, scroll: f64) -> Rect {
-        if self.list {
+        let y = (self.row_top(i) - scroll) as f32;
+        if self.rows_only() {
             return Rect {
                 x: LIST_MARGIN,
-                y: (self.row_top(i) - scroll) as f32,
-                w: (self.width - 2.0 * LIST_MARGIN).max(0.0),
-                h: ROW_HEIGHT,
+                y,
+                w: (self.width - LIST_MARGIN).max(0.0),
+                h: self.row_height(),
             };
         }
-        let columns = self.columns();
         let w = self.tile_width();
-        let cell = (self.width - 2.0 * self.margin()).max(w) / columns as f32;
+        let column = (self.slot(i) % self.columns()) as f32;
         Rect {
-            x: self.margin() + (self.slot(i) % columns) as f32 * cell + (cell - w) / 2.0,
-            y: (self.row_top(i) - scroll) as f32,
+            x: self.left() + column * (w + self.gap()),
+            y,
             w,
             h: self.row_height(),
         }
     }
 
-    /// Where the star of an item can be clicked: in the corner of its tile, or at the end of its
-    /// name in the list, where the column of names ends at `names`.
-    pub fn star(&self, tile: Rect, names: f32) -> Rect {
-        let (x, y) = if self.list {
-            (names - STAR + 1.0, tile.y + (tile.h - STAR) / 2.0)
-        } else {
-            (tile.x + tile.w - STAR - 4.0, tile.y + 4.0)
-        };
-        Rect {
-            x,
-            y,
-            w: STAR,
-            h: STAR,
-        }
+    /// The first row that can reach below `y`, and the first one that surely begins after `end`. Titles
+    /// between the rows can make this a row too many, never one too few.
+    fn rows_between(&self, y: f64, end: f64) -> Range<usize> {
+        let titles = if self.cards { self.title_step() } else { 0.0 };
+        let row = |y: f64| ((y - self.top() as f64) / self.step() as f64).max(0.0);
+        row(y - titles as f64).floor() as usize..row(end).ceil() as usize
     }
 
     pub fn visible(&self, scroll: f64) -> Range<usize> {
-        let row = |y: f64| (y / self.row_height() as f64).max(0.0);
-        let first = row(scroll - self.margin() as f64).floor() as usize;
-        let last = row(scroll - self.margin() as f64 + self.height as f64).ceil() as usize;
-        let at = |r: usize| self.around(r * self.columns()).0;
-        at(first)..at(last)
+        let rows = self.rows_between(scroll, scroll + self.height as f64);
+        let at = |r: usize| self.around(r.min(self.rows()) * self.columns()).0;
+        at(rows.start)..at(rows.end)
     }
 
     pub fn hit(&self, x: f32, y: f32, scroll: f64) -> Option<usize> {
@@ -232,12 +330,12 @@ impl Grid {
     /// all contents, not of what is on screen, so it can be higher than the window.
     pub fn under(&self, x: Range<f32>, y: Range<f64>) -> impl Iterator<Item = usize> + '_ {
         // Tiles have some air around their contents.
-        let air = if self.list { 1.0 } else { 8.0 };
+        let air = if self.rows_only() { 1.0 } else { 8.0 };
         let height = self.row_height() as f64;
-        let row = move |y: f64| ((y - self.margin() as f64) / height).max(0.0) as usize;
         let columns = self.columns();
-        let from = self.around(row(y.start).min(self.rows()) * columns).0;
-        let to = self.around((row(y.end) + 1).min(self.rows()) * columns).0;
+        let rows = self.rows_between(y.start, y.end);
+        let from = self.around(rows.start.min(self.rows()) * columns).0;
+        let to = self.around((rows.end + 1).min(self.rows()) * columns).0;
         (from..to.min(self.count)).filter(move |&i| {
             let r = self.tile(i, 0.0);
             let top = self.row_top(i);
@@ -249,7 +347,7 @@ impl Grid {
     }
 
     pub fn page_rows(&self) -> usize {
-        ((self.height / self.row_height()) as usize).max(1)
+        ((self.height / self.step()) as usize).max(1)
     }
 }
 
@@ -277,10 +375,10 @@ mod tests {
                 };
                 assert_eq!(nearest_level(g.icon()), level);
                 let r = g.tile(20, 1000.0);
-                assert!(r.w >= g.icon() + 14.0 && r.w >= g.text_width());
+                assert!((r.w >= g.icon() + 14.0 || g.columns() == 1) && r.w >= g.text_width());
                 assert!(g.columns() == 1 || g.tile(1, 0.0).x >= g.tile(0, 0.0).x + r.w);
                 let v = g.visible(1000.0);
-                assert!(v.contains(&g.hit(g.tile(v.start, 1000.0).x + 1.0, 1.0, 1000.0).unwrap()));
+                assert!(v.contains(&g.hit(g.tile(v.start, 1000.0).x + 1.0, 4.0, 1000.0).unwrap()));
             }
         }
         assert_eq!((nearest_level(0.0), nearest_level(1e9)), (0, 5));
@@ -290,7 +388,7 @@ mod tests {
     fn a_frame_covers_items() {
         let mut g = Grid {
             count: 1000,
-            width: 660.0,
+            width: 560.0,
             height: 400.0,
             ..Grid::default()
         };
@@ -299,8 +397,8 @@ mod tests {
         let (first, last) = (g.tile(0, 0.0), g.tile(6, 0.0));
         let (x, y) = (first.x + 20.0..last.x + 20.0, 20.0..last.y as f64 + 20.0);
         assert_eq!(all(&g, x.clone(), y), [0, 1, 5, 6]);
-        assert_eq!(all(&g, 0.0..660.0, 0.0..1e9).len(), 1000);
-        assert_eq!(all(&g, 0.0..660.0, -50.0..1.0).len(), 0);
+        assert_eq!(all(&g, 0.0..560.0, 0.0..1e9).len(), 1000);
+        assert_eq!(all(&g, 0.0..560.0, -50.0..1.0).len(), 0);
         assert_eq!(
             all(&g, first.x + first.w - 1.0..first.x + first.w, 0.0..90.0).len(),
             0
@@ -308,10 +406,10 @@ mod tests {
         g.groups = [7, 7];
         assert_eq!(all(&g, x, 20.0..g.row_top(7) + 20.0), [0, 1, 5, 6, 7, 8]);
         g.list = true;
-        assert_eq!(all(&g, 5.0..6.0, 5.0..70.0), [0, 1, 2]);
+        assert_eq!(all(&g, 15.0..16.0, 5.0..70.0), [0, 1, 2]);
         g.count = 2;
         g.groups = [0, 0];
-        assert_eq!(all(&g, 5.0..6.0, 5.0..1e6), [0, 1]);
+        assert_eq!(all(&g, 15.0..16.0, 5.0..1e6), [0, 1]);
     }
 
     #[test]
@@ -320,7 +418,7 @@ mod tests {
         let g = Grid {
             count: 11,
             groups: [7, 7],
-            width: 660.0,
+            width: 560.0,
             height: 1000.0,
             ..Grid::default()
         };
@@ -386,7 +484,7 @@ mod tests {
         for scroll in [0.0, 5_000.0, g.max_scroll()] {
             let v = g.visible(scroll);
             assert!(v.len() <= g.columns() * 7, "{v:?}");
-            assert!(g.tile(v.start, scroll).y <= MARGIN);
+            assert!(g.tile(v.start, scroll).y <= TOP);
         }
         assert_eq!(g.visible(g.max_scroll()).end, 50_000);
         assert_eq!(g.visible(0.0).start, 0);
@@ -425,6 +523,64 @@ mod tests {
             assert_eq!(g.hit(r.x + 5.0, r.y + 1.0, scroll), Some(v.start + 3));
         }
         assert_eq!(g.visible(g.max_scroll()).end, 50_000);
+    }
+
+    #[test]
+    fn home_has_a_title_above_each_group() {
+        for width in [120.0, 400.0, 900.0, 1500.0] {
+            let g = Grid {
+                cards: true,
+                list: true,
+                count: 40,
+                groups: [6, 40],
+                width,
+                height: 300.0,
+                ..Grid::default()
+            };
+            let titles = g.titles(0.0);
+            assert!(titles[0].y + titles[0].h < g.tile(0, 0.0).y);
+            let last = g.tile(5, 0.0);
+            assert!(last.y + last.h < titles[1].y);
+            assert!(titles[1].y + titles[1].h < g.tile(6, 0.0).y);
+            for scroll in [0.0, 130.0, g.max_scroll()] {
+                let shown = g.visible(scroll);
+                for i in 0..40 {
+                    let r = g.tile(i, scroll);
+                    if r.y + r.h > 0.0 && r.y < 300.0 {
+                        assert!(shown.contains(&i));
+                        assert_eq!(g.hit(r.x + 1.0, r.y + 1.0, scroll), Some(i));
+                    }
+                }
+            }
+            let all: Vec<_> = g.under(0.0..width, 0.0..1e6).collect();
+            assert_eq!(all.len(), 40);
+            let empty = Grid {
+                count: 6,
+                groups: [6, 6],
+                hint: true,
+                ..g
+            };
+            let hint = empty.hint_place(0.0);
+            assert_eq!(hint.y, g.tile(6, 0.0).y);
+        }
+    }
+
+    #[test]
+    fn tiles_fill_the_rows() {
+        for width in [500.0, 777.0, 1100.0] {
+            for level in 0..ICONS.len() {
+                let g = Grid {
+                    count: 100,
+                    level,
+                    width,
+                    height: 600.0,
+                    ..Grid::default()
+                };
+                let last = g.tile(g.columns() - 1, 0.0);
+                let left = width - last.x - last.w;
+                assert!((0.0..g.columns() as f32).contains(&left), "{left}");
+            }
+        }
     }
 
     #[test]

@@ -6,6 +6,9 @@ use crate::marks::Marks;
 use crate::motion;
 use crate::sort;
 
+/// Kept free below an item that is scrolled into view.
+const BELOW: f32 = 8.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Move {
     Left,
@@ -71,6 +74,7 @@ impl View {
     fn take(&mut self, items: Listing) {
         self.grid.count = items.len();
         self.grid.groups = items.groups();
+        self.grid.cards = self.grid.groups[1] > 0;
         self.grid.hint = items.lacks_favourites();
         self.items = items;
     }
@@ -149,6 +153,9 @@ impl View {
     /// Makes the tiles larger or smaller. Below the smallest ones there is the list.
     /// The item `at` stays where it is, if possible. Returns whether anything changed.
     pub fn zoom(&mut self, by: i32, at: Option<usize>) -> bool {
+        if self.grid.cards {
+            return false;
+        }
         let now = if self.grid.list {
             -1
         } else {
@@ -162,6 +169,16 @@ impl View {
             });
         }
         new != now
+    }
+
+    /// Shows tiles of one of the sizes. Returns whether anything changed.
+    pub fn set_level(&mut self, level: usize) -> bool {
+        let level = level.min(ICONS.len() - 1);
+        let new = !self.grid.list && self.grid.level != level;
+        if new {
+            self.reshape(None, |grid| grid.level = level);
+        }
+        new
     }
 
     fn reshape(&mut self, at: Option<usize>, change: impl FnOnce(&mut Grid)) {
@@ -218,9 +235,8 @@ impl View {
 
     pub fn reveal(&mut self, overflow: f32, smooth: bool) {
         let Some(i) = self.selected else { return };
-        let top = self.grid.row_top(i) - self.grid.margin() as f64;
-        let bottom =
-            self.grid.row_top(i) + (self.grid.row_height() + overflow + self.grid.margin()) as f64;
+        let top = self.grid.scroll_to(i);
+        let bottom = self.grid.row_top(i) + (self.grid.row_height() + overflow + BELOW) as f64;
         let lowest = bottom - self.grid.height as f64;
         let y = if self.target > top {
             top
@@ -468,7 +484,7 @@ mod tests {
             items.push(&w(&format!("file {i}")), Facts::new(Kind::File));
         }
         let mut v = View::default();
-        v.resize(660.0, 400.0); // five columns
+        v.resize(560.0, 400.0); // five columns
         v.show(items, None, None);
         assert_eq!(v.grid.columns(), 5);
         v
@@ -503,6 +519,7 @@ mod tests {
             items.push(&w(&format!("path {i}")), Facts::new(kind));
         }
         let mut v = view(0);
+        v.resize(950.0, 400.0);
         v.show(items, None, None); // rows of 5 and 2, and then 4
         assert_eq!(walk(&mut v, Move::Down), 0);
         assert_eq!(walk(&mut v, Move::Down), 5);

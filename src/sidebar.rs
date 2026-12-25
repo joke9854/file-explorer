@@ -1,7 +1,6 @@
 //! The places at the left: usual folders and drives. The Home page shows most of the folders, and
-//! the favourites below them.
+//! the favourites below them; folders among those are here too.
 
-use std::ops::Range;
 use std::path::PathBuf;
 
 use crate::favourites::Favourite;
@@ -44,6 +43,15 @@ impl Drive {
         }
     }
 
+    /// Below its bar.
+    pub fn free_of(&self) -> String {
+        use crate::format::bytes;
+        match self.space {
+            Some((free, total)) => format!("{} free of {}", bytes(free), bytes(total)),
+            None => String::new(),
+        }
+    }
+
     /// How full it is, from 0 to 1.
     pub fn used(&self) -> Option<f32> {
         let (free, total) = self.space.filter(|s| s.1 > 0)?;
@@ -61,7 +69,6 @@ pub struct Place {
 pub struct Sidebar {
     pub places: Vec<Place>,
     pub drives: Vec<Drive>,
-    /// Only on the Home page.
     pub favourites: Vec<Favourite>,
     /// The person's own folder, which is not on the Home page unless it is a favourite.
     pub own: Option<PathBuf>,
@@ -75,52 +82,76 @@ pub enum Spot {
     /// The title above the drives, which leads to the list of them.
     Drives,
     Drive(usize),
+    /// One of the favourites, always a folder.
+    Favourite(usize),
 }
 
-const TOP: f32 = 8.0;
-const PLACE: f32 = 30.0;
-const TITLE: f32 = 34.0;
-const DRIVE: f32 = 50.0;
+const TOP: f32 = 7.0;
+const SIDE: f32 = 6.0;
+const BOTTOM: f32 = 12.0;
+const ROW: f32 = 30.0;
+/// A title with the room above and below it.
+const TITLE: f32 = 36.0;
+pub const TITLE_ABOVE: f32 = 13.0;
+pub const DRIVE: f32 = 56.0;
 
 impl Sidebar {
-    /// Everything it shows, from its own top left corner.
-    pub fn spots(&self, width: f32) -> impl Iterator<Item = (Spot, Rect)> {
-        let row = move |y: f32, h: f32| Rect {
-            x: 6.0,
-            y,
-            w: (width - 12.0).max(0.0),
-            h,
+    /// The folders among the favourites. A file is only on the Home page: one click here would start a program.
+    fn folders(&self) -> impl Iterator<Item = usize> {
+        let all = self.favourites.iter().enumerate();
+        all.filter(|(_, f)| f.folder && self.place(&f.path).is_none())
+            .map(|(i, _)| i)
+    }
+
+    /// Everything it shows, from its own top left corner, and the title of the favourites if there are any.
+    fn layout(&self, width: f32) -> (Vec<(Spot, Rect)>, Option<Rect>, f32) {
+        let mut y = TOP - self.scroll;
+        let mut out = Vec::new();
+        let mut next = |h: f32| {
+            y += h;
+            Rect {
+                x: SIDE,
+                y: y - h,
+                w: (width - 2.0 * SIDE).max(0.0),
+                h,
+            }
         };
-        let home = TOP - self.scroll;
-        let top = home + PLACE;
-        let title = top + self.places.len() as f32 * PLACE + 6.0;
-        let drives = title + TITLE;
-        let each = |r: Range<usize>| r.map(|i| (i, i as f32));
-        [(Spot::Home, row(home, PLACE))]
-            .into_iter()
-            .chain(
-                each(0..self.places.len())
-                    .map(move |(i, n)| (Spot::Place(i), row(top + n * PLACE, PLACE))),
-            )
-            .chain([(Spot::Drives, row(title, TITLE - 4.0))])
-            .chain(
-                each(0..self.drives.len())
-                    .map(move |(i, n)| (Spot::Drive(i), row(drives + n * DRIVE, DRIVE))),
-            )
+        out.push((Spot::Home, next(ROW)));
+        for i in 0..self.places.len() {
+            out.push((Spot::Place(i), next(ROW)));
+        }
+        let mut title = None;
+        for i in self.folders() {
+            title.get_or_insert_with(|| next(TITLE));
+            out.push((Spot::Favourite(i), next(ROW)));
+        }
+        out.push((Spot::Drives, next(TITLE)));
+        for i in 0..self.drives.len() {
+            out.push((Spot::Drive(i), next(DRIVE)));
+        }
+        let end = next(0.0).y + self.scroll + BOTTOM;
+        (out, title, end)
+    }
+
+    /// Everything that can be clicked, from its own top left corner.
+    pub fn spots(&self, width: f32) -> Vec<(Spot, Rect)> {
+        self.layout(width).0
+    }
+
+    /// Where the title above the favourites is.
+    pub fn favourites_title(&self, width: f32) -> Option<Rect> {
+        self.layout(width).1
     }
 
     pub fn hit(&self, x: f32, y: f32, width: f32) -> Option<Spot> {
         self.spots(width)
+            .into_iter()
             .find(|(_, r)| r.contains(x, y))
             .map(|(s, _)| s)
     }
 
     pub fn scroll_by(&mut self, dy: f32, height: f32) {
-        let content = 2.0 * TOP
-            + (1 + self.places.len()) as f32 * PLACE
-            + 6.0
-            + TITLE
-            + self.drives.len() as f32 * DRIVE;
+        let content = self.layout(0.0).2;
         self.scroll = (self.scroll + dy).clamp(0.0, (content - height).max(0.0));
     }
 
@@ -266,9 +297,9 @@ mod tests {
         s.set_drives(('C'..'M').map(|c| drive(&format!("{c}:\\"))).collect());
         assert_eq!(s.hit(20.0, 20.0, 200.0), Some(Spot::Home));
         s.scroll_by(1e6, 300.0);
-        let last = s.spots(200.0).last().unwrap();
+        let last = *s.spots(200.0).last().unwrap();
         assert!(last.1.y + last.1.h <= 300.0);
-        for (spot, r) in s.spots(200.0).collect::<Vec<_>>() {
+        for (spot, r) in s.spots(200.0) {
             assert_eq!(s.hit(r.x + 1.0, r.y + 1.0, 200.0), Some(spot));
         }
         s.scroll_by(-1e6, 300.0);

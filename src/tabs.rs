@@ -155,15 +155,15 @@ impl<T> Tabs<T> {
 }
 
 /// The height of the title bar.
-pub const TITLE: f32 = 38.0;
+pub const TITLE: f32 = 36.0;
 /// Free space above the tabs. It also makes the window larger or smaller when dragged.
 const ABOVE: f32 = 6.0;
 const LEFT: f32 = 8.0;
 const WIDEST: f32 = 200.0;
 /// Tabs never get narrower than this; beyond that they scroll.
-const NARROWEST: f32 = 84.0;
-const CROSS: f32 = 20.0;
-const PLUS: f32 = 32.0;
+const NARROWEST: f32 = 72.0;
+const CROSS: f32 = 22.0;
+const PLUS: f32 = 34.0;
 /// Always kept free, to drag the window by.
 const FREE: f32 = 48.0;
 /// Of the buttons that minimise, maximise and close the window.
@@ -228,10 +228,10 @@ impl Strip {
     pub fn plus(&self) -> Rect {
         let used = (self.count as f32 * self.each()).min(self.room().w);
         Rect {
-            x: LEFT + used + 4.0,
-            y: ABOVE + 2.0,
+            x: LEFT + used + 2.0,
+            y: ABOVE + 1.0,
             w: PLUS - 4.0,
-            h: TITLE - ABOVE - 4.0,
+            h: TITLE - ABOVE - 2.0,
         }
     }
 

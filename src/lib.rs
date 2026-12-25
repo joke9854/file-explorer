@@ -1,5 +1,6 @@
 //! Everything that does not need Windows lives here, so it can be tested on any system.
 
+pub mod bar;
 pub mod cache;
 pub mod crash;
 pub mod favourites;
