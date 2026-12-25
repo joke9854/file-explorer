@@ -83,7 +83,7 @@ const TEXT_PAD: (f32, f32) = (12.0, 10.0);
 const PLAYER: f32 = 30.0;
 const VOLUME: f32 = 56.0;
 /// Below this width the volume can only be turned off and on.
-const VOLUME_FROM: f32 = 280.0;
+const VOLUME_FROM: f32 = 320.0;
 /// Between two pages of a document.
 pub const PAGE_GAP: f32 = 8.0;
 

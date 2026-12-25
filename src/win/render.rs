@@ -1217,7 +1217,6 @@ impl Renderer {
         unsafe {
             self.context.BeginDraw();
             self.context.Clear(Some(&color(self.theme.ground)));
-            self.wants.clear();
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.missing = (0, 0);

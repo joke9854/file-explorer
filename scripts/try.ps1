@@ -1061,6 +1061,11 @@ Shot 'pane-online'
 Pick 'broken'
 Message 'a message for a damaged picture'
 Shot 'pane-broken'
+# The line about its type is there from the start, and Windows tells the words a moment later.
+$picture = [Drawing.Bitmap]::new("$PWD/out/pane-broken.png")
+$words = foreach ($y in 312..324) { foreach ($x in 816..900) { if ($picture.GetPixel($x, $y).G -gt 150) { 1 } } }
+$picture.Dispose()
+Check ($words.Count -gt 20) "the pane tells what type a file is: $($words.Count) dots"
 Pick 'cut'
 Check (InPane $left) 'the part of a picture that is there'
 Shot 'pane-cut'
@@ -1206,6 +1211,8 @@ foreach ($who in 'helper', 'codec') {
     $env:FILE_EXPLORER_TEST_CRASH = $who
     Remove-Item $settings -ErrorAction Ignore
     Start-App "`"$pane`""
+    # Without settings the window has the size Windows gives it, which is too narrow for a preview on this screen.
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Pick 'photo'
     Send '%p'
     Start-Sleep 4
@@ -1290,8 +1297,14 @@ foreach ($i in 1..4) { Shot "look-appears-$i" }
 Send '{ESC}'
 Click 875 97
 Shot 'look-sort'
-# The second entry is "Changed", which puts the oldest first or last, but folders always before files.
+# The second entry is "Changed", which puts the newest first, and the fifth turns that around. Folders stay before files.
 foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
+Send '{HOME}'
+Send '{ENTER}'
+Check ((Title) -ne 'Projects 2026') 'sorted from the menu, newest first'
+Send '%{LEFT}'
+Click 875 97
+foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Expect 'Projects 2026' 'sorted from the menu, oldest first'

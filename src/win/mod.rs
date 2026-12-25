@@ -3197,8 +3197,10 @@ impl App {
         };
         renderer.resize(size, dpi)?;
         renderer.draw(&scene)?;
+        // Also what the preview asked for while its lines were laid out, before the drawing began.
+        let wants = std::mem::take(&mut renderer.wants);
         if let Some(loader) = &mut self.loader {
-            loader.want(std::mem::take(&mut renderer.wants));
+            loader.want(wants);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         renderer.present()
