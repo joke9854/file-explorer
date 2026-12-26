@@ -3,6 +3,7 @@
 
 use crate::frame::{BAR_PAD, BUTTON, Frame, rect};
 use crate::grid::Rect;
+use crate::listing::{Column, Dirs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
@@ -166,8 +167,12 @@ impl Bar {
 pub enum Act {
     NewFolder,
     /// Sorts by one of the columns, or in the other direction.
-    SortBy(crate::listing::Column),
+    SortBy(Column),
     Descending(bool),
+    /// Where the folders are among the files.
+    Folders(Dirs),
+    /// The folder follows the settings again.
+    LikeAll,
     Favourite,
     SelectAll,
     Refresh,

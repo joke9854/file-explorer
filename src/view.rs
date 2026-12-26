@@ -188,6 +188,8 @@ impl View {
         if new {
             self.reshape(None, |grid| grid.level = level);
         }
+        // A list has them too, for when it becomes a grid again.
+        self.grid.level = level;
         new
     }
 
@@ -775,7 +777,7 @@ mod tests {
         v.jump(v.grid.row_top(500) - 30.0);
         let y = |v: &View| v.grid.tile(502, v.scroll).y;
         let before = y(&v);
-        for _ in 0..5 {
+        for _ in 1..ICONS.len() {
             assert!(v.zoom(1, Some(502)));
             assert!((y(&v) - before).abs() < 0.01);
         }

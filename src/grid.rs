@@ -3,8 +3,10 @@
 
 use std::ops::Range;
 
-/// Icons in the grid come in these sizes, which someone chooses for each pane.
-pub const ICONS: [f32; 6] = [48.0, 72.0, 96.0, 128.0, 176.0, 256.0];
+/// Icons in the grid come in these sizes, one for all folders.
+pub const ICONS: [f32; 11] = [
+    48.0, 60.0, 72.0, 84.0, 96.0, 112.0, 128.0, 152.0, 176.0, 216.0, 256.0,
+];
 /// Tiles are never narrower than this, for the names. They get wider to fill the rows.
 const TILE_WIDTH: f32 = 104.0;
 /// Between the edge of a tile and what is in it, and between its picture and the name.
@@ -404,7 +406,10 @@ mod tests {
                 assert!(v.contains(&g.hit(g.tile(v.start, 1000.0).x + 1.0, 4.0, 1000.0).unwrap()));
             }
         }
-        assert_eq!((nearest_level(0.0), nearest_level(1e9)), (0, 5));
+        assert_eq!(
+            (nearest_level(0.0), nearest_level(1e9)),
+            (0, ICONS.len() - 1)
+        );
     }
 
     #[test]

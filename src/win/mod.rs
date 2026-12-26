@@ -1,6 +1,7 @@
 //! The window: input, loading folders, and deciding when to draw.
 
 mod choose;
+mod choosing;
 mod clipboard;
 mod controls;
 mod copying;
@@ -48,6 +49,7 @@ use windows::Win32::UI::Input::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
+use file_explorer::choices::{Choices, Owns};
 use file_explorer::field::{Field, Go};
 use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
@@ -278,6 +280,9 @@ struct App {
     last_words: Option<Session>,
     focused: bool,
     show_hidden: bool,
+    choices: Choices,
+    /// What folders have of their own instead.
+    owns: Owns,
     sidebar: Sidebar,
     drives_asked: Option<Instant>,
     loader: Option<Loader>,
@@ -580,6 +585,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             last_words: None,
             focused: true,
             show_hidden: session.show_hidden,
+            choices: session.choices,
+            owns: session.owns,
             sidebar: Sidebar {
                 places: session.places,
                 favourites: session.favourites,
@@ -651,7 +658,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         };
         // Read the folder while the graphics start, so the first picture has content.
         if options.list {
-            app.tabs.now.panes[0].view.set_list(true);
+            app.choices.look.list = true;
         }
         for p in 0..app.tabs.now.panes.len() {
             app.load(p);
@@ -1151,6 +1158,8 @@ impl App {
             preview: self.preview.open,
             preview_width: self.preview.width,
             places: self.sidebar.places.clone(),
+            choices: self.choices.clone(),
+            owns: self.owns.clone(),
             favourites: self.sidebar.favourites.clone(),
             shown: self.tabs.at(),
             tabs: self.tabs.iter().map(tab).collect(),
@@ -1431,6 +1440,7 @@ impl App {
         if p == self.tabs.now.active {
             self.active_changed();
         }
+        self.look_of_next(p);
         let pane = &mut self.tabs.now.panes[p];
         if pane.view.grid.below && pane.whole().bytes() > MANY_RESULTS {
             unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
@@ -1608,6 +1618,7 @@ impl App {
 
     fn sort_by(&mut self, p: usize, column: Column) {
         self.tabs.now.panes[p].sort_by(column, &self.post);
+        self.keep_order(p);
         self.redraw();
     }
 
@@ -2449,23 +2460,29 @@ impl App {
     fn switch_view(&mut self) {
         self.hide_tip();
         let p = self.tabs.now.active;
-        let view = &mut self.tabs.now.panes[p].view;
+        let grid = &self.tabs.now.panes[p].view.grid;
         // Home has only one way to show things.
-        if view.grid.cards {
-            return;
+        if !grid.cards {
+            let list = !grid.list;
+            self.keep(p, |own| own.list = Some(list));
         }
-        view.set_list(!view.grid.list);
-        self.selection_changed(p, false);
-        self.rehover();
     }
 
     /// Makes the tiles of a pane larger or smaller, keeping the item `at` in place.
     fn zoom(&mut self, p: usize, by: i32, at: Option<usize>) {
         self.hide_tip();
-        if self.tabs.now.panes[p].view.zoom(by, at) {
+        let view = &mut self.tabs.now.panes[p].view;
+        let was = view.grid.list;
+        if view.zoom(by, at) {
+            let (list, level) = (view.grid.list, view.grid.level);
             self.measure_selection(p);
-            self.rehover();
-            self.redraw();
+            if !list {
+                self.choices.level = level;
+            }
+            if list != was {
+                self.keep(p, |own| own.list = Some(list));
+            }
+            self.follow_choices();
         }
     }
 

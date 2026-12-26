@@ -4,10 +4,11 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
+use crate::choices::{self, COLUMNS, Choices, Look, Own, Owns};
 use crate::favourites::Favourite;
 use crate::frame::Widths;
-use crate::grid::{self, ICONS};
-use crate::listing::{Column, Location, Order, os_string, wide};
+use crate::grid;
+use crate::listing::{Location, Order, os_string, wide};
 use crate::sidebar::Place;
 
 const FIRST_LINE: &str = "file-explorer settings 1";
@@ -29,6 +30,8 @@ pub struct Session {
     /// The usual folders as Windows named them the last time. Asking again takes a while, and
     /// the first picture does not wait for it.
     pub places: Vec<Place>,
+    pub choices: Choices,
+    pub owns: Owns,
     pub favourites: Vec<Favourite>,
     /// The tab that is shown.
     pub shown: usize,
@@ -58,27 +61,17 @@ pub struct Tab {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pane {
     pub place: Location,
-    pub list: bool,
-    /// The size of the icons in the grid, as a number in `ICONS`.
-    pub level: usize,
-    pub order: Order,
+    /// How it looks. This follows from the choices and what the folder has of its own, and is only
+    /// written for versions before 0.8.1, which know neither.
+    pub look: Look,
     pub widths: Widths,
 }
-
-const COLUMNS: [(Column, &str); 4] = [
-    (Column::Name, "name"),
-    (Column::Date, "date"),
-    (Column::Type, "type"),
-    (Column::Size, "size"),
-];
 
 impl Default for Pane {
     fn default() -> Self {
         Pane {
             place: Location::Home,
-            list: false,
-            level: 0,
-            order: Order::default(),
+            look: Look::default(),
             widths: Widths::default(),
         }
     }
@@ -100,7 +93,7 @@ impl Session {
         if let Some(i) = tabs.iter().position(there) {
             return (tabs, i);
         }
-        // It looks like the pane that was used last.
+        // Its columns are those of the pane that was used last.
         let last = self.tabs.get(self.shown).map(|t| &t.panes[t.active]);
         let look = last.cloned().unwrap_or_default();
         tabs.push(Tab {
@@ -137,6 +130,8 @@ impl Session {
             let path = wide(p.path.as_os_str());
             let _ = writeln!(out, "place {}\t{}", escape(&name), escape(&path));
         }
+        self.choices.write(&mut out);
+        self.owns.write(&mut out);
         for f in &self.favourites {
             let kind = if f.folder { "folder" } else { "file" };
             let _ = writeln!(out, "favourite {kind} {}", escape(&f.path));
@@ -159,6 +154,7 @@ impl Session {
     pub fn understand(text: &str) -> Option<Session> {
         let mut out = Session::default();
         let mut lines = text.lines();
+        let (mut new, mut sizes) = (false, Vec::new());
         if lines.next() != Some(FIRST_LINE) {
             return None;
         }
@@ -189,6 +185,7 @@ impl Session {
                         });
                     }
                 }
+                "own" => out.owns.read(rest),
                 "shown" => out.shown = rest.parse().unwrap_or(0),
                 "tab" if out.tabs.len() < MOST_TABS => {
                     let (split, active) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -204,13 +201,23 @@ impl Session {
                     }
                 }
                 "size" => {
-                    let pane = out.tabs.last_mut().and_then(|t| t.panes.last_mut());
-                    if let (Some(pane), Some(size)) = (pane, number(rest, 1.0, 1000.0)) {
-                        pane.level = grid::nearest_level(size);
+                    let tab = out.tabs.len().saturating_sub(1);
+                    let pane = out
+                        .tabs
+                        .last()
+                        .map_or(0, |t| t.panes.len().saturating_sub(1));
+                    if let Some(size) = number(rest, 1.0, 1000.0) {
+                        sizes.push(((tab, pane), grid::nearest_level(size)));
                     }
                 }
-                _ => {}
+                _ => {
+                    new |= what == "look";
+                    out.choices.read(what, rest);
+                }
             }
+        }
+        if !new {
+            out.bring_over(&sizes);
         }
         out.tabs.retain(|t| !t.panes.is_empty());
         for tab in &mut out.tabs {
@@ -219,9 +226,32 @@ impl Session {
         out.shown = out.shown.min(out.tabs.len().saturating_sub(1));
         Some(out)
     }
+
+    /// Before 0.8.1 every pane had an order, a view and a size, and new ones looked like the one used last. So
+    /// that nothing looks different, this is what all folders get, and those that are open keep theirs.
+    fn bring_over(&mut self, sizes: &[((usize, usize), usize)]) {
+        let last = self.tabs.get(self.shown).map(|t| (self.shown, t.active));
+        let size = sizes.iter().find(|s| Some(s.0) == last);
+        self.choices.level = size.map_or(0, |s| s.1);
+        let pane = last.and_then(|(tab, pane)| self.tabs[tab].panes.get(pane));
+        let all = pane.map_or(Look::default(), |p| p.look);
+        self.choices.look = all;
+        for Pane { place, look, .. } in self.tabs.iter().flat_map(|t| &t.panes) {
+            if *look != all {
+                self.owns.keep(place, |own| {
+                    let order = (look.order.by, look.order.descending);
+                    *own = Own {
+                        list: (look.list != all.list).then_some(look.list),
+                        order: (look.order != all.order).then_some(order),
+                        dirs: None,
+                    }
+                });
+            }
+        }
+    }
 }
 
-fn number(text: &str, least: f32, most: f32) -> Option<f32> {
+pub(crate) fn number(text: &str, least: f32, most: f32) -> Option<f32> {
     let n: f32 = text.parse().ok()?;
     (n >= least && n <= most).then_some(n)
 }
@@ -267,10 +297,13 @@ impl Window {
 
 impl Pane {
     fn write(&self, out: &mut String) {
-        let view = if self.list { "list" } else { "grid" };
-        let by = COLUMNS.iter().find(|c| c.0 == self.order.by);
-        let by = by.map_or("name", |c| c.1);
-        let way = if self.order.descending { "down" } else { "up" };
+        let view = if self.look.list { "list" } else { "grid" };
+        let by = choices::word(&COLUMNS, &self.look.order.by);
+        let way = if self.look.order.descending {
+            "down"
+        } else {
+            "up"
+        };
         let _ = write!(out, "pane {view} {by} {way}");
         // The last one is only for results of a search, which are not kept.
         for width in &self.widths.0[..COLUMNS.len()] {
@@ -287,17 +320,13 @@ impl Pane {
             Location::Folder(path) => out.push_str(&escape(&wide(path.as_os_str()))),
         }
         out.push('\n');
-        // On a line of its own, so that older versions can still read the rest.
-        if self.level > 0 {
-            let _ = writeln!(out, "size {}", ICONS[self.level]);
-        }
     }
 
     fn read(text: &str) -> Option<Pane> {
         let mut words = text.splitn(8, ' ');
         let list = words.next()? == "list";
         let by = words.next()?;
-        let by = COLUMNS.iter().find(|c| c.1 == by)?.0;
+        let by = choices::meant(&COLUMNS, by)?;
         let descending = words.next()? == "down";
         let mut widths = Widths::default();
         for width in &mut widths.0[..COLUMNS.len()] {
@@ -310,9 +339,14 @@ impl Pane {
         };
         Some(Pane {
             place,
-            list,
-            level: 0,
-            order: Order { by, descending },
+            look: Look {
+                list,
+                order: Order {
+                    by,
+                    descending,
+                    ..Order::default()
+                },
+            },
             widths,
         })
     }
@@ -320,7 +354,7 @@ impl Pane {
 
 /// Windows allows names that are not proper text. What cannot be written as it is becomes a
 /// number between `<` and `>`, which no name can contain.
-fn escape(path: &[u16]) -> String {
+pub(crate) fn escape(path: &[u16]) -> String {
     let mut out = String::new();
     for c in char::decode_utf16(path.iter().copied()) {
         match c {
@@ -336,7 +370,7 @@ fn escape(path: &[u16]) -> String {
     out
 }
 
-fn unescape(text: &str) -> Vec<u16> {
+pub(crate) fn unescape(text: &str) -> Vec<u16> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find('<') {
@@ -355,6 +389,7 @@ fn unescape(text: &str) -> Vec<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::listing::Column;
 
     fn pane(place: &str) -> Pane {
         Pane {
@@ -381,6 +416,18 @@ mod tests {
                 name: "Documenti è".into(),
                 path: r"C:\Users\a b\Documents".into(),
             }],
+            choices: Choices {
+                level: 3,
+                recent: true,
+                ..Choices::default()
+            },
+            owns: {
+                let mut owns = Owns::default();
+                let place = Location::Folder(r"D:\Foto  è".into());
+                owns.keep(&place, |o| o.list = Some(true));
+                owns.keep(&Location::Drives, |o| o.order = Some((Column::Size, true)));
+                owns
+            },
             favourites: vec![
                 Favourite {
                     path: r"D:\foto  è\new".encode_utf16().collect(),
@@ -400,11 +447,13 @@ mod tests {
                         pane(r"C:\with  two spaces\è 日本 🎉 "),
                         Pane {
                             place: Location::Drives,
-                            list: true,
-                            level: 3,
-                            order: Order {
-                                by: Column::Date,
-                                descending: true,
+                            look: Look {
+                                list: true,
+                                order: Order {
+                                    by: Column::Date,
+                                    descending: true,
+                                    ..Order::default()
+                                },
                             },
                             widths: Widths([None, Some(133.25), None, Some(61.0), None]),
                         },
@@ -455,8 +504,29 @@ pane list date down - 134 100 76 C:\right
         assert_eq!((tabs.len(), tabs[0].panes.len(), shown), (1, 1, 0));
         let pane = &tabs[0].panes[0];
         assert_eq!(pane.place, Location::Home);
-        assert!(pane.list && pane.order.descending && pane.order.by == Column::Date);
         assert_eq!(pane.widths.0[2], Some(100.0));
+    }
+
+    #[test]
+    fn nothing_looks_different_after_the_update() {
+        let folder = |p: &str| Location::Folder(p.into());
+        let look = |s: &Session, p: &str| {
+            let own = s.owns.of(&folder(p)).unwrap_or_default();
+            own.over(s.choices.look)
+        };
+        let old = format!("{OLD}size 128\n");
+        let s = Session::read(&old);
+        let right = look(&s, r"C:\right");
+        assert!(right.list && right.order.descending && right.order.by == Column::Date);
+        assert_eq!(look(&s, r"C:\never opened"), right);
+        assert_eq!(look(&s, r"C:\left"), Look::default());
+        assert_eq!(grid::ICONS[s.choices.level], 128.0);
+        // Only the first time.
+        let mut s = Session::read(&s.write());
+        assert_eq!((s.owns.len(), look(&s, r"C:\right")), (2, right));
+        s.owns = Owns::default();
+        s.choices.look = Look::default();
+        assert!(Session::read(&s.write()).owns.is_empty());
     }
 
     #[test]

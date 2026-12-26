@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use super::folder::{self, Folder, Loaded, Results};
 use super::render::{self, On, State, glyph};
 use super::{News, Post};
+use file_explorer::choices::Look;
 use file_explorer::field::Field;
 use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
@@ -45,6 +46,8 @@ pub struct Pane {
     pub loading: bool,
     pub message: Option<Message>,
     pub widths: Widths,
+    /// Whether what is being loaded will be a list. What is on screen until then stays as it is.
+    list: bool,
     /// How long reading the folder took, in milliseconds.
     pub took: f64,
     /// While its search box is open.
@@ -216,6 +219,7 @@ impl Pane {
             loading: false,
             message: None,
             widths: Widths::default(),
+            list: false,
             took: 0.0,
             search: None,
             late: Vec::new(),
@@ -225,24 +229,47 @@ impl Pane {
 
     pub fn restore(state: &session::Pane) -> Self {
         let mut pane = Pane::new(Visit::new(state.place.clone()));
-        pane.view.grid.list = state.list;
-        pane.view.grid.level = state.level;
         pane.widths = state.widths;
-        *pane.order.lock().unwrap() = state.order;
+        pane.will_look(state.look);
         pane
     }
 
     pub fn saved(&self) -> session::Pane {
         session::Pane {
             place: self.here().clone(),
-            list: self.view.grid.list,
-            level: self.view.grid.level,
-            // Folders have no order by folder.
-            order: Some(self.order())
-                .filter(|o| o.by != Column::Folder)
-                .unwrap_or_default(),
+            look: Look {
+                list: self.list,
+                // Folders have no order by folder.
+                order: Some(self.order())
+                    .filter(|o| o.by != Column::Folder)
+                    .unwrap_or_default(),
+            },
             widths: self.widths,
         }
+    }
+
+    /// How the place looks that is about to be loaded.
+    pub fn will_look(&mut self, look: Look) {
+        self.list = look.list;
+        let mut order = self.order.lock().unwrap();
+        // Results that are in order by folder stay in it, which only they can be.
+        let by_folder = order.by == Column::Folder && self.shows_results();
+        *order = Order {
+            by: if by_folder { order.by } else { look.order.by },
+            ..look.order
+        };
+    }
+
+    /// Lets what is on screen look different. Returns whether that changed anything but the order, which
+    /// takes a moment.
+    pub fn look_now(&mut self, look: Look, post: &Post) -> bool {
+        self.will_look(look);
+        self.sort_if_needed(post, false);
+        let new = !self.loading && !self.view.grid.cards && self.view.grid.list != look.list;
+        if new {
+            self.view.set_list(look.list);
+        }
+        new
     }
 
     /// A new pane that looks like this one but starts elsewhere.
@@ -378,10 +405,6 @@ impl Pane {
     pub fn arrived(&mut self) {
         let search = self.history.current().search.as_ref();
         self.search = search.map(|s| Search::new(&s.text, true));
-        let mut order = self.order.lock().unwrap();
-        if order.by == Column::Folder && self.search.is_none() {
-            *order = Order::default();
-        }
     }
 
     /// Call before going on to somewhere new. Large results are not kept any further than that.
@@ -483,6 +506,7 @@ impl Pane {
         let visit = self.history.current();
         self.shown = (loaded.generation, visit.location.clone());
         self.view.grid.below = false;
+        self.view.grid.list = self.list;
         self.view
             .show(items, visit.place, visit.selected.as_deref());
         Change::Opened {
@@ -673,6 +697,7 @@ impl Pane {
                 Change::Updated
             }
             How::Typed => {
+                self.view.grid.list = self.list;
                 self.view.show_same(items);
                 Change::Opened { reveal: true }
             }
@@ -713,6 +738,7 @@ impl Pane {
         self.message = None;
         self.shown = (self.generation, self.here().clone());
         self.view.grid.below = self.shows_results();
+        self.view.grid.list = self.list;
         self.view.show(items, place, selected.as_deref());
         Change::Opened {
             reveal: place.is_none(),

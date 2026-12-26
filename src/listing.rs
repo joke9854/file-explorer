@@ -93,10 +93,20 @@ pub enum Column {
     Folder,
 }
 
+/// Where folders are among the files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Dirs {
+    #[default]
+    First,
+    Mixed,
+    Last,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Order {
     pub by: Column,
     pub descending: bool,
+    pub dirs: Dirs,
 }
 
 impl Order {
@@ -110,6 +120,7 @@ impl Order {
                 // The newest and the largest are what people look for.
                 matches!(by, Column::Date | Column::Size)
             },
+            ..self
         }
     }
 }
@@ -429,7 +440,7 @@ impl Listing {
         found
     }
 
-    /// Folders first, whatever the order; equal items are ordered by name, in the way a
+    /// Folders are where `order.dirs` says, whatever the rest; equal items are ordered by name, in the way a
     /// person would expect.
     pub fn sort(&mut self, order: Order, type_names: TypeNames) {
         let mut keys = Vec::with_capacity(self.names.len());
@@ -455,19 +466,23 @@ impl Listing {
                 Column::Size => a.size.cmp(&b.size),
                 Column::Folder => self.origin(a).cmp(self.origin(b)),
             };
-            (a.kind == Kind::File)
-                .cmp(&(b.kind == Kind::File))
-                .then(if order.descending {
-                    chosen.reverse()
-                } else {
-                    chosen
-                })
-                .then_with(|| match order.by {
-                    Column::Name => Ordering::Equal,
-                    _ => by_name(),
-                })
-                // The same name in several folders.
-                .then_with(|| self.origin(a).cmp(self.origin(b)))
+            let folders = (a.kind == Kind::File).cmp(&(b.kind == Kind::File));
+            match order.dirs {
+                Dirs::First => folders,
+                Dirs::Mixed => Ordering::Equal,
+                Dirs::Last => folders.reverse(),
+            }
+            .then(if order.descending {
+                chosen.reverse()
+            } else {
+                chosen
+            })
+            .then_with(|| match order.by {
+                Column::Name => Ordering::Equal,
+                _ => by_name(),
+            })
+            // The same name in several folders.
+            .then_with(|| self.origin(a).cmp(self.origin(b)))
         });
         self.entries = entries;
     }
@@ -642,7 +657,12 @@ mod tests {
     }
 
     fn by(l: &mut Listing, by: Column, descending: bool) -> Vec<String> {
-        l.sort(Order { by, descending }, &mut |ext| match ext {
+        let order = Order {
+            by,
+            descending,
+            ..Order::default()
+        };
+        l.sort(order, &mut |ext| match ext {
             Some(e) if e == w("jpg") || e == w("jpeg") => w("A picture"),
             Some(e) => e.to_vec(),
             None => vec![],
@@ -708,6 +728,24 @@ mod tests {
             ),
         ] {
             assert_eq!(by(&mut l, column, descending), expected, "{column:?}");
+        }
+        for (dirs, expected) in [
+            (
+                Dirs::Mixed,
+                ["new", "none", "b.txt", "c.JPG", "a.jpeg", "old"],
+            ),
+            (
+                Dirs::Last,
+                ["none", "b.txt", "c.JPG", "a.jpeg", "new", "old"],
+            ),
+        ] {
+            let order = Order {
+                by: Date,
+                descending: true,
+                dirs,
+            };
+            l.sort(order, &mut |_| vec![]);
+            assert_eq!(names(&l), expected, "{dirs:?}");
         }
         // Sorting a copy leaves the one on screen alone.
         assert_eq!(shown.name(0), w("b.txt"));

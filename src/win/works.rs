@@ -13,6 +13,7 @@ use windows::core::{HSTRING, w};
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, shell};
+use file_explorer::choices::Owns;
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
@@ -127,7 +128,12 @@ pub struct Works {
     notice: Option<String>,
     /// The number of the operation that the message is about, if it can be undone.
     about: Option<u64>,
+    /// What the folders had of their own before the message on screen, which can bring it back.
+    owns: Option<Owns>,
 }
+
+/// Stands for that in the button of the message. No operation has this number.
+const OWNS: u64 = u64::MAX;
 
 impl Works {
     pub fn can_undo(&self) -> bool {
@@ -204,6 +210,9 @@ impl App {
     /// The button in the message on screen, and the number of the operation it undoes. It is only there while undoing
     /// would be for that one and no other.
     pub fn notice_button(&self) -> Option<(&'static str, u64)> {
+        if self.works.owns.is_some() {
+            return Some((UNDO, OWNS));
+        }
         let about = self.works.about.filter(|_| self.works.notice.is_some())?;
         self.next_undo().is(about).then_some((UNDO, about))
     }
@@ -211,6 +220,11 @@ impl App {
     /// Undoes this operation, or nothing.
     pub fn undo_only(&mut self, id: u64) {
         if self.notice_button().is_some_and(|b| b.1 == id) {
+            if let Some(owns) = self.works.owns.take() {
+                self.owns = owns;
+                self.notice_ends();
+                return self.follow_choices();
+            }
             self.notice_ends();
             self.undo(false);
         } else {
@@ -228,15 +242,21 @@ impl App {
             self.appears(Fresh::Notice);
         }
         self.works.notice = Some(text.into());
-        self.works.about = None;
+        (self.works.about, self.works.owns) = (None, None);
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };
         self.redraw();
+    }
+
+    /// Tells that folders gave up what they had of their own, with a button that undoes it.
+    pub fn notify_owns(&mut self, text: &str, before: Owns) {
+        self.notify(text);
+        self.works.owns = Some(before);
     }
 
     pub fn notice_ends(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_NOTICE) };
         self.works.notice = None;
-        self.works.about = None;
+        (self.works.about, self.works.owns) = (None, None);
         self.redraw();
     }
 

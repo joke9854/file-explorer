@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod cache;
+pub mod choices;
 pub mod crash;
 pub mod favourites;
 pub mod field;

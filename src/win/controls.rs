@@ -16,7 +16,7 @@ use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
 use file_explorer::favourites;
 use file_explorer::format;
 use file_explorer::grid::Rect;
-use file_explorer::listing::{self, Column, Kind, Location, Order};
+use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
 use file_explorer::sidebar::Spot;
 use file_explorer::tabs::{Part, Strip};
@@ -566,6 +566,13 @@ impl App {
             let on = order.is_some_and(|o| o.descending == down);
             rows.push(Row::new(Act::Descending(down), text, "").checked(on));
         }
+        rows.push(Row::Line);
+        for (dirs, text) in DIRS {
+            let on = pane.order().dirs == dirs;
+            rows.push(Row::new(Act::Folders(dirs), text, "").checked(on));
+        }
+        rows.push(Row::Line);
+        rows.push(Row::new(Act::LikeAll, LIKE_ALL, "").only_if(self.has_own()));
         rows
     }
 
@@ -663,7 +670,9 @@ impl App {
         let (was, now) = (self.controls.menu_for.take(), self.about());
         let same = was.is_some_and(|was| match act {
             Act::Favourite => was == now,
-            Act::NewFolder | Act::SelectAll => was.place == now.place && was.results == now.results,
+            Act::NewFolder | Act::SelectAll | Act::LikeAll => {
+                was.place == now.place && was.results == now.results
+            }
             _ => true,
         });
         if !same {
@@ -674,12 +683,15 @@ impl App {
             let pane = &mut app.tabs.now.panes[p];
             let order = change(pane.order());
             pane.sort_as(order, &app.post);
+            app.keep_order(p);
             app.redraw();
         };
         match act {
             Act::NewFolder => self.new_folder(),
             Act::SortBy(by) => sort(self, &|o| if o.by == by { o } else { o.click(by) }),
             Act::Descending(descending) => sort(self, &|o| Order { descending, ..o }),
+            Act::Folders(dirs) => self.keep_dirs(p, dirs),
+            Act::LikeAll => self.follow_settings(),
             Act::Favourite => self.pin_chosen(),
             Act::SelectAll => self.select_all(),
             Act::Refresh => self.refresh(),
@@ -946,11 +958,8 @@ impl App {
     // The size of pictures --------------------------------------------------
 
     pub fn set_level(&mut self, level: usize) {
-        let p = self.tabs.now.active;
-        if self.tabs.now.panes[p].view.set_level(level) {
-            self.measure_selection(p);
-            self.rehover();
-            self.redraw();
+        if !self.tabs.now.pane().view.grid.list {
+            self.choose(|c| c.level = level);
         }
     }
 
@@ -1130,6 +1139,12 @@ const SEARCH_HINT: &str = "Search {}";
 const READING: &str = "Reading the folder";
 const UPWARDS: &str = "A to Z, small to large";
 const DOWNWARDS: &str = "Z to A, large to small";
+const DIRS: [(Dirs, &str); 3] = [
+    (Dirs::First, "Folders first"),
+    (Dirs::Mixed, "Mixed"),
+    (Dirs::Last, "Files first"),
+];
+const LIKE_ALL: &str = "Use the order and view from settings";
 const PIN: &str = "Add to favourites";
 const UNPIN: &str = "Remove from favourites";
 const LAST_TABS: &str = "Start with the tabs from last time";
