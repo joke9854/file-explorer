@@ -501,6 +501,7 @@ What 0.8.1 is about, agreed on 26 December 2026. The person changed the model fo
 
 - **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.2,
   the page "Right-click menu", folder sizes and tags later. "Same as Windows" is the first choice for the theme and stays the default.
+  The row "File name endings" of the model is not built either and still to come; in which version is open.
 - **Order and view for each folder:** what a folder has of its own is kept in the settings file, with a fixed limit, the ones not opened for longest go first.
 - **Frosted themes must not cost anything while scrolling.** No blur for each frame: the wallpaper becomes one very small, already blurred picture, made by a worker when the wallpaper, the screen
   or the theme changes, and is only stretched when drawn. The wallpaper is a file like any other, so it is opened by the helper with few rights. Every frame is compared with that of the plain dark theme.
