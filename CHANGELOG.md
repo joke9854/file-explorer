@@ -20,6 +20,7 @@ The code in brackets is the commit it was built from.
 - Thumbnails that Windows has already no longer wait for new ones that are still being made.
 - New thumbnails of photos are made several at a time, without a loss of sharpness.
 - PDF files show their first page as a thumbnail, also when no program on the PC does that.
+- A path that is being typed is no longer thrown away when a USB stick is put in or taken out meanwhile.
 - A key pressed right after Del is no longer lost while Windows starts to delete, except in the first hundredths of a second. Typing on
   while the progress window of Windows comes up no longer pauses the copying.
 

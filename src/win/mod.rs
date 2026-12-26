@@ -2055,6 +2055,8 @@ impl App {
     }
 
     fn refresh_where(&mut self, which: impl Fn(&Pane) -> bool) {
+        // This can happen at any time, such as when a drive is put in, and must not throw away a path that is being typed.
+        let edit = self.edit.take();
         for p in 0..self.tabs.now.panes.len() {
             if which(&self.tabs.now.panes[p]) {
                 self.tabs.now.panes[p].remember();
@@ -2062,6 +2064,7 @@ impl App {
                 self.load(p);
             }
         }
+        self.edit = edit;
     }
 
     fn open_selected(&mut self) {

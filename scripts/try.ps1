@@ -636,6 +636,18 @@ Send '^g'
 Start-Sleep 1
 Shot 'favourites-list'
 Send '^g'
+# A drive that comes or goes while a path is being typed leaves it alone.
+Send '%{HOME}'
+Expect 'Home' 'home before typing a path'
+Set-Clipboard $names
+Send '^l'
+subst Y: (Get-Item "$root/target folder").FullName
+Start-Sleep 1
+Send '^v'
+subst Y: /D
+Start-Sleep 1
+Send '{ENTER}'
+Expect 'names' 'a drive that comes and one that goes do not end typing a path'
 # One on a drive that is taken away, and one that is deleted.
 subst X: (Get-Item "$root/target folder").FullName
 GoTo 'X:\' 'X:'
