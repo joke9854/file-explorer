@@ -10,7 +10,10 @@ function New-Folder($name) { (New-Item -ItemType Directory "$root/$name").FullNa
 $said = [Collections.Generic.List[string]]::new()
 
 # Where no photos are, it is not needed.
-Open-On $names 48
+$plain = New-Folder 'without photos'
+foreach ($n in 'one.txt', 'two.docx', 'three.exe') { "$n" | Set-Content "$plain/$n" }
+Open-On $plain 48
+Start-Sleep 1
 Send '%{HOME}'
 Start-Sleep 2
 Check (@(Others 'photo-helper').Count -eq 0) 'an ordinary start does not start the process for photos'
