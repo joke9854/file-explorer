@@ -547,64 +547,87 @@ foreach ($n in 1..15000) { [IO.File]::WriteAllText("$many\file $n.txt", "number 
 $manyBefore = Look $many
 
 # The button in a message is for what the message says, and never for something newer.
+$some = "$root\some"
+New-Item -ItemType Directory $some, "$other\crowd" | Out-Null
+foreach ($k in 1..3000) { [IO.File]::WriteAllText("$some\file $k.txt", "number $k") }
+foreach ($k in 1..1000) { [IO.File]::WriteAllText("$other\crowd\file $k.txt", "number $k") }
+$someBefore = Look $some
+Start-Sleep 1
 $otherBefore = Look $other
 $notice = 932, 628
-function Delete-Spared($keys) {
+function Delete-One($name) {
     In $other
-    Send 'spared'
-    Send $keys
-    Until { -not (Test-Path "$other\spared.txt") } "deleted, with $keys"
+    Send $name
+    Send '{DEL}'
+    Until { -not (Test-Path "$other\$name*") } "deleted: $name"
 }
-Delete-Spared '{DEL}'
+Delete-One 'spared'
 Start-Sleep 1
 Shot 'files-message'
 Click $notice[0] $notice[1]
 Same $other $otherBefore 'the button in the message undoes it'
 Start-Sleep 1
-[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
-# For now: what happens to a copy that is asked for right after a deletion.
-foreach ($keys in '{DEL}^v', '{DEL}', '{DEL}^v', '{DEL}^v') {
-    $n++
-    In $other
-    Send 'spared'
-    $pulse.at = [DateTime]::UtcNow
-    [Windows.Forms.SendKeys]::SendWait($keys)
-    if ($keys -eq '{DEL}') { Start-Sleep -Milliseconds 15; [Windows.Forms.SendKeys]::SendWait('^v') }
-    foreach ($i in 1..8) {
-        $front = [Native.Mouse]::GetForegroundWindow()
-        "try $n, picture ${i}: gone $(-not (Test-Path "$other\spared.txt")), copying $(Test-Path "$other\many"), front $($front -eq (Window)), enabled $([Native.Mouse]::IsWindowEnabled((Window)))"
-        Shot "why-$n-$i"
-        Start-Sleep -Milliseconds 150
-    }
-    if (Test-Path "$other\many") { Until { @(Get-ChildItem "$other\many" -Name).Count -eq 15000 } 'copied' 60; Start-Sleep 5; Send '^z'; Until { -not (Test-Path "$other\many") } 'copy undone' 60 }
-    Start-Sleep 2
-    Send '^z'
-    Start-Sleep 3
-    "try ${n}: as before $((Look $other) -eq $otherBefore)"
-}
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($some))
 # The copy waits already when the message comes, or it starts while the message is there.
 foreach ($way in 'waits', 'comes later') {
-    if ($way -eq 'waits') { Delete-Spared '{DEL}^v' } else { Delete-Spared '{DEL}'; Start-Sleep 1; Send '^v' }
-    Until { Test-Path "$other\many\*" } "the copy goes on ($way)"
+    if ($way -eq 'waits') {
+        In $other
+        Send 'crowd'
+        # With the mouse, since a window of Windows may be in front for a moment and get the keys.
+        Point 191 97
+        [Windows.Forms.SendKeys]::SendWait('{DEL}')
+        Button 2; Button 4
+        Start-Sleep -Milliseconds 200
+        Shot 'files-message-before'
+        $gone = "$other\crowd"
+    } else {
+        Delete-One 'spared'
+        Start-Sleep 1
+        Send '^v'
+        $gone = "$other\spared.txt"
+    }
+    Until { Test-Path "$other\some\*" } "the copy goes on ($way)"
+    Check (-not (Test-Path $gone)) "after the deletion ($way)"
     Shot "files-message-old-$($way -replace ' ', '-')"
     Click $notice[0] $notice[1]
-    Check (@(Get-ChildItem "$other\many" -Name).Count -lt 15000) "the click came while it was copied ($way)"
+    $so = @(Get-ChildItem "$other\some" -Name).Count
+    Check ($so -lt 3000) "the click came while it was copied ($way): $so of 3000"
     Shot "files-message-clicked-$($way -replace ' ', '-')"
-    Until { @(Get-ChildItem "$other\many" -Name).Count -eq 15000 } "all is copied ($way)" 60
+    Until { @(Get-ChildItem "$other\some" -Name).Count -eq 3000 } "all is copied ($way)" 60
     # If the click had been taken for the copy, it would be undone now.
     Start-Sleep 5
-    Check ((Look "$other\many") -eq $manyBefore) "the click did not undo the copy ($way)"
-    Check (-not (Test-Path "$other\spared.txt")) "nor anything else ($way)"
+    Check ((Look "$other\some") -eq $someBefore) "the click did not undo the copy ($way)"
+    Check (-not (Test-Path $gone)) "nor anything else ($way)"
     In $other
     Send '^z'
-    Until { -not (Test-Path "$other\many") } "Ctrl+Z undoes the copy ($way)" 60
-    Start-Sleep 2
+    Until { -not (Test-Path "$other\some") } "Ctrl+Z undoes the copy ($way)" 60
+    # The folder is gone well before the program is told that this is done.
+    Start-Sleep 8
     Send '^z'
     Same $other $otherBefore "and then the deletion ($way)"
+    Start-Sleep 3
+}
+# How long after a deletion keys go to a window of Windows instead of ours.
+foreach ($wait in 0, 50, 100, 200, 400) {
+    In $other
+    Send 'spared'
+    [Windows.Forms.SendKeys]::SendWait('{DEL}')
+    Start-Sleep -Milliseconds $wait
+    $front = [Native.Mouse]::GetForegroundWindow()
+    $kind = [Text.StringBuilder]::new(100)
+    [Native.Kind]::GetClassNameW($front, $kind, 100) | Out-Null
+    [Windows.Forms.SendKeys]::SendWait('named')
+    Start-Sleep 1
+    Send '^c'
+    $list = [Windows.Forms.Clipboard]::GetFileDropList()
+    "$wait ms after Del: in front is $(if ($front -eq (Window)) { 'our window' } else { "'$kind'" }), and the keys chose: $($list | Split-Path -Leaf)"
+    Start-Sleep 1
+    Send '^z'
+    Same $other $otherBefore "as before ($wait ms)"
     Start-Sleep 1
 }
 # The message goes while the mouse button is down, and right before a click.
-Delete-Spared '{DEL}'
+Delete-One 'spared'
 Point $notice[0] $notice[1]
 Start-Sleep 6
 Button 2
@@ -643,6 +666,7 @@ Check ((@(Get-ChildItem $root -Name) -join ',') -eq $rootBefore) 'the button del
 Same $other $otherBefore 'nor where it was pressed'
 Send '%{LEFT}'
 Expect 'other' 'back again'
+Remove-Item "$other\crowd" -Recurse
 
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
 In $other

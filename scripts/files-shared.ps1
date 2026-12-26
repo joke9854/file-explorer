@@ -14,6 +14,8 @@ Add-Type -Namespace Native -Name Under -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool GetCursorPos(out long place);
 [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(long place);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);'
+Add-Type -Namespace Native -Name Kind -MemberDefinition '
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder text, int most);'
 # Beside the window lies the console in which GitHub runs this job, and a click there stops all of it.
 function Button($flag) {
     if ($flag -in 2, 8, 0x20) {
