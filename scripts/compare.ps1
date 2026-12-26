@@ -79,7 +79,7 @@ if ($message -match '\[compare photos (\d+)') {
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`"" ; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
+$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 $found = @{}
 foreach ($turn in 0..12) {
     # Another one goes first each time, since the place in the row matters too.

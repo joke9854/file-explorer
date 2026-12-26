@@ -503,6 +503,13 @@ How 0.8.0 is built:
 - **How many things are in a folder** is counted by one worker (`win/counts.rs`): the last question first, only on drives of this computer, at most 100,000, and never while the window waits for it.
 - The preview shows a picture first and what is known below it. Text and pages come last, because they take all the room that is left.
 - Words may become 40% longer: buttons then lose their words, menus get wider, and hints get more lines. Tried on 25 December 2026 by lengthening every text.
+- **Measured against 0.7.4** (1e852df) in turns on one GitHub machine, which has no graphics card, with 50,000 files. The start takes as long as before (78 ms), and memory is slightly lower (grid 13.6 to
+  13.4 MB, list 14.7 to 14.2 MB, Home 6.5 to 6.0 MB). A frame took 0.25 ms more, all of it for the icons of the bars and the sidebar, which were laid out anew
+  each time; now that is done once. Scrolling through photos in tiles of 72 takes 25.6 instead of 20.5 MB at most, because a picture may now fill the width of its tile and is
+  1.5 times as large. Leaving the folder gives it back.
+- **About one frame in 480 waits for the screen while it is sent** (`EndDraw`), for 15 ms, which 0.7.4 did not do there. No more refreshes are missed than before (about 120 of 720 in both on that machine).
+  It takes the sidebar and the bars together, but neither rounded shapes nor icons are the reason, and the reason is not known. Whether it happens with a graphics card is not known either.
+  `compare.ps1` counts such frames and the missed refreshes in both versions.
 
 Agreed with the person on 24 December 2026, besides what the table says:
 
