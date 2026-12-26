@@ -105,7 +105,7 @@ fn ask(path: &Path, size: u32) -> Answer {
     let number = {
         let mut state = STATE.lock().unwrap();
         // For measuring what this process is good for.
-        let unused = std::env::var_os("FILE_EXPLORER_TEST_NO_PHOTOS").is_some();
+        let unused = std::env::var_os("FILE_EXPLORER_TEST_NO_PHOTOS").is_some_and(|v| v == "1");
         if state.off || unused {
             return Answer::Failed;
         }

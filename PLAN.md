@@ -531,6 +531,14 @@ How 0.8.1 is built:
   PDF as its thumbnail, only when no program is registered for that.
 - **Recent files** (`win/recent.rs`) are the newest 40 shortcuts that Windows keeps. Only files on drives of this PC are shown, 8 at most, and nothing is looked at while the choice is off, as at first.
 - **Stored thumbnails first:** four workers for each drive look into Windows' store, and at most three of them make what is missing (`stages.rs`).
+- **New thumbnails of photos in a process of their own** (`win/photos.rs`). Windows' own process makes thumbnails one after the other, whoever asks and however many are asked for at a time. So ours asks the
+  same store of Windows to make them inside itself (`WTS_EXTRACTINPROC`), four at a time. The pictures are exactly those that Windows makes, and they land in its store like all others. Only for jpg, png, gif, tif
+  and bmp, only while Windows' own maker is the one registered for them, and only on drives of this PC. It may use 256 MB, may not start other programs, and ends after 20 seconds without work. A file that takes more
+  than 5 seconds is given up, and after three bad ends within a minute the usual way through Windows is used until the next start. Before a drive is let go it gets half a second to finish.
+- The trial before that, on a GitHub machine with 4 processors and photos of 12 megapixels: Windows' own process 32 a second, whether asked for 3 or 8 at a time; ours with two threads 57, with four 80,
+  with eight 80. A reader of our own reached 98, but its pictures differ from those of Windows. About 40 such processes ended in the middle of their work left no damaged picture in the store.
+- **Typing while Windows' progress window comes up** pressed "Pause" there with Space. Keys that follow each other within half a second now stay out of that window during its first three seconds
+  (`guard` in `progress.rs`). After its end our window is brought to the front, because Windows does not always choose it.
 
 How 0.8.0 is built:
 

@@ -3446,7 +3446,7 @@ impl App {
             // The first frame does not know yet which types have thumbnails.
             let known = photos.screens.len() > 1 || waited > Duration::from_millis(100);
             // For comparing how long stored ones take among others that have to be made.
-            let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some() {
+            let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some_and(|v| v == "1") {
                 photos.most = photos.most.max(missing.1);
                 photos.most / 2
             } else {

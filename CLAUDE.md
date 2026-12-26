@@ -83,6 +83,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - A typical frame says nothing about single slow ones. Look at "late" in the measurements as well.
 - While Windows changes files, it brings its own window to the front, a quarter of a second or more before it can be seen, and it would get the keys. `keep_keys` in `progress.rs` takes the front back.
   About 15 ms remain in which a key can still be lost, so tests that send keys at once after Del can fail by chance.
+- When the progress window can be seen, Space presses "Pause" in it. `guard` in `progress.rs` keeps out what belongs to typing that began in our window.
+- `SHCreateItemFromParsingName` refuses paths with forward slashes.
 - After undoing, the files are where they were well before the program is told so. A second Ctrl+Z before that is refused.
 - GitHub machines have no sound device and no graphics card. `FILE_EXPLORER_TEST_CARD=1` tries the way of videos with a card.
 - `IFileOperation` often says that all went well after Cancel, and tells of a folder it stopped in the middle of as done. Look at what is where afterwards.

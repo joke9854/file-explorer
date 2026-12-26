@@ -14,7 +14,7 @@ $new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len
 # An older one also has to know when half of the thumbnails on a screen are there, as `bench_photos` does.
 if ($new -notmatch 'FILE_EXPLORER_TEST_HALF') {
     $new = $new.Replace('(missing.1 == 0 && known)', '({ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed}; static M: AtomicUsize = AtomicUsize::new(0);
-        let most = M.fetch_max(missing.1, Relaxed).max(missing.1); let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some() { most / 2 } else { 0 };
+        let most = M.fetch_max(missing.1, Relaxed).max(missing.1); let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some_and(|v| v == "1") { most / 2 } else { 0 };
         let good = missing.1 <= left && known; if good { M.store(0, Relaxed); } good })')
 }
 Set-Content $source $new -NoNewline
@@ -61,17 +61,18 @@ if ($message -match '\[compare photos (\d+)') {
                         foreach ($n in 1..300) { [IO.File]::Copy($base[$n % $base.Count].FullName, "$own/IMG_$n.jpg") }
                     }
                     if ($time -eq 'half') { foreach ($n in 1..300) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$n.jpg").FullName, 256) | Out-Null } } }
-                    $env:FILE_EXPLORER_TEST_HALF = if ($time -eq 'half') { 1 }
+                    # Newer versions of PowerShell do not take a variable away that is set to nothing.
+                    Remove-Item env:FILE_EXPLORER_TEST_HALF, env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
+                    if ($time -eq 'half') { $env:FILE_EXPLORER_TEST_HALF = 1 }
                     "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
                     $file = "$PWD/out/turn.txt"
-                    $env:FILE_EXPLORER_TEST_NO_PHOTOS = if ($name -like '*alone') { 1 }
+                    if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
                     $p = Start-Process $programs[$name] "--bench `"$file`" --photos --settings `"$folder/photos.txt`"" -PassThru
                     if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "$name did not finish" }
-                    $env:FILE_EXPLORER_TEST_HALF = $env:FILE_EXPLORER_TEST_NO_PHOTOS = $null
                     $text = Get-Content $file -Raw
                     $numbers = [ordered]@{
                         'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
-                        'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: giving'
+                        'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: (?:giving|memory of)'
                     }
                     if ($text -match 'makes new ones: ([\d.]+)') { "$name, ${time}: the process for photos took $($Matches[1]) MB at most" }
                     foreach ($what in $numbers.Keys) {

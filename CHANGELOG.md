@@ -18,8 +18,10 @@ The code in brackets is the commit it was built from.
 - Hidden files look faded while they are shown.
 - The details of a file also tell the dimensions of a picture and the length of a video or sound, and the thumbnail of a video shows its length.
 - Thumbnails that Windows has already no longer wait for new ones that are still being made.
+- New thumbnails of photos are made several at a time, without a loss of sharpness.
 - PDF files show their first page as a thumbnail, also when no program on the PC does that.
-- A key pressed right after Del is no longer lost while Windows starts to delete, except in the first hundredths of a second.
+- A key pressed right after Del is no longer lost while Windows starts to delete, except in the first hundredths of a second. Typing on
+  while the progress window of Windows comes up no longer pauses the copying.
 
 ## 0.8.0 (c8e4a79): the new look
 
