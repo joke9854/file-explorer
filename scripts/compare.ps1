@@ -28,13 +28,13 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', $(if ($older) { 'before that' } else { 'before again' }), 'now again') {
+foreach ($name in @('before', 'now', 'before again', 'now again') + @(if ($older) { 'before that' })) {
     $from = if ($name -eq 'before that') { 'older/target' } elseif ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
     Copy-Item "$from/release/file-explorer.exe" $programs[$name]
 }
-$names = @($programs.Keys)
+$names = @('before', 'now', 'before again', 'now again')
 function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
 if ($message -match '\[compare photos (opening )?(\d+)') {
     $size = $Matches[2]
@@ -56,8 +56,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Once without the process that makes several at a time, which shows what comes from that.
     $programs['now, Windows alone'] = $programs['now again']
-    $programs.Remove('now again')
-    $names = @($programs.Keys)
+    $names = @('before', 'now', 'before again', 'now, Windows alone')
     # Each has a square in the middle that nothing else on the screen looks like, so that thumbnails can be counted from outside,
     # the same way for every version. What `--bench` tells about photos says nothing here: it goes through the whole folder first.
     foreach ($file in $base) {
@@ -203,10 +202,13 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     $lines = foreach ($what in $found.Keys) { "${what}: " + (($names | Where-Object { $found[$what][$_] } | ForEach-Object { "$_ $(Middle $found[$what][$_])" }) -join ', ') }
     "::notice title=Photos in tiles of $size compared with $other, middle of 5 turns, in ms and MB::$($lines -join '%0A')"
     foreach ($what in $found.Keys) { foreach ($name in $names) { "all of $size, $what|${name}: $($found[$what][$name] -join ' ')" } }
-    Remove-Item $folder -Recurse -Force
-    Remove-Item out/turn.txt
-    exit 0
+    Remove-Item "$folder/*" -Recurse -Force
+    Remove-Item out/turn.txt -ErrorAction Ignore
+    Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
+    # Both in one run: [compare photos opening 72 <commit>] [compare <commit>].
+    if ($message -notmatch '\[compare( [0-9a-f]{40}){0,2}\]') { exit 0 }
 }
+$names = @('before', 'now', $(if ($older) { 'before that' } else { 'before again' }), 'now again')
 1..50000 | ForEach-Object { [IO.File]::Create("$folder/file number $_ with a fairly long name.txt").Dispose() }
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
@@ -226,7 +228,7 @@ $scenes = [ordered]@{
     '50000 files, now frosted' = "--settings `"$PWD/out/frosted.txt`" `"$folder`""
 }
 $found = @{}
-foreach ($turn in 0..12) {
+foreach ($turn in 0..8) {
     # Another one goes first each time, since the place in the row matters too.
     foreach ($place in 0..3) {
         $name = $names[($turn + $place) % 4]
@@ -249,6 +251,8 @@ foreach ($turn in 0..12) {
                     $found["$scene|$($Matches[1])$what|$name"] += , [double]$Matches[3]
                 }
                 if ($line -match ': the slowest: ') { "$scene, ${name}, $line" }
+                # Should this be stopped before the end, something is known at least.
+                if ($line -match '^start to first picture: ([\d.]+)') { "$turn $scene, ${name}: $($Matches[1])" }
                 if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: time between frames|\w+: memory): ([\d.]+)') {
                     $found["$scene|$($Matches[1])|$name"] += , [double]$Matches[2]
                 }
@@ -260,7 +264,7 @@ foreach ($scene in $scenes.Keys) {
     $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: the slowest frame', 'list: the slowest frame', 'grid: slow to draw', 'list: slow to draw', 'grid: refreshes missed', 'list: refreshes missed', 'grid: time between frames', 'list: time between frames', 'grid: memory', 'list: memory') {
         "${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$scene|$what|$_"])" }) -join ', ')
     }
-    "::notice title=Compared with $other, middle of 12 turns, $scene, in ms and MB::$($lines -join '%0A')"
+    "::notice title=Compared with $other, middle of 8 turns, $scene, in ms and MB::$($lines -join '%0A')"
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force

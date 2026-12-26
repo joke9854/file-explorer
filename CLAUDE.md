@@ -67,7 +67,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   with one of them twice to see what is chance (reading a folder has differed by 60 ms for no reason).
   `scripts/compare.ps1` does that against `main` when a commit message contains `[compare]`, or against
   another version with `[compare <commit>]`, written in full, or two with `[compare <commit> <older commit>]`. `[compare photos 72 <commit>]` compares
-  thumbnails in tiles of 72, and `[compare photos opening 72 <commit>]` opening a folder of new photos and going to its end.
+  thumbnails in tiles of 72, and `[compare photos opening 72 <commit>]` opening a folder of new photos and going to its end. One of the photos and one without can be in the same message.
 - Windows keeps thumbnails of 48, 96, 256 and 768 pixels and gives the next larger one. Tiles of 128 have always got
   those of 256, so measure tiles of 72 as well.
 - The list of a folder tells the times of folders in it late. Tests that compare times must ask each folder itself.

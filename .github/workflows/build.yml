@@ -17,8 +17,8 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    # Usually 6 minutes, but some of these machines are five times slower.
-    timeout-minutes: 45
+    # Usually 25 minutes, and with all comparisons an hour. Some of these machines are much slower.
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[compare') && 100 || 45 }}
     steps:
       - uses: actions/checkout@v7
       - run: cargo fmt --check
