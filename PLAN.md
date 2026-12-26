@@ -512,6 +512,8 @@ How 0.8.0 is built:
 - **In the list, about one frame in 240 waits while it is sent** (`EndDraw`), for 15 ms or a multiple, in every run. 0.7.4 never did that there. It needs the sidebar and the bars together; neither
   rounded shapes nor icons are the reason, and the reason is not known. Slightly more refreshes are missed as well: of 240, on average 14.1 instead of 10.7 on Home,
   18.5 instead of 14.3 in a list of 50,000 files, and no clear difference in their grid. Whether any of it happens with a graphics card is not known.
+  Over 1,440 frames it comes every 420 or so, in the grid as well, and 0.7.4 has none in the same time. Such a frame costs the processor hardly more than others, so it only waits.
+  A `Flush` between the files and the bars changes nothing.
   `compare.ps1` counts such frames and the missed refreshes in both versions.
 
 Agreed with the person on 24 December 2026, besides what the table says:

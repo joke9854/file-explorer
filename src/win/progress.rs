@@ -87,29 +87,25 @@ pub fn keep_keys(ours: HWND) {
     }
 }
 
-/// From now on, a window of Windows that comes into view gets the front from ours, as it would have had it.
+/// From now on, a window of Windows that comes into view gets the front from ours. It asks for that a moment before it
+/// can be seen, so `keep_keys` may just have taken it away, and a question would not get the keys.
 pub fn let_questions_come() {
     static ONCE: Once = Once::new();
-    // For now, to see what Windows does by itself.
-    if std::env::var_os("FILE_EXPLORER_TRY").is_none_or(|v| v != "plain") {
-        ONCE.call_once(watch);
-    }
-}
-
-fn watch() {
-    let what = EVENT_OBJECT_SHOW;
-    let process = unsafe { GetCurrentProcessId() };
-    unsafe {
-        SetWinEventHook(
-            what,
-            what,
-            None,
-            Some(shown),
-            process,
-            0,
-            WINEVENT_OUTOFCONTEXT,
-        )
-    };
+    ONCE.call_once(|| {
+        let what = EVENT_OBJECT_SHOW;
+        let process = unsafe { GetCurrentProcessId() };
+        unsafe {
+            SetWinEventHook(
+                what,
+                what,
+                None,
+                Some(shown),
+                process,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+    });
 }
 
 unsafe extern "system" fn shown(

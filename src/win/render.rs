@@ -336,9 +336,6 @@ pub struct Renderer {
     pub wants: Vec<Want>,
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
-    /// For now, to find out why some frames are slow: what to try, and what the last frame cost the processor.
-    attempt: String,
-    pub cycles: u64,
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
     laid_out: RefCell<HashMap<(u16, Size), Option<IDWriteTextLayout>>>,
     /// How far the text in the path bar and in the search is scrolled.
@@ -546,8 +543,6 @@ impl Renderer {
                 wants: Vec::new(),
                 took: [0.0; 3],
                 laid_out: Default::default(),
-                attempt: std::env::var("FILE_EXPLORER_TRY").unwrap_or_default(),
-                cycles: 0,
                 edit_scroll: [0.0; 2],
                 state_buttons: [None; 2],
                 notice_places: None,
@@ -1230,15 +1225,6 @@ impl Renderer {
     pub fn draw(&mut self, scene: &Scene) -> Result<()> {
         let started = Instant::now();
         let ms = || started.elapsed().as_secs_f64() * 1000.0;
-        let cycles = || {
-            use windows::Win32::System::{Threading, WindowsProgramming};
-            let mut n = 0;
-            let _ = unsafe {
-                WindowsProgramming::QueryThreadCycleTime(Threading::GetCurrentThread(), &mut n)
-            };
-            n
-        };
-        let before = cycles();
         unsafe {
             self.context.BeginDraw();
             self.context.Clear(Some(&color(self.theme.ground)));
@@ -1255,9 +1241,6 @@ impl Renderer {
             }
             self.notice_places = None;
             items = items.and(self.preview(scene));
-            if self.attempt == "flush" {
-                let _ = self.context.Flush(None, None);
-            }
             let files = ms();
             self.sidebar(scene);
             self.status(scene);
@@ -1304,7 +1287,6 @@ impl Renderer {
             let bars = ms();
             self.context.EndDraw(None, None)?;
             self.took = [files, bars - files, ms() - bars];
-            self.cycles = cycles() - before;
             items.and(tip).and(said)
         }
     }

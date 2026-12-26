@@ -546,6 +546,11 @@ New-Item -ItemType Directory $many | Out-Null
 foreach ($n in 1..15000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
 $manyBefore = Look $many
 
+function Asking {
+    $w = [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value)
+    $w -ne 0 -and [Native.Mouse]::IsWindowVisible($w)
+}
+
 # The button in a message is for what the message says, and never for something newer.
 $some = "$root\some"
 New-Item -ItemType Directory $some, "$other\crowd" | Out-Null
@@ -607,25 +612,39 @@ foreach ($way in 'waits', 'comes later') {
     Same $other $otherBefore "and then the deletion ($way)"
     Start-Sleep 3
 }
-# How long after a deletion keys go to a window of Windows instead of ours.
-foreach ($wait in 0, 50, 100, 200, 400) {
+# While Windows deletes, its own window is in front before it can be seen, and must not get the keys.
+foreach ($wait in 50, 100, 150, 200, 300) {
     In $other
     Send 'spared'
     [Windows.Forms.SendKeys]::SendWait('{DEL}')
     Start-Sleep -Milliseconds $wait
-    $front = [Native.Mouse]::GetForegroundWindow()
-    $kind = [Text.StringBuilder]::new(100)
-    [Native.Kind]::GetClassNameW($front, $kind, 100) | Out-Null
     [Windows.Forms.SendKeys]::SendWait('named')
     Start-Sleep 1
     Send '^c'
     $list = [Windows.Forms.Clipboard]::GetFileDropList()
-    "$wait ms after Del: in front is $(if ($front -eq (Window)) { 'our window' } else { "'$kind'" }), and the keys chose: $($list | Split-Path -Leaf)"
+    Check (($list | Split-Path -Leaf) -eq 'named.txt') "keys $wait ms after Del are for our window: $list"
     Start-Sleep 1
     Send '^z'
     Same $other $otherBefore "as before ($wait ms)"
     Start-Sleep 1
 }
+# But what can be seen gets them, above all a question.
+'text of another' | Set-Content "$root\named.txt"
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($some, "$root\named.txt"))
+foreach ($i in 1..3) {
+    In $other
+    Send '^v'
+    Until { (Asking) -and (Test-Path "$other\some\file 3000.txt") } "a question after copying ($i)" 40
+    Start-Sleep 1
+    $front = [Native.Mouse]::GetForegroundWindow()
+    Check ($front -eq [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value)) "it is in front ($i)"
+    Send '{ESC}'
+    Until { -not (Asking) } "and gets the keys ($i)"
+    Start-Sleep 2
+    Remove-Item "$other\some" -Recurse -ErrorAction Ignore
+    Start-Sleep 1
+}
+Same $other $otherBefore 'nothing else was changed'
 # The message goes while the mouse button is down, and right before a click.
 Delete-One 'spared'
 Point $notice[0] $notice[1]
@@ -713,10 +732,6 @@ Check ((Test-Path "$other\spared.txt") -and (Test-Path "$other\undone.txt")) 'wh
 # A drive that is taken away in the middle of moving something to it.
 $crashes = @()
 # Windows' window crashed the program when it got another key after the answer, so all of these are tried.
-function Asking {
-    $w = [Native.Mouse]::FindWindowW('OperationStatusWindow', [NullString]::Value)
-    $w -ne 0 -and [Native.Mouse]::IsWindowVisible($w)
-}
 function StopAsking($way) {
     Check (Asking) "Windows tells that the drive is gone ($way)"
     if ($way -like '*click') {
