@@ -15,7 +15,19 @@ permissions:
   contents: read
 
 jobs:
+  # Thrown away after the trial.
+  trial:
+    if: contains(github.event.head_commit.message, '[trial]')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --release --locked --example trial
+      - shell: pwsh
+        run: ./scripts/trial.ps1
+
   windows:
+    if: ${{ !contains(github.event.head_commit.message, '[trial]') }}
     runs-on: windows-latest
     # Usually 6 minutes, but some of these machines are five times slower.
     timeout-minutes: 45
