@@ -209,6 +209,15 @@ impl Loader {
         self.held = None;
     }
 
+    /// The page has just stopped: the others need not wait for the next picture of the window.
+    pub fn stands_still(&self) {
+        for lane in self.lanes.values() {
+            let (queue, more) = &*lane.shared;
+            queue.lock().unwrap().moving = false;
+            more.notify_all();
+        }
+    }
+
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
     /// While the page moves, only one new thumbnail is made at a time.
     pub fn want(&mut self, wants: Vec<Want>, moving: bool) {

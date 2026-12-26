@@ -2252,6 +2252,7 @@ impl App {
                 let travel = area.items.h - thumb.h;
                 let part = ((y - area.items.y - grab) / travel.max(1.0)) as f64;
                 pane.view.jump(part * pane.view.grid.max_scroll());
+                self.scrolls();
                 self.redraw();
             }
         } else {
@@ -3160,7 +3161,11 @@ impl App {
             let now = system::ticks().0 as f64 / rate;
             self.pace.frame(now, r.shown(), rate, self.period);
         }
-        self.gliding()
+        let more = self.gliding();
+        if !more && let Some(loader) = &self.loader {
+            loader.stands_still();
+        }
+        more
     }
 
     /// Draws the window. Returns false if it could not be shown.
@@ -3320,6 +3325,7 @@ impl App {
             held: self.dragging.scene(),
             measures: &self.measures,
         };
+        let gliding = self.gliding() || self.bench_scrolls();
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);
         };
@@ -3331,7 +3337,8 @@ impl App {
         let covers = std::mem::take(&mut renderer.covers);
         if let Some(loader) = &mut self.loader {
             let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
-            let moving = at.len() == self.scrolled.len() && at != self.scrolled;
+            // Opening a folder or going to its end is no movement: all of them work on that at once.
+            let moving = gliding || self.scrolling && at != self.scrolled;
             self.scrolled = at;
             loader.want(wants, moving);
         }

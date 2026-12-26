@@ -4,7 +4,7 @@
 # thumbnails in tiles of that size, which takes about 15 minutes.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
-$other = if ($message -match '\[compare( photos \d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
+$other = if ($message -match '\[compare( photos (?:opening )?\d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
 $older = if ($message -match '\[compare [0-9a-f]{40} ([0-9a-f]{40})\]') { $Matches[1] }
 function Build-Old($other, $into) {
     git fetch --depth 1 origin $other
@@ -36,8 +36,9 @@ foreach ($name in 'before', 'now', $(if ($older) { 'before that' } else { 'befor
 }
 $names = @($programs.Keys)
 function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
-if ($message -match '\[compare photos (\d+)') {
-    $size = $Matches[1]
+if ($message -match '\[compare photos (opening )?(\d+)') {
+    $size = $Matches[2]
+    $opening = [bool]$Matches[1]
     . ./scripts/scenes.ps1
     Add-Type -Path ./scripts/native.cs
     $jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
@@ -86,7 +87,69 @@ if ($message -match '\[compare photos (\d+)') {
     }
     $found = [ordered]@{}
     function Note($what, $name, $value) { if (-not $found.Contains($what)) { $found[$what] = @{} }; $found[$what][$name] += , [double]$value }
+    # The program is there already. A folder is opened in it, and then its end is shown.
+    if ($opening) {
+        Add-Type -AssemblyName System.Windows.Forms
+        # When the last look was that found less than there is in the end, so whatever was there before does not matter. The first
+        # screen shows 4 rows of 6. Those of the next row cannot be seen, but Windows can be asked whether it has them.
+        function Watch($next) {
+            $seen = [Collections.Generic.List[object]]::new()
+            $left = [Collections.Generic.List[string]]::new([string[]]@($next))
+            $stored = 0
+            $changed = 0
+            while ($clock.ElapsedMilliseconds -lt 15000) {
+                $count = [Screen]::Count(4, 100, 1000, 560, 230, 20, 200)
+                $now = $clock.ElapsedMilliseconds
+                if (-not $seen.Count -or $count -ne $seen[-1][1]) { $changed = $now }
+                $seen.Add(@($now, $count))
+                while ($left.Count -and $null -ne [Thumbnail]::Points($left[0], $false)) { $left.RemoveAt(0); $stored = $clock.ElapsedMilliseconds }
+                if ($count -gt 0 -and -not $left.Count -and $now - [Math]::Max($changed, $stored) -gt 2500) { break }
+                Start-Sleep -Milliseconds 5
+            }
+            $all = $seen[-1][1]
+            if ($all -lt 500) { throw "$name shows no thumbnails: $all" }
+            if ($left.Count) { "Wrong: $name did not make those of the next row: $left" | Out-Host; $stored = 15000 }
+            $late = 0
+            foreach ($i in 0..($seen.Count - 1)) { if ($seen[$i][1] -lt 0.98 * $all) { $late = $i + 1 } }
+            $there = $seen[$late][0]
+            @($there, [Math]::Max($there, $stored))
+        }
+        foreach ($turn in 0..5) {
+            foreach ($place in 0..3) {
+                $name = $names[($turn + $place) % 4]
+                $own = "$folder/$turn $place opening"
+                New-Item -ItemType Directory $own | Out-Null
+                Fill "$own/new" 'new'
+                $inside = (Get-Item "$own/new").FullName
+                $open = {
+                    param($p)
+                    Start-Sleep 3
+                    [Windows.Forms.SendKeys]::SendWait('new')
+                    Start-Sleep 1
+                    if ([Screen]::Count(4, 100, 1000, 560, 230, 20, 200) -gt 0) { throw 'There are photos before the folder is opened' }
+                    $clock = [Diagnostics.Stopwatch]::StartNew()
+                    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                    $first = Watch (25..30 | ForEach-Object { "$inside\IMG_0$_.jpg" })
+                    if ($turn -eq 1) { Save-Screen "opened-$($name -replace '[ ,]+', '-')" }
+                    if ($null -ne [Thumbnail]::Points("$inside\IMG_299.jpg", $false)) { throw 'The end has thumbnails already' }
+                    $clock.Restart()
+                    [Windows.Forms.SendKeys]::SendWait('{END}')
+                    $end = Watch @()
+                    if ($turn -eq 1) { Save-Screen "end-$($name -replace '[ ,]+', '-')" }
+                    $p.CloseMainWindow() | Out-Null
+                    if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "$name did not close" }
+                    if ($turn -eq 0) { return }
+                    Note 'folder opened: the first screen is there after' $name $first[0]
+                    Note 'folder opened: the first screen and the next row are there after' $name $first[1]
+                    Note 'End pressed: that screen is there after' $name $end[0]
+                }
+                Run-For $name $own '' $open
+                Remove-Item $own -Recurse -Force
+            }
+        }
+    }
     foreach ($turn in 0..5) {
+        if ($opening) { break }
         foreach ($place in 0..3) {
             $name = $names[($turn + $place) % 4]
             foreach ($time in 'new', 'half') {
