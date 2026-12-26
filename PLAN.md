@@ -515,8 +515,8 @@ How 0.8.0 is built:
   Over 1,440 frames it comes every 420 or so, in the grid as well, and 0.7.4 has none in the same time. Such a frame costs the processor hardly more than others, so it only waits.
   A `Flush` between the files and the bars changes nothing.
   To look at if the person notices it: what is made anew for each frame and kept until the graphics side is done with it, and whether the distance between slow frames follows the number of draw calls.
-- For the next version, with the fix for keys lost after Del: all four `[files]` jobs, and a test of typing while a visible progress window comes up. A letter, Enter or Space must not press "Cancel" there unseen.
   `compare.ps1` counts such frames and the missed refreshes in both versions.
+- For the next version, with the fix for keys lost after Del: all four `[files]` jobs, and a test of typing while a visible progress window comes up. A letter, Enter or Space must not press "Cancel" there unseen.
 
 Agreed with the person on 24 December 2026, besides what the table says:
 
