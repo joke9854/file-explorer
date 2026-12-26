@@ -564,7 +564,39 @@ foreach ($theme in 'frosted-dark', 'frosted-light') {
     Stop-App "after $theme"
     Check (@((Get-Content $settings) -match '^wallpaper ').Count -eq 1) 'the light is kept for the next start'
 }
-$env:FILE_EXPLORER_TEST_WALLPAPER = $null
+# The one of the model, a very bright one, a very colourful one and one that is nearly white.
+$rect = [Drawing.Rectangle]::new(0, 0, 1920, 1080)
+foreach ($kind in 'bright', 'colourful', 'white') {
+    $wall = [Drawing.Bitmap]::new(1920, 1080)
+    $g = [Drawing.Graphics]::FromImage($wall)
+    $first, $second = switch ($kind) { 'bright' { 'Yellow', 'Aqua' } 'colourful' { 'Red', 'Blue' } 'white' { 'White', 'WhiteSmoke' } }
+    $brush = [Drawing.Drawing2D.LinearGradientBrush]::new($rect, [Drawing.Color]::FromName($first), [Drawing.Color]::FromName($second), 30)
+    $g.FillRectangle($brush, $rect)
+    if ($kind -eq 'colourful') {
+        $i = 0
+        foreach ($name in 'Lime', 'Magenta', 'Orange', 'Cyan', 'Red', 'Yellow', 'BlueViolet', 'HotPink') {
+            $g.FillEllipse([Drawing.SolidBrush]::new([Drawing.Color]::FromName($name)), 230 * $i - 60, 90 * ($i % 3) + 300 * ($i % 2), 420, 420)
+            $i++
+        }
+    }
+    $g.Dispose()
+    $wall.Save("$root/wall-$kind.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+    $wall.Dispose()
+}
+Copy-Item scripts/wallpaper.jpg "$root/wall-model.jpg"
+foreach ($kind in 'model', 'bright', 'colourful', 'white') {
+    $env:FILE_EXPLORER_TEST_WALLPAPER = (Get-Item "$root/wall-$kind.jpg").FullName
+    foreach ($theme in 'frosted-dark', 'frosted-light') {
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`ntheme $theme`n" | Set-Content $settings -NoNewline
+        Start-App "`"$names`""
+        Send 'quart'
+        foreach ($i in 1..60) { if (@(Get-Process file-explorer).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
+        Start-Sleep 1
+        Shot "wall-$kind-$theme"
+        Stop-App "after $theme on $kind"
+    }
+}
+Remove-Item env:FILE_EXPLORER_TEST_WALLPAPER
 $env:FILE_EXPLORER_LOOK = 'dark'
 
 # Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
@@ -1052,7 +1084,7 @@ Stop-App 'after thumbnails'
 Start-Sleep 1
 Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the process for photos ends with the window'
 # When that process crashes or hangs, Windows makes the thumbnails in the usual way.
-foreach ($way in 'photos', 'photos-hang') {
+foreach ($way in 'photos', 'photos-hang', 'photos-full') {
     $new = "$root/new $way"
     New-Item -ItemType Directory $new | Out-Null
     foreach ($n in 'landscape', 'portrait') { Paint "$new/$n.jpg" 2400 1600 $colours[$n] $jpeg }
@@ -1067,6 +1099,7 @@ $env:FILE_EXPLORER_TEST_CRASH = $null
 $text = Get-Content "$root/settings/crashes.txt" -Raw
 $text
 Check ($text -match 'photo helper \|  \| ended with code 0xc0000005' -and $text -notmatch 'landscape|portrait') 'the crash is noted, without names of files'
+Check (@($text -split "`n" -match 'photo helper').Count -le 9) 'and it is not started again and again'
 Remove-Item "$root/settings/crashes.txt"
 # It goes when there is nothing to do.
 $new = "$root/new idle"
@@ -1079,6 +1112,7 @@ Check (@(Others 'photo-helper').Count -eq 0) 'the process for photos ends when t
 Paint "$new/portrait.jpg" 2400 1600 $colours.portrait $jpeg
 Check (Seen $colours.portrait) 'and another one is started for the next'
 Stop-App 'after resting'
+. ./scripts/try-photos.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.

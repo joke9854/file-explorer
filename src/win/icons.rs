@@ -91,7 +91,7 @@ impl Queue {
     fn next(&mut self) -> Option<(Want, bool)> {
         let known =
             |w: &Want| matches!(w, Want::Thumb(t, stamp, _) if self.missing.get(t) == Some(stamp));
-        let i = stages::next(&self.wants, known, self.making < THUMB_MAKERS)?;
+        let i = stages::next(&self.wants, known, self.making < thumb_makers())?;
         let make = known(&self.wants[i]);
         let want = self.wants.remove(i);
         self.making += make as usize;
@@ -144,9 +144,9 @@ type Name = (String, bool);
 /// How long at most a drive is left alone when it turns out to stay.
 const HOLD: Duration = Duration::from_secs(10);
 /// Several at a time, so that a huge or damaged picture does not hold up the others, and as many as `photos` can use.
-const THUMB_MAKERS: usize = photos::THREADS;
-/// One more, so that those Windows has already never wait for new ones.
-const THUMB_WORKERS: usize = THUMB_MAKERS + 1;
+fn thumb_makers() -> usize {
+    photos::threads().max(2)
+}
 /// How many thumbnails are remembered as missing. After that they are looked up again.
 const MOST_MISSING: usize = 2000;
 
@@ -220,7 +220,8 @@ impl Loader {
             lane.want(sorted.remove(name).unwrap_or_default(), &self.post);
         }
         for (name, wants) in sorted {
-            let most = if name.1 { THUMB_WORKERS } else { 1 };
+            // One more, so that thumbnails Windows has already never wait for new ones.
+            let most = if name.1 { thumb_makers() + 1 } else { 1 };
             let new = Lane {
                 shared: Default::default(),
                 idle: true,

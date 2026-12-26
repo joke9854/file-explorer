@@ -72,6 +72,7 @@ if ($message -match '\[compare photos (\d+)') {
                     $text = Get-Content $file -Raw
                     $numbers = [ordered]@{
                         'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
+                        'refreshes missed in the grid meanwhile' = 'grid: (?:late: \d+ frames were slow to draw|time between frames: [\d.]+ ms typical), ([\d.]+)'
                         'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: (?:giving|memory of)'
                     }
                     if ($text -match 'makes new ones: ([\d.]+)') { "$name, ${time}: the process for photos took $($Matches[1]) MB at most" }

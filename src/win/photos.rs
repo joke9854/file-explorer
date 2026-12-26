@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::Debug::*;
 use windows::Win32::System::JobObjects::*;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
 
 use super::preview::link::tie;
 use super::shell::{self, Com};
@@ -31,8 +31,17 @@ use file_explorer::messages::{Message, PhotoAsk, PhotoTell};
 /// The first word on the command line of this process.
 pub const HELPER: &str = "--photo-helper";
 
-/// So many at a time. With 8 it was not faster, on 4 processors.
-pub const THREADS: usize = 4;
+/// So many at a time at most. With 8 it was not faster, on 4 processors.
+const MOST_THREADS: usize = 4;
+
+/// So many at a time here. One processor stays free for the window.
+pub fn threads() -> usize {
+    static THREADS: LazyLock<usize> = LazyLock::new(|| {
+        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+        processors.saturating_sub(1).clamp(1, MOST_THREADS)
+    });
+    *THREADS
+}
 /// The most memory for all of them. A photo that needs more is made by Windows in the usual way.
 const MOST_MEMORY: usize = 256 << 20;
 /// A photo that takes longer is left to Windows, and the process is ended.
@@ -181,7 +190,8 @@ fn start(number: u64) -> Option<Running> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
+        // Scrolling comes first.
+        .creation_flags((CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS).0)
         .spawn()
         .ok()?;
     let to = child.stdin.take()?;
@@ -239,7 +249,7 @@ pub fn run() {
     let (sender, asks) = channel::<PhotoAsk>();
     let (tell, tells) = channel();
     let asks = std::sync::Arc::new(Mutex::new(asks));
-    for _ in 0..THREADS {
+    for _ in 0..threads() {
         let (asks, tell) = (asks.clone(), tell.clone());
         std::thread::spawn(move || work(&asks, &tell));
     }
@@ -266,6 +276,8 @@ pub fn run() {
         match test.as_str() {
             "photos" => std::process::exit(0xC0000005_u32 as i32),
             "photos-hang" => continue,
+            // Takes more than it may.
+            "photos-full" => drop(std::hint::black_box(vec![1u8; MOST_MEMORY + (1 << 20)])),
             _ => {}
         }
         BUSY.fetch_add(1, Ordering::SeqCst);

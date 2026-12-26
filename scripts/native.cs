@@ -25,6 +25,64 @@ public static class Thumbnail
         DeleteObject(bitmap);
         return pixels;
     }
+
+    [ComImport, Guid("091162a4-bc96-411f-aae8-c5122cd03363"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface ISharedBitmap { void GetSharedBitmap(out IntPtr bitmap); }
+
+    [ComImport, Guid("F676C15D-596A-4ce2-8234-33996F445DB1"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IThumbnailCache
+    {
+        [PreserveSig]
+        int GetThumbnail([MarshalAs(UnmanagedType.IUnknown)] object item, uint size, uint how, out ISharedBitmap bitmap, out uint flags, [Out] byte[] id);
+    }
+
+    [DllImport("shell32.dll", EntryPoint = "SHCreateItemFromParsingName", CharSet = CharSet.Unicode, PreserveSig = false)]
+    static extern void Item(string path, IntPtr nothing, [MarshalAs(UnmanagedType.LPStruct)] Guid id, [MarshalAs(UnmanagedType.IUnknown)] out object item);
+
+    [DllImport("gdi32.dll")]
+    static extern int GetObjectW(IntPtr thing, int size, byte[] to);
+
+    [DllImport("gdi32.dll")]
+    static extern int GetBitmapBits(IntPtr bitmap, int size, byte[] to);
+
+    static readonly IThumbnailCache cache = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F")));
+
+    /// The points of a thumbnail, with its width and height in front. Nothing if Windows has not stored it, unless it may make it now.
+    public static byte[] Points(string path, bool make)
+    {
+        object item;
+        Item(path, IntPtr.Zero, new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), out item);
+        ISharedBitmap shared;
+        uint flags;
+        if (cache.GetThumbnail(item, 256, make ? 0u : 1u, out shared, out flags, new byte[16]) < 0 || shared == null) return null;
+        IntPtr bitmap;
+        shared.GetSharedBitmap(out bitmap);
+        var about = new byte[32];
+        GetObjectW(bitmap, about.Length, about);
+        int width = BitConverter.ToInt32(about, 4), height = Math.Abs(BitConverter.ToInt32(about, 8)), row = BitConverter.ToInt32(about, 12);
+        var points = new byte[row * height];
+        GetBitmapBits(bitmap, points.Length, points);
+        Marshal.ReleaseComObject(shared);
+        var all = new byte[8 + points.Length];
+        BitConverter.GetBytes(width).CopyTo(all, 0);
+        BitConverter.GetBytes(height).CopyTo(all, 4);
+        points.CopyTo(all, 8);
+        return all;
+    }
+
+    /// How far apart two thumbnails are at most, from 0 to 255, or 1000 if they are not of the same size. The fourth number of each point is not a colour.
+    public static int Apart(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length) return 1000;
+        int most = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            int apart = Math.Abs(a[i] - b[i]);
+            if (i < 8 && apart > 0) return 1000;
+            if (i >= 8 && i % 4 != 3) most = Math.Max(most, apart);
+        }
+        return most;
+    }
 }
 
 /// How much a process may do: 0x2000 is usual, and with 0x1000 it cannot change files.
