@@ -17,7 +17,7 @@ use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
 use file_explorer::marks::Marks;
-use file_explorer::turns::Turns;
+use file_explorer::turns::{Next, Turns};
 use std::sync::mpsc::{Sender, channel};
 
 /// How long a message stays, in milliseconds.
@@ -37,6 +37,8 @@ const ONE_NAME: &str = "Only one item at a time can be renamed.";
 const TOO_MANY: &str = "At most 15 files can be opened at once.";
 const NOTHING_TO_UNDO: &str = "There is nothing to undo.";
 const NOTHING_TO_REDO: &str = "There is nothing to do again.";
+const CHANGED: &str =
+    "What this was for has changed in that moment, so nothing was done. Please try again.";
 const WAIT: &str = "Something is still being done. This works when that is finished.";
 const WAITS_ONE: &str = "This starts when the operation before it is finished. Esc cancels it.";
 const WAITS_MANY: &str =
@@ -123,21 +125,16 @@ pub struct Works {
     /// The window closes as soon as nothing is running any more.
     closing: bool,
     notice: Option<String>,
-    /// The message is about what `undo` would undo now.
-    undoes: bool,
+    /// The number of the operation that the message is about, if it can be undone.
+    about: Option<u64>,
 }
 
 impl Works {
-    /// What the person is told at the moment. That something waits stays there as long as it does.
     pub fn can_undo(&self) -> bool {
         self.undo.last().is_some()
     }
 
-    /// What can be done about the message on screen.
-    pub fn notice_button(&self) -> Option<&'static str> {
-        (self.notice.is_some() && self.undoes).then_some(UNDO)
-    }
-
+    /// What the person is told at the moment. That something waits stays there as long as it does.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref().or(match self.turns.waiting() {
             0 => None,
@@ -194,12 +191,44 @@ impl Works {
 }
 
 impl App {
+    /// What `undo` would undo now.
+    pub fn next_undo(&self) -> Next {
+        let works = &self.works;
+        Next {
+            first: self.pasting_waits() || works.running.iter().any(|r| r.way != Way::New),
+            going_on: works.running.last().map(|r| r.id),
+            done: works.undo.last().map(|b| b.of),
+        }
+    }
+
+    /// The button in the message on screen, and the number of the operation it undoes. It is only there while undoing
+    /// would be for that one and no other.
+    pub fn notice_button(&self) -> Option<(&'static str, u64)> {
+        let about = self.works.about.filter(|_| self.works.notice.is_some())?;
+        self.next_undo().is(about).then_some((UNDO, about))
+    }
+
+    /// Undoes this operation, or nothing.
+    pub fn undo_only(&mut self, id: u64) {
+        if self.notice_button().is_some_and(|b| b.1 == id) {
+            self.notice_ends();
+            self.undo(false);
+        } else {
+            self.has_changed();
+        }
+    }
+
+    /// A click was for something that is no longer what the person saw.
+    pub fn has_changed(&mut self) {
+        self.notify(CHANGED);
+    }
+
     pub fn notify(&mut self, text: impl Into<String>) {
         if self.works.notice().is_none() {
             self.appears(Fresh::Notice);
         }
         self.works.notice = Some(text.into());
-        self.works.undoes = false;
+        self.works.about = None;
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };
         self.redraw();
     }
@@ -207,6 +236,7 @@ impl App {
     pub fn notice_ends(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_NOTICE) };
         self.works.notice = None;
+        self.works.about = None;
         self.redraw();
     }
 
@@ -359,11 +389,11 @@ impl App {
         if works.running.iter().any(|r| r.way != Way::New) {
             return self.notify(WAIT);
         }
-        let done = works.undo.last().map(|b| b.of);
         let latest = works.running.last().map(|r| r.id);
-        let Some(id) = latest.max(done) else {
+        let Some(id) = self.next_undo().id() else {
             return self.notify(NOTHING_TO_UNDO);
         };
+        let works = &mut self.works;
         if works.turns.waits(id) {
             // It has not begun yet, so this is all it takes.
             self.cancel_waiting();
@@ -548,8 +578,7 @@ impl App {
         let shown = self.renaming_ends(id, message.as_deref(), worked);
         if let Some(message) = message.filter(|_| !shown) {
             self.notify(message);
-            let last = self.works.undo.last();
-            self.works.undoes = running.way == Way::New && last.is_some_and(|b| b.of == id);
+            self.works.about = (running.way == Way::New).then_some(id);
         }
         self.follow(&done.changes);
         let mut names = Vec::new();

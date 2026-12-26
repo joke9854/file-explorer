@@ -296,6 +296,10 @@ struct App {
 
     hover: Option<Hit>,
     pressed: Option<Hit>,
+    /// What that was for, from `click_for`.
+    pressed_for: Option<u64>,
+    /// Where the mouse button went down last, also when that has had its effect.
+    last_down: Option<Hit>,
     pressed_middle: Option<Hit>,
     /// The pane whose scrollbar is dragged, and the distance from the top of its handle to where
     /// it was grabbed.
@@ -594,6 +598,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             receiver,
             hover: None,
             pressed: None,
+            pressed_for: None,
+            last_down: None,
             pressed_middle: None,
             grab: None,
             drag: None,
@@ -989,6 +995,12 @@ impl App {
             WM_MOUSELEAVE => {
                 self.tracking = false;
                 self.set_hover(None);
+                // The button may be let go of outside, which nobody tells us. A later one must not count for this.
+                if self.pressed.is_some_and(|h| self.click_for(h).is_some())
+                    || matches!(self.pressed, Some(Hit::Entry(_) | Hit::NoticeButton(_)))
+                {
+                    self.pressed = None;
+                }
             }
             WM_LBUTTONDOWN => self.mouse_down(point(lp)),
             WM_LBUTTONUP => self.mouse_up(point(lp)),
@@ -1004,14 +1016,22 @@ impl App {
             WM_CONTEXTMENU => {}
             WM_LBUTTONDBLCLK => {
                 let (x, y) = self.to_view(point(lp));
+                // What was clicked first has gone away. The second click was not meant for what lies below it.
+                let gone = matches!(
+                    self.last_down,
+                    Some(Hit::Entry(_) | Hit::NoticeButton(_) | Hit::Pane(_, On::StateButton))
+                ) && self.hit(x, y) != self.last_down;
                 match self.hit(x, y) {
+                    _ if gone => self.pressed = None,
                     _ if self.over_renaming(x, y) => self.renaming_key(VK_A, true),
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
                     Some(Hit::Search) if self.typing.is_some() => {
                         self.search_key(VK_A, true);
                     }
                     // Twice in a row, a button for files counts once: nothing may be deleted or pasted twice.
-                    Some(Hit::Tool(_) | Hit::Entry(_) | Hit::NoticeButton) => self.pressed = None,
+                    Some(Hit::Tool(_) | Hit::Entry(_) | Hit::NoticeButton(_)) => {
+                        self.pressed = None
+                    }
                     Some(Hit::Pane(
                         _,
                         On::Star(_) | On::Close | On::StateButton | On::NoteButton,
@@ -2160,12 +2180,14 @@ impl App {
     fn mouse_down(&mut self, p: POINT) {
         let (x, y) = self.to_view(p);
         let hit = self.hit(x, y);
+        self.last_down = hit;
+        self.pressed_for = None;
         self.hide_tip();
         self.controls.keys = false;
         self.controls.focus = None;
         if matches!(
             hit,
-            Some(Hit::Entry(_) | Hit::Menu | Hit::Notice | Hit::NoticeButton)
+            Some(Hit::Entry(_) | Hit::Menu | Hit::Notice | Hit::NoticeButton(_))
         ) {
             self.pressed = hit;
             self.redraw();
@@ -2215,6 +2237,7 @@ impl App {
             Some(Hit::SearchCross) => {}
             _ => self.leave_search(),
         }
+        self.pressed_for = hit.and_then(|h| self.click_for(h));
         self.redraw();
         match hit {
             Some(Hit::Pane(p, on)) => {
@@ -2343,6 +2366,7 @@ impl App {
             match hit {
                 // Shown already when it was pressed.
                 Some(Hit::Title(Part::Tab(_))) | None => {}
+                Some(hit) if self.click_for(hit) != self.pressed_for => self.has_changed(),
                 Some(hit) => self.click(hit),
             }
         }
@@ -3192,7 +3216,7 @@ impl App {
             tip: self.controls.tip_scene(),
             card: self.controls.card_scene(),
             appeared: self.controls.appeared(),
-            notice: self.works.notice().map(|n| (n, self.works.notice_button())),
+            notice: self.works.notice().map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
         };
         let Some(renderer) = &mut self.renderer else {

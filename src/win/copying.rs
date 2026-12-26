@@ -230,6 +230,11 @@ impl App {
         }
     }
 
+    pub fn pasting_waits(&self) -> bool {
+        let mut jobs = self.copying.jobs.iter();
+        jobs.any(|j| matches!(j.what, What::PasteFiles(_)))
+    }
+
     /// Takes back the last pasting of files that still waits. Returns whether there was one.
     pub fn cancel_pasting(&mut self) -> bool {
         let jobs = &mut self.copying.jobs;

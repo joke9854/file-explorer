@@ -1,5 +1,7 @@
 //! Our own buttons and menus: what can be used now, what a click or a key on them does, and what is said about them.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::time::Instant;
 
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
@@ -36,6 +38,8 @@ pub struct Controls {
     pub bar: Bar,
     words: Option<(&'static str, Words)>,
     pub menu: Option<Menu>,
+    /// What the entries were for when it opened.
+    menu_for: Option<About>,
     /// What the keys are at, when they are not in the files.
     pub focus: Option<Hit>,
     /// Whether an arrow key was used after the last click.
@@ -48,6 +52,14 @@ pub struct Controls {
     pub card: Option<Card>,
     /// When the menu and the message appeared, for as long as they do.
     appeared: [Option<Instant>; 2],
+}
+
+/// The place in the active pane, and what the entry about favourites is for.
+#[derive(PartialEq)]
+struct About {
+    place: Location,
+    results: bool,
+    pinned: Option<(Vec<u16>, bool, bool)>,
 }
 
 /// What appears softly.
@@ -323,8 +335,9 @@ impl App {
         }
         let (all, button) = self.renderer.as_ref()?.notice_places?;
         self.works.notice()?;
-        if button.is_some_and(|r| r.contains(x, y)) {
-            return Some(Hit::NoticeButton);
+        // The number is that of the message that was drawn, which is the one the person sees.
+        if let Some((_, id)) = button.filter(|b| b.0.contains(x, y)) {
+            return Some(Hit::NoticeButton(id));
         }
         all.contains(x, y).then_some(Hit::Notice)
     }
@@ -366,6 +379,48 @@ impl App {
 
     // Clicks ----------------------------------------------------------------
 
+    /// What a click on something would be for, if it can change files or favourites. The mouse button goes down and up
+    /// at two moments, and between them another folder, selection or operation may come.
+    pub fn click_for(&self, hit: Hit) -> Option<u64> {
+        let mut out = DefaultHasher::new();
+        let place = |p: usize, out: &mut DefaultHasher| {
+            let pane = &self.tabs.now.panes[p];
+            (p, path::full(pane.here()), pane.shows_results()).hash(out);
+        };
+        match hit {
+            Hit::Tool(Tool::Undo) => self.next_undo().id().hash(&mut out),
+            Hit::Tool(Tool::Paste) => place(self.tabs.now.active, &mut out),
+            Hit::Tool(Tool::Cut | Tool::Copy | Tool::Rename | Tool::Delete) => {
+                place(self.tabs.now.active, &mut out);
+                let view = &self.tabs.now.pane().view;
+                for i in view.all_selected().iter() {
+                    view.items.path(i).hash(&mut out);
+                }
+            }
+            Hit::Pane(p, On::StateButton) => {
+                place(p, &mut out);
+                if let Some(render::State::Says { button, .. }) = self.tabs.now.panes[p].state() {
+                    button.hash(&mut out);
+                }
+            }
+            Hit::Pane(p, On::Star(i)) => {
+                let item = self.tabs.now.panes[p].item(i);
+                item.map(|i| i.1).hash(&mut out);
+            }
+            _ => return None,
+        }
+        Some(out.finish())
+    }
+
+    fn about(&self) -> About {
+        let pane = self.tabs.now.pane();
+        About {
+            place: pane.here().clone(),
+            results: pane.shows_results(),
+            pinned: self.pinned(),
+        }
+    }
+
     /// What a click does, or Enter while the keys are there.
     pub fn click(&mut self, hit: Hit) {
         match hit {
@@ -403,10 +458,7 @@ impl App {
             }
             Hit::Title(Part::Tab(i)) => self.show_tab(i),
             Hit::Title(Part::Cross(i)) => self.close_tab(i),
-            Hit::NoticeButton => {
-                self.notice_ends();
-                self.undo(false);
-            }
+            Hit::NoticeButton(id) => self.undo_only(id),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}
         }
@@ -469,6 +521,7 @@ impl App {
             ..Rect::default()
         };
         self.controls.menu = Some(Menu::new(tool, rows, button, text, key, window));
+        self.controls.menu_for = Some(self.about());
         self.appears(Fresh::Menu);
         self.redraw();
     }
@@ -606,6 +659,16 @@ impl App {
             return;
         };
         self.close_menu();
+        // The folder or the selection may have changed while the menu was open.
+        let (was, now) = (self.controls.menu_for.take(), self.about());
+        let same = was.is_some_and(|was| match act {
+            Act::Favourite => was == now,
+            Act::NewFolder | Act::SelectAll => was.place == now.place && was.results == now.results,
+            _ => true,
+        });
+        if !same {
+            return self.has_changed();
+        }
         let p = self.tabs.now.active;
         let sort = |app: &mut App, change: &dyn Fn(Order) -> Order| {
             let pane = &mut app.tabs.now.panes[p];

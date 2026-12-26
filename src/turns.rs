@@ -61,9 +61,60 @@ impl<T> Turns<T> {
     }
 }
 
+/// What decides which operation undoing takes next. Every operation has a number, and later ones have higher ones.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
+pub struct Next {
+    /// Something else comes first: files that still wait to be pasted, or a step that is just being undone.
+    pub first: bool,
+    /// The latest that goes on or waits.
+    pub going_on: Option<u64>,
+    /// The latest that is done and can be undone.
+    pub done: Option<u64>,
+}
+
+impl Next {
+    pub fn id(self) -> Option<u64> {
+        self.going_on.max(self.done).filter(|_| !self.first)
+    }
+
+    /// Whether undoing now would undo exactly this one, which is done.
+    pub fn is(self, about: u64) -> bool {
+        self.done == Some(about) && self.id() == Some(about)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undoing_what_a_message_is_about() {
+        let done = Next {
+            done: Some(2),
+            ..Next::default()
+        };
+        assert!(done.is(2) && !done.is(1) && !done.is(3));
+        // An older one that takes long still goes on. Undoing takes the newer one all the same.
+        let older = Next {
+            going_on: Some(1),
+            ..done
+        };
+        assert!(older.is(2));
+        // A newer one goes on or waits, and undoing would be for that.
+        let newer = Next {
+            going_on: Some(3),
+            ..done
+        };
+        assert_eq!(newer.id(), Some(3));
+        assert!(!newer.is(2) && !newer.is(3));
+        let first = Next {
+            first: true,
+            ..done
+        };
+        assert!(first.id().is_none() && !first.is(2));
+        // Nothing was done, or it has been undone already.
+        assert!(!Next::default().is(0) && Next::default().id().is_none());
+    }
 
     #[test]
     fn one_after_the_other() {

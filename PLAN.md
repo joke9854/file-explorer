@@ -503,6 +503,8 @@ How 0.8.0 is built:
 - **How many things are in a folder** is counted by one worker (`win/counts.rs`): the last question first, only on drives of this computer, at most 100,000, and never while the window waits for it.
 - The preview shows a picture first and what is known below it. Text and pages come last, because they take all the room that is left.
 - Words may become 40% longer: buttons then lose their words, menus get wider, and hints get more lines. Tried on 25 December 2026 by lengthening every text.
+- **A click is only for what the person saw.** The button in a message carries the number of the operation it is about, and is there only while undoing would take exactly that one (`turns::Next`).
+  Buttons that change files or favourites note on the way down what they are for, and do nothing if that is different on the way up (`click_for`). A menu does the same from opening to choosing.
 - **Measured against 0.7.4** (1e852df) in turns on one GitHub machine, which has no graphics card, with 50,000 files. The start takes as long as before (78 ms), and memory is slightly lower (grid 13.6 to
   13.4 MB, list 14.7 to 14.2 MB, Home 6.5 to 6.0 MB). A frame took 0.25 ms more, mostly for the icons of the bars and the sidebar, which were laid out anew
   each time. Now that is done once, and a frame takes what it did (54e9fb2: grid 1.29 to 1.32 ms, list 1.44 to 1.47 ms). Scrolling through photos in tiles of 72 takes 25.6

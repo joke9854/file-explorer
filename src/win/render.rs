@@ -98,7 +98,8 @@ pub enum Hit {
     Counts,
     /// The message in the corner, and the button in it.
     Notice,
-    NoticeButton,
+    /// With the number of the operation that it undoes.
+    NoticeButton(u64),
 }
 
 /// The parts of a pane.
@@ -185,7 +186,7 @@ pub struct Scene<'a> {
     pub tip: Option<TipScene<'a>>,
     pub card: Option<CardScene<'a>>,
     /// A message to the person, with a button.
-    pub notice: Option<(&'a str, Option<&'static str>)>,
+    pub notice: Option<(&'a str, Option<(&'static str, u64)>)>,
     /// How far the menu and the message have appeared, from 0 to 1.
     pub appeared: [f32; 2],
     /// While files are held over the window.
@@ -342,7 +343,7 @@ pub struct Renderer {
     /// Where the button of a pane without files was drawn.
     pub state_buttons: [Option<Rect>; 2],
     /// Where the message in the corner was drawn, and its button.
-    pub notice_places: Option<(Rect, Option<Rect>)>,
+    pub notice_places: Option<(Rect, Option<(Rect, u64)>)>,
     preview: preview::Kept,
     /// The field for a new name, if there is one.
     named: Option<works::NameField>,

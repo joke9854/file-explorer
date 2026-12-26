@@ -545,6 +545,85 @@ $many = "$root\many"
 New-Item -ItemType Directory $many | Out-Null
 foreach ($n in 1..15000) { [IO.File]::WriteAllText("$many\file $n.txt", "number $n") }
 $manyBefore = Look $many
+
+# The button in a message is for what the message says, and never for something newer.
+$otherBefore = Look $other
+$notice = 932, 628
+function Delete-Spared($keys) {
+    In $other
+    Send 'spared'
+    Send $keys
+    Until { -not (Test-Path "$other\spared.txt") } "deleted, with $keys"
+}
+Delete-Spared '{DEL}'
+Start-Sleep 1
+Shot 'files-message'
+Click $notice[0] $notice[1]
+Same $other $otherBefore 'the button in the message undoes it'
+Start-Sleep 1
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
+# The copy waits already when the message comes, or it starts while the message is there.
+foreach ($way in 'waits', 'comes later') {
+    if ($way -eq 'waits') { Delete-Spared '{DEL}^v' } else { Delete-Spared '{DEL}'; Start-Sleep 1; Send '^v' }
+    Until { Test-Path "$other\many\*" } "the copy goes on ($way)"
+    Shot "files-message-old-$($way -replace ' ', '-')"
+    Click $notice[0] $notice[1]
+    Check (@(Get-ChildItem "$other\many" -Name).Count -lt 15000) "the click came while it was copied ($way)"
+    Shot "files-message-clicked-$($way -replace ' ', '-')"
+    Until { @(Get-ChildItem "$other\many" -Name).Count -eq 15000 } "all is copied ($way)" 60
+    # If the click had been taken for the copy, it would be undone now.
+    Start-Sleep 5
+    Check ((Look "$other\many") -eq $manyBefore) "the click did not undo the copy ($way)"
+    Check (-not (Test-Path "$other\spared.txt")) "nor anything else ($way)"
+    In $other
+    Send '^z'
+    Until { -not (Test-Path "$other\many") } "Ctrl+Z undoes the copy ($way)" 60
+    Start-Sleep 2
+    Send '^z'
+    Same $other $otherBefore "and then the deletion ($way)"
+    Start-Sleep 1
+}
+# The message goes while the mouse button is down, and right before a click.
+Delete-Spared '{DEL}'
+Point $notice[0] $notice[1]
+Start-Sleep 6
+Button 2
+Start-Sleep 3
+Button 4
+Start-Sleep 1
+Click $notice[0] $notice[1]
+Start-Sleep 1
+Check (-not (Test-Path "$other\spared.txt")) 'a click for a message that is gone does nothing'
+Send '^z'
+Same $other $otherBefore 'and Ctrl+Z still works'
+Start-Sleep 1
+# The folder changes while a menu is open, or while a button is held down. Going up selects the folder we were in.
+$rootBefore = @(Get-ChildItem $root -Name) -join ','
+$name = Split-Path $root -Leaf
+In $other
+Click 52 97
+Send '%{UP}'
+Expect $name 'up while the menu is open'
+Shot 'files-menu-elsewhere'
+Click 90 141
+Start-Sleep 1
+Shot 'files-menu-elsewhere-clicked'
+Check ((@(Get-ChildItem $root -Name) -join ',') -eq $rootBefore) 'the menu makes no folder in another place'
+Send '{ESC}'
+Send '%{LEFT}'
+Expect 'other' 'back'
+Send 'spared'
+Point 257 97
+Button 2
+Send '%{UP}'
+Button 4
+Start-Sleep 2
+Shot 'files-button-elsewhere'
+Check ((@(Get-ChildItem $root -Name) -join ',') -eq $rootBefore) 'the button deletes nothing in another place'
+Same $other $otherBefore 'nor where it was pressed'
+Send '%{LEFT}'
+Expect 'other' 'back again'
+
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
 In $other
 Send '^v'

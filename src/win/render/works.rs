@@ -167,7 +167,7 @@ impl Renderer {
             return Ok(());
         };
         let format = self.notice_format.clone();
-        let button_w = button.map_or(0.0, |b| (self.text_width(b) + 24.0).ceil());
+        let button_w = button.map_or(0.0, |b| (self.text_width(b.0) + 24.0).ceil());
         let gap = if button.is_some() { 14.0 } else { 4.0 };
         let beside = LEFT + gap + button_w + 10.0;
         let most = (scene.frame.width - 2.0 * RIGHT).min(frame::NOTICE_WIDEST) - beside;
@@ -183,16 +183,16 @@ impl Renderer {
         self.sheet(r, 8.0);
         let y = self.snap(r.y + (h - words) / 2.0);
         self.layout(&layout, r.x + LEFT, y, self.theme.text);
-        let place = button.map(|words| {
+        let place = button.map(|(words, id)| {
             let place = Rect {
                 x: r.x + w - 10.0 - button_w,
                 y: r.y + (h - BUTTON) / 2.0,
                 w: button_w,
                 h: BUTTON,
             };
-            let hot = scene.hover == Some(Hit::NoticeButton);
+            let hot = scene.hover == Some(Hit::NoticeButton(id));
             self.word_button(words, place, hot, false);
-            place
+            (place, id)
         });
         self.notice_places = Some((r, place));
         Ok(())
