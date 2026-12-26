@@ -81,6 +81,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - The window that Windows opens by itself on GitHub's small screen is less than 860 wide, where the design has no preview. Tests of the preview must set the size first, or they measure nothing.
 - What a frame asks workers for is also collected before `Renderer::draw`, while the preview is laid out, so drawing must not clear `wants`.
 - A typical frame says nothing about single slow ones. Look at "late" in the measurements as well.
+- While Windows deletes, its own window is in front of ours, also when it cannot be seen. Keys pressed 200 ms after Del still went there, those after 400 ms did not. Tests must wait, or use the mouse.
+- After undoing, the files are where they were well before the program is told so. A second Ctrl+Z before that is refused.
 - GitHub machines have no sound device and no graphics card. `FILE_EXPLORER_TEST_CARD=1` tries the way of videos with a card.
 - `IFileOperation` often says that all went well after Cancel, and tells of a folder it stopped in the middle of as done. Look at what is where afterwards.
 - The window in which Windows shows copying and asks about it stays for a moment after the answer. Another key in it then crashes the

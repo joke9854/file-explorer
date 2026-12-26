@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.0: the new look
+## 0.8.0 (c8e4a79): the new look
 
 - The whole window has the look that was chosen in the drafts, in dark and in light. It follows Windows in this, also in its accent colour, and
   changes at once when you change it there. The contrast themes of Windows work too.
