@@ -19,7 +19,7 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'before again', 'now again') {
+foreach ($name in 'before', 'now', 'flush', 'now again') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
@@ -81,12 +81,13 @@ $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Mus
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
 $scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 $found = @{}
-foreach ($turn in 0..12) {
+foreach ($turn in 0..6) {
     # Another one goes first each time, since the place in the row matters too.
     foreach ($place in 0..3) {
         $name = $names[($turn + $place) % 4]
         foreach ($scene in $scenes.Keys) {
             $file = "$PWD/out/turn.txt"
+            $env:FILE_EXPLORER_TRY = $name
             $p = Start-Process $programs[$name] "--bench `"$file`" $($scenes[$scene])" -PassThru
             if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$name did not finish" }
             # The first turn only warms up.
@@ -103,7 +104,7 @@ foreach ($turn in 0..12) {
                     $what = if ($Matches[2] -eq 'drawing a frame') { 'slow to draw' } else { 'refreshes missed' }
                     $found["$scene|$($Matches[1])$what|$name"] += , [double]$Matches[3]
                 }
-                if ($line -match ': the slowest: ') { "$scene, ${name}, $line" }
+                if ($line -match ': (the slowest|frames): ') { "$scene, ${name}, $line" }
                 if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: time between frames|\w+: memory): ([\d.]+)') {
                     $found["$scene|$($Matches[1])|$name"] += , [double]$Matches[2]
                 }

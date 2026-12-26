@@ -33,7 +33,8 @@ try {
         cargo test --locked --bin file-explorer -- --nocapture --test-threads=1 win::files 2>&1 | Tee-Object out/files-tests.txt
         if ($LASTEXITCODE) { $wrong.Add('the tests of the module that changes files') }
     } else {
-        . "$PSScriptRoot/files-$part.ps1"
+        $probe = (git log -1 --format=%B | Out-String) -match '\[probe\]'
+        . "$PSScriptRoot/files-$(if ($probe) { 'probe' } else { $part }).ps1"
     }
 } finally {
     if (Test-Path out/*.dmp) { Copy-Item target/debug/file-explorer.exe, target/debug/file_explorer.pdb out }

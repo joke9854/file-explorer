@@ -362,6 +362,8 @@ struct Bench {
     intervals: Vec<f64>,
     /// The slowest frame of the page, and how long its parts took.
     slowest: (f64, [f64; 3]),
+    /// For now: the time, the parts and the work of every frame.
+    all: Vec<(f64, [f64; 3], u64)>,
     /// What was found out about the grid, while measuring the list.
     report: String,
     /// How long it took to show each of the other tabs, and when the last one was asked for.
@@ -630,6 +632,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 frames: vec![],
                 intervals: vec![],
                 slowest: Default::default(),
+                all: Vec::new(),
                 report: String::new(),
                 tabs: vec![],
                 asked: None,
@@ -3568,6 +3571,11 @@ impl App {
             let took = self.renderer.as_ref().map_or([0.0; 3], |r| r.took);
             b.slowest = (frame, took);
         }
+        let cost = self
+            .renderer
+            .as_ref()
+            .map_or(([0.0; 3], 0), |r| (r.took, r.cycles));
+        b.all.push((frame, cost.0, cost.1));
         b.frames.push(frame);
         b.intervals.push(started.elapsed().as_secs_f64() * 1000.0);
         if b.frames.len() < BENCH_FRAMES {
@@ -3579,6 +3587,27 @@ impl App {
         };
         let (f, i) = (summary(&mut b.frames), summary(&mut b.intervals));
         let slowest = std::mem::take(&mut b.slowest).1;
+        let mut works: Vec<u64> = b.all.iter().map(|a| a.2).collect();
+        works.sort();
+        let mut each = format!(
+            "typical {:.2} ms {} Kcycles",
+            f.0,
+            works[works.len() / 2] / 1000
+        );
+        for (n, a) in b.all.iter().enumerate() {
+            if a.0 > f.0 + 8.0 || n % 40 == 0 && n > 0 {
+                let late = if a.0 > f.0 + 8.0 { "LATE " } else { "" };
+                each += &format!(
+                    "; {late}{n}: {:.2} ms ({:.2} {:.2} {:.2}) {} Kcycles",
+                    a.0,
+                    a.1[0],
+                    a.1[1],
+                    a.1[2],
+                    a.2 / 1000
+                );
+            }
+        }
+        b.all.clear();
         // Waiting for the screen earlier than usual is no harm, as long as no refresh is missed.
         let late = |v: &[f64]| v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count();
         let late = (late(&b.frames), late(&b.intervals));
@@ -3612,6 +3641,7 @@ impl App {
             "{before}{view}: drawing a frame: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
              {view}: time between frames: {:.2} ms typical, {:.2} ms at 99%, {:.2} ms worst\n\
              {view}: the slowest: {:.2} ms for the files, {:.2} ms for the bars, {:.2} ms to send\n\
+             {view}: frames: {each}\n\
              {view}: late: {} frames were slow to draw, {} refreshes were missed\n\
              {view}: memory: {:.1} MB\n",
             f.0,
