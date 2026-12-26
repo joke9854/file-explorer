@@ -28,6 +28,7 @@ pub mod session;
 pub mod settings;
 pub mod sidebar;
 pub mod sort;
+pub mod stages;
 pub mod tabs;
 pub mod text;
 pub mod theme;

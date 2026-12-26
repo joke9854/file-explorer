@@ -82,16 +82,37 @@ const MOST: u32 = 768;
 /// What lists of Windows itself ask for.
 const SMALL: u32 = 96;
 
+/// What came of asking for a thumbnail.
+pub enum Found {
+    Picture(Picture),
+    /// Windows has none yet, and it can be made.
+    Missing,
+    /// There is none.
+    Never,
+}
+
 /// Windows' cache, opened when it is needed first. Every worker has its own.
 #[derive(Default)]
 pub struct Source(Option<IThumbnailCache>);
 
 impl Source {
-    pub fn load(&mut self, path: &Path, room: (u32, u32)) -> Option<Picture> {
+    /// Asks for the thumbnail of a file. Without `make` it only looks for what Windows has.
+    pub fn load(&mut self, path: &Path, room: (u32, u32), make: bool) -> Found {
+        let Some(attributes) = attributes(path) else {
+            return Found::Never;
+        };
         // Asked now, since a file may have moved online after the folder was read. Making a
         // thumbnail reads the file, which would download it.
-        let online = listing::only_online(attributes(path)?);
-        let how = if online { WTS_INCACHEONLY } else { WTS_EXTRACT };
+        let online = listing::only_online(attributes);
+        match self.find(path, room, online, make && !online) {
+            Some(picture) => Found::Picture(picture),
+            None if make || online => Found::Never,
+            None => Found::Missing,
+        }
+    }
+
+    fn find(&mut self, path: &Path, room: (u32, u32), online: bool, make: bool) -> Option<Picture> {
+        let how = if make { WTS_EXTRACT } else { WTS_INCACHEONLY };
         // Of a file that is only online, Windows may have nothing but a smaller one, which is
         // still better than an icon.
         let size = room.0.max(room.1).clamp(LEAST, MOST);
@@ -106,8 +127,13 @@ impl Source {
         let (mut found, see_through) = unsafe {
             let get = |&size: &u32| {
                 let mut shared: Option<ISharedBitmap> = None;
-                let got = cache.GetThumbnail(&item, size, how, Some(&mut shared), None, None);
-                got.ok().and(shared)
+                let mut flags = WTS_CACHEFLAGS::default();
+                cache
+                    .GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)
+                    .ok()?;
+                // A smaller one than asked for would be blurred, and a better one can be made.
+                let poor = flags.contains(WTS_LOWQUALITY) && !make && !online;
+                shared.filter(|_| !poor)
             };
             let shared = sizes.iter().find_map(get)?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.

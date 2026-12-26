@@ -16,10 +16,11 @@ use windows::core::{Interface, PCWSTR};
 
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
-use super::thumbs::{self, Source, Stamp, Thumb};
+use super::thumbs::{self, Found, Source, Stamp, Thumb};
 use super::{News, Post};
 use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
+use file_explorer::stages;
 
 /// What an icon belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -75,7 +76,36 @@ struct Queue {
     /// The next one is at the end.
     wants: Vec<Want>,
     busy: Vec<Want>,
+    /// Those of them that are still wanted.
+    still: Vec<Want>,
     workers: usize,
+    /// How many of them make a thumbnail that Windows did not have.
+    making: usize,
+    /// The thumbnails that Windows does not have yet.
+    missing: HashMap<Thumb, Stamp>,
+}
+
+impl Queue {
+    /// The next one, and whether it is a thumbnail that has to be made.
+    fn next(&mut self) -> Option<(Want, bool)> {
+        let known =
+            |w: &Want| matches!(w, Want::Thumb(t, stamp, _) if self.missing.get(t) == Some(stamp));
+        let i = stages::next(&self.wants, known, self.making < THUMB_MAKERS)?;
+        let make = known(&self.wants[i]);
+        let want = self.wants.remove(i);
+        self.making += make as usize;
+        self.busy.push(want.clone());
+        self.still.push(want.clone());
+        Some((want, make))
+    }
+
+    /// A worker is done with it. Returns whether it is still wanted.
+    fn done(&mut self, want: &Want) -> bool {
+        self.busy.retain(|w| w != want);
+        let before = self.still.len();
+        self.still.retain(|w| w != want);
+        self.still.len() < before
+    }
 }
 
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
@@ -113,7 +143,11 @@ type Name = (String, bool);
 /// How long at most a drive is left alone when it turns out to stay.
 const HOLD: Duration = Duration::from_secs(10);
 /// Several at a time, so that a huge or damaged picture does not hold up the others.
-const THUMB_WORKERS: usize = 3;
+const THUMB_MAKERS: usize = 3;
+/// One more, so that those Windows has already never wait for new ones.
+const THUMB_WORKERS: usize = THUMB_MAKERS + 1;
+/// How many thumbnails are remembered as missing. After that they are looked up again.
+const MOST_MISSING: usize = 2000;
 
 /// Threads without work end after this long, and what Windows loaded for them goes with them.
 const REST: Duration = Duration::from_secs(20);
@@ -212,8 +246,10 @@ impl Lane {
         let (queue, more) = &*self.shared;
         let mut q = queue.lock().unwrap();
         q.wants = wants;
-        let Queue { wants, busy, .. } = &mut *q;
-        wants.retain(|w| !busy.contains(w));
+        let Queue {
+            wants, busy, still, ..
+        } = &mut *q;
+        *still = wants.extract_if(.., |w| busy.contains(w)).collect();
         more.notify_all();
         while q.workers < self.most.min(q.wants.len() + q.busy.len()) {
             q.workers += 1;
@@ -227,12 +263,11 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
     let _com = Com::start();
     let mut thumbs = Source::default();
     loop {
-        let want = {
+        let (want, make) = {
             let mut q = queue.lock().unwrap();
             loop {
-                if let Some(w) = q.wants.pop() {
-                    q.busy.push(w.clone());
-                    break w;
+                if let Some(next) = q.next() {
+                    break next;
                 }
                 let (back, rest) = more.wait_timeout(q, REST).unwrap();
                 q = back;
@@ -263,11 +298,40 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::TypeName);
             }
             Want::Thumb(thumb, stamp, path) => {
-                let picture = thumbs.load(path, stamp.room);
+                let picture = match thumbs.load(path, stamp.room, make) {
+                    Found::Picture(picture) => Some(picture),
+                    Found::Never => None,
+                    Found::Missing => {
+                        missing(queue, want);
+                        more.notify_all();
+                        continue;
+                    }
+                };
                 post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
-        queue.lock().unwrap().busy.retain(|w| *w != want);
+        let mut q = queue.lock().unwrap();
+        q.done(&want);
+        if make {
+            q.making -= 1;
+            more.notify_all();
+        }
+    }
+}
+
+/// Puts a thumbnail back, to be made as soon as there is a worker for it, unless nobody wants it
+/// any more: its drive may be about to be taken out.
+fn missing(queue: &Mutex<Queue>, want: Want) {
+    let mut q = queue.lock().unwrap();
+    let still = q.done(&want);
+    if let Want::Thumb(thumb, stamp, _) = &want {
+        if q.missing.len() >= MOST_MISSING {
+            q.missing.clear();
+        }
+        q.missing.insert(thumb.clone(), *stamp);
+        if still {
+            q.wants.insert(0, want);
+        }
     }
 }
 
