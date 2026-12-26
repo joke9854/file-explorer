@@ -687,6 +687,40 @@ Send '%{LEFT}'
 Expect 'other' 'back again'
 Remove-Item "$other\crowd" -Recurse
 
+# Typing goes on while the window with the progress comes into view. A key that was meant for our window must not press "Cancel" there.
+[Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
+$typed = foreach ($key in 'q', ' ', '{ENTER}', 'q', ' ', '{ENTER}') {
+    In $other
+    Send '{ESC}'
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = "typing '$key' while files are copied"
+    $came = $null
+    # Until a second after it can be seen.
+    while ($clock.ElapsedMilliseconds -lt 12000 -and ($null -eq $came -or $clock.ElapsedMilliseconds -lt $came + 1000)) {
+        [Windows.Forms.SendKeys]::SendWait($key)
+        if ($null -eq $came -and (Asking)) { $came = $clock.ElapsedMilliseconds }
+        Start-Sleep -Milliseconds 30
+    }
+    $behind = [Native.Mouse]::GetForegroundWindow() -eq (Window)
+    Shot 'files-typing'
+    $first = @(Get-ChildItem "$other\many" -Name).Count
+    Start-Sleep -Milliseconds 700
+    $then = @(Get-ChildItem "$other\many" -Name).Count
+    $goes = $then -gt $first -or $then -eq 15000
+    "typing '$key': the window came after $came ms, ours was in front at the end: $behind, $first and then $then files, not stopped: $goes"
+    # Whatever is left of it is stopped now, by the window in front.
+    if (Asking) { Send '{ESC}' }
+    foreach ($i in 1..100) { if (-not (Asking)) { break }; Start-Sleep -Milliseconds 200 }
+    Start-Sleep 1
+    Remove-Item "$other\many" -Recurse -ErrorAction Ignore
+    Start-Sleep 1
+}
+$typed
+"::notice title=Typing while files are copied::$($typed -join '%0A')"
+Check ($typed.Count -eq 6 -and -not ($typed -match 'not stopped: False')) 'typing stops no copying'
+Same $other ((($otherBefore -split "`n") -notmatch '^.crowd') -join "`n") 'and nothing else happened'
+
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))
 In $other
 Send '^v'

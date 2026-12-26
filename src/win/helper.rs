@@ -112,7 +112,7 @@ pub fn run() {
                     shared.more.notify_one();
                 }
             }
-            Ask::Measure { .. } => {
+            Ask::Measure { .. } | Ask::Cover { .. } => {
                 let measurer = measurer.get_or_insert_with(|| {
                     let (sender, asks) = channel();
                     let tells = out.clone();
@@ -197,6 +197,20 @@ impl Shared {
 fn measure(asks: Receiver<Ask>, out: &Out) {
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     for ask in asks {
+        if let Ask::Cover { ticket, path, room } = &ask {
+            out.tell(match documents::cover(&to_path(path), *room) {
+                Ok(pixels) => Tell::Picture {
+                    ticket: *ticket,
+                    full: (pixels.width, pixels.height),
+                    pixels,
+                },
+                Err(why) => Tell::Failed {
+                    ticket: *ticket,
+                    why,
+                    code: 0,
+                },
+            });
+        }
         if let Ask::Measure {
             ticket,
             picture,

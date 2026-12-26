@@ -208,7 +208,7 @@ Check ((Look "$root\crowd") -eq $crowd) 'all 800 as they were'
 GoTo $play 'play'
 
 # Two panes.
-Click 927 97
+Click 893 97
 Start-Sleep 1
 GoTo $other 'other'
 Shot 'drag-two-panes'
@@ -221,7 +221,7 @@ LetGo
 Until { (Test-Path "$other\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'to the other pane'
 Undo 'and back to the first'
 $at = $single
-Click 927 97
+Click 893 97
 Start-Sleep 1
 GoTo $play 'play'
 

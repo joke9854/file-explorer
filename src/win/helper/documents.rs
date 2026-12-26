@@ -13,7 +13,7 @@ use windows::core::{GUID, HRESULT, Interface, Result, s, w};
 
 use super::{files, images};
 use file_explorer::messages::{Pixels, Why};
-use file_explorer::preview;
+use file_explorer::{picture, preview};
 
 /// A page that would have more pixels is made less sharp.
 const MOST_PIXELS: f32 = 16_000_000.0;
@@ -65,6 +65,32 @@ impl Document {
         unsafe { memory.Seek(0, STREAM_SEEK_SET, None)? };
         images::all(&memory)
     }
+}
+
+/// The width in which a page is drawn at least. The thumbnail is made from that like all others, since small
+/// letters that are drawn very small at once become too pale.
+const COVER: u32 = 256;
+
+/// The first page, made small enough for this room.
+pub fn cover(path: &Path, room: (u32, u32)) -> std::result::Result<Pixels, Why> {
+    let document = Document::open(path)?;
+    if document.pages() == 0 {
+        return Err(Why::Damaged);
+    }
+    let large = document
+        .page(0, COVER.max(room.0))
+        .map_err(|_| Why::Damaged)?;
+    let old = (large.width, large.height);
+    let new = picture::fit_box(old.0, old.1, room);
+    Ok(Pixels {
+        width: new.0,
+        height: new.1,
+        bytes: if new == old {
+            large.bytes
+        } else {
+            picture::shrink(&large.bytes, old, new)
+        },
+    })
 }
 
 /// The newer parts of Windows want another kind of stream.

@@ -363,24 +363,39 @@ Stop-App 'after a normal start'
 $now = Get-Content $settings
 Check (@($now -match '^tab ').Count -eq 1 -and @($now -match '^pane list .*<home>$').Count -eq 1) 'one tab, with the view of the last pane'
 
-# A file of version 0.3.0 says nothing about how to start. The choice is in the menu with the three dots.
+# The settings are a window of their own, used here with the keys alone: the arrows choose a page, Tab goes from row to row.
+function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
+$pages = 'Look', 'Files', 'Order', 'Start', 'Mouse'
+function Set-Row($page, $row, $keys, $picture) {
+    Send '^,'
+    foreach ($i in 1..30) { if ((Settings) -ne 0) { break }; Start-Sleep -Milliseconds 100 }
+    Check ((Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings)) "the settings open, page $page"
+    Send '{HOME}'
+    foreach ($i in 1..4) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
+    foreach ($i in 1..$row) { Send '{TAB}' }
+    foreach ($key in $keys) { Send $key }
+    if ($picture) { Shot $picture }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    while ((Settings) -ne 0 -and $clock.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 5 }
+    $took = $clock.ElapsedMilliseconds
+    Start-Sleep -Milliseconds 200
+    Check ($took -lt 1000 -and [Native.Mouse]::GetForegroundWindow() -eq (Window)) "Esc closes them in $took ms, and our window is in front again"
+}
+# A file of version 0.3.0 says nothing about how to start. The choice is in the settings.
 $tabs -replace '(?m)^(start|place) .*\n', '' | Set-Content $settings -NoNewline
 Check (-not (Select-String -Path $settings -Pattern '^(start|place) ')) 'a file as version 0.3.0 wrote it'
 Start-App ''
 Expect 'Home' 'the old file means a normal start'
 Check ((Place) -eq $place) 'but it still tells where the window was'
-function Choose-Start { Click 335 97; Click 456 330 }
-Choose-Start
-Click 335 97
-Shot 'start-with-tabs'
-Send '{ESC}'
+Set-Row 'Start' 1 @('{ENTER}', '{DOWN}', '{ENTER}') 'start-with-tabs'
 GoTo "$root\names" 'names'
 Stop-App 'after choosing the tabs'
 Check (Select-String -Path $settings -Pattern '^start tabs$') 'the choice is remembered'
 Start-App ''
 Expect 'names' 'started with the tab of the last time'
 Send '^t'
-Choose-Start
+Set-Row 'Start' 1 @('{ENTER}', '{UP}', '{ENTER}')
 Stop-App 'after choosing Home again'
 Check (Select-String -Path $settings -Pattern '^start home$') 'and the other choice too'
 Start-App "`"$root\second`""
@@ -438,6 +453,116 @@ Stop-App 'while waiting for a server'
 Start-App ''
 Expect 'Home' 'a damaged file means the usual start'
 Stop-App 'after a damaged file'
+
+# What the settings change. Each choice is seen in the settings file, and most of them on the pictures.
+Remove-Item $settings
+New-Item -ItemType Directory "$root/sorted" | Out-Null
+foreach ($n in 'one', 'two', 'three') { [IO.File]::WriteAllBytes("$root/sorted/$n.txt", [byte[]]::new(100 * $n.Length)) }
+New-Item -ItemType Directory "$root/sorted/a folder", "$root/sorted/z folder" | Out-Null
+[IO.File]::WriteAllText("$root/sorted/hidden.txt", 'x')
+[IO.File]::SetAttributes("$root/sorted/hidden.txt", 'Hidden')
+Start-App "`"$names`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Send 'quart'
+$home2 = '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}'
+Set-Row 'Look' 3 $home2 'settings-look'
+Shot 'text-largest'
+Set-Row 'Look' 3 @('{HOME}')
+Shot 'text-smallest'
+Set-Row 'Look' 3 @('{RIGHT}')
+Set-Row 'Files' 1 @('{END}') 'settings-files'
+Shot 'five-lines'
+Set-Row 'Files' 1 @('{LEFT}')
+# Hidden files, and an order of its own for one folder, while all others follow the settings.
+GoTo "$root\sorted" 'sorted'
+Set-Row 'Files' 3 @('{ENTER}')
+Start-Sleep 1
+Shot 'hidden-files'
+Send '^h'
+Send '%4'
+Set-Row 'Order' 4 @('{RIGHT}', '{RIGHT}') 'settings-order'
+Set-Row 'Order' 1 @('{RIGHT}')
+Shot 'own-order'
+GoTo "$names" 'names'
+Shot 'usual-order'
+# The first item becomes a favourite, which tells in the settings file what it is.
+Send '{HOME}'
+Send '^d'
+Set-Row 'Mouse' 1 @('{ENTER}', '{END}', '{ENTER}') 'settings-mouse'
+Stop-App 'after choosing in the settings'
+$now = Get-Content $settings
+$now
+Check (@($now -match '^favourite file ').Count -eq 1) 'files come before folders, as chosen in the settings'
+Check (@($now -match '^own .*sorted').Count -eq 1) 'the folder with an order of its own is written down'
+Start-App "`"$root\sorted`""
+Send '{HOME}'
+Send '^d'
+Set-Row 'Order' 5 @('{ENTER}')
+Start-Sleep 1
+Send '{HOME}'
+Send '^d'
+Shot 'own-order-gone'
+Stop-App 'after forgetting it'
+$now = Get-Content $settings
+Check (@($now -match '^favourite file .*sorted.three').Count -eq 1) 'after a new start the folder still has its own order, the largest first'
+Check (@($now -match '^favourite file .*sorted.one').Count -eq 1) 'without an order of its own it follows the settings'
+Check (@($now -match '^own ').Count -eq 0) 'and nothing is kept'
+
+# Recent files on Home come from the list that Windows keeps, and only when asked for.
+$recent = [Environment]::GetFolderPath('Recent')
+$link = $shell.CreateShortcut("$recent\file-explorer-try.lnk")
+$link.TargetPath = (Get-Item "$names/short.txt").FullName
+$link.Save()
+Remove-Item $settings
+Start-App ''
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Send 'short'
+Send '^d'
+Set-Row 'Start' 2 @('{ENTER}') 'settings-start'
+Start-Sleep 1
+Shot 'recent-files'
+Send 'short'
+Send '^d'
+Start-Sleep 1
+Stop-App 'after recent files'
+$now = @(Get-Content $settings)
+Check (@($now -match '^favourite .*short\.txt').Count -eq 1) 'a recent file is there only when asked for'
+Remove-Item "$recent\file-explorer-try.lnk"
+
+# The frosted themes, with a wallpaper that is hard to read on. The colours are those of the design at any place.
+$env:FILE_EXPLORER_LOOK = $null
+$wall = [Drawing.Bitmap]::new(1920, 1080)
+$g = [Drawing.Graphics]::FromImage($wall)
+$g.Clear([Drawing.Color]::White)
+$g.FillRectangle([Drawing.Brushes]::DeepPink, 0, 0, 900, 600)
+$g.Dispose()
+$wall.Save("$root/wall.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+$wall.Dispose()
+$env:FILE_EXPLORER_TEST_WALLPAPER = (Get-Item "$root/wall.jpg").FullName
+foreach ($theme in 'frosted-dark', 'frosted-light') {
+    "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`ntheme $theme`n" | Set-Content $settings -NoNewline
+    Start-App "`"$names`""
+    Send 'quart'
+    foreach ($i in 1..60) { if (@(Get-Process file-explorer).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
+    Start-Sleep 1
+    Shot "look-$theme"
+    # In the middle of the first tab's bar at the left, and far to the right.
+    $picture = [Drawing.Bitmap]::new("$PWD/out/look-$theme.png")
+    $lit, $far = $picture.GetPixel(330, 10), $picture.GetPixel(900, 640)
+    $picture.Dispose()
+    "the light of the wallpaper: $lit, far from it: $far"
+    if ($theme -eq 'frosted-dark') {
+        Check ($lit.R -gt $lit.G + 3) 'the colour of the wallpaper shines in from the top left'
+        Check ([Math]::Abs($far.R - $far.G) -lt 12 -and $far.GetBrightness() -lt 0.2) 'and leaves the files dark'
+    } else { Check ($far.GetBrightness() -gt 0.8) 'the light one is light' }
+    Send '%{HOME}'
+    Shot "look-$theme-home"
+    Set-Row 'Look' 1 @() "settings-$theme"
+    Stop-App "after $theme"
+    Check (@((Get-Content $settings) -match '^wallpaper ').Count -eq 1) 'the light is kept for the next start'
+}
+$env:FILE_EXPLORER_TEST_WALLPAPER = $null
+$env:FILE_EXPLORER_LOOK = 'dark'
 
 # Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
 function Favourites { @((Get-Content $settings) -match '^favourite ') }
@@ -1272,6 +1397,7 @@ if ($dpi -ne 96) {
     Send 'quart'
     Start-Sleep 1
     Shot 'look-125'
+    Set-Row 'Look' 1 @() 'look-125-settings'
     Send '%p'
     Send '^p'
     Send '%{HOME}'
@@ -1298,7 +1424,7 @@ Point 335 97
 Button 2; Button 4
 foreach ($i in 1..4) { Shot "look-appears-$i" }
 Send '{ESC}'
-Click 875 97
+Click 841 97
 Shot 'look-sort'
 # The second entry is "Changed", which puts the newest first, and the fifth turns that around. Folders stay before files.
 foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
@@ -1306,14 +1432,14 @@ Send '{HOME}'
 Send '{ENTER}'
 Check ((Title) -ne 'Projects 2026') 'sorted from the menu, newest first'
 Send '%{LEFT}'
-Click 875 97
+Click 841 97
 foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Expect 'Projects 2026' 'sorted from the menu, oldest first'
 Send '%{LEFT}'
 Expect 'names' 'back to the sorted folder'
-Click 875 97
+Click 841 97
 Send '{ESC}'
 Send '{ESC}'
 Send '{F10}'
@@ -1328,10 +1454,10 @@ Send '{ENTER}'
 Start-Sleep 1
 Shot 'look-preview'
 Send '{ESC}'
-Click 927 97
+Click 893 97
 GoTo "$root\second" 'second'
 Shot 'look-two-panes'
-Click 927 97
+Click 893 97
 Expect 'second' 'the button for two panes leaves the one in use'
 GoTo $names 'names'
 Point 270 200
@@ -1346,6 +1472,34 @@ Shot 'look-large'
 Stop-App 'after the buttons'
 Check (Select-String -Path $settings -Pattern '^size (176|256)$') 'the slider makes the pictures larger'
 Check (Select-String -Path $settings -Pattern '^preview open') 'the keys opened the preview'
+
+# The length of a video on its thumbnail, and what the details tell about videos and pictures.
+$wrong = [Collections.Generic.List[string]]::new()
+Remove-Item $settings
+Start-App "`"$pane`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+[Native.Mouse]::SetCursorPos(640, 680) | Out-Null
+foreach ($i in 1..2) { Send '^{+}' }
+Send 'document'
+Check (Seen $sheets[0]) 'the first page of a PDF is its thumbnail'
+Start-Sleep 4
+Shot 'lengths'
+Free "$pane/document.pdf" 'a PDF whose thumbnail was made is not held on to'
+foreach ($n in 'video', 'photo.jpg') {
+    # Resting on the last item that can be seen brings up its details.
+    Find $n
+    Point 285 220
+    Start-Sleep 2.5
+    Shot "details-$($n -replace '\..*')"
+    Send '{ESC}'
+}
+Free "$pane/video.mp4" 'a video whose length was read is not held on to'
+Start-Sleep 16
+Check ((Helpers) -eq 0) 'the helper that reads lengths ends when there is nothing to do'
+Stop-App 'after lengths'
+$paneNow = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+if (Compare-Object ($paneBefore -notmatch '^little') $paneNow) { throw 'The files whose lengths were read were changed' }
+$wrong = $null
 
 # Dark, light and contrast follow Windows, also while the program runs.
 Add-Type -Namespace Native -Name Tell -MemberDefinition '

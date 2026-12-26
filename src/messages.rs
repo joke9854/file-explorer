@@ -35,6 +35,13 @@ pub enum Ask {
         picture: bool,
         path: Vec<u16>,
     },
+    /// The first page of a document as a thumbnail that fits in this room. In one row with `Measure`, and answered with
+    /// `Picture` or `Failed`.
+    Cover {
+        ticket: u64,
+        path: Vec<u16>,
+        room: (u32, u32),
+    },
     Document {
         ticket: u64,
         path: Vec<u16>,
@@ -423,6 +430,7 @@ impl Message for Ask {
                 picture,
                 path,
             } => out.u8(11).u64(*ticket).u8(*picture as u8).path(path),
+            Ask::Cover { ticket, path, room } => out.u8(12).u64(*ticket).pair(*room).path(path),
         }
         .0
     }
@@ -464,6 +472,11 @@ impl Message for Ask {
             11 => Ask::Measure {
                 ticket: b.u64()?,
                 picture: b.flag()?,
+                path: b.path()?,
+            },
+            12 => Ask::Cover {
+                ticket: b.u64()?,
+                room: b.pair()?,
                 path: b.path()?,
             },
             _ => return None,
@@ -678,6 +691,11 @@ mod tests {
                 ticket,
                 picture: true,
                 path: path.clone(),
+            },
+            Ask::Cover {
+                ticket,
+                path: path.clone(),
+                room: (96, 48),
             },
             Ask::Document {
                 ticket,

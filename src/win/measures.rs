@@ -1,13 +1,16 @@
 //! Dimensions of pictures and videos, and lengths of videos and sounds: for the details of a file, and for the
-//! thumbnails of videos. A helper with few rights opens the files, one after the other, and only those on screen.
+//! thumbnails of videos. Also the first page of a document as its thumbnail, where no program makes one. A helper with
+//! few rights opens the files, one after the other, and only those on screen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::App;
+use super::icons::Picture;
 use super::preview::Link;
+use super::thumbs::{Stamp, Thumb};
 use file_explorer::listing::wide;
 use file_explorer::messages::{Ask, Tell};
 use file_explorer::preview::{self, Kind};
@@ -29,6 +32,21 @@ pub struct Which {
     pub size: u64,
 }
 
+/// A document whose first page is wanted as a thumbnail.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cover {
+    pub thumb: Thumb,
+    pub stamp: Stamp,
+    pub path: PathBuf,
+}
+
+/// What the helper has to do with one file.
+#[derive(Clone, Debug, PartialEq)]
+enum Job {
+    Measure(Which),
+    Cover(Cover),
+}
+
 /// Zero for whatever is not known.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Measured {
@@ -40,10 +58,10 @@ pub struct Measured {
 pub struct Measures {
     known: HashMap<Which, Measured>,
     /// On screen and not yet known, and the one whose details are shown, which comes first.
-    wanted: Vec<Which>,
+    wanted: VecDeque<Job>,
     first: Option<Which>,
     /// The one that the helper looks at.
-    asked: Option<Which>,
+    asked: Option<Job>,
     link: Option<Link>,
     links: u64,
     ticket: u64,
@@ -74,8 +92,9 @@ impl App {
     }
 
     /// What the last frame would have liked to know.
-    pub fn measure(&mut self, wanted: Vec<Which>) {
-        self.measures.wanted = wanted;
+    pub fn measure(&mut self, wanted: Vec<Which>, covers: Vec<Cover>) {
+        let wanted = wanted.into_iter().map(Job::Measure);
+        self.measures.wanted = wanted.chain(covers.into_iter().map(Job::Cover)).collect();
         if !self.measures.wanted.is_empty() {
             self.measure_next();
         }
@@ -86,21 +105,30 @@ impl App {
         if m.asked.is_some() {
             return;
         }
-        let next = m.first.take().or_else(|| match m.wanted.is_empty() {
-            true => None,
-            false => Some(m.wanted.remove(0)),
-        });
+        let first = m.first.take().map(Job::Measure);
+        let next = first.or_else(|| m.wanted.pop_front());
         if let Some(next) = next {
             m.ticket += 1;
             let link = m.link.get_or_insert_with(|| {
                 m.links += 1;
                 Link::new(FIRST_LINK + m.links, self.post.clone())
             });
-            let path = wide(next.path.as_os_str());
-            link.ask(Ask::Measure {
-                ticket: m.ticket,
-                picture: preview::kind(&path) == Kind::Picture,
-                path,
+            let ticket = m.ticket;
+            link.ask(match &next {
+                Job::Measure(which) => {
+                    let path = wide(which.path.as_os_str());
+                    let picture = preview::kind(&path) == Kind::Picture;
+                    Ask::Measure {
+                        ticket,
+                        picture,
+                        path,
+                    }
+                }
+                Job::Cover(cover) => Ask::Cover {
+                    ticket,
+                    path: wide(cover.path.as_os_str()),
+                    room: cover.stamp.room,
+                },
             });
             m.asked = Some(next);
         }
@@ -110,30 +138,42 @@ impl App {
         }
     }
 
-    /// Whether this came from this helper, or one before it.
-    pub fn measure_told(&mut self, id: u64, tell: &Tell) -> bool {
+    /// Gives back what came from another helper.
+    pub fn measure_told(&mut self, id: u64, tell: Tell) -> Option<Tell> {
         if id < FIRST_LINK {
-            return false;
+            return Some(tell);
         }
         let m = &self.measures;
-        if let Tell::Measured {
-            ticket,
-            size,
-            seconds,
-        } = *tell
-            && ticket == m.ticket
-            && m.link.as_ref().is_some_and(|l| l.id == id)
-        {
-            self.keep_measured(Measured { size, seconds });
+        let now = m.link.as_ref().is_some_and(|l| l.id == id);
+        match tell {
+            Tell::Measured {
+                ticket,
+                size,
+                seconds,
+            } if now && ticket == m.ticket => {
+                self.job_done(Measured { size, seconds }, None);
+            }
+            Tell::Picture { ticket, pixels, .. } if now && ticket == m.ticket => {
+                let picture = Picture {
+                    width: pixels.width,
+                    height: pixels.height,
+                    pixels: pixels.bytes,
+                };
+                self.job_done(Measured::default(), Some(picture));
+            }
+            Tell::Failed { ticket, .. } if now && ticket == m.ticket => {
+                self.job_done(Measured::default(), None);
+            }
+            _ => {}
         }
-        true
+        None
     }
 
     pub fn measure_ended(&mut self, id: u64) -> bool {
         if self.measures.link.as_ref().is_some_and(|l| l.id == id) {
             self.measures.link = None;
             // Whatever is in this file, it is not tried again.
-            self.keep_measured(Measured::default());
+            self.job_done(Measured::default(), None);
         }
         id >= FIRST_LINK
     }
@@ -142,7 +182,7 @@ impl App {
     pub fn measure_timer(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MEASURE) };
         self.measures.link = None;
-        self.keep_measured(Measured::default());
+        self.job_done(Measured::default(), None);
     }
 
     /// Closes all files at once. They are looked at again when they are still on screen.
@@ -151,15 +191,22 @@ impl App {
         self.measures.asked = None;
     }
 
-    fn keep_measured(&mut self, measured: Measured) {
+    /// Nothing is known, and there is no picture, when it did not work.
+    fn job_done(&mut self, measured: Measured, picture: Option<Picture>) {
         let m = &mut self.measures;
-        let Some(which) = m.asked.take() else { return };
-        if m.known.len() >= MOST_KEPT {
-            m.known.clear();
+        let Some(job) = m.asked.take() else { return };
+        m.wanted.retain(|w| *w != job);
+        match job {
+            Job::Measure(which) => {
+                if m.known.len() >= MOST_KEPT {
+                    m.known.clear();
+                }
+                m.known.insert(which, measured);
+                self.fill_card();
+            }
+            // One without a picture keeps its icon, and is not tried again.
+            Job::Cover(cover) => self.thumb_is(cover.thumb, cover.stamp, picture),
         }
-        m.wanted.retain(|w| *w != which);
-        m.known.insert(which, measured);
-        self.fill_card();
         self.measure_next();
         self.redraw();
     }

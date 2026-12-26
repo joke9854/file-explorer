@@ -1538,17 +1538,7 @@ impl App {
                 self.redraw();
             }
             News::TypeName => self.redraw(),
-            News::Thumb(thumb, stamp, picture) => {
-                // The folder may have been left, or its tab closed, while this was made.
-                let mut panes = self.tabs.now.panes.iter();
-                let still = thumb.folder == render::STILL && self.preview.subject.is_some();
-                if (still || panes.any(|p| p.shown.0 == thumb.folder))
-                    && let Some(r) = &mut self.renderer
-                {
-                    let _ = r.add_thumb(thumb, stamp, picture.as_ref());
-                    self.redraw();
-                }
-            }
+            News::Thumb(thumb, stamp, picture) => self.thumb_is(thumb, stamp, picture),
             News::Places(places) => {
                 self.sidebar.places = places;
                 self.sidebar_changed();
@@ -1580,7 +1570,9 @@ impl App {
             News::Recent(paths) => self.recent_are(paths),
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
-                if !self.wallpaper_told(id, &tell) && !self.measure_told(id, &tell) {
+                if !self.wallpaper_told(id, &tell)
+                    && let Some(tell) = self.measure_told(id, tell)
+                {
                     self.helper_told(id, tell);
                 }
             }
@@ -1594,6 +1586,18 @@ impl App {
             News::Below(ticket, names) => self.below(ticket, names),
             News::Menu(id, tell) => self.menu_tells(id, tell),
             News::MenuEnded(id) => self.menu_ended(id),
+        }
+    }
+
+    fn thumb_is(&mut self, thumb: Thumb, stamp: Stamp, picture: Option<Picture>) {
+        // The folder may have been left, or its tab closed, while this was made.
+        let mut panes = self.tabs.now.panes.iter();
+        let still = thumb.folder == render::STILL && self.preview.subject.is_some();
+        if (still || panes.any(|p| p.shown.0 == thumb.folder))
+            && let Some(r) = &mut self.renderer
+        {
+            let _ = r.add_thumb(thumb, stamp, picture.as_ref());
+            self.redraw();
         }
     }
 
@@ -3308,12 +3312,13 @@ impl App {
         // Also what the preview asked for while its lines were laid out, before the drawing began.
         let wants = std::mem::take(&mut renderer.wants);
         let unmeasured = std::mem::take(&mut renderer.unmeasured);
+        let covers = std::mem::take(&mut renderer.covers);
         if let Some(loader) = &mut self.loader {
             loader.want(wants);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();
-        self.measure(unmeasured);
+        self.measure(unmeasured, covers);
         shown
     }
 

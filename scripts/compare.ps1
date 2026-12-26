@@ -79,7 +79,20 @@ if ($message -match '\[compare photos (\d+)') {
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
+$tab = "tab 0.5 0`npane grid name up - - - - $env:SystemRoot`n"
+"file-explorer settings 1`n$(-join $known)start tabs`nshown 0`n$($tab * 4)" | Set-Content out/tabs.txt -NoNewline
+# A frosted theme against the plain one of the version before, which does not know the choice.
+Add-Type -AssemblyName System.Drawing
+$wall = [Drawing.Bitmap]::new(1920, 1080)
+[Drawing.Graphics]::FromImage($wall).Clear([Drawing.Color]::DeepPink)
+$wall.Save("$PWD/out/wall.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+$wall.Dispose()
+$env:FILE_EXPLORER_TEST_WALLPAPER = "$PWD/out/wall.jpg"
+"file-explorer settings 1`n$(-join $known)theme frosted-dark`n" | Set-Content out/frosted.txt -NoNewline
+$scenes = [ordered]@{
+    '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`""; 'a start with four tabs' = "--settings `"$PWD/out/tabs.txt`""
+    '50000 files, now frosted' = "--settings `"$PWD/out/frosted.txt`" `"$folder`""
+}
 $found = @{}
 foreach ($turn in 0..12) {
     # Another one goes first each time, since the place in the row matters too.
@@ -119,4 +132,4 @@ foreach ($scene in $scenes.Keys) {
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force
-Remove-Item out/turn.txt, out/known.txt
+Remove-Item out/turn.txt, out/known.txt, out/tabs.txt, out/frosted.txt, out/wall.jpg

@@ -27,7 +27,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::clipboard::Cut;
 use super::dragging::HeldScene;
 use super::icons::{Icon, Picture, Want, What};
-use super::measures::{Measures, Which};
+use super::measures::{Cover, Measures, Which};
 use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
 use file_explorer::bar::{self, Tool};
@@ -460,6 +460,8 @@ pub struct Renderer {
     pub wants: Vec<Want>,
     /// The videos whose length it did not know.
     pub unmeasured: Vec<Which>,
+    /// The documents whose first page is wanted as a thumbnail, because no program makes one.
+    pub covers: Vec<Cover>,
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
@@ -610,6 +612,7 @@ impl Renderer {
                 missing: (0, 0),
                 wants: Vec::new(),
                 unmeasured: Vec::new(),
+                covers: Vec::new(),
                 took: [0.0; 3],
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 2],
@@ -1322,6 +1325,7 @@ impl Renderer {
             self.thumbs.next_frame();
             self.missing = (0, 0);
             self.unmeasured.clear();
+            self.covers.clear();
             self.named = None;
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
@@ -1586,8 +1590,10 @@ impl Renderer {
         if ext.is_empty() {
             return None;
         }
+        let document = previews::kind(name) == previews::Kind::Pdf;
         match thumbs::known_type(&ext) {
             Some(true) => {}
+            Some(false) if document => {}
             Some(false) => return None,
             None => {
                 let want = Want::HasThumbs(ext);
@@ -1614,7 +1620,15 @@ impl Renderer {
                 _ => name,
             };
             self.missing.1 += 1;
-            self.wants.push(Want::Thumb(thumb.clone(), stamp, path));
+            if thumbs::known_type(&ext) == Some(false) {
+                self.covers.push(Cover {
+                    thumb: thumb.clone(),
+                    stamp,
+                    path,
+                });
+            } else {
+                self.wants.push(Want::Thumb(thumb.clone(), stamp, path));
+            }
         }
         Some(thumb)
     }
