@@ -64,6 +64,8 @@ if ($message -match '\[compare photos (\d+)') {
     function Fill($own, $time) {
         New-Item -ItemType Directory $own | Out-Null
         foreach ($n in 1..300) { [IO.File]::Copy($base[$n % $base.Count].FullName, "$own/IMG_$($n.ToString('000')).jpg") }
+        # Windows must know none of them yet, or it would be measured how fast its store is.
+        foreach ($n in 1, 150, 300) { if ($null -ne [Thumbnail]::Points((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, $false)) { throw 'A new photo has a thumbnail already' } }
         if ($time -eq 'half') { foreach ($n in 1..120) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, 256) | Out-Null } } }
     }
     function Run-For($name, $own, $more, $do) {
