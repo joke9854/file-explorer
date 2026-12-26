@@ -130,6 +130,14 @@ pub fn drive_exists(letter: char) -> bool {
     drive_roots().any(|root| root.starts_with(letter))
 }
 
+/// Whether it is a disk in or at this computer, and not one in the network.
+pub fn on_this_pc(letter: char) -> bool {
+    let root = terminated(std::ffi::OsStr::new(&format!("{letter}:\\")));
+    let kind = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    // DRIVE_REMOVABLE and DRIVE_FIXED.
+    matches!(kind, 2 | 3)
+}
+
 pub fn drive_items() -> Listing {
     let mut list = Listing::default();
     for root in drive_roots() {
@@ -278,6 +286,11 @@ pub fn open(path: PathBuf, post: Post, generation: u64) {
 }
 
 fn shortcut_folder(path: &Path) -> Option<PathBuf> {
+    shortcut_target(path).filter(|target| target.is_dir())
+}
+
+/// What a shortcut leads to, which may be gone.
+pub fn shortcut_target(path: &Path) -> Option<PathBuf> {
     let file = terminated(path.as_os_str());
     let mut target = [0u16; 1024];
     unsafe {
@@ -288,8 +301,7 @@ fn shortcut_folder(path: &Path) -> Option<PathBuf> {
         link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
     }
     let end = target.iter().position(|&c| c == 0)?;
-    let target = PathBuf::from(listing::os_string(&target[..end]));
-    (end > 0 && target.is_dir()).then_some(target)
+    (end > 0).then(|| PathBuf::from(listing::os_string(&target[..end])))
 }
 
 /// Where a typed path leads, and which item to select there.

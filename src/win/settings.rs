@@ -478,15 +478,23 @@ impl App {
                     ),
                 ]
             }
-            Page::Start => vec![row(
-                What::Start,
-                "When the program starts",
-                "",
-                picker(
-                    &["Open Home", "Open the tabs from last time"],
-                    self.restore as usize,
+            Page::Start => vec![
+                row(
+                    What::Start,
+                    "When the program starts",
+                    "",
+                    picker(
+                        &["Open Home", "Open the tabs from last time"],
+                        self.restore as usize,
+                    ),
                 ),
-            )],
+                row(
+                    What::Recent,
+                    "Recent files on Home",
+                    "The files you opened last, from the list that Windows keeps.",
+                    Control::Switch(c.recent),
+                ),
+            ],
             Page::Mouse => vec![
                 row(
                     What::Wheel,
@@ -526,6 +534,10 @@ impl App {
             What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n]),
             What::Reset => self.reset_owns(),
             What::Start => self.restore = n == 1,
+            What::Recent => {
+                self.choose(|c| c.recent = !c.recent);
+                self.ask_recent();
+            }
             What::Wheel => self.choose(|c| c.wheel = WHEELS[n].0),
             What::Preview => self.toggle_preview(),
         }

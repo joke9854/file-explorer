@@ -18,6 +18,7 @@ mod menu;
 mod pane;
 mod preview;
 mod progress;
+mod recent;
 mod renaming;
 mod render;
 mod search;
@@ -164,6 +165,8 @@ enum News {
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
+    /// The paths of files opened lately.
+    Recent(Vec<Vec<u16>>),
     /// Which wallpaper Windows shows.
     Wallpaper(wallpaper::Which),
     /// A task that changes files is finished.
@@ -915,7 +918,9 @@ impl App {
             }
             WM_NCACTIVATE => {
                 self.focused = wp.0 != 0;
-                if !self.focused {
+                if self.focused {
+                    self.ask_recent();
+                } else {
                     self.close_menu();
                 }
                 self.redraw();
@@ -1480,7 +1485,8 @@ impl App {
         }
         if *pane.here() == Location::Home {
             let loaded = pane.at_hand(self.sidebar.home(self.narrow), false);
-            return self.loaded(loaded);
+            self.loaded(loaded);
+            return self.ask_recent();
         }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
         self.search_mouse = self.mouse;
@@ -1571,6 +1577,7 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
+            News::Recent(paths) => self.recent_are(paths),
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
                 if !self.wallpaper_told(id, &tell) && !self.measure_told(id, &tell) {
@@ -2975,7 +2982,7 @@ impl App {
         let mut titles = Vec::new();
         if *self.tabs.now.panes[p].here() == Location::Home {
             let view = &self.tabs.now.panes[p].view;
-            let named = 0..view.grid.groups[1];
+            let named = 0..view.items.len();
             titles.extend(named.map(|i| render::shown_name(view, &self.sidebar, i).0.into()));
         }
         if self.tabs.now.panes[p].view.type_ahead(&self.typed, &titles) {

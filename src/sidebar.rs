@@ -70,6 +70,8 @@ pub struct Sidebar {
     pub places: Vec<Place>,
     pub drives: Vec<Drive>,
     pub favourites: Vec<Favourite>,
+    /// Files opened lately, the last one first. Empty unless the person wants to see them.
+    pub recent: Vec<Vec<u16>>,
     /// The person's own folder, which is not on the Home page unless it is a favourite.
     pub own: Option<PathBuf>,
     pub scroll: f32,
@@ -205,6 +207,11 @@ impl Sidebar {
                 list.push(&f.path, Facts::new(kind));
             }
         }
+        for path in &self.recent {
+            if !self.favourites.iter().any(|f| f.path == *path) {
+                list.push(path, Facts::new(Kind::Recent));
+            }
+        }
         list
     }
 
@@ -292,6 +299,14 @@ mod tests {
         assert_eq!(home.kind(1), Kind::PinnedFolder);
         assert_eq!(home.kind(2), Kind::PinnedFile);
         assert!(!home.lacks_favourites());
+        // Recent files come last, but not those that are favourites.
+        s.recent = ["c.txt", "d.txt"]
+            .map(|p| p.encode_utf16().collect())
+            .into();
+        let with = s.home(false);
+        assert_eq!((with.len(), with.groups()), (4, [1, 3]));
+        assert_eq!(with.kind(3), Kind::Recent);
+        s.recent.clear();
         // Without the sidebar there is another way to the drives.
         let home = s.home(true);
         assert_eq!((home.kind(1), home.groups()), (Kind::Computer, [2, 4]));

@@ -61,6 +61,8 @@ pub enum Kind {
     /// Favourites on the Home page. Their names are whole paths too.
     PinnedFolder,
     PinnedFile,
+    /// A file opened lately, below the favourites. Its name is a whole path as well.
+    Recent,
     Drive,
     Folder,
     File,
@@ -69,7 +71,7 @@ pub enum Kind {
 impl Kind {
     /// Whether it opens in a program instead of in the app.
     pub fn is_file(self) -> bool {
-        matches!(self, Kind::File | Kind::PinnedFile)
+        matches!(self, Kind::File | Kind::PinnedFile | Kind::Recent)
     }
 
     /// Whether it is on the Home page without being asked for.
@@ -77,7 +79,12 @@ impl Kind {
         matches!(self, Kind::Place | Kind::Computer)
     }
 
+    /// Whether it lies somewhere else and is only shown on the Home page.
     pub fn pinned(self) -> bool {
+        self.favourite() || self == Kind::Recent
+    }
+
+    pub fn favourite(self) -> bool {
         matches!(self, Kind::PinnedFolder | Kind::PinnedFile)
     }
 }
@@ -226,7 +233,7 @@ impl Listing {
             name_start: names.len() as u32,
             name_len: name.len() as u16,
             kind: facts.kind,
-            marks: facts.own_icon as u8 * OWN_ICON | facts.hidden as u8 * HIDDEN,
+            marks: (facts.own_icon as u8 * OWN_ICON) | (facts.hidden as u8 * HIDDEN),
         });
         names.extend_from_slice(name);
     }
@@ -388,18 +395,19 @@ impl Listing {
     }
 
     /// Where the second and the third group of the Home page start: the usual folders come first,
-    /// and then the favourites. Elsewhere everything is one group.
+    /// then the favourites, and then recent files. Elsewhere everything is one group.
     pub fn groups(&self) -> [usize; 2] {
         let is = |test: fn(Kind) -> bool| self.entries.iter().take_while(move |e| test(e.kind));
         [
             is(Kind::usual).count(),
-            is(|k| k.usual() || k.pinned()).count(),
+            is(|k| k.usual() || k.favourite()).count(),
         ]
     }
 
     /// Whether it is the Home page without any favourite.
     pub fn lacks_favourites(&self) -> bool {
-        !self.is_empty() && self.groups()[0] == self.len()
+        let [favourites, recent] = self.groups();
+        favourites > 0 && favourites == recent
     }
 
     /// The item with this path from the folder that is shown.

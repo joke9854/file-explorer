@@ -1578,7 +1578,7 @@ impl Renderer {
         // Programs and shortcuts have icons of their own instead.
         let ext = match facts.kind {
             Kind::File if !facts.own_icon => folded_extension(name),
-            Kind::PinnedFile if !listing::carries_icon(name) => {
+            Kind::PinnedFile | Kind::Recent if !listing::carries_icon(name) => {
                 folded_extension(listing::last_part(name))
             }
             _ => return None,
@@ -2257,11 +2257,13 @@ impl Renderer {
         let t = self.theme;
         let round = if view.grid.rows_only() { 4.0 } else { 8.0 };
         if view.grid.cards {
-            let [places, favourites] = view.grid.titles(scroll);
-            let pinned = view.items.groups()[0] < view.items.len();
+            let [places, favourites, recent] = view.grid.titles(scroll);
+            let groups = view.items.groups();
+            let pinned = groups[0] < groups[1];
             for (mut r, words, shown) in [
-                (places, chrome::PLACES, view.items.groups()[0] > 0),
+                (places, chrome::PLACES, groups[0] > 0),
                 (favourites, chrome::FAVOURITES, pinned || view.grid.hint),
+                (recent, chrome::RECENT, groups[1] < view.items.len()),
             ] {
                 r.x += area.x;
                 r.y += area.y;
@@ -2686,7 +2688,9 @@ pub fn title_of<'a>(items: &'a Listing, sidebar: &Sidebar, i: usize) -> Cow<'a, 
             let place = sidebar.place(name);
             place.map(|p| p.name.encode_utf16().collect())
         }
-        Kind::PinnedFolder | Kind::PinnedFile => return listing::last_part(name).into(),
+        Kind::PinnedFolder | Kind::PinnedFile | Kind::Recent => {
+            return listing::last_part(name).into();
+        }
         Kind::Drive => {
             let drive = sidebar.drive(name);
             drive.map(|d| d.title().encode_utf16().collect())
@@ -2714,13 +2718,13 @@ pub fn icon_of(
         Kind::Place => What::Place(PathBuf::from(listing::os_string(name))),
         Kind::Computer => What::Computer,
         Kind::PinnedFolder => What::Folder,
-        Kind::PinnedFile => What::Type(folded_extension(listing::last_part(name))),
+        Kind::PinnedFile | Kind::Recent => What::Type(folded_extension(listing::last_part(name))),
         _ if facts.own_icon => What::Own(shown.0, items.path(i).into_owned()),
         Kind::Folder => What::Folder,
         Kind::File => What::Type(folded_extension(name)),
     };
     let own = facts.kind == Kind::PinnedFolder
-        || facts.kind == Kind::PinnedFile && listing::carries_icon(name);
+        || matches!(facts.kind, Kind::PinnedFile | Kind::Recent) && listing::carries_icon(name);
     let own = own.then(|| What::Pinned(PathBuf::from(listing::os_string(name))));
     (icon, own)
 }
@@ -2752,7 +2756,9 @@ pub fn title(column: Column) -> &'static str {
 fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
     match view.items.kind(i) {
         Kind::File => Some(folded_extension(view.items.name(i))),
-        Kind::PinnedFile => Some(folded_extension(listing::last_part(view.items.name(i)))),
+        Kind::PinnedFile | Kind::Recent => {
+            Some(folded_extension(listing::last_part(view.items.name(i))))
+        }
         _ => None,
     }
 }

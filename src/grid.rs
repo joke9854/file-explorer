@@ -232,16 +232,33 @@ impl Grid {
 
     /// The room for titles above the group of an item, besides that of the first one.
     fn titles_above(&self, i: usize) -> f32 {
-        let later = self.cards && i >= self.groups[0];
-        if later { self.title_step() } else { 0.0 }
+        let [second, third] = self.groups;
+        if !self.cards || i < second {
+            0.0
+        } else if i < third {
+            self.title_step()
+        } else {
+            self.title_step() + self.third_title()
+        }
+    }
+
+    /// The room for the title of the third group, and for what stands in place of an empty second one.
+    fn third_title(&self) -> f32 {
+        if self.count == self.groups[1] {
+            0.0
+        } else if self.hint {
+            self.hint_height() + CARD_GAP + self.title_step()
+        } else {
+            self.title_step()
+        }
     }
 
     fn title_step(&self) -> f32 {
         HOME_BETWEEN - CARD_GAP + HOME_TITLE + HOME_TITLE_GAP
     }
 
-    /// The titles on the Home page: of the places and of the favourites.
-    pub fn titles(&self, scroll: f64) -> [Rect; 2] {
+    /// The titles on the Home page: of the places, the favourites and the recent files.
+    pub fn titles(&self, scroll: f64) -> [Rect; 3] {
         let title = |y: f32| Rect {
             x: HOME_LEFT,
             y: y - scroll as f32,
@@ -250,7 +267,9 @@ impl Grid {
         };
         let rows = self.groups[0].div_ceil(self.columns()) as f32;
         let second = self.top() + rows * self.step() - CARD_GAP + HOME_BETWEEN;
-        [title(HOME_TOP), title(second)]
+        let first = self.row_top(self.groups[1]) as f32;
+        let third = first - HOME_TITLE_GAP - HOME_TITLE;
+        [title(HOME_TOP), title(second), title(third)]
     }
 
     /// The first item of each group and its place, when places are counted along the rows, also
@@ -314,12 +333,16 @@ impl Grid {
     /// Where the hint is, relative to the top left of the grid area.
     pub fn hint_place(&self, scroll: f64) -> Rect {
         let title = self.titles(scroll)[1];
-        let lines = HINT_WIDTH / title.w.max(1.0);
         Rect {
             y: title.y + title.h + HOME_TITLE_GAP,
-            h: lines.ceil().min(5.0) * line_height(),
+            h: self.hint_height(),
             ..title
         }
+    }
+
+    fn hint_height(&self) -> f32 {
+        let lines = HINT_WIDTH / self.room().max(1.0);
+        lines.ceil().min(5.0) * line_height()
     }
 
     pub fn row_top(&self, i: usize) -> f64 {
@@ -359,7 +382,7 @@ impl Grid {
     /// The first row that can reach below `y`, and the first one that surely begins after `end`. Titles
     /// between the rows can make this a row too many, never one too few.
     fn rows_between(&self, y: f64, end: f64) -> Range<usize> {
-        let titles = if self.cards { self.title_step() } else { 0.0 };
+        let titles = self.titles_above(self.count);
         let row = |y: f64| ((y - self.top() as f64) / self.step() as f64).max(0.0);
         row(y - titles as f64).floor() as usize..row(end).ceil() as usize
     }
@@ -630,6 +653,32 @@ mod tests {
             };
             let hint = empty.hint_place(0.0);
             assert_eq!(hint.y, g.tile(6, 0.0).y);
+            // Recent files below favourites, and below the hint in place of them.
+            for (second, hint) in [(20, false), (6, true)] {
+                let g = Grid {
+                    groups: [6, second],
+                    hint,
+                    ..g
+                };
+                let title = g.titles(0.0)[2];
+                let above = match hint {
+                    true => g.hint_place(0.0),
+                    false => g.tile(second - 1, 0.0),
+                };
+                assert!(above.y + above.h < title.y);
+                assert!(title.y + title.h < g.tile(second, 0.0).y);
+                for scroll in [0.0, 130.0, 400.0, g.max_scroll()] {
+                    let shown = g.visible(scroll);
+                    for i in 0..40 {
+                        let r = g.tile(i, scroll);
+                        if r.y + r.h > 0.0 && r.y < 300.0 {
+                            assert!(shown.contains(&i));
+                            assert_eq!(g.hit(r.x + 1.0, r.y + 1.0, scroll), Some(i));
+                        }
+                    }
+                }
+                assert_eq!(g.under(0.0..width, 0.0..1e6).count(), 40);
+            }
         }
     }
 

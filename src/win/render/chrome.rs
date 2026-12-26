@@ -1082,3 +1082,4 @@ fn tool_word(tool: Tool, sort: &str) -> &str {
 /// The titles of the two groups on Home, of which the second is in the sidebar too.
 pub(super) const PLACES: &str = "Places";
 pub(super) const FAVOURITES: &str = "Favourites";
+pub(super) const RECENT: &str = "Recent files";

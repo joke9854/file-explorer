@@ -72,6 +72,7 @@ pub enum What {
     /// Folders give up what they have of their own.
     Reset,
     Start,
+    Recent,
     Wheel,
     Preview,
 }
