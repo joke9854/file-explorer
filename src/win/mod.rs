@@ -412,8 +412,6 @@ struct Photos {
     since: Option<Instant>,
     /// How long each screen took, in milliseconds.
     screens: Vec<f64>,
-    /// How many were missing on this one at most.
-    most: usize,
     /// Frames of scrolling slowly, and how many of them lacked something on screen.
     slow: (usize, usize),
     /// How long drawing those took.
@@ -3445,17 +3443,9 @@ impl App {
             let waited = since.elapsed();
             // The first frame does not know yet which types have thumbnails.
             let known = photos.screens.len() > 1 || waited > Duration::from_millis(100);
-            // For comparing how long stored ones take among others that have to be made.
-            let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some_and(|v| v == "1") {
-                photos.most = photos.most.max(missing.1);
-                photos.most / 2
-            } else {
-                0
-            };
-            if (missing.1 <= left && known) || waited > Duration::from_secs(20) {
+            if (missing.1 == 0 && known) || waited > Duration::from_secs(20) {
                 photos.screens.push(waited.as_secs_f64() * 1000.0);
                 photos.since = None;
-                photos.most = 0;
             }
         } else {
             photos.slow.0 += 1;

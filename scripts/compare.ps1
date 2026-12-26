@@ -11,12 +11,6 @@ git worktree add old FETCH_HEAD
 $source = 'old/src/win/mod.rs'
 $text = Get-Content $source -Raw
 $new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
-# An older one also has to know when half of the thumbnails on a screen are there, as `bench_photos` does.
-if ($new -notmatch 'FILE_EXPLORER_TEST_HALF') {
-    $new = $new.Replace('(missing.1 == 0 && known)', '({ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed}; static M: AtomicUsize = AtomicUsize::new(0);
-        let most = M.fetch_max(missing.1, Relaxed).max(missing.1); let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some_and(|v| v == "1") { most / 2 } else { 0 };
-        let good = missing.1 <= left && known; if good { M.store(0, Relaxed); } good })')
-}
 Set-Content $source $new -NoNewline
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
@@ -43,56 +37,98 @@ if ($message -match '\[compare photos (\d+)') {
         [Scenes]::Page("$folder/page$n.jpg", $jpeg, 4000 + $n, 3000)
         [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 4000 + $n, 3000)
     }
-    $base = Get-ChildItem $folder
+    $base = Get-ChildItem $folder -File
+    function Save-Screen($as) {
+        $picture = [Drawing.Bitmap]::new(1010, 710)
+        [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
+        $picture.Save("$PWD/out/$as.png")
+        $picture.Dispose()
+    }
     # Once without the process that makes several at a time, which shows what comes from that.
     $programs['now, Windows alone'] = $programs['now again']
     $programs.Remove('now again')
     $names = @($programs.Keys)
-    & {
-        $found = @{}
-        foreach ($turn in 0..2) {
-            foreach ($place in 0..3) {
-                $name = $names[($turn + $place) % 4]
-                foreach ($time in 'first', 'again', 'half') {
-                    # A folder of its own, which Windows has no thumbnails of yet, or only of every other photo.
-                    $own = "$folder/$size $turn $place $($time -replace 'again', 'first')"
-                    if ($time -ne 'again') {
-                        New-Item -ItemType Directory $own | Out-Null
-                        foreach ($n in 1..300) { [IO.File]::Copy($base[$n % $base.Count].FullName, "$own/IMG_$n.jpg") }
-                    }
-                    if ($time -eq 'half') { foreach ($n in 1..300) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$n.jpg").FullName, 256) | Out-Null } } }
-                    # Newer versions of PowerShell do not take a variable away that is set to nothing.
-                    Remove-Item env:FILE_EXPLORER_TEST_HALF, env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
-                    if ($time -eq 'half') { $env:FILE_EXPLORER_TEST_HALF = 1 }
-                    "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
-                    $file = "$PWD/out/turn.txt"
-                    if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
-                    $p = Start-Process $programs[$name] "--bench `"$file`" --photos --settings `"$folder/photos.txt`"" -PassThru
-                    if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "$name did not finish" }
-                    $text = Get-Content $file -Raw
-                    $numbers = [ordered]@{
-                        'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
-                        'refreshes missed in the grid meanwhile' = 'grid: (?:late: \d+ frames were slow to draw|time between frames: [\d.]+ ms typical), ([\d.]+)'
-                        'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: (?:giving|memory of)'
-                    }
-                    if ($text -match 'makes new ones: ([\d.]+)') { "$name, ${time}: the process for photos took $($Matches[1]) MB at most" }
-                    foreach ($what in $numbers.Keys) {
-                        if ($text -notmatch $numbers[$what]) { throw "No '$what' in $text" }
-                        $found["$time, $what|$name"] += , [double]$Matches[1]
-                    }
-                    if ($time -ne 'first') { Remove-Item $own -Recurse -Force }
-                }
-            }
-        }
-        # With "half", a screen counts as filled when half of it is there, which is what was stored.
-        $lines = foreach ($time in 'first', 'again', 'half') {
-            foreach ($what in $numbers.Keys) {
-                "$time, ${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$time, $what|$_"])" }) -join ', ')
-            }
-        }
-        "::notice title=Photos in tiles of $size compared with $other, middle of 3 turns, in ms and MB::$($lines -join '%0A')"
-        foreach ($key in $found.Keys | Sort-Object) { "all of $size, ${key}: $($found[$key] -join ' ')" }
+    # Each has a square in the middle that nothing else on the screen looks like, so that thumbnails can be counted from outside,
+    # the same way for every version. What `--bench` tells about photos says nothing here: it goes through the whole folder first.
+    foreach ($file in $base) {
+        $picture = [Drawing.Bitmap]::new($file.FullName)
+        $marked = [Drawing.Bitmap]::new($picture)
+        $picture.Dispose()
+        $g = [Drawing.Graphics]::FromImage($marked)
+        $g.FillRectangle([Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(230, 20, 200)), 1200, 900, 1600, 1200)
+        $g.Dispose()
+        $marked.Save($file.FullName, $jpeg)
+        $marked.Dispose()
     }
+    Add-Type -Path ./scripts/screen.cs -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.Core, System.Private.Windows.GdiPlus -IgnoreWarnings -WarningAction Ignore
+    function Fill($own, $time) {
+        New-Item -ItemType Directory $own | Out-Null
+        foreach ($n in 1..300) { [IO.File]::Copy($base[$n % $base.Count].FullName, "$own/IMG_$($n.ToString('000')).jpg") }
+        if ($time -eq 'half') { foreach ($n in 1..120) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, 256) | Out-Null } } }
+    }
+    function Run-For($name, $own, $more, $do) {
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n" | Set-Content "$folder/photos.txt"
+        # Newer versions of PowerShell do not take a variable away that is set to nothing.
+        Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
+        if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
+        & $do (Start-Process $programs[$name] "$more --settings `"$folder/photos.txt`"" -PassThru)
+    }
+    $found = [ordered]@{}
+    function Note($what, $name, $value) { if (-not $found.Contains($what)) { $found[$what] = @{} }; $found[$what][$name] += , [double]$value }
+    foreach ($turn in 0..5) {
+        foreach ($place in 0..3) {
+            $name = $names[($turn + $place) % 4]
+            foreach ($time in 'new', 'half') {
+                $own = "$folder/$turn $place $time"
+                Fill $own $time
+                $see = {
+                    param($p)
+                    $clock = [Diagnostics.Stopwatch]::StartNew()
+                    $seen = [Collections.Generic.List[object]]::new()
+                    # Until nothing has been added for a while.
+                    while ($clock.ElapsedMilliseconds -lt 20000) {
+                        $count = [Screen]::Count(4, 100, 1000, 560, 230, 20, 200)
+                        $now = $clock.ElapsedMilliseconds
+                        if (-not $seen.Count -or $count -gt $seen[-1][1]) { $seen.Add(@($now, $count)) }
+                        if ($seen[-1][1] -gt 0 -and $now - $seen[-1][0] -gt 2500) { break }
+                        Start-Sleep -Milliseconds 5
+                    }
+                    if ($turn -eq 1 -and $time -eq 'new') { Save-Screen "photos-$($name -replace '[ ,]+', '-')" }
+                    $p.CloseMainWindow() | Out-Null
+                    if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "$name did not close" }
+                    $all = $seen[-1][1]
+                    if ($all -lt 500) { throw "$name shows no thumbnails: $all" }
+                    # The first turn only warms up.
+                    if ($turn -eq 0) { return }
+                    foreach ($part in 0.45, 0.98) { Note "${time}: $([int](100 * $part))% of the thumbnails on the first screen are there after" $name ($seen | Where-Object { $_[1] -ge $part * $all } | Select-Object -First 1)[0] }
+                    "$turn ${time}, ${name}: $(($seen | ForEach-Object { "$($_[0]):$($_[1])" }) -join ' ')"
+                }
+                Run-For $name $own '' $see
+                Remove-Item $own -Recurse -Force
+            }
+            # Scrolling while new ones are made.
+            $own = "$folder/$turn $place scroll"
+            Fill $own 'new'
+            $measure = {
+                param($p)
+                if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "$name did not finish" }
+                $text = Get-Content "$PWD/out/turn.txt" -Raw
+                if ($turn -eq 0) { return }
+                if ($text -match 'grid: late: (\d+) frames were slow to draw, (\d+)') { Note 'scrolling through new ones: frames slow to draw' $name $Matches[1]; Note 'scrolling through new ones: refreshes missed' $name $Matches[2] }
+                else {
+                    if ($text -match 'grid: drawing a frame: .* typical, ([\d.]+) ms at 99%') { Note 'scrolling through new ones: frames slow to draw' $name $Matches[1] }
+                    if ($text -match 'grid: time between frames: .* typical, ([\d.]+) ms at 99%') { Note 'scrolling through new ones: refreshes missed' $name $Matches[1] }
+                }
+                if ($text -match 'before, ([\d.]+) MB at most, ([\d.]+)') { Note 'memory at most' $name $Matches[1]; Note 'memory after leaving' $name $Matches[2] }
+                if ($text -match 'makes new ones: ([\d.]+)') { Note 'memory of the process for photos' $name $Matches[1] }
+            }
+            Run-For $name $own "--bench `"$PWD/out/turn.txt`" --photos" $measure
+            Remove-Item $own -Recurse -Force
+        }
+    }
+    $lines = foreach ($what in $found.Keys) { "${what}: " + (($names | Where-Object { $found[$what][$_] } | ForEach-Object { "$_ $(Middle $found[$what][$_])" }) -join ', ') }
+    "::notice title=Photos in tiles of $size compared with $other, middle of 5 turns, in ms and MB::$($lines -join '%0A')"
+    foreach ($what in $found.Keys) { foreach ($name in $names) { "all of $size, $what|${name}: $($found[$what][$name] -join ' ')" } }
     Remove-Item $folder -Recurse -Force
     Remove-Item out/turn.txt
     exit 0
