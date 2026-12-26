@@ -33,7 +33,7 @@ public static class Thumbnail
     interface IThumbnailCache
     {
         [PreserveSig]
-        int GetThumbnail([MarshalAs(UnmanagedType.IUnknown)] object item, uint size, uint how, out ISharedBitmap bitmap, out uint flags, [Out] byte[] id);
+        int GetThumbnail([MarshalAs(UnmanagedType.IUnknown)] object item, uint size, uint how, out ISharedBitmap bitmap, out uint flags, IntPtr id);
     }
 
     [DllImport("shell32.dll", EntryPoint = "SHCreateItemFromParsingName", CharSet = CharSet.Unicode, PreserveSig = false)]
@@ -54,7 +54,7 @@ public static class Thumbnail
         Item(path, IntPtr.Zero, new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), out item);
         ISharedBitmap shared;
         uint flags;
-        if (cache.GetThumbnail(item, 256, make ? 0u : 1u, out shared, out flags, new byte[16]) < 0 || shared == null) return null;
+        if (cache.GetThumbnail(item, 256, make ? 0u : 1u, out shared, out flags, IntPtr.Zero) < 0 || shared == null) return null;
         IntPtr bitmap;
         shared.GetSharedBitmap(out bitmap);
         var about = new byte[32];
