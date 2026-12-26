@@ -504,11 +504,12 @@ How 0.8.0 is built:
 - The preview shows a picture first and what is known below it. Text and pages come last, because they take all the room that is left.
 - Words may become 40% longer: buttons then lose their words, menus get wider, and hints get more lines. Tried on 25 December 2026 by lengthening every text.
 - **Measured against 0.7.4** (1e852df) in turns on one GitHub machine, which has no graphics card, with 50,000 files. The start takes as long as before (78 ms), and memory is slightly lower (grid 13.6 to
-  13.4 MB, list 14.7 to 14.2 MB, Home 6.5 to 6.0 MB). A frame took 0.25 ms more, all of it for the icons of the bars and the sidebar, which were laid out anew
-  each time; now that is done once. Scrolling through photos in tiles of 72 takes 25.6 instead of 20.5 MB at most, because a picture may now fill the width of its tile and is
-  1.5 times as large. Leaving the folder gives it back.
-- **About one frame in 480 waits for the screen while it is sent** (`EndDraw`), for 15 ms, which 0.7.4 did not do there. No more refreshes are missed than before (about 120 of 720 in both on that machine).
-  It takes the sidebar and the bars together, but neither rounded shapes nor icons are the reason, and the reason is not known. Whether it happens with a graphics card is not known either.
+  13.4 MB, list 14.7 to 14.2 MB, Home 6.5 to 6.0 MB). A frame took 0.25 ms more, mostly for the icons of the bars and the sidebar, which were laid out anew
+  each time. Now that is done once, and a frame takes what it did (54e9fb2: grid 1.29 to 1.32 ms, list 1.44 to 1.47 ms). Scrolling through photos in tiles of 72 takes 25.6
+  instead of 20.5 MB at most, probably because a picture may now fill the width of its tile. Leaving the folder gives it back.
+- **In the list, about one frame in 240 waits while it is sent** (`EndDraw`), for 15 ms or a multiple, in every run. 0.7.4 never did that there. It needs the sidebar and the bars together; neither
+  rounded shapes nor icons are the reason, and the reason is not known. Slightly more refreshes are missed as well: of 240, on average 14.1 instead of 10.7 on Home,
+  18.5 instead of 14.3 in a list of 50,000 files, and no clear difference in their grid. Whether any of it happens with a graphics card is not known.
   `compare.ps1` counts such frames and the missed refreshes in both versions.
 
 Agreed with the person on 24 December 2026, besides what the table says:
