@@ -750,7 +750,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 // leave it out: Windows has others of its own, for menus and for moving windows.
                 if message.message == WM_PAINT
                     && message.hwnd == hwnd
-                    && with_app(|app| app.gliding()) == Some(true)
+                    && with_app(|app| app.gliding() || app.bench_scrolls()) == Some(true)
                 {
                     let _ = ValidateRect(Some(hwnd), None);
                     continue;
@@ -3330,7 +3330,9 @@ impl App {
             let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
             let moving = at.len() == self.scrolled.len() && at != self.scrolled;
             self.scrolled = at;
-            loader.want(wants, moving);
+            // Only for one comparison.
+            let all = std::env::var_os("FILE_EXPLORER_TEST_ALL_MOVING").is_some_and(|v| v == "1");
+            loader.want(wants, moving && !all);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();
@@ -3615,6 +3617,13 @@ impl App {
         }
         self.bench.as_mut().unwrap().find = Some(f);
         true
+    }
+
+    /// While the measurement scrolls, it draws every step itself, as gliding does.
+    fn bench_scrolls(&self) -> bool {
+        let scrolls =
+            |b: &Bench| b.frames.len() < BENCH_FRAMES && b.find.is_none() && b.preview.is_none();
+        self.bench.as_ref().is_some_and(scrolls)
     }
 
     fn bench_step(&mut self) -> bool {
