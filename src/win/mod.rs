@@ -433,13 +433,7 @@ struct Options {
     find: Option<String>,
 }
 
-/// More of them for the search for slow frames, for now.
-fn bench_frames() -> usize {
-    match std::env::var_os("FILE_EXPLORER_SKIP") {
-        Some(_) => 720,
-        None => 240,
-    }
-}
+const BENCH_FRAMES: usize = 240;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -3506,7 +3500,7 @@ impl App {
         }
         let started = Instant::now();
         if let Some(b) = &self.bench
-            && b.frames.len() == bench_frames()
+            && b.frames.len() == BENCH_FRAMES
         {
             if self.bench_photos() || self.bench_glides() {
                 return true;
@@ -3536,7 +3530,7 @@ impl App {
         for pane in &mut self.tabs.now.panes {
             let view = &mut pane.view;
             if n % 40 == 39 {
-                view.jump(view.grid.max_scroll() * (n as f64 / bench_frames() as f64));
+                view.jump(view.grid.max_scroll() * (n as f64 / BENCH_FRAMES as f64));
             } else {
                 view.jump_by(view.grid.row_height() as f64 / 4.0);
             }
@@ -3552,7 +3546,7 @@ impl App {
         }
         b.frames.push(frame);
         b.intervals.push(started.elapsed().as_secs_f64() * 1000.0);
-        if b.frames.len() < bench_frames() {
+        if b.frames.len() < BENCH_FRAMES {
             return true;
         }
         let summary = |v: &mut Vec<f64>| {

@@ -5,6 +5,7 @@ mod preview;
 mod works;
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
@@ -334,7 +335,8 @@ pub struct Renderer {
     pub wants: Vec<Want>,
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
-    skip: String,
+    /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
+    laid_out: RefCell<HashMap<(u16, Size), Option<IDWriteTextLayout>>>,
     /// How far the text in the path bar and in the search is scrolled.
     edit_scroll: [f32; 2],
     /// Where the button of a pane without files was drawn.
@@ -539,7 +541,7 @@ impl Renderer {
                 missing: (0, 0),
                 wants: Vec::new(),
                 took: [0.0; 3],
-                skip: std::env::var("FILE_EXPLORER_SKIP").unwrap_or_default(),
+                laid_out: Default::default(),
                 edit_scroll: [0.0; 2],
                 state_buttons: [None; 2],
                 notice_places: None,
@@ -1134,9 +1136,6 @@ impl Renderer {
     fn round(&self, r: Rect, radius: f32, rgb: u32) {
         unsafe {
             self.brush.SetColor(&color(rgb));
-            if self.skip == "round" {
-                return self.context.FillRectangle(&d2d(r), &self.brush);
-            }
             let shape = D2D1_ROUNDED_RECT {
                 rect: d2d(r),
                 radiusX: radius,
@@ -2411,9 +2410,6 @@ impl Renderer {
         };
         unsafe {
             self.brush.SetColor(&color(rgb));
-            if self.skip == "round" {
-                return;
-            }
             self.context
                 .DrawRoundedRectangle(&shape, &self.brush, one, None);
         }

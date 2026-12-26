@@ -10,9 +10,8 @@ git worktree add old FETCH_HEAD
 # The older one counts late frames too, in the place where it tells those at 99%.
 $source = 'old/src/win/mod.rs'
 $text = Get-Content $source -Raw
-$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64').Replace('BENCH_FRAMES: usize = 240', 'BENCH_FRAMES: usize = 720')
+$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
 Set-Content $source $new -NoNewline
-$counts = $new -ne $text
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
 $folder = Join-Path ([IO.Path]::GetTempPath()) 'compare'
@@ -20,7 +19,7 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'round', 'glyph') {
+foreach ($name in 'before', 'now', 'before again', 'now again') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
@@ -80,16 +79,14 @@ if ($message -match '\[compare photos (\d+)') {
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`"" }
+$scenes = [ordered]@{ '50000 files' = "`"$folder`"" ; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
 $found = @{}
-foreach ($turn in 0..5) {
+foreach ($turn in 0..12) {
     # Another one goes first each time, since the place in the row matters too.
     foreach ($place in 0..3) {
         $name = $names[($turn + $place) % 4]
         foreach ($scene in $scenes.Keys) {
             $file = "$PWD/out/turn.txt"
-            # For now: leaves out a part, to find the slow one.
-            $env:FILE_EXPLORER_SKIP = $name
             $p = Start-Process $programs[$name] "--bench `"$file`" $($scenes[$scene])" -PassThru
             if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$name did not finish" }
             # The first turn only warms up.
@@ -118,7 +115,7 @@ foreach ($scene in $scenes.Keys) {
     $lines = foreach ($what in 'start to first picture', 'reading the folder', 'grid: drawing a frame', 'list: drawing a frame', 'grid: the slowest frame', 'list: the slowest frame', 'grid: slow to draw', 'list: slow to draw', 'grid: refreshes missed', 'list: refreshes missed', 'grid: time between frames', 'list: time between frames', 'grid: memory', 'list: memory') {
         "${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$scene|$what|$_"])" }) -join ', ')
     }
-    "::notice title=Compared with $other, middle of 5 turns, $scene, in ms and MB::$($lines -join '%0A')"
+    "::notice title=Compared with $other, middle of 12 turns, $scene, in ms and MB::$($lines -join '%0A')"
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force

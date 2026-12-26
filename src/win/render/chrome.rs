@@ -48,7 +48,7 @@ pub mod glyph {
 }
 
 /// The sizes of those pictures.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Size {
     Small,
     Usual,
@@ -159,27 +159,24 @@ fn inset(r: Rect, by: f32) -> Rect {
 impl Renderer {
     /// One picture of the icon font, around a point.
     pub(super) fn glyph(&self, code: u16, size: Size, (x, y): (f32, f32), rgb: u32) {
-        if self.skip == "glyph" {
-            return;
-        }
         let n = GLYPH_SIZES[size as usize];
-        // Its box starts at a whole pixel, or its lines would be blurred.
-        let r = D2D_RECT_F {
-            left: self.snap(x - n / 2.0),
-            top: self.snap(y - n / 2.0),
-            right: self.snap(x - n / 2.0) + n,
-            bottom: self.snap(y - n / 2.0) + n,
-        };
-        unsafe {
-            self.brush.SetColor(&color(rgb));
-            self.context.DrawText(
-                &[code],
-                &self.glyphs[size as usize],
-                &r,
-                &self.brush,
-                D2D1_DRAW_TEXT_OPTIONS_NONE,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+        let mut kept = self.laid_out.borrow_mut();
+        let layout = kept.entry((code, size)).or_insert_with(|| {
+            let format = &self.glyphs[size as usize];
+            unsafe { self.write.CreateTextLayout(&[code], format, n, n) }.ok()
+        });
+        if let Some(layout) = layout {
+            // Its box starts at a whole pixel, or its lines would be blurred.
+            let place = at(self.snap(x - n / 2.0), self.snap(y - n / 2.0));
+            unsafe {
+                self.brush.SetColor(&color(rgb));
+                self.context.DrawTextLayout(
+                    place,
+                    &*layout,
+                    &self.brush,
+                    D2D1_DRAW_TEXT_OPTIONS_NONE,
+                );
+            }
         }
     }
 
