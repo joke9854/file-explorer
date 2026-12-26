@@ -10,6 +10,8 @@ use windows::Win32::UI::Shell::*;
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::icons::{self, Picture};
+use super::photos;
+use super::render::folded_extension;
 use super::shell;
 use super::system::attributes;
 use file_explorer::{listing, picture};
@@ -30,12 +32,29 @@ pub struct Stamp {
     pub room: (u32, u32),
 }
 
+/// Who makes the thumbnails for a type.
+#[derive(Clone, Copy, PartialEq)]
+enum Maker {
+    Nobody,
+    /// Windows' own reader for photos.
+    Photos,
+    Other,
+}
+
 /// Which types have thumbnails, by folded extension.
-static TYPES: LazyLock<Mutex<HashMap<Vec<u16>, bool>>> = LazyLock::new(Default::default);
+static TYPES: LazyLock<Mutex<HashMap<Vec<u16>, Maker>>> = LazyLock::new(Default::default);
 const MOST_TYPES: usize = 2000;
 
 pub fn known_type(ext: &[u16]) -> Option<bool> {
-    TYPES.lock().unwrap().get(ext).copied()
+    let types = TYPES.lock().unwrap();
+    types.get(ext).map(|m| *m != Maker::Nobody)
+}
+
+/// Whether new thumbnails of this file may be made by `photos`.
+pub fn is_photo(path: &Path) -> bool {
+    let name = listing::wide(path.as_os_str());
+    let ext = folded_extension(&name);
+    TYPES.lock().unwrap().get(&ext) == Some(&Maker::Photos)
 }
 
 /// Finds out whether some program makes thumbnails for this type. Only reads the registry, so that
@@ -52,7 +71,7 @@ pub fn find_type(ext: &[u16]) {
         .chain(&[0])
         .copied()
         .collect();
-    let found = makers.iter().any(|maker| {
+    let found = makers.iter().find_map(|maker| {
         let mut answer = [0u16; 64];
         let mut length = answer.len() as u32;
         let result = unsafe {
@@ -65,13 +84,21 @@ pub fn find_type(ext: &[u16]) {
                 &mut length,
             )
         };
-        result.is_ok() && answer[0] != 0
+        let end = answer.iter().position(|&c| c == 0).unwrap_or(0);
+        (result.is_ok() && end > 0).then(|| String::from_utf16_lossy(&answer[..end]))
     });
+    let maker = match found {
+        None => Maker::Nobody,
+        Some(id) if id.eq_ignore_ascii_case(photos::READER) && photos::is_photo(ext) => {
+            Maker::Photos
+        }
+        Some(_) => Maker::Other,
+    };
     let mut types = TYPES.lock().unwrap();
     if types.len() >= MOST_TYPES {
         types.clear();
     }
-    types.insert(ext.to_vec(), found);
+    types.insert(ext.to_vec(), maker);
 }
 
 /// Windows keeps thumbnails of 48, 96, 256, 768 and more pixels, and gives the next larger one it has.
@@ -95,7 +122,43 @@ pub enum Found {
 #[derive(Default)]
 pub struct Source(Option<IThumbnailCache>);
 
+/// The size of the thumbnail to ask Windows for.
+pub fn size_for(room: (u32, u32)) -> u32 {
+    room.0.max(room.1).clamp(LEAST, MOST)
+}
+
 impl Source {
+    /// Has Windows make the thumbnail of a file in this very process and keep it. Only for the process that is there for that.
+    pub fn store(&mut self, path: &Path, size: u32) -> bool {
+        // Making it reads the file, which would download one that is only online.
+        if attributes(path).is_none_or(listing::only_online) {
+            return false;
+        }
+        let Ok(item) = shell::item(path) else {
+            return false;
+        };
+        let mut shared: Option<ISharedBitmap> = None;
+        let made = self.cache().map(|cache| unsafe {
+            cache.GetThumbnail(
+                &item,
+                size,
+                WTS_EXTRACTINPROC,
+                Some(&mut shared),
+                None,
+                None,
+            )
+        });
+        made.is_some_and(|m| m.is_ok()) && shared.is_some()
+    }
+
+    fn cache(&mut self) -> Option<&IThumbnailCache> {
+        if self.0.is_none() {
+            let new = unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) };
+            self.0 = new.ok();
+        }
+        self.0.as_ref()
+    }
+
     /// Asks for the thumbnail of a file. Without `make` it only looks for what Windows has.
     pub fn load(&mut self, path: &Path, room: (u32, u32), make: bool) -> Found {
         let Some(attributes) = attributes(path) else {
@@ -115,15 +178,11 @@ impl Source {
         let how = if make { WTS_EXTRACT } else { WTS_INCACHEONLY };
         // Of a file that is only online, Windows may have nothing but a smaller one, which is
         // still better than an icon.
-        let size = room.0.max(room.1).clamp(LEAST, MOST);
+        let size = size_for(room);
         let sizes = [size, LEAST, SMALL];
         let sizes = if online { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path).ok()?;
-        if self.0.is_none() {
-            let new = unsafe { CoCreateInstance(&LocalThumbnailCache, None, CLSCTX_INPROC_SERVER) };
-            self.0 = new.ok();
-        }
-        let cache = self.0.as_ref()?;
+        let cache = self.cache()?;
         let (mut found, see_through) = unsafe {
             let get = |&size: &u32| {
                 let mut shared: Option<ISharedBitmap> = None;
@@ -169,8 +228,12 @@ pub fn types_with_thumbnails() -> String {
     let types = TYPES.lock().unwrap();
     let mut names: Vec<String> = types
         .iter()
-        .map(|(ext, yes)| {
-            let sign = if *yes { "+" } else { "-" };
+        .map(|(ext, maker)| {
+            let sign = match maker {
+                Maker::Nobody => "-",
+                Maker::Photos => "*",
+                Maker::Other => "+",
+            };
             format!("{sign}{}", String::from_utf16_lossy(ext))
         })
         .collect();

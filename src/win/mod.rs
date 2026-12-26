@@ -16,6 +16,7 @@ mod look;
 mod measures;
 mod menu;
 mod pane;
+mod photos;
 mod preview;
 mod progress;
 mod recent;
@@ -406,6 +407,8 @@ struct Photos {
     /// Before the first picture, and the most at any time, in bytes.
     memory: (usize, usize),
     graphics: (u64, u64),
+    /// The most of the process that makes new ones.
+    helper: usize,
     since: Option<Instant>,
     /// How long each screen took, in milliseconds.
     screens: Vec<f64>,
@@ -490,6 +493,12 @@ pub fn run() {
         .is_some_and(|a| a == menu::maker::MAKER)
     {
         return menu::maker::run();
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == photos::HELPER)
+    {
+        return photos::run();
     }
     let mut start = None;
     let mut options = Options::default();
@@ -3390,6 +3399,7 @@ impl App {
         let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
         photos.memory.1 = photos.memory.1.max(system::memory());
         photos.graphics.1 = photos.graphics.1.max(graphics);
+        photos.helper = photos.helper.max(photos::memory());
         if let Some(left) = photos.left {
             // Windows holds on to the memory for 3 to 4 seconds.
             if left.elapsed() < Duration::from_secs(6) {
@@ -3407,6 +3417,7 @@ impl App {
                  photos: scrolling slowly, {} of {} frames lacked a thumbnail on screen\n\
                  photos: drawing a frame then: {:.2} ms typical, {:.2} ms worst\n\
                  photos: memory: {:.1} MB before, {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: memory of the process that makes new ones: {:.1} MB at most\n\
                  photos: giving memory back took {:.1} ms\n\
                  photos: memory for graphics: {:.1} MB at most, {:.1} MB after leaving\n\
                  photos: old graphics objects: {}\nphotos: types: {}\n",
@@ -3419,6 +3430,7 @@ impl App {
                 mb(before as f64),
                 mb(photos.memory.1 as f64),
                 mb(photos.memory.0 as f64),
+                mb(photos.helper as f64),
                 self.stats.tidy,
                 mb(photos.graphics.1 as f64),
                 mb(photos.graphics.0 as f64),

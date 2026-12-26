@@ -91,7 +91,7 @@ fn run(id: u64, post: &Post, state: &Arc<Mutex<State>>, asks: Receiver<Ask>) -> 
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
         .ok()?;
-    let job = tie(&child);
+    let job = tie(&child, MOST_MEMORY, Default::default());
     let mut to = child.stdin.take()?;
     let from = child.stdout.take()?;
     {
@@ -152,14 +152,16 @@ fn crash_of(state: &Mutex<State>) -> Option<i32> {
     None
 }
 
-/// Sees to it that the helper never outlives this program, and never takes all of the memory.
-fn tie(child: &Child) -> Option<Owned<HANDLE>> {
+/// Sees to it that a helper never outlives this program, and never takes all of the memory. `more` are further limits:
+/// with `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` it cannot start other processes.
+pub fn tie(child: &Child, most_memory: usize, more: JOB_OBJECT_LIMIT) -> Option<Owned<HANDLE>> {
     unsafe {
         let job = Owned::new(CreateJobObjectW(None, None).ok()?);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
         limits.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-        limits.ProcessMemoryLimit = MOST_MEMORY;
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_PROCESS_MEMORY | more;
+        limits.BasicLimitInformation.ActiveProcessLimit = 1;
+        limits.ProcessMemoryLimit = most_memory;
         SetInformationJobObject(
             *job,
             JobObjectExtendedLimitInformation,

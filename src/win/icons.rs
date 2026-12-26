@@ -14,6 +14,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 use windows::core::{Interface, PCWSTR};
 
+use super::photos;
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
 use super::thumbs::{self, Found, Source, Stamp, Thumb};
@@ -142,8 +143,8 @@ type Name = (String, bool);
 
 /// How long at most a drive is left alone when it turns out to stay.
 const HOLD: Duration = Duration::from_secs(10);
-/// Several at a time, so that a huge or damaged picture does not hold up the others.
-const THUMB_MAKERS: usize = 3;
+/// Several at a time, so that a huge or damaged picture does not hold up the others, and as many as `photos` can use.
+const THUMB_MAKERS: usize = photos::THREADS;
 /// One more, so that those Windows has already never wait for new ones.
 const THUMB_WORKERS: usize = THUMB_MAKERS + 1;
 /// How many thumbnails are remembered as missing. After that they are looked up again.
@@ -151,6 +152,17 @@ const MOST_MISSING: usize = 2000;
 
 /// Threads without work end after this long, and what Windows loaded for them goes with them.
 const REST: Duration = Duration::from_secs(20);
+
+/// Waits until nothing is read any more. After that time, whatever is read by our own process for photos is cut off.
+fn wait_for(shared: &Shared, until: Instant) {
+    let still = || !shared.0.lock().unwrap().busy.is_empty();
+    while still() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    if still() {
+        photos::let_go();
+    }
+}
 
 impl Loader {
     pub fn new(post: Post) -> Self {
@@ -167,9 +179,7 @@ impl Loader {
         let until = Instant::now() + Duration::from_millis(500);
         for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
             lane.want(Vec::new(), &self.post);
-            while !lane.shared.0.lock().unwrap().busy.is_empty() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            wait_for(&lane.shared, until);
         }
         self.held = Some((volume, Instant::now()));
     }
@@ -186,9 +196,7 @@ impl Loader {
         move || {
             let until = Instant::now() + Duration::from_millis(500);
             for shared in busy {
-                while !shared.0.lock().unwrap().busy.is_empty() && Instant::now() < until {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                wait_for(&shared, until);
             }
         }
     }
@@ -298,7 +306,20 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::TypeName);
             }
             Want::Thumb(thumb, stamp, path) => {
-                let picture = match thumbs.load(path, stamp.room, make) {
+                let photo = make && thumbs::is_photo(path);
+                let mut found = Found::Missing;
+                if photo && photos::make(path, thumbs::size_for(stamp.room)) {
+                    found = thumbs.load(path, stamp.room, false);
+                }
+                // Its drive may have to be let go since then, so it must not be read once more.
+                if photo && !queue.lock().unwrap().still.contains(&want) {
+                    finish(queue, more, &want, make);
+                    continue;
+                }
+                if matches!(found, Found::Missing) {
+                    found = thumbs.load(path, stamp.room, make);
+                }
+                let picture = match found {
                     Found::Picture(picture) => Some(picture),
                     Found::Never => None,
                     Found::Missing => {
@@ -310,12 +331,16 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
-        let mut q = queue.lock().unwrap();
-        q.done(&want);
-        if make {
-            q.making -= 1;
-            more.notify_all();
-        }
+        finish(queue, more, &want, make);
+    }
+}
+
+fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, made: bool) {
+    let mut q = queue.lock().unwrap();
+    q.done(want);
+    if made {
+        q.making -= 1;
+        more.notify_all();
     }
 }
 

@@ -172,6 +172,22 @@ pub enum MenuAsk {
     Show { ticket: u64, x: i32, y: i32 },
 }
 
+/// To the process that makes thumbnails of photos: make this one, and have Windows keep it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotoAsk {
+    pub ticket: u64,
+    /// The largest width and height.
+    pub size: u32,
+    pub path: Vec<u16>,
+}
+
+/// Its answer. The picture itself is not sent, because Windows has it then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhotoTell {
+    pub ticket: u64,
+    pub made: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuTell {
     Made(u64),
@@ -360,6 +376,36 @@ impl Message for MenuAsk {
                 y: b.u32()? as i32,
             },
             _ => return None,
+        })
+    }
+}
+
+impl Message for PhotoAsk {
+    fn encode(&self) -> Vec<u8> {
+        let out = Out(Vec::new()).u64(self.ticket).u32(self.size);
+        out.path(&self.path).0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(PhotoAsk {
+            ticket: b.u64()?,
+            size: b.u32()?,
+            path: b.path()?,
+        })
+    }
+}
+
+impl Message for PhotoTell {
+    fn encode(&self) -> Vec<u8> {
+        Out(Vec::new()).u64(self.ticket).u8(self.made as u8).0
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        let mut b = In(bytes);
+        Some(PhotoTell {
+            ticket: b.u64()?,
+            made: b.flag()?,
         })
     }
 }
@@ -677,6 +723,12 @@ mod tests {
     fn everything_arrives_as_it_was_sent() {
         let path: Vec<u16> = vec![67, 58, 92, 0xD800, 0x65E5];
         let ticket = u64::MAX - 5;
+        same(vec![PhotoAsk {
+            ticket,
+            size: 256,
+            path: path.clone(),
+        }]);
+        same(vec![PhotoTell { ticket, made: true }]);
         same(vec![
             Ask::Picture {
                 ticket,

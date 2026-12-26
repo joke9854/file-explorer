@@ -981,6 +981,8 @@ Point 500 400
 Follows 'after the scrollbar'
 Stop-App 'after scrolling'
 
+# The processes that the program started for one purpose.
+function Others($which) { Get-CimInstance Win32_Process -Filter "Name='file-explorer.exe' AND ParentProcessId=$($app.Id)" | Where-Object CommandLine -Match $which }
 Remove-Item $settings
 $photosBefore = Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 Start-App "`"$photos`""
@@ -990,6 +992,7 @@ Send '{ESC}'
 foreach ($n in 'portrait', 'landscape', 'panorama', 'tiny') { Check (Seen $colours[$n]) "a thumbnail of $n" }
 Check (Seen (141, 14, 16)) 'half see-through lets the background through'
 Shot 'photos-small'
+Check (@(Others 'photo-helper').Count -eq 1) 'new thumbnails of photos are made in a process of their own'
 Check (Seen $colours.huge 60) 'a thumbnail of a huge picture'
 Check (-not (Seen $colours.online 1)) 'a file that is only online is not opened for its thumbnail'
 Check (Seen $colours.small) 'but a small thumbnail that Windows has is shown'
@@ -1043,6 +1046,36 @@ Send '^i'
 GoTo $photos 'photos'
 Check (Seen $colours.landscape) 'thumbnails come back after their memory was given back'
 Stop-App 'after thumbnails'
+Start-Sleep 1
+Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the process for photos ends with the window'
+# When that process crashes or hangs, Windows makes the thumbnails in the usual way.
+foreach ($way in 'photos', 'photos-hang') {
+    $new = "$root/new $way"
+    New-Item -ItemType Directory $new | Out-Null
+    foreach ($n in 'landscape', 'portrait') { Paint "$new/$n.jpg" 2400 1600 $colours[$n] $jpeg }
+    $env:FILE_EXPLORER_TEST_CRASH = $way
+    Start-App "`"$new`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+    foreach ($n in 'landscape', 'portrait') { Check (Seen $colours[$n] 20) "a thumbnail of $n all the same ($way)" }
+    Stop-App "after $way"
+}
+$env:FILE_EXPLORER_TEST_CRASH = $null
+$text = Get-Content "$root/settings/crashes.txt" -Raw
+$text
+Check ($text -match 'photo helper \|  \| ended with code 0xc0000005' -and $text -notmatch 'landscape|portrait') 'the crash is noted, without names of files'
+Remove-Item "$root/settings/crashes.txt"
+# It goes when there is nothing to do.
+$new = "$root/new idle"
+New-Item -ItemType Directory $new | Out-Null
+Paint "$new/landscape.jpg" 2400 1600 $colours.landscape $jpeg
+Start-App "`"$new`""
+Check (Seen $colours.landscape) 'one new thumbnail'
+Start-Sleep 24
+Check (@(Others 'photo-helper').Count -eq 0) 'the process for photos ends when there is nothing to do'
+Paint "$new/portrait.jpg" 2400 1600 $colours.portrait $jpeg
+Check (Seen $colours.portrait) 'and another one is started for the next'
+Stop-App 'after resting'
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
@@ -1129,7 +1162,7 @@ Copy-Item "$pane/password.pdf" "$root/first"
 Bench 'bench-first-pdf' "$root/first" "--preview --settings `"$root/pane.txt`""
 Check ((Get-Content out/bench-first-pdf.txt -Raw) -notmatch 'nothing shown') 'the pane was open while it was measured'
 function InPane($colour, $seconds = 10) { Seen $colour $seconds 706 }
-function Helpers { @(Get-Process file-explorer -ErrorAction Ignore).Count - 1 }
+function Helpers { @(Others 'preview-helper').Count }
 # Whether another program could rename, replace or delete it: nobody may have it open.
 function Free($file, $what) {
     foreach ($i in 1..40) {
@@ -1169,7 +1202,7 @@ Pick 'photo'
 Send '%p'
 Check ((InPane $left) -and (InPane $right)) 'a photo in the preview pane'
 Shot 'pane-photo'
-$helper = Get-Process file-explorer | Where-Object Id -ne $app.Id
+$helper = Get-Process -Id @(Others 'preview-helper')[0].ProcessId
 Check ($helper -and [Rights]::Of($helper.Handle) -eq 0x1000 -and [Rights]::Of($app.Handle) -ge 0x2000) 'the helper may not change files'
 Free "$pane/photo.jpg" 'the photo in the pane is not held on to'
 Pick 'upright'
@@ -1315,7 +1348,7 @@ Start-Sleep 1
 Check ((Helpers) -eq 0) 'closing the pane ends the helper'
 Send '%p'
 Check (InPane $left) 'opening it again starts another'
-Get-Process file-explorer | Where-Object Id -ne $app.Id | Stop-Process -Force
+Others 'preview-helper' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Pick 'upright'
 Check (InPane (210, 120, 20)) 'a helper that was ended is replaced'
 Send '%p'
