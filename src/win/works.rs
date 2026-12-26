@@ -463,7 +463,7 @@ impl App {
     /// Gives a new operation its number.
     fn enter(&mut self, way: Way, name_it: bool) -> u64 {
         self.notice_ends();
-        progress::let_questions_come();
+        progress::let_questions_come(self.hwnd);
         let works = &mut self.works;
         works.last += 1;
         works.running.push(Running {

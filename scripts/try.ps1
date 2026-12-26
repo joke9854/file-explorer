@@ -111,6 +111,8 @@ foreach ($i in 1..2) { Button 2; Button 4 }
 Start-Sleep -Milliseconds 400
 Shot 'fitted-column'
 Send '^i'
+# This folder keeps its own view, so it is the one to go back to the grid.
+Send '^g'
 
 Send 'go th'
 Send '{ENTER}'
@@ -361,7 +363,8 @@ Check ((Place) -eq $place) "the window of the last time at $place"
 Shot 'normal-start'
 Stop-App 'after a normal start'
 $now = Get-Content $settings
-Check (@($now -match '^tab ').Count -eq 1 -and @($now -match '^pane list .*<home>$').Count -eq 1) 'one tab, with the view of the last pane'
+Check (@($now -match '^tab ').Count -eq 1 -and @($now -match '^pane .*<home>$').Count -eq 1) 'one tab, with Home'
+Check (@($now -match '^own list .*second').Count -eq 1) 'and the view that one of the folders had of its own'
 
 # The settings are a window of their own, used here with the keys alone: the arrows choose a page, Tab goes from row to row.
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }

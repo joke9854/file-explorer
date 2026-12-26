@@ -6,15 +6,21 @@
 //!
 //! Windows also brings this window to the front as soon as it begins, long before it can be seen. The
 //! keys pressed then would go nowhere, so our window takes the front back until there is something to see.
+//!
+//! When it does come into view, the "Pause" button in it is ready to be pressed with Space. Someone who is typing then does
+//! not mean that, so the rest of what was begun in our window is thrown away.
 
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, FindWindowExW, GetClassNameW, GetForegroundWindow, GetWindowThreadProcessId,
-    IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindowAsync,
+    CallNextHookEx, EVENT_OBJECT_SHOW, FindWindowExW, GetClassNameW, GetForegroundWindow,
+    GetWindowThreadProcessId, HHOOK, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE,
+    SetForegroundWindow, SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx, WH_KEYBOARD,
     WINEVENT_OUTOFCONTEXT,
 };
 use windows::core::{PCWSTR, w};
@@ -65,7 +71,14 @@ impl Drop for Progress {
         state.going_on -= 1;
         // Another operation may show itself in the same window.
         if state.going_on == 0 {
+            unhook();
+            let front = unsafe { GetForegroundWindow() };
             for window in windows() {
+                // Otherwise Windows chooses which window comes next, and that need not be ours.
+                let ours = HWND(MAIN.load(Relaxed) as *mut _);
+                if window == front && !ours.is_invalid() {
+                    let _ = unsafe { SetForegroundWindow(ours) };
+                }
                 show(window, false);
                 state.hidden.push(window.0 as usize);
             }
@@ -77,7 +90,11 @@ impl Drop for Progress {
 /// Must not be called while the app is in use, since Windows sends messages meanwhile.
 pub fn keep_keys(ours: HWND) {
     let front = unsafe { GetForegroundWindow() };
-    if !shows_progress(front) || unsafe { IsWindowVisible(front) }.as_bool() {
+    if !shows_progress(front) {
+        return;
+    }
+    guard(front);
+    if unsafe { IsWindowVisible(front) }.as_bool() {
         return;
     }
     let _ = unsafe { SetForegroundWindow(ours) };
@@ -89,7 +106,8 @@ pub fn keep_keys(ours: HWND) {
 
 /// From now on, a window of Windows that comes into view gets the front from ours. It asks for that a moment before it
 /// can be seen, so `keep_keys` may just have taken it away, and a question would not get the keys.
-pub fn let_questions_come() {
+pub fn let_questions_come(ours: HWND) {
+    MAIN.store(ours.0 as usize, Relaxed);
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let what = EVENT_OBJECT_SHOW;
@@ -121,10 +139,65 @@ unsafe extern "system" fn shown(
     if object != 0 || !shows_progress(window) || !unsafe { IsWindowVisible(window) }.as_bool() {
         return;
     }
+    guard(window);
     let front = unsafe { GetForegroundWindow() };
     if front != window && is_ours(front) {
         let _ = unsafe { SetForegroundWindow(window) };
     }
+}
+
+/// Keys that follow each other faster than this belong together, in milliseconds.
+const TOGETHER: u64 = 500;
+/// After so long nobody can have missed the window.
+const NOTICED: u64 = 3000;
+
+/// Our window, as a number.
+static MAIN: AtomicUsize = AtomicUsize::new(0);
+/// When the last key was pressed that was meant for our window, and when the window of Windows came.
+static KEY: AtomicU64 = AtomicU64::new(0);
+static CAME: AtomicU64 = AtomicU64::new(0);
+/// The threads whose keys are looked at, with the number of what does it.
+static HOOKS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+fn now() -> u64 {
+    unsafe { GetTickCount64() }
+}
+
+/// A key was pressed in our window.
+pub fn key_pressed() {
+    KEY.store(now(), Relaxed);
+}
+
+/// Looks at the keys of this window of Windows before it does.
+fn guard(window: HWND) {
+    let thread = unsafe { GetWindowThreadProcessId(window, None) };
+    let mut hooks = HOOKS.lock().unwrap();
+    CAME.store(now(), Relaxed);
+    if hooks.iter().all(|h| h.0 != thread)
+        && let Ok(hook) = unsafe { SetWindowsHookExW(WH_KEYBOARD, Some(key), None, thread) }
+    {
+        hooks.push((thread, hook.0 as usize));
+    }
+}
+
+fn unhook() {
+    for (_, hook) in HOOKS.lock().unwrap().drain(..) {
+        let _ = unsafe { UnhookWindowsHookEx(HHOOK(hook as *mut _)) };
+    }
+}
+
+/// Throws away what belongs to the keys typed in our window. A key after a pause is meant for the window that is there now.
+unsafe extern "system" fn key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let now = now();
+    let together = now.saturating_sub(KEY.load(Relaxed)) < TOGETHER;
+    if code >= 0 && together && now.saturating_sub(CAME.load(Relaxed)) < NOTICED {
+        // The highest bit is set when a key is let go.
+        if lp.0 & (1 << 31) == 0 {
+            KEY.store(now, Relaxed);
+        }
+        return LRESULT(1);
+    }
+    unsafe { CallNextHookEx(None, code, wp, lp) }
 }
 
 fn shows_progress(window: HWND) -> bool {

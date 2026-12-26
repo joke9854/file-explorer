@@ -784,6 +784,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 progress::keep_keys(hwnd);
                 return LRESULT(0);
             }
+            WM_KEYDOWN | WM_SYSKEYDOWN | WM_CHAR => progress::key_pressed(),
             WM_ACTIVATE if wp.0 & 0xFFFF == 0 => {
                 let _ = PostMessageW(Some(hwnd), KEEP_KEYS, WPARAM(0), LPARAM(0));
             }

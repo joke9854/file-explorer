@@ -44,6 +44,10 @@ if ($message -match '\[compare photos (\d+)') {
         [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 4000 + $n, 3000)
     }
     $base = Get-ChildItem $folder
+    # Once without the process that makes several at a time, which shows what comes from that.
+    $programs['now, Windows alone'] = $programs['now again']
+    $programs.Remove('now again')
+    $names = @($programs.Keys)
     & {
         $found = @{}
         foreach ($turn in 0..2) {
@@ -60,14 +64,16 @@ if ($message -match '\[compare photos (\d+)') {
                     $env:FILE_EXPLORER_TEST_HALF = if ($time -eq 'half') { 1 }
                     "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
                     $file = "$PWD/out/turn.txt"
+                    $env:FILE_EXPLORER_TEST_NO_PHOTOS = if ($name -like '*alone') { 1 }
                     $p = Start-Process $programs[$name] "--bench `"$file`" --photos --settings `"$folder/photos.txt`"" -PassThru
                     if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "$name did not finish" }
-                    $env:FILE_EXPLORER_TEST_HALF = $null
+                    $env:FILE_EXPLORER_TEST_HALF = $env:FILE_EXPLORER_TEST_NO_PHOTOS = $null
                     $text = Get-Content $file -Raw
                     $numbers = [ordered]@{
                         'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
                         'frames lacking one' = 'slowly, (\d+)'; 'memory at most' = 'before, ([\d.]+)'; 'memory after leaving' = 'at most, ([\d.]+) MB after leaving\s+photos: giving'
                     }
+                    if ($text -match 'makes new ones: ([\d.]+)') { "$name, ${time}: the process for photos took $($Matches[1]) MB at most" }
                     foreach ($what in $numbers.Keys) {
                         if ($text -notmatch $numbers[$what]) { throw "No '$what' in $text" }
                         $found["$time, $what|$name"] += , [double]$Matches[1]

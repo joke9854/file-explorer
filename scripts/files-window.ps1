@@ -537,6 +537,7 @@ Answer 'Replace' 'replaced after another file was chosen'
 Until { (Get-Content "$other\apple.txt") -eq 'three apple' } 'it is replaced'
 Start-Sleep 1
 Shot 'files-selection-kept'
+Check ([Native.Mouse]::GetForegroundWindow() -eq (Window)) 'our window is in front again after the question'
 Send '{DEL}'
 Until { -not (Test-Path "$other\second.txt") } 'Del is for the file that was chosen'
 Check (Test-Path "$other\apple.txt") 'and not for the one that was copied'
