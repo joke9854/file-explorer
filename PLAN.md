@@ -544,7 +544,11 @@ How 0.8.1 is built:
 - **In the program itself** (74e0607 against 0.8.0, in turns, 5 each, timed from outside by what is on the screen, start included, a folder of 300 photos of 12 megapixels that Windows had never seen, of which 24 fit on the screen in tiles of 72): all there
   after 726 ms instead of 904 to 930. If Windows has every other one already, those are there after 235 instead of about 400 ms. Memory of the window as before, that process 5 MB. Scrolling through new photos misses
   30 of 240 refreshes instead of 25 to 27; with several made at once also while the page moves it was 40, so then it is one at a time. When the page stands still, the others start again without waiting for anything.
-- **Ended in the middle of its work 12 times:** 164 thumbnails were in the store already and all the same as others from there; 316 were missing, and Windows made them exactly as always. A thumbnail just made
+- **In a program that is open already** (896d499, the same way, 5 turns each): from Enter on a folder of 300 new photos until the first 24 are there, 425 ms against 582 and 567 in 0.8.0 (26 % less), until the
+  row below them is stored too, 433 against 647 and 638 (33 % less). From End until the last screen is there, gliding included, 518 against 669 and 659 (22 % less). Without the process 0.8.1 is as slow as 0.8.0.
+- **The start is not slower than before:** in 8 turns each, a normal start took 24 and 25 ms in 0.8.1, 25 in 0.8.0 and 26 in 0.7.4, and one with four tabs 25 and 26, 24 and 23. These are starts right after others,
+  so the program was in memory already; a first start after turning on the PC was not compared. A frosted theme adds 5 ms to the start and 0.2 MB, and nothing to drawing.
+- **Ended in the middle of its work 12 times:** 237 thumbnails were in the store already and all the same as others from there; 243 were missing, and Windows made them exactly as always. A thumbnail just made
   and the same one from the store differ by up to 92 of 255, because the store compresses it. Four PNG and four TIFF of 50 megapixels took 8 MB.
 - `--bench --photos` goes through the whole folder before it measures how fast a screen fills, so it only tells about stored thumbnails. `compare.ps1` looks at the screen instead.
 - The trial before that, on a GitHub machine with 4 processors and photos of 12 megapixels: Windows' own process 32 a second, whether asked for 3 or 8 at a time; ours with two threads 57, with four 80,
