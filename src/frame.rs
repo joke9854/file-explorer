@@ -391,7 +391,11 @@ pub fn columns(width: f32, chosen: &Widths) -> Vec<Shown> {
     } else {
         at_least(Column::Name)
     };
-    let of = |column: Column, automatic: f32| chosen.0[column as usize].unwrap_or(automatic);
+    let larger = grid::text_size() / grid::USUAL_TEXT;
+    let of = |column: Column, automatic: f32| {
+        let own = chosen.0[column as usize];
+        own.unwrap_or_else(|| (automatic * larger).round())
+    };
     let date = of(Column::Date, 142.0);
     let kind = of(Column::Type, 146.0);
     let size = of(Column::Size, 100.0);
@@ -408,7 +412,7 @@ pub fn columns(width: f32, chosen: &Widths) -> Vec<Shown> {
     ];
     let others = shown.iter().filter(|s| s.2);
     let rest = width - others.clone().map(|s| s.1).sum::<f32>();
-    let name = of(Column::Name, rest).min(rest);
+    let name = chosen.0[Column::Name as usize].unwrap_or(rest).min(rest);
     let mut x = LIST_MARGIN + name;
     let mut out = vec![(Column::Name, LIST_MARGIN, name)];
     for (column, w, _) in others {

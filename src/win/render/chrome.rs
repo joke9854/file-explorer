@@ -933,7 +933,8 @@ impl Renderer {
     /// What is known about a file, near the mouse.
     pub(super) fn card(&mut self, scene: &Scene) -> Result<()> {
         const PAD: f32 = 13.0;
-        const ROW: f32 = 18.0;
+        let row = line_height() + 2.0;
+        let key_height = line_height() + 4.0;
         let Some(card) = &scene.card else {
             return Ok(());
         };
@@ -969,9 +970,9 @@ impl Renderer {
                 .SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, all)?;
         }
         let names = title.lines as f32 * line_height();
-        let mut h = 10.0 + names + 6.0 + card.facts.len() as f32 * ROW + 11.0;
+        let mut h = 10.0 + names + 6.0 + card.facts.len() as f32 * row + 11.0;
         if how.is_some() {
-            h += 34.0;
+            h += key_height + 14.0;
         }
         let w = inner + 2.0 * PAD;
         let (x, y) = card.at;
@@ -995,12 +996,12 @@ impl Renderer {
                 x: r.x + PAD + x,
                 y,
                 w,
-                h: ROW,
+                h: row,
             };
             self.text(what, &self.fonts.cells, line(0.0, label), t.dim);
             let room = line(label, inner - label + 1.0);
             self.text(value, &self.fonts.cells, room, t.text);
-            y += ROW;
+            y += row;
         }
         if let (Some((does, with)), Some((_, w, _))) = (card.how, how) {
             y += 8.0;
@@ -1017,7 +1018,7 @@ impl Renderer {
                 x: r.x + PAD,
                 y: y + 7.0,
                 w: w + 10.0,
-                h: 20.0,
+                h: key_height,
             };
             self.outline_round(key, 3.0, t.menu_line);
             let text = Rect {
