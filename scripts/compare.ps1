@@ -10,7 +10,7 @@ git worktree add old FETCH_HEAD
 # The older one counts late frames too, in the place where it tells those at 99%.
 $source = 'old/src/win/mod.rs'
 $text = Get-Content $source -Raw
-$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
+$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64').Replace('BENCH_FRAMES: usize = 240', 'BENCH_FRAMES: usize = 1440')
 Set-Content $source $new -NoNewline
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
@@ -19,7 +19,7 @@ New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'flush', 'now again') {
+foreach ($name in 'before', 'now', 'before again', 'now again') {
     $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
@@ -79,9 +79,9 @@ if ($message -match '\[compare photos (\d+)') {
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
 "file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
-$scenes = [ordered]@{ '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`"" }
+$scenes = [ordered]@{ '50000 files' = "`"$folder`"" }
 $found = @{}
-foreach ($turn in 0..6) {
+foreach ($turn in 0..2) {
     # Another one goes first each time, since the place in the row matters too.
     foreach ($place in 0..3) {
         $name = $names[($turn + $place) % 4]
@@ -89,7 +89,7 @@ foreach ($turn in 0..6) {
             $file = "$PWD/out/turn.txt"
             $env:FILE_EXPLORER_TRY = $name
             $p = Start-Process $programs[$name] "--bench `"$file`" $($scenes[$scene])" -PassThru
-            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$name did not finish" }
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$name did not finish" }
             # The first turn only warms up.
             if ($turn -eq 0) { continue }
             foreach ($line in Get-Content $file) {

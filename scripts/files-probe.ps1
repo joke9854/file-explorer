@@ -45,13 +45,9 @@ public static class Watch {
     }
     public static string Stop() { on = false; thread.Join(); return String.Join("\n", found); }
 }'
-git fetch --depth 1 origin 1e852df6ad8c8b90dcf12f502d00dcd933f53c54
-git worktree add old FETCH_HEAD
-cargo build --locked --manifest-path old/Cargo.toml --target-dir old/target
-if ($LASTEXITCODE) { throw 'The old one could not be built' }
 $list = { param($names) $c = [Collections.Specialized.StringCollection]::new(); foreach ($n in $names) { [void]$c.Add($n) }; [Windows.Forms.Clipboard]::SetFileDropList($c) }
-foreach ($version in 'old', 'new') {
-    $exe = if ($version -eq 'old') { 'old/target/debug/file-explorer.exe' } else { 'target/debug/file-explorer.exe' }
+foreach ($version in 'plain', 'show') {
+    $env:FILE_EXPLORER_TRY = $version
     $settings = "$root\settings-$version\settings.txt"
     $play = "$root\$version"
     New-Item -ItemType Directory $play, "$play\crowd", "$root\from-$version\some" | Out-Null
@@ -94,6 +90,17 @@ foreach ($version in 'old', 'new') {
     Watched 'copies many' { Send '^v'; Start-Sleep 2; Shot "probe-$version-copying"; Start-Sleep 10 }
     & $list "$root\from-$version\taken.txt"
     Watched 'a name is taken' { Send '^v'; Start-Sleep 3; Shot "probe-$version-asks"; Send '{ESC}'; Start-Sleep 3 }
+    & $list "$root\from-$version\some", "$root\from-$version\taken.txt"
+    Remove-Item "$play\some" -Recurse -Force -ErrorAction Ignore
+    Start-Sleep 1
+    Watched 'copies many and a name is taken' { Send '^v'; Start-Sleep 12; Shot "probe-$version-asks-later"; Send '{ESC}'; Start-Sleep 3 }
+    # Typing goes on while the progress comes into view.
+    & $list "$root\from-$version\some"
+    Remove-Item "$play\some" -Recurse -Force -ErrorAction Ignore
+    Start-Sleep 1
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    foreach ($i in 1..8) { Start-Sleep -Milliseconds 300; "${version}: $($i * 300) ms after pasting, ours is in front: $([Native.Mouse]::GetForegroundWindow() -eq (Window))" }
+    Start-Sleep 10
     $use = [IO.File]::Open("$play\used.txt", 'Open', 'Read', 'None')
     Send 'used'
     Watched 'a file in use' { Send '{DEL}'; Start-Sleep 3; Shot "probe-$version-in-use"; Send '{ESC}'; Start-Sleep 3 }

@@ -79,6 +79,8 @@ const NEWS: u32 = WM_APP + 1;
 const DRAG: u32 = WM_APP + 2;
 /// The simple right-click menu has to be shown.
 const BASIC_MENU: u32 = WM_APP + 3;
+/// Another window came to the front, perhaps one that cannot be seen.
+const KEEP_KEYS: u32 = WM_APP + 4;
 const TIMER_LOADING: usize = 1;
 const TIMER_RETRY: usize = 2;
 const TIMER_CARET: usize = 3;
@@ -439,7 +441,13 @@ struct Options {
     find: Option<String>,
 }
 
-const BENCH_FRAMES: usize = 240;
+/// More of them for the search for slow frames, for now.
+fn bench_frames() -> usize {
+    match std::env::var_os("FILE_EXPLORER_TRY") {
+        Some(_) => 1440,
+        None => 240,
+    }
+}
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -729,6 +737,13 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             BASIC_MENU => {
                 menu::basic(hwnd);
                 return LRESULT(0);
+            }
+            KEEP_KEYS => {
+                progress::keep_keys(hwnd);
+                return LRESULT(0);
+            }
+            WM_ACTIVATE if wp.0 & 0xFFFF == 0 => {
+                let _ = PostMessageW(Some(hwnd), KEEP_KEYS, WPARAM(0), LPARAM(0));
             }
             WM_TIMER if wp.0 == TIMER_HELD => {
                 dropping::timed();
@@ -3527,7 +3542,7 @@ impl App {
         }
         let started = Instant::now();
         if let Some(b) = &self.bench
-            && b.frames.len() == BENCH_FRAMES
+            && b.frames.len() == bench_frames()
         {
             if self.bench_photos() || self.bench_glides() {
                 return true;
@@ -3557,7 +3572,7 @@ impl App {
         for pane in &mut self.tabs.now.panes {
             let view = &mut pane.view;
             if n % 40 == 39 {
-                view.jump(view.grid.max_scroll() * (n as f64 / BENCH_FRAMES as f64));
+                view.jump(view.grid.max_scroll() * (n as f64 / bench_frames() as f64));
             } else {
                 view.jump_by(view.grid.row_height() as f64 / 4.0);
             }
@@ -3578,7 +3593,7 @@ impl App {
         b.all.push((frame, cost.0, cost.1));
         b.frames.push(frame);
         b.intervals.push(started.elapsed().as_secs_f64() * 1000.0);
-        if b.frames.len() < BENCH_FRAMES {
+        if b.frames.len() < bench_frames() {
             return true;
         }
         let summary = |v: &mut Vec<f64>| {

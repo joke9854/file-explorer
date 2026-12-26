@@ -12,7 +12,7 @@ use windows::core::{HSTRING, w};
 
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
-use super::{App, News, TIMER_NOTICE, clipboard, shell};
+use super::{App, News, TIMER_NOTICE, clipboard, progress, shell};
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
@@ -443,6 +443,7 @@ impl App {
     /// Gives a new operation its number.
     fn enter(&mut self, way: Way, name_it: bool) -> u64 {
         self.notice_ends();
+        progress::let_questions_come();
         let works = &mut self.works;
         works.last += 1;
         works.running.push(Running {
