@@ -108,10 +108,18 @@ Buttons, fields and tabs have corners of 7. Bars, sidebar and tabs have no surfa
 
 ### Frosted light
 
-The wallpaper lies evenly blurred and bright behind the whole window, with white veils of 44 to 80 % on it. Its values are in `style.css` under `.glass`.
+The wallpaper lies evenly blurred behind the whole window and only tints it. White veils lie on it: 44 % behind the tabs, 64 to 66 % on the bars, the sidebar and fields, 70 % on the preview,
+83 % on the files. The other values are in `style.css` under `.glass`. Agreed with the person on 26 December 2026, after pictures with four wallpapers:
+
+- **The files are always the lightest,** then the sidebar and the bars, then what is behind the tabs, whatever the wallpaper. Between files and sidebar are at least 8 of 255. For this, every wallpaper
+  is brought to nearly the same brightness before the veils go on it.
+- **The colour stays gentle:** bars and sidebar are never more colourful than with the wallpaper of the model, the files about half as much. A weaker wallpaper is not made stronger.
+- **Edges are dark lines,** 1B3A4A at 13 %, beside the sidebar, beside the preview and below the toolbar, so that there is an edge even where the colours are alike.
 
 ### Both
 
+- **At most two neighbouring colours.** A wallpaper with more is blurred further, and a very strong one is made paler, so that the window has one soft light and not several patches. Dark with the wallpaper of the model needs neither.
+- Menus and the settings window are solid: the light is only in the main window.
 - **Text must be readable on any wallpaper.** The light is limited by how bright the wallpaper is, worked out from its own colours, not from the one in the model.
 - **The picture in the model is only an example** (`wallpaper.webp`, drawn for this). The program takes the wallpaper of Windows. Without one, or with a plain colour, that colour is the light.
 - With a contrast theme of Windows neither is used.

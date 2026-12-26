@@ -528,7 +528,7 @@ How 0.8.1 is built:
 - **Frosted themes:** `win/wallpaper.rs` has the wallpaper read by a helper with few rights in 160 x 160 pixels, and `light.rs` keeps 16 x 10 colours of it, which are written into the settings file, so that the
   next start has them at once. A picture of 96 x 64 is made from them once and only stretched when drawn. How bright it may be is limited so that text keeps a contrast of 4.5 on any wallpaper;
   tests try the worst ones.
-  Asked for by the hub on 26 December 2026 after the first pictures on real Windows, and **not yet in `DESIGN.md`, because the person has not been asked**: strong wallpapers are made paler and blurred until
+  Changed after the first pictures on real Windows, and agreed with the person on 26 December 2026 (`DESIGN.md` has the rules): strong wallpapers are made paler and blurred until
   at most two neighbouring colours are left (dark with the wallpaper of the model stays exactly as it was). In the light one, bars are never more colourful than in the model and files about half as much; files
   are always the lightest, then the bars, then what is behind the tabs, whatever the wallpaper; the veil on the files is 83 instead of 80 %; and the lines beside the sidebar and below the toolbar are
   1B3A4A at 13 % instead of white. Below the veils every wallpaper now has nearly the same brightness: with that of the model the light theme became lighter by this (sidebar from 216 to 232 of 255), with

@@ -24,17 +24,16 @@ h1,h2,h3,p,dl,dd,ul{margin:0;padding:0}
  --place:var(--accent);--bad:#c42b1c;--bad-fill:#fde7e9;--warn:#9d5d00;--good:#0f7b0f;--add:color-mix(in srgb,var(--accent) 18%,var(--menu));
  --edge:#00000024;--shadow:0 8px 20px #0003;--scrim:#0004}
 
-/* Frosted glass: used together with .light */
-.glass{--behind:#ffffff70;--shell:#ffffffa3;--side:#ffffffa8;--ground:#ffffffcc;--pane:#ffffffb3;--field:#ffffffa8;--field-line:#1b3a4a4d;
+/* Frosted glass: used together with .light. The wallpaper only tints the window. Files are the lightest, then sidebar and bars, then what is behind the tabs. */
+.glass{--behind:#ffffff70;--shell:#ffffffa3;--side:#ffffffa8;--ground:#ffffffd4;--pane:#ffffffb3;--field:#ffffffa8;--field-line:#1b3a4a4d;
  --menu:#f7fbfcd9;--menu-line:#ffffffd9;--card:#ffffff80;
  --line:#1b3a4a21;--line2:#1b3a4a42;--text:#10191e;--dim:#3b484f;--faint:#56646b;--off:#7b8990;
  --hover:#1b3a4a12;--press:#1b3a4a21;--on:#1b3a4a1a;
  --sel:color-mix(in srgb,var(--accent) 19%,transparent);--sel-line:color-mix(in srgb,var(--accent) 50%,transparent);--sel-off:#1b3a4a1f;
  --edge:#1b3a4a2b;--shadow:0 10px 28px #12303f40,0 0 0 1px #1b3a4a1f;--scrim:#12303f3d}
-.win.glass{isolation:isolate;background:#d5e6eb}
-.win.glass:before{content:"";position:absolute;inset:-80px;z-index:-1;background:var(--wall) center/cover;filter:blur(36px) saturate(1.35) brightness(1.1);pointer-events:none}
+.win.glass{isolation:isolate;background:#dcdfe2}
+.win.glass:before{content:"";position:absolute;inset:-80px;z-index:-1;background:var(--wall) center/cover;filter:blur(70px) saturate(1.35) brightness(1.1);opacity:.42;pointer-events:none}
 .glass .addr,.glass .tools,.glass .stat{background:var(--shell)}
-.glass .side{border-right-color:#ffffffb3}.glass .prev{border-left-color:#ffffffb3}
 .glass :is(.pop,.tip,.hov,.dlg,.cmd,.toast,.dragtip,.cols),.setwin.glass{-webkit-backdrop-filter:blur(28px) saturate(1.5);backdrop-filter:blur(28px) saturate(1.5)}
 .setwin.glass{background:#f4fafcb8;box-shadow:0 16px 40px #12303f59,0 0 0 1px #1b3a4a1f}
 .glass .names .nh{background:#f3f8fa}.glass .pick option{background:#f7fbfc}.glass .stack .art{outline-color:#f3f8fa}
