@@ -62,9 +62,9 @@ impl Renderer {
         let name = scene.field.text();
         let clusters = self.measure(name)?;
         let lines = names::rows(name, &clusters, w - 2.0 * PAD - 1.0);
-        let h = lines.len() as f32 * LINE_HEIGHT + 6.0;
+        let h = lines.len() as f32 * line_height() + 6.0;
         let y = if grid.list {
-            tile.y + (ROW_HEIGHT - LINE_HEIGHT - 6.0) / 2.0 - if grid.below { 1.0 } else { 0.0 }
+            tile.y + (list_row() - line_height() - 6.0) / 2.0 - if grid.below { 1.0 } else { 0.0 }
         } else {
             tile.y + grid.text_top() - 3.0
         };
@@ -95,7 +95,7 @@ impl Renderer {
                 false => x + ((w - width) / 2.0).max(PAD),
             };
             stops.iter_mut().for_each(|s| s.1 += left);
-            let y = y + 3.0 + n as f32 * LINE_HEIGHT;
+            let y = y + 3.0 + n as f32 * line_height();
             rows.push((Row { y, stops }, line, width));
         }
         let marked = scene.field.selection();
@@ -107,15 +107,15 @@ impl Renderer {
                     x: from,
                     y: row.y,
                     w: to - from,
-                    h: LINE_HEIGHT,
+                    h: line_height(),
                 }
             });
             let layout = unsafe {
                 self.write.CreateTextLayout(
                     &name[line.clone()],
-                    &self.name_format,
+                    &self.fonts.names,
                     width + 4.0,
-                    LINE_HEIGHT,
+                    line_height(),
                 )?
             };
             unsafe { layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)? };
@@ -129,7 +129,7 @@ impl Renderer {
                 x: self.snap(row.x_of(scene.field.caret())),
                 y: row.y,
                 w: 1.0,
-                h: LINE_HEIGHT,
+                h: line_height(),
             };
             self.fill(line, t.text);
         }
@@ -166,13 +166,13 @@ impl Renderer {
         let Some((text, button)) = scene.notice else {
             return Ok(());
         };
-        let format = self.notice_format.clone();
+        let format = self.fonts.notice.clone();
         let button_w = button.map_or(0.0, |b| (self.text_width(b.0) + 24.0).ceil());
         let gap = if button.is_some() { 14.0 } else { 4.0 };
         let beside = LEFT + gap + button_w + 10.0;
         let most = (scene.frame.width - 2.0 * RIGHT).min(frame::NOTICE_WIDEST) - beside;
         let (layout, width, lines) = self.wrapped(text, &format, most)?;
-        let words = lines as f32 * frame::NOTICE_LINE;
+        let words = lines as f32 * frame::notice_line();
         let (w, h) = (width + beside, words.max(BUTTON) + 2.0 * PAD);
         let r = Rect {
             x: self.snap(scene.frame.width - w - RIGHT),
@@ -221,7 +221,7 @@ impl Renderer {
             at += c.units as usize;
         }
         let width = (widest + 1.0).min(most.max(40.0)).ceil();
-        let wrapped = names::wrap(&units, &clusters, width, usize::MAX, self.ellipsis);
+        let wrapped = names::wrap(&units, &clusters, width, usize::MAX, self.fonts.ellipsis);
         let layout = unsafe {
             // Slightly wider, for differences in letter spacing.
             let layout = self
@@ -243,10 +243,10 @@ impl Renderer {
     ) -> Result<()> {
         const PAD: (f32, f32) = (8.0, 5.0);
         let most = (scene.frame.width - 2.0 * PAD.0 - 20.0).min(420.0);
-        let format = self.name_format.clone();
+        let format = self.fonts.names.clone();
         let (layout, width, lines) = self.wrapped(text, &format, most)?;
         let w = width + 2.0 * PAD.0;
-        let h = lines as f32 * LINE_HEIGHT + 2.0 * PAD.1;
+        let h = lines as f32 * line_height() + 2.0 * PAD.1;
         let (x, y) = place(w, h);
         let r = Rect {
             x: self.snap(x.min(scene.frame.width - w - 4.0).max(4.0)),
@@ -288,7 +288,7 @@ impl Renderer {
                     ..r
                 };
                 let name = String::from_utf16_lossy(panel.names.name(i));
-                self.text(&name, &self.cell_format, text, t.text);
+                self.text(&name, &self.fonts.cells, text, t.text);
             }
             unsafe { self.context.PopAxisAlignedClip() };
         }
@@ -310,7 +310,7 @@ impl Renderer {
     }
 
     pub fn name_width(&self, name: &[u16]) -> f32 {
-        self.text_width_in(&String::from_utf16_lossy(name), &self.cell_format)
+        self.text_width_in(&String::from_utf16_lossy(name), &self.fonts.cells)
     }
 
     /// The position in the name being typed that is nearest to the mouse. Outside of the field only
@@ -321,7 +321,7 @@ impl Renderer {
             return None;
         }
         let first = field.rows.first()?.y;
-        let n = ((y - first) / LINE_HEIGHT).floor().max(0.0) as usize;
+        let n = ((y - first) / line_height()).floor().max(0.0) as usize;
         Some(field.rows[n.min(field.rows.len() - 1)].nearest(x))
     }
 

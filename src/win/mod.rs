@@ -20,6 +20,7 @@ mod progress;
 mod renaming;
 mod render;
 mod search;
+mod settings;
 mod shell;
 mod store;
 mod system;
@@ -81,6 +82,8 @@ const NEWS: u32 = WM_APP + 1;
 const DRAG: u32 = WM_APP + 2;
 /// The simple right-click menu has to be shown.
 const BASIC_MENU: u32 = WM_APP + 3;
+/// Opens the window for the settings.
+const SETTINGS: u32 = WM_APP + 5;
 /// Another window came to the front, perhaps one that cannot be seen.
 const KEEP_KEYS: u32 = WM_APP + 4;
 const TIMER_LOADING: usize = 1;
@@ -283,6 +286,8 @@ struct App {
     choices: Choices,
     /// What folders have of their own instead.
     owns: Owns,
+    /// The window for them, while it is open.
+    settings: Option<settings::Settings>,
     sidebar: Sidebar,
     drives_asked: Option<Instant>,
     loader: Option<Loader>,
@@ -559,7 +564,12 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
             let _ = SetWindowPos(hwnd, None, 0, 0, w, h, how);
         }
-        look::set_frame(hwnd, look::read().light);
+        look::set_frame(
+            hwnd,
+            look::read()
+                .with(session.choices.theme, session.choices.accent)
+                .light,
+        );
 
         // Without this, a card reader without a card would bring up a dialog.
         SetErrorMode(SEM_FAILCRITICALERRORS);
@@ -587,6 +597,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             show_hidden: session.show_hidden,
             choices: session.choices,
             owns: session.owns,
+            settings: None,
             sidebar: Sidebar {
                 places: session.places,
                 favourites: session.favourites,
@@ -660,6 +671,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         if options.list {
             app.choices.look.list = true;
         }
+        app.new_text_size();
         for p in 0..app.tabs.now.panes.len() {
             app.load(p);
         }
@@ -668,7 +680,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             hwnd,
             app.client_size(),
             app.dpi(),
-            app.controls.theme(),
+            app.theme(),
         )?);
         app.fit();
         app.show_shown_tab();
@@ -710,7 +722,10 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 // While the page moves, the next step draws everything anyway. Drawing here as well
                 // would show the same place for another refresh of the screen. Only this loop may
                 // leave it out: Windows has others of its own, for menus and for moving windows.
-                if message.message == WM_PAINT && with_app(|app| app.gliding()) == Some(true) {
+                if message.message == WM_PAINT
+                    && message.hwnd == hwnd
+                    && with_app(|app| app.gliding()) == Some(true)
+                {
                     let _ = ValidateRect(Some(hwnd), None);
                     continue;
                 }
@@ -734,6 +749,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             BASIC_MENU => {
                 menu::basic(hwnd);
+                return LRESULT(0);
+            }
+            SETTINGS => {
+                settings::open(hwnd);
                 return LRESULT(0);
             }
             KEEP_KEYS => {
@@ -2641,7 +2660,9 @@ impl App {
         } else {
             wheel::LINE
         };
-        let distance = step.distance(match lines {
+        // What is chosen here is about the mouse. A touchpad goes as far as Windows is set to.
+        let chosen = self.choices.wheel.lines().filter(|_| !step.touchpad);
+        let distance = step.distance(match chosen.unwrap_or(lines) {
             u32::MAX => self.area(0).items.h as f64 * 0.9,
             n => n as f64 * line,
         });
@@ -2791,6 +2812,7 @@ impl App {
                     VK_A if ctrl => self.select_all(),
                     VK_G if ctrl => self.switch_view(),
                     VK_OEM_PLUS | VK_ADD if ctrl => self.zoom(self.tabs.now.active, 1, None),
+                    VK_OEM_COMMA if ctrl => self.open_settings(),
                     VK_OEM_MINUS | VK_SUBTRACT if ctrl => self.zoom(self.tabs.now.active, -1, None),
                     // Only for something selected: with the menu one sees what it is about.
                     VK_D if ctrl && self.tabs.now.pane().view.selected.is_some() => {
@@ -3095,6 +3117,7 @@ impl App {
     fn paint(&mut self) -> bool {
         // Whatever is worth remembering also changes the picture.
         self.save_soon();
+        self.settings_changed();
         let narrow = self.frame().sidebar().w == 0.0;
         if self.narrow != narrow {
             self.narrow = narrow;
@@ -3115,7 +3138,7 @@ impl App {
         }
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
-            self.renderer = Renderer::new(self.hwnd, size, dpi, self.controls.theme()).ok();
+            self.renderer = Renderer::new(self.hwnd, size, dpi, self.theme()).ok();
             self.preview_pictures_lost();
         }
         let result = self.draw(size, dpi);

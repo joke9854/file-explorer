@@ -24,6 +24,7 @@ pub mod picture;
 pub mod preview;
 pub mod query;
 pub mod session;
+pub mod settings;
 pub mod sidebar;
 pub mod sort;
 pub mod tabs;

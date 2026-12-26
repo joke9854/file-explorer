@@ -107,6 +107,21 @@ impl View {
         self.folders += folders(more);
     }
 
+    /// The first item on screen, and how much of its row is above the edge.
+    pub fn top_item(&self) -> (usize, f64) {
+        let first = self.grid.visible(self.scroll).start;
+        (first, self.scroll - self.grid.row_top(first))
+    }
+
+    /// Puts it back there after rows got another height.
+    pub fn keep_top(&mut self, (first, offset): (usize, f64)) {
+        if first < self.grid.count {
+            self.jump(self.grid.row_top(first) + offset);
+        } else {
+            self.jump(self.scroll);
+        }
+    }
+
     pub fn resize(&mut self, width: f32, height: f32) {
         if (self.grid.width, self.grid.height) == (width, height) {
             return;

@@ -1,0 +1,300 @@
+//! Drawing the window for the settings.
+
+use super::chrome::{ROUND, Size, glyph};
+use super::*;
+use file_explorer::settings::{self as places, Control, Focus, Hit, PAGES, Page, TITLE, Window};
+
+fn page_glyph(page: Page) -> u16 {
+    match page {
+        Page::Look => glyph::COLOUR,
+        Page::Files => glyph::FILE,
+        Page::Order => glyph::SORT,
+        Page::Start => glyph::HOME,
+        Page::Mouse => glyph::MOUSE,
+    }
+}
+
+fn middle(r: Rect) -> (f32, f32) {
+    (r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+pub struct SettingsScene<'a> {
+    pub title: &'a str,
+    pub pages: &'a [&'a str],
+    pub window: &'a Window,
+    pub hover: Option<Hit>,
+    pub pressed: bool,
+    /// Whether the keys were used last, so that a line shows where they are.
+    pub keys: bool,
+    pub focused: bool,
+}
+
+impl Renderer {
+    /// Finds the places of everything, which depend on how wide the words are.
+    pub fn arrange_settings(&self, window: &mut Window, pages: &[&str]) {
+        window.arrange(
+            pages,
+            &places::Measure {
+                bar: &|s| self.text_width_in(s, &self.fonts.bar),
+                small: &|s| self.text_width_in(s, &self.fonts.cells),
+            },
+        );
+    }
+
+    pub fn draw_settings(&mut self, scene: &SettingsScene) -> Result<()> {
+        unsafe {
+            self.context.BeginDraw();
+            self.context.Clear(Some(&color(self.theme.ground)));
+            self.settings_page(scene);
+            self.settings_pages(scene);
+            self.settings_title(scene);
+            self.settings_list(scene);
+            self.context.EndDraw(None, None)
+        }
+    }
+
+    fn settings_title(&self, scene: &SettingsScene) {
+        let (t, w) = (self.theme, scene.window);
+        let bar = Rect {
+            w: w.size.0,
+            h: TITLE,
+            ..Rect::default()
+        };
+        self.fill(bar, t.behind);
+        let rgb = if scene.focused { t.text } else { t.dim };
+        self.glyph(glyph::SETTINGS, Size::Usual, (22.0, TITLE / 2.0), rgb);
+        let text = Rect {
+            x: 40.0,
+            w: 300.0,
+            ..bar
+        };
+        self.text(scene.title, &self.fonts.bar, text, rgb);
+        let cross = w.cross();
+        let hot = scene.hover == Some(Hit::Close);
+        if hot {
+            self.fill(cross, chrome::CLOSE);
+        }
+        let rgb = if hot { 0xFFFFFF } else { rgb };
+        self.glyph(glyph::CLOSE, Size::Small, middle(cross), rgb);
+    }
+
+    fn settings_pages(&self, scene: &SettingsScene) {
+        let (t, w) = (self.theme, scene.window);
+        let side = Rect {
+            x: 0.0,
+            y: TITLE,
+            w: w.nav,
+            h: w.size.1 - TITLE,
+        };
+        self.fill(side, t.side);
+        self.fill(
+            Rect {
+                x: w.nav - 1.0,
+                w: 1.0,
+                ..side
+            },
+            t.line,
+        );
+        for (&page, word) in PAGES.iter().zip(scene.pages) {
+            let r = w.nav_row(page);
+            let ground = Rect { h: r.h - 1.0, ..r };
+            let (here, hot) = (w.page == page, scene.hover == Some(Hit::Page(page)));
+            let (mut rgb, mut icon) = (t.text, t.place);
+            if here || hot {
+                self.round(ground, ROUND, if here { t.on_side } else { t.hover_side });
+                rgb = t.on_hover;
+                icon = if here || t.contrast { t.on_place } else { icon };
+            }
+            let y = r.y + r.h / 2.0;
+            self.glyph(page_glyph(page), Size::Usual, (r.x + 20.0, y), icon);
+            let text = Rect {
+                x: r.x + places::NAV_WORD,
+                w: r.w - places::NAV_WORD,
+                ..r
+            };
+            self.text(word, &self.fonts.bar, text, rgb);
+            if here && scene.keys && w.focus == Focus::Pages {
+                self.ring(ground);
+            }
+        }
+    }
+
+    fn settings_page(&self, scene: &SettingsScene) {
+        let (t, w) = (self.theme, scene.window);
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(w.view()), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        let title = PAGES.iter().position(|&p| p == w.page);
+        let title = title.map_or("", |i| scene.pages[i]);
+        self.text(title, &self.fonts.heading, w.seen(w.heading), t.text);
+        for (line, r) in &w.said {
+            self.text(line, &self.fonts.bar, w.seen(*r), t.text);
+        }
+        for (i, (row, p)) in w.rows.iter().zip(&w.placed).enumerate() {
+            let all = w.seen(p.all);
+            self.fill(
+                Rect {
+                    y: self.snap(all.y),
+                    h: 1.0,
+                    ..all
+                },
+                t.line,
+            );
+            self.text(&row.title, &self.fonts.bar, w.seen(p.title), t.text);
+            for (line, r) in &p.text {
+                self.text(line, &self.fonts.cells, w.seen(*r), t.dim);
+            }
+            let parts: Vec<Rect> = p.parts.iter().map(|&r| w.seen(r)).collect();
+            let hot = match scene.hover {
+                Some(Hit::Row(row, part)) if row == i => Some(part),
+                _ => None,
+            };
+            let ring = scene.keys && w.open.is_none() && w.focus == Focus::Row(i);
+            self.control(&row.control, w.seen(p.control), &parts, hot, scene.pressed);
+            if ring {
+                // Outside of it, where the line can be seen on any colour.
+                let r = w.seen(p.control);
+                self.ring(Rect {
+                    x: r.x - 3.0,
+                    y: r.y - 3.0,
+                    w: r.w + 6.0,
+                    h: r.h + 6.0,
+                });
+            }
+        }
+        if let Some(thumb) = w.thumb() {
+            self.scroll_thumb(thumb, false);
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+    }
+
+    /// A control. `hot` is the part below the mouse.
+    fn control(&self, c: &Control, r: Rect, parts: &[Rect], hot: Option<usize>, pressed: bool) {
+        let t = self.theme;
+        let hover = mix_hover(&t, pressed);
+        match c {
+            Control::Parts { words, on, .. } => {
+                for (n, (word, &part)) in words.iter().zip(parts).enumerate() {
+                    let chosen = n == *on;
+                    let mut rgb = t.text;
+                    if chosen || hot == Some(n) {
+                        self.part_ground(r, part, if chosen { t.accent } else { hover });
+                        rgb = if chosen { t.on_accent } else { t.on_hover };
+                    }
+                    if n > 0 && !chosen && n - 1 != *on {
+                        let line = Rect { w: 1.0, ..part };
+                        self.fill(line, t.line2);
+                    }
+                    self.text(word, &self.fonts.button, part, rgb);
+                }
+                self.outline_round(r, ROUND, t.line2);
+            }
+            Control::Picker { words, on } => {
+                let ground = if hot.is_some() { hover } else { t.field };
+                self.round(r, ROUND, ground);
+                self.outline_round(r, ROUND, t.field_line);
+                let rgb = if hot.is_some() { t.on_hover } else { t.text };
+                let text = Rect {
+                    x: r.x + places::PICKER_PAD,
+                    w: r.w - places::PICKER_PAD - places::PICKER_ARROW,
+                    ..r
+                };
+                self.text(&words[*on], &self.fonts.bar, text, rgb);
+                let at = (r.x + r.w - 15.0, r.y + r.h / 2.0);
+                self.glyph(glyph::DOWN, Size::Small, at, rgb);
+            }
+            Control::Swatches { colours, on } => {
+                for (n, (&rgb, &part)) in colours.iter().zip(parts).enumerate() {
+                    self.round(part, part.w / 2.0, rgb);
+                    if hot == Some(n) {
+                        self.outline_round(part, part.w / 2.0, t.text);
+                    }
+                    if n == *on {
+                        let dark = theme::brightness(rgb) > 0.18;
+                        let mark = if dark { 0 } else { 0xFFFFFF };
+                        self.glyph(glyph::CHECK, Size::Small, middle(part), mark);
+                    }
+                }
+            }
+            Control::Switch(on) => {
+                let round = r.h / 2.0;
+                let knob = if *on {
+                    self.round(r, round, t.accent);
+                    t.on_accent
+                } else {
+                    if hot.is_some() {
+                        self.round(r, round, hover);
+                    }
+                    self.outline_round(r, round, t.faint);
+                    if hot.is_some() { t.on_hover } else { t.dim }
+                };
+                let x = if *on { r.x + r.w - 16.0 } else { r.x + 4.0 };
+                let spot = Rect {
+                    x,
+                    y: r.y + 4.0,
+                    w: 12.0,
+                    h: 12.0,
+                };
+                self.round(spot, 6.0, knob);
+            }
+            Control::Button { word, usable } => {
+                let hot = hot.is_some() && *usable;
+                if hot {
+                    self.round(r, ROUND, hover);
+                }
+                self.outline_round(r, ROUND, t.line2);
+                let rgb = match (usable, hot) {
+                    (false, _) => t.off,
+                    (_, true) => t.on_hover,
+                    _ => t.text,
+                };
+                self.text(word, &self.fonts.button, r, rgb);
+            }
+        }
+    }
+
+    /// The ground of one of several choices beside each other. Only the ends of the whole are round.
+    fn part_ground(&self, whole: Rect, part: Rect, rgb: u32) {
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(part), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.round(whole, ROUND, rgb);
+        unsafe { self.context.PopAxisAlignedClip() };
+    }
+
+    /// The choices of the picker that is open.
+    fn settings_list(&self, scene: &SettingsScene) {
+        let (t, w) = (self.theme, scene.window);
+        let (Some(open), Some(list)) = (w.open, w.list()) else {
+            return;
+        };
+        let Control::Picker { words, on } = &w.rows[open.row].control else {
+            return;
+        };
+        self.sheet(list, 7.0);
+        for (n, word) in words.iter().enumerate() {
+            let r = w.entry(n);
+            let mut rgb = t.text;
+            if open.chosen == n {
+                self.round(r, 4.0, t.hover_menu);
+                rgb = t.on_hover;
+            }
+            if n == *on {
+                let at = (r.x + 15.0, r.y + r.h / 2.0);
+                self.glyph(glyph::CHECK, Size::Small, at, rgb);
+            }
+            let text = Rect {
+                x: r.x + places::LIST_WORD - 4.0,
+                w: r.w - places::LIST_WORD + 4.0,
+                ..r
+            };
+            self.text(word, &self.fonts.bar, text, rgb);
+        }
+    }
+}
+
+fn mix_hover(t: &Theme, pressed: bool) -> u32 {
+    if pressed { t.press } else { t.hover }
+}

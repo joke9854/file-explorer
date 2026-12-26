@@ -1,0 +1,706 @@
+//! The window for the settings: its pages, where everything is in it, and what the keys do. What the rows are
+//! about and what happens with them is in `win/settings.rs`.
+
+use crate::frame::rect;
+use crate::grid::{Rect, bar_text, grown, line_height};
+
+pub const SIZE: (f32, f32) = (740.0, 520.0);
+pub const TITLE: f32 = 36.0;
+/// The cross that closes it.
+pub const CROSS: f32 = 46.0;
+const LEAST_NAV: f32 = 190.0;
+const NAV_ROW: f32 = 30.0;
+const NAV_PAD: (f32, f32) = (6.0, 8.0);
+/// Where the word of a page starts, and what is free after it.
+pub const NAV_WORD: f32 = 40.0;
+const NAV_AFTER: f32 = 14.0;
+const PAGE_PAD: (f32, f32) = (24.0, 18.0);
+const PAGE_END: f32 = 28.0;
+const HEADING: f32 = 34.0;
+const ROW_PAD: f32 = 11.0;
+const LEAST_ROW: f32 = 54.0;
+/// Between the words of a row and its control: beside each other, and below each other.
+const BESIDE: f32 = 20.0;
+const BELOW: f32 = 8.0;
+/// Text of explanations is not wider than this, because long lines are hard to read.
+const WIDEST: f32 = 400.0;
+const PART_PAD: f32 = 12.0;
+const PARTS: f32 = 30.0;
+const SWATCH: f32 = 26.0;
+const SWATCH_GAP: f32 = 6.0;
+pub const SWITCH: (f32, f32) = (40.0, 20.0);
+pub const PICKER: f32 = 32.0;
+/// Beside the word in a picker, and for its arrow.
+pub const PICKER_PAD: f32 = 10.0;
+pub const PICKER_ARROW: f32 = 22.0;
+const LIST_PAD: f32 = 4.0;
+const LIST_ROW: f32 = 30.0;
+/// Before the words in an open picker, for the check mark.
+pub const LIST_WORD: f32 = 34.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Look,
+    Files,
+    Order,
+    Start,
+    Mouse,
+}
+
+pub const PAGES: [Page; 5] = [
+    Page::Look,
+    Page::Files,
+    Page::Order,
+    Page::Start,
+    Page::Mouse,
+];
+
+/// What a row is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    Theme,
+    Accent,
+    Text,
+    Lines,
+    Pictures,
+    Hidden,
+    List,
+    OrderBy,
+    Direction,
+    Dirs,
+    /// Folders give up what they have of their own.
+    Reset,
+    Start,
+    Wheel,
+    Preview,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Control {
+    /// All choices beside each other. If `wide`, they are below the words and fill the row.
+    Parts {
+        words: Vec<String>,
+        on: usize,
+        wide: bool,
+    },
+    /// One choice, and the others when it is opened.
+    Picker {
+        words: Vec<String>,
+        on: usize,
+    },
+    Swatches {
+        colours: Vec<u32>,
+        on: usize,
+    },
+    Switch(bool),
+    Button {
+        word: String,
+        usable: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub what: What,
+    pub title: String,
+    /// An explanation. Empty if there is none.
+    pub text: String,
+    pub control: Control,
+}
+
+/// A row with all its places.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Placed {
+    pub all: Rect,
+    pub title: Rect,
+    pub text: Vec<(String, Rect)>,
+    pub control: Rect,
+    /// Of choices that can be seen.
+    pub parts: Vec<Rect>,
+}
+
+/// How wide words are, in the size of what is pressed and in that of explanations.
+pub struct Measure<'a> {
+    pub bar: &'a dyn Fn(&str) -> f32,
+    pub small: &'a dyn Fn(&str) -> f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Title,
+    Close,
+    Page(Page),
+    /// The control of a row, and which of its choices.
+    Row(usize, usize),
+    /// One of the choices of the picker that is open.
+    Entry(usize),
+}
+
+/// What the keys are at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Focus {
+    #[default]
+    Pages,
+    Row(usize),
+}
+
+/// An open picker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Open {
+    pub row: usize,
+    /// The one below the mouse or chosen with the keys.
+    pub chosen: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    First,
+    Last,
+    Tab,
+    TabBack,
+    /// Enter or the space bar.
+    Press,
+    Escape,
+}
+
+/// What a key or a click asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Nothing,
+    Close,
+    /// A choice in a row, or 0 for a switch or a button.
+    Take(What, usize),
+}
+
+#[derive(Default)]
+pub struct Window {
+    pub page: Page,
+    pub focus: Focus,
+    pub open: Option<Open>,
+    pub scroll: f32,
+    pub size: (f32, f32),
+    pub rows: Vec<Row>,
+    /// Said above the rows.
+    pub intro: String,
+    pub nav: f32,
+    /// How high the page is, with what is not on screen.
+    height: f32,
+    pub heading: Rect,
+    pub said: Vec<(String, Rect)>,
+    pub placed: Vec<Placed>,
+}
+
+/// Splits words over lines that are at most so wide.
+fn lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        let longer = out.last().map(|l| format!("{l} {word}"));
+        match longer {
+            Some(l) if measure(&l) <= width => *out.last_mut().unwrap() = l,
+            _ => out.push(word.into()),
+        }
+    }
+    out
+}
+
+impl Control {
+    fn wide(&self) -> bool {
+        matches!(self, Control::Parts { wide: true, .. })
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Control::Parts { words, .. } | Control::Picker { words, .. } => words.len(),
+            Control::Swatches { colours, .. } => colours.len(),
+            _ => 1,
+        }
+    }
+
+    /// The choice that is made. Nothing for a switch or a button.
+    fn on(&self) -> Option<usize> {
+        match self {
+            Control::Parts { on, .. }
+            | Control::Picker { on, .. }
+            | Control::Swatches { on, .. } => Some(*on),
+            _ => None,
+        }
+    }
+
+    fn usable(&self) -> bool {
+        !matches!(self, Control::Button { usable: false, .. })
+    }
+
+    /// The size, and how wide each part of it is.
+    fn size(&self, m: &Measure) -> (f32, f32, Vec<f32>) {
+        let word = |w: &String| (m.bar)(w).ceil();
+        match self {
+            Control::Parts { words, wide, .. } => {
+                let pad = if *wide { 4.0 } else { PART_PAD };
+                let parts: Vec<f32> = words.iter().map(|w| word(w) + 2.0 * pad).collect();
+                (parts.iter().sum(), PARTS, parts)
+            }
+            Control::Picker { words, .. } => {
+                let most = words.iter().map(word).fold(0.0, f32::max);
+                (most + 2.0 * PICKER_PAD + PICKER_ARROW, PICKER, vec![])
+            }
+            Control::Swatches { colours, .. } => {
+                let n = colours.len() as f32;
+                (n * (SWATCH + SWATCH_GAP) - SWATCH_GAP, SWATCH, vec![])
+            }
+            Control::Switch(_) => (SWITCH.0, SWITCH.1, vec![]),
+            Control::Button { word: w, .. } => (word(w) + 28.0, PICKER, vec![]),
+        }
+    }
+}
+
+impl Window {
+    /// Finds the places of everything on the page, from the corner of the window.
+    pub fn arrange(&mut self, pages: &[&str], m: &Measure) {
+        let widest = pages.iter().map(|p| (m.bar)(p).ceil()).fold(0.0, f32::max);
+        self.nav = (NAV_PAD.0 * 2.0 + NAV_WORD + widest + NAV_AFTER).max(LEAST_NAV);
+        let x = self.nav + PAGE_PAD.0;
+        let w = (self.size.0 - x - PAGE_PAD.0).max(120.0);
+        let big = bar_text() * 1.4;
+        let mut y = PAGE_PAD.1;
+        self.heading = rect(x, y, w, HEADING - 10.0);
+        y += HEADING;
+        self.said.clear();
+        for line in lines(&self.intro, w, m.bar) {
+            self.said.push((line, rect(x, y, w, big)));
+            y += big;
+        }
+        if !self.said.is_empty() {
+            y += 14.0;
+        }
+        self.placed.clear();
+        for row in &self.rows {
+            let (cw, ch, parts) = row.control.size(m);
+            let wide = row.control.wide();
+            let room = if wide { w } else { w - cw - BESIDE };
+            let title_height = (bar_text() + 5.0).round();
+            let text = lines(&row.text, room.min(WIDEST + 30.0 * grown()), m.small);
+            let words = title_height + text.len() as f32 * line_height();
+            let inner = if wide {
+                words + BELOW + ch
+            } else {
+                words.max(ch)
+            };
+            let h = (inner + 2.0 * ROW_PAD).max(LEAST_ROW).ceil();
+            let top = if wide {
+                y + ROW_PAD
+            } else {
+                y + (h - words) / 2.0
+            };
+            let control = if wide {
+                rect(x, top + words + BELOW, w, ch)
+            } else {
+                rect(x + w - cw, y + (h - ch) / 2.0, cw, ch)
+            };
+            let places = match &row.control {
+                Control::Swatches { colours, .. } => (0..colours.len())
+                    .map(|i| {
+                        let left = control.x + i as f32 * (SWATCH + SWATCH_GAP);
+                        rect(left, control.y, SWATCH, SWATCH)
+                    })
+                    .collect(),
+                Control::Parts { .. } => {
+                    // What is left over is shared.
+                    let more = (control.w - cw) / parts.len() as f32;
+                    let mut left = control.x;
+                    let ends = parts.iter().map(|part| {
+                        let start = left;
+                        left += part + more;
+                        (start.round(), left.round())
+                    });
+                    ends.map(|(a, b)| rect(a, control.y, b - a, ch)).collect()
+                }
+                _ => vec![control],
+            };
+            self.placed.push(Placed {
+                all: rect(x, y, w, h),
+                title: rect(x, top, room, title_height),
+                text: (text.into_iter().enumerate())
+                    .map(|(i, l)| {
+                        let below = top + title_height + i as f32 * line_height();
+                        (l, rect(x, below, room, line_height()))
+                    })
+                    .collect(),
+                control,
+                parts: places,
+            });
+            y += h;
+        }
+        self.height = y + PAGE_END;
+        self.scroll = self.scroll.clamp(0.0, self.most());
+    }
+
+    /// Where the page is seen.
+    pub fn view(&self) -> Rect {
+        let (w, h) = self.size;
+        rect(self.nav, TITLE, w - self.nav, h - TITLE)
+    }
+
+    fn most(&self) -> f32 {
+        (self.height - self.view().h).max(0.0)
+    }
+
+    pub fn scroll_by(&mut self, by: f32) {
+        self.scroll = (self.scroll + by).clamp(0.0, self.most());
+        self.open = None;
+    }
+
+    /// Something on the page, where it is seen now.
+    pub fn seen(&self, r: Rect) -> Rect {
+        Rect {
+            y: r.y + TITLE - self.scroll,
+            ..r
+        }
+    }
+
+    /// The part of the edge that says where the page is, if not all of it can be seen.
+    pub fn thumb(&self) -> Option<Rect> {
+        let v = self.view();
+        (self.most() > 0.0).then(|| {
+            let h = (v.h * v.h / self.height).max(24.0);
+            let y = v.y + (v.h - h) * self.scroll / self.most();
+            rect(v.x + v.w - 9.0, y, 6.0, h)
+        })
+    }
+
+    pub fn nav_row(&self, page: Page) -> Rect {
+        let i = PAGES.iter().position(|&p| p == page).unwrap_or(0) as f32;
+        let (x, y) = NAV_PAD;
+        rect(x, TITLE + y + i * NAV_ROW, self.nav - 2.0 * x, NAV_ROW)
+    }
+
+    pub fn cross(&self) -> Rect {
+        rect(self.size.0 - CROSS, 0.0, CROSS, TITLE)
+    }
+
+    /// The choices of the open picker: below it, or above if there is no room.
+    pub fn list(&self) -> Option<Rect> {
+        let open = self.open?;
+        let r = self.seen(self.placed.get(open.row)?.control);
+        let n = self.rows.get(open.row)?.control.count() as f32;
+        let w = r.w + LIST_WORD - PICKER_PAD;
+        let h = n * LIST_ROW + 2.0 * LIST_PAD;
+        let below = r.y + r.h + 4.0;
+        let y = if below + h > self.size.1 - 4.0 {
+            (r.y - h - 4.0).max(TITLE)
+        } else {
+            below
+        };
+        Some(rect(r.x + r.w - w, y, w, h))
+    }
+
+    pub fn entry(&self, i: usize) -> Rect {
+        let l = self.list().unwrap_or_default();
+        let y = l.y + LIST_PAD + i as f32 * LIST_ROW;
+        rect(l.x + LIST_PAD, y, l.w - 2.0 * LIST_PAD, LIST_ROW)
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<Hit> {
+        if let (Some(open), Some(list)) = (self.open, self.list())
+            && list.contains(x, y)
+        {
+            let n = self.rows[open.row].control.count();
+            return (0..n)
+                .find(|&i| self.entry(i).contains(x, y))
+                .map(Hit::Entry);
+        }
+        if self.cross().contains(x, y) {
+            return Some(Hit::Close);
+        }
+        if y < TITLE {
+            return Some(Hit::Title);
+        }
+        if let Some(&page) = PAGES.iter().find(|&&p| self.nav_row(p).contains(x, y)) {
+            return Some(Hit::Page(page));
+        }
+        if !self.view().contains(x, y) {
+            return None;
+        }
+        self.placed.iter().enumerate().find_map(|(i, p)| {
+            let part = p.parts.iter().position(|&r| self.seen(r).contains(x, y))?;
+            self.rows[i].control.usable().then_some(Hit::Row(i, part))
+        })
+    }
+
+    pub fn go(&mut self, page: Page) {
+        if self.page != page {
+            self.page = page;
+            self.scroll = 0.0;
+        }
+        self.open = None;
+        self.focus = Focus::Pages;
+    }
+
+    pub fn click(&mut self, hit: Option<Hit>) -> Ask {
+        let open = self.open.take();
+        match hit {
+            Some(Hit::Close) => return Ask::Close,
+            Some(Hit::Page(page)) => self.go(page),
+            Some(Hit::Entry(i)) => {
+                if let Some(open) = open {
+                    return Ask::Take(self.rows[open.row].what, i);
+                }
+            }
+            Some(Hit::Row(row, part)) => {
+                self.focus = Focus::Row(row);
+                // A second click on the picker closes it.
+                return match self.press(row, part) {
+                    Ask::Nothing if open.is_some_and(|o| o.row == row) => {
+                        self.open = None;
+                        Ask::Nothing
+                    }
+                    ask => ask,
+                };
+            }
+            _ => {}
+        }
+        Ask::Nothing
+    }
+
+    fn press(&mut self, row: usize, part: usize) -> Ask {
+        let r = &self.rows[row];
+        match &r.control {
+            Control::Picker { on, .. } => {
+                self.open = Some(Open { row, chosen: *on });
+                Ask::Nothing
+            }
+            Control::Button { usable: false, .. } => Ask::Nothing,
+            _ => Ask::Take(r.what, part),
+        }
+    }
+
+    pub fn key(&mut self, key: Key) -> Ask {
+        if let Some(open) = &mut self.open {
+            let n = self.rows[open.row].control.count();
+            match key {
+                Key::Up => open.chosen = (open.chosen + n - 1) % n,
+                Key::Down => open.chosen = (open.chosen + 1) % n,
+                Key::First => open.chosen = 0,
+                Key::Last => open.chosen = n - 1,
+                Key::Press => {
+                    let (row, chosen) = (open.row, open.chosen);
+                    self.open = None;
+                    return Ask::Take(self.rows[row].what, chosen);
+                }
+                Key::Escape | Key::Tab | Key::TabBack => self.open = None,
+                Key::Left | Key::Right => {}
+            }
+            return Ask::Nothing;
+        }
+        match (key, self.focus) {
+            (Key::Escape, _) => return Ask::Close,
+            (Key::Tab | Key::TabBack, _) => self.next(key == Key::TabBack),
+            (Key::Up | Key::Down | Key::First | Key::Last, Focus::Pages) => {
+                let at = PAGES.iter().position(|&p| p == self.page).unwrap_or(0);
+                let last = PAGES.len() - 1;
+                self.go(PAGES[match key {
+                    Key::Up => at.saturating_sub(1),
+                    Key::Down => (at + 1).min(last),
+                    Key::First => 0,
+                    _ => last,
+                }]);
+            }
+            (_, Focus::Pages) => {}
+            (Key::Press, Focus::Row(row)) => {
+                let on = self.rows[row].control.on();
+                // The choice that is made already needs nothing.
+                if on.is_none() || matches!(self.rows[row].control, Control::Picker { .. }) {
+                    return self.press(row, 0);
+                }
+            }
+            (_, Focus::Row(row)) => {
+                let r = &self.rows[row];
+                let (Some(on), last) = (r.control.on(), r.control.count() - 1) else {
+                    return Ask::Nothing;
+                };
+                let to = match key {
+                    Key::Left | Key::Up => on.saturating_sub(1),
+                    Key::Right | Key::Down => (on + 1).min(last),
+                    Key::First => 0,
+                    _ => last,
+                };
+                if to != on {
+                    return Ask::Take(r.what, to);
+                }
+            }
+        }
+        Ask::Nothing
+    }
+
+    /// Goes to the next row, or the one before, and shows it.
+    fn next(&mut self, back: bool) {
+        let usable = (0..self.rows.len()).filter(|&i| self.rows[i].control.usable());
+        let mut stops = vec![Focus::Pages];
+        stops.extend(usable.map(Focus::Row));
+        let at = stops.iter().position(|&f| f == self.focus).unwrap_or(0);
+        let step = if back { stops.len() - 1 } else { 1 };
+        self.focus = stops[(at + step) % stops.len()];
+        if let Focus::Row(i) = self.focus {
+            let (r, room) = (self.placed[i].all, self.view().h);
+            // The first one brings the heading along.
+            let top = if i == 0 { 0.0 } else { r.y };
+            self.scroll =
+                (self.scroll.max(r.y + r.h + 8.0 - room).min(top)).clamp(0.0, self.most());
+        } else {
+            self.scroll = 0.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(what: What, control: Control) -> Row {
+        Row {
+            what,
+            title: "Theme".into(),
+            text: "“Same as Windows” changes between dark and light together with Windows.".into(),
+            control,
+        }
+    }
+
+    fn words(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("Choice {i}")).collect()
+    }
+
+    fn window(size: (f32, f32), letter: f32) -> Window {
+        let (words, on) = (words(5), 1);
+        let picker = Control::Picker {
+            words: words.clone(),
+            on,
+        };
+        let parts = |wide| Control::Parts {
+            words: words.clone(),
+            on,
+            wide,
+        };
+        let button = |usable| Control::Button {
+            word: "Reset all".into(),
+            usable,
+        };
+        let colours = vec![0; 5];
+        let mut w = Window {
+            size,
+            rows: vec![
+                row(What::Theme, parts(true)),
+                row(What::Accent, Control::Swatches { colours, on: 0 }),
+                row(What::Hidden, Control::Switch(false)),
+                row(What::Reset, button(false)),
+                row(What::Wheel, picker),
+                row(What::Reset, button(true)),
+            ],
+            ..Window::default()
+        };
+        arrange(&mut w, letter);
+        w
+    }
+
+    fn arrange(w: &mut Window, letter: f32) {
+        let width = |s: &str| s.chars().count() as f32 * letter;
+        let m = Measure {
+            bar: &width,
+            small: &width,
+        };
+        w.arrange(&["Look", "Mouse and preview"], &m);
+    }
+
+    #[test]
+    fn everything_has_its_place() {
+        // The second one has much longer words, as in another language.
+        for letter in [6.0, 8.4] {
+            let w = window(SIZE, letter);
+            let v = w.view();
+            let mut end = 0.0;
+            for p in &w.placed {
+                assert!(p.all.y >= end && p.all.x >= v.x && p.all.x + p.all.w <= v.x + v.w);
+                end = p.all.y + p.all.h;
+                let control = p.control;
+                assert!(control.y >= p.all.y && control.y + control.h <= end);
+                assert!(control.x + control.w <= p.all.x + p.all.w + 0.5);
+                for (_, line) in &p.text {
+                    let beside = line.x + line.w <= control.x;
+                    assert!(beside || line.y + line.h <= control.y);
+                }
+                for (a, b) in p.parts.iter().zip(&p.parts[1..]) {
+                    assert!(a.x + a.w <= b.x);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clicks_find_what_they_are_on() {
+        let mut w = window(SIZE, 6.0);
+        for i in [0, 1, 2, 4] {
+            for (n, &r) in w.placed[i].parts.iter().enumerate() {
+                let r = w.seen(r);
+                let hit = w.hit(r.x + r.w / 2.0, r.y + r.h / 2.0);
+                assert_eq!(hit, Some(Hit::Row(i, n)));
+            }
+        }
+        assert_eq!(w.click(Some(Hit::Row(0, 3))), Ask::Take(What::Theme, 3));
+        assert_eq!(w.hit(735.0, 5.0), Some(Hit::Close));
+        assert_eq!(w.hit(300.0, 5.0), Some(Hit::Title));
+        let r = w.nav_row(Page::Order);
+        assert_eq!(w.hit(r.x + 5.0, r.y + 5.0), Some(Hit::Page(Page::Order)));
+        // What cannot be used now cannot be clicked either.
+        let r = w.seen(w.placed[3].control);
+        assert_eq!(w.hit(r.x + 5.0, r.y + 5.0), None);
+        // The open picker lies above the rest, and a second click closes it.
+        assert_eq!(w.click(Some(Hit::Row(4, 0))), Ask::Nothing);
+        let e = w.entry(2);
+        assert_eq!(w.hit(e.x + 5.0, e.y + 5.0), Some(Hit::Entry(2)));
+        let l = w.list().unwrap();
+        assert!(l.y >= TITLE && l.y + l.h <= SIZE.1 && l.x + l.w <= SIZE.0);
+        w.click(Some(Hit::Row(4, 0)));
+        assert_eq!(w.open, None);
+        w.click(Some(Hit::Row(4, 0)));
+        assert_eq!(w.click(Some(Hit::Entry(2))), Ask::Take(What::Wheel, 2));
+        w.click(Some(Hit::Row(4, 0)));
+        assert_eq!((w.click(None), w.open), (Ask::Nothing, None));
+    }
+
+    #[test]
+    fn everything_can_be_reached_with_keys() {
+        let mut w = window((740.0, 300.0), 6.0);
+        w.key(Key::Down);
+        assert_eq!((w.page, w.focus), (Page::Files, Focus::Pages));
+        assert_eq!(w.key(Key::Press), Ask::Nothing);
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            w.key(Key::Tab);
+            let Focus::Row(i) = w.focus else { break };
+            let (r, v) = (w.seen(w.placed[i].all), w.view());
+            assert!(r.y >= v.y - 0.1 && r.y + r.h <= v.y + v.h + 0.1, "{i}");
+            seen.push(i);
+        }
+        assert_eq!((seen, w.focus), (vec![0, 1, 2, 4, 5], Focus::Pages));
+        w.key(Key::TabBack);
+        assert_eq!(w.key(Key::Press), Ask::Take(What::Reset, 0));
+        w.focus = Focus::Row(0);
+        assert_eq!(w.key(Key::Right), Ask::Take(What::Theme, 2));
+        assert_eq!(w.key(Key::Left), Ask::Take(What::Theme, 0));
+        assert_eq!(w.key(Key::Press), Ask::Nothing);
+        w.focus = Focus::Row(1);
+        assert_eq!(w.key(Key::Left), Ask::Nothing);
+        w.focus = Focus::Row(4);
+        w.key(Key::Press);
+        assert!(w.open.is_some());
+        w.key(Key::Down);
+        // Esc closes only the picker at first.
+        assert_eq!(w.key(Key::Press), Ask::Take(What::Wheel, 2));
+        w.key(Key::Press);
+        assert_eq!(w.key(Key::Escape), Ask::Nothing);
+        assert_eq!(w.key(Key::Escape), Ask::Close);
+    }
+}

@@ -40,11 +40,23 @@ pub enum Wheel {
     Windows,
 }
 
+impl Wheel {
+    /// How many lines one click is, unless that is for Windows to say.
+    pub fn lines(self) -> Option<u32> {
+        match self {
+            Wheel::Short => Some(2),
+            Wheel::Normal => Some(3),
+            Wheel::Long => Some(4),
+            Wheel::Windows => None,
+        }
+    }
+}
+
 /// The sizes for names and facts. What is pressed or typed in is always 1 larger.
 pub const TEXTS: [f32; 7] = [11.0, 12.0, 12.5, 13.0, 13.5, 14.0, 15.0];
 const USUAL_TEXT: usize = 1;
-/// How many lines a name in the grid may have. The last one stands for all of them.
-pub const LINES: [usize; 4] = [2, 3, 5, 20];
+/// How many lines a name in the grid may have while it is not selected.
+pub const LINES: [usize; 3] = [2, 3, 5];
 
 /// How the files of a folder are shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,8 +79,6 @@ pub struct Choices {
     /// Recent files on Home.
     pub recent: bool,
     pub wheel: Wheel,
-    /// Bars under "What takes the most space".
-    pub bars: bool,
 }
 
 impl Default for Choices {
@@ -77,12 +87,11 @@ impl Default for Choices {
             theme: Theme::default(),
             accent: Accent::default(),
             text: USUAL_TEXT,
-            lines: grid::MAX_LINES,
+            lines: grid::USUAL_LINES,
             level: 0,
             look: Look::default(),
             recent: false,
             wheel: Wheel::default(),
-            bars: false,
         }
     }
 }
@@ -94,7 +103,14 @@ const THEMES: [(Theme, &str); 5] = [
     (Theme::FrostedLight, "frosted-light"),
     (Theme::FrostedDark, "frosted-dark"),
 ];
-const ACCENTS: [(Accent, &str); 5] = [
+pub const ACCENTS: [Accent; 5] = [
+    Accent::Windows,
+    Accent::Amber,
+    Accent::Green,
+    Accent::Pink,
+    Accent::Violet,
+];
+const ACCENT_WORDS: [(Accent, &str); 5] = [
     (Accent::Windows, "windows"),
     (Accent::Amber, "amber"),
     (Accent::Green, "green"),
@@ -146,9 +162,9 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nbars {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\n",
             word(&THEMES, &self.theme),
-            word(&ACCENTS, &self.accent),
+            word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
             self.lines,
             ICONS[self.level],
@@ -158,7 +174,6 @@ impl Choices {
             word(&DIRS, &dirs),
             yes(self.recent),
             word(&WHEELS, &self.wheel),
-            yes(self.bars),
         );
     }
 
@@ -166,7 +181,7 @@ impl Choices {
     pub fn read(&mut self, what: &str, rest: &str) {
         match what {
             "theme" => self.theme = meant(&THEMES, rest).unwrap_or(self.theme),
-            "accent" => self.accent = meant(&ACCENTS, rest).unwrap_or(self.accent),
+            "accent" => self.accent = meant(&ACCENT_WORDS, rest).unwrap_or(self.accent),
             "text" => {
                 if let Some(size) = number(rest, 1.0, 100.0) {
                     let far = |i: &usize| (TEXTS[*i] - size).abs();
@@ -189,7 +204,6 @@ impl Choices {
             }
             "recent" => self.recent = rest == "yes",
             "wheel" => self.wheel = meant(&WHEELS, rest).unwrap_or(self.wheel),
-            "bars" => self.bars = rest == "yes",
             _ => {}
         }
     }
@@ -347,7 +361,7 @@ mod tests {
             check(&c);
         }
         for accent in ACCENTS {
-            c.accent = accent.0;
+            c.accent = accent;
             check(&c);
         }
         for wheel in WHEELS {
@@ -366,7 +380,7 @@ mod tests {
             c.level = level;
             check(&c);
         }
-        (c.recent, c.bars) = (true, true);
+        c.recent = true;
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {
                 for on in [true, false] {

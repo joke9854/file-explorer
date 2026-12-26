@@ -2,6 +2,7 @@
 
 mod chrome;
 mod preview;
+mod settings;
 mod works;
 
 use std::borrow::Cow;
@@ -34,7 +35,7 @@ use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
-use file_explorer::grid::{self, Grid, LINE_HEIGHT, ROW_HEIGHT, Rect};
+use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
@@ -50,6 +51,7 @@ pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
 pub use preview::{InPreview, PreviewScene, STILL};
+pub use settings::SettingsScene;
 pub use works::RenameScene;
 
 /// Icons that are drawn here when Windows has none to give.
@@ -299,6 +301,132 @@ struct Ready {
     picture: Option<(ID2D1Bitmap1, u32, u32)>,
 }
 
+/// The kinds of text, in the size that was chosen.
+struct Fonts {
+    names: IDWriteTextFormat,
+    bar: IDWriteTextFormat,
+    cells: IDWriteTextFormat,
+    hint: IDWriteTextFormat,
+    notice: IDWriteTextFormat,
+    card: IDWriteTextFormat,
+    /// Heavier letters: of 12, 13, 14 and 16.
+    strong: [IDWriteTextFormat; 4],
+    /// Lines in the middle of their room.
+    centred: IDWriteTextFormat,
+    /// One line in the middle of a button.
+    button: IDWriteTextFormat,
+    /// The title of a page in the settings.
+    heading: IDWriteTextFormat,
+    glyphs: [IDWriteTextFormat; 4],
+    ellipsis: f32,
+}
+
+impl Fonts {
+    fn new(write: &IDWriteFactory) -> Result<Fonts> {
+        let grown = grid::grown();
+        let (letters, pictures) = fonts(write);
+        unsafe {
+            let format = |size, weight| {
+                write.CreateTextFormat(
+                    letters,
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )
+            };
+            let names = format(grid::text_size(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            names.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            names.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            // Fixed lines, so a name in another script cannot push the others around.
+            names.SetLineSpacing(
+                DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                line_height(),
+                12.5 + grown,
+            )?;
+            let notice = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
+            notice.SetLineSpacing(uniform, frame::notice_line(), 14.0 + grown)?;
+            let bar = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            bar.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            bar.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let bold = |size| -> Result<IDWriteTextFormat> {
+                let f = format(size + grown, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                Ok(f)
+            };
+            let strong = [bold(12.0)?, bold(13.0)?, bold(14.0)?, bold(16.0)?];
+            let heading = bold(18.0)?;
+            let button = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            button.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            button.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            button.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let centred = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            centred.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            centred.SetLineSpacing(uniform, 19.0 + 1.5 * grown, 14.5 + grown)?;
+            // The names on Home, over up to two lines.
+            let card = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            card.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            card.SetLineSpacing(uniform, card_line(), 13.0 + grown)?;
+            let picture = |size: f32| -> Result<IDWriteTextFormat> {
+                let f = write.CreateTextFormat(
+                    pictures,
+                    None,
+                    DWRITE_FONT_WEIGHT_NORMAL,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    size,
+                    w!(""),
+                )?;
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                Ok(f)
+            };
+            let [a, b, c, d] = chrome::GLYPH_SIZES;
+            let glyphs = [picture(a)?, picture(b)?, picture(c)?, picture(d)?];
+            // Text that is too long for its column ends in an ellipsis.
+            let hint = format(grid::text_size(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            let cells = format(grid::text_size(), DWRITE_FONT_WEIGHT_NORMAL)?;
+            cells.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            cells.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let sign = write.CreateEllipsisTrimmingSign(&cells)?;
+            let trimming = DWRITE_TRIMMING {
+                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+                ..Default::default()
+            };
+            cells.SetTrimming(&trimming, &sign)?;
+            bar.SetTrimming(&trimming, &sign)?;
+            for f in &strong {
+                f.SetTrimming(&trimming, &sign)?;
+            }
+
+            let mut metrics = DWRITE_TEXT_METRICS::default();
+            write
+                .CreateTextLayout(&[0x2026], &names, 1000.0, 100.0)?
+                .GetMetrics(&mut metrics)?;
+
+            Ok(Fonts {
+                names,
+                bar,
+                cells,
+                hint,
+                notice,
+                card,
+                strong,
+                centred,
+                button,
+                heading,
+                glyphs,
+                ellipsis: metrics.width,
+            })
+        }
+    }
+}
+
 pub struct Renderer {
     context: ID2D1DeviceContext,
     device: ID2D1Device,
@@ -310,18 +438,7 @@ pub struct Renderer {
     paint: ID2D1BitmapBrush1,
     pub theme: Theme,
     write: IDWriteFactory,
-    name_format: IDWriteTextFormat,
-    ui_format: IDWriteTextFormat,
-    cell_format: IDWriteTextFormat,
-    hint_format: IDWriteTextFormat,
-    notice_format: IDWriteTextFormat,
-    card_format: IDWriteTextFormat,
-    /// Heavier letters: of 12, 13, 14 and 16.
-    strong: [IDWriteTextFormat; 4],
-    /// Lines in the middle of their room.
-    centred: IDWriteTextFormat,
-    glyphs: [IDWriteTextFormat; 4],
-    ellipsis: f32,
+    fonts: Fonts,
     size: (u32, u32),
     dpi: f32,
     /// One for each pane on screen.
@@ -408,12 +525,33 @@ impl Renderer {
             let factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let device: ID2D1Device = factory.CreateDevice(&dxgi)?;
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            Self::on(&dxgi, device, write, hwnd, size, dpi, theme)
+        }
+    }
+
+    /// For another window, with the same connection to the graphics card, so that it costs little.
+    pub fn beside(&self, hwnd: HWND, size: (u32, u32), dpi: f32, theme: Theme) -> Result<Self> {
+        let (device, write) = (self.device.clone(), self.write.clone());
+        Self::on(&self.dxgi, device, write, hwnd, size, dpi, theme)
+    }
+
+    fn on(
+        dxgi: &IDXGIDevice1,
+        device: ID2D1Device,
+        write: IDWriteFactory,
+        hwnd: HWND,
+        size: (u32, u32),
+        dpi: f32,
+        theme: Theme,
+    ) -> Result<Self> {
+        unsafe {
             let context = device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             let adapter = dxgi.GetAdapter()?;
             let output: IDXGIFactory2 = adapter.GetParent()?;
             let size = (size.0.max(1), size.1.max(1));
             let swap = output.CreateSwapChainForHwnd(
-                &dxgi,
+                dxgi,
                 hwnd,
                 &DXGI_SWAP_CHAIN_DESC1 {
                     Width: size.0,
@@ -437,81 +575,7 @@ impl Renderer {
             let brush = context.CreateSolidColorBrush(&color(theme.text), None)?;
             let paint = context.CreateBitmapBrush(None, None, None)?;
 
-            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let (letters, pictures) = fonts(&write);
-            let format = |size, weight| {
-                write.CreateTextFormat(
-                    letters,
-                    None,
-                    weight,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    w!(""),
-                )
-            };
-            let name_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            name_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            name_format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            // Fixed lines, so a name in another script cannot push the others around.
-            name_format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_HEIGHT, 12.5)?;
-            let notice_format = format(frame::NOTICE_TEXT, DWRITE_FONT_WEIGHT_NORMAL)?;
-            let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
-            notice_format.SetLineSpacing(uniform, frame::NOTICE_LINE, 14.0)?;
-            let ui_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            ui_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            ui_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            let bold = |size| -> Result<IDWriteTextFormat> {
-                let f = format(size, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                Ok(f)
-            };
-            let strong = [bold(12.0)?, bold(13.0)?, bold(14.0)?, bold(16.0)?];
-            let centred = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            centred.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            centred.SetLineSpacing(uniform, 19.0, 14.5)?;
-            // The names on Home, over up to two lines.
-            let card_format = format(grid::TOOLBAR_TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            card_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            card_format.SetLineSpacing(uniform, CARD_LINE, 13.0)?;
-            let picture = |size: f32| -> Result<IDWriteTextFormat> {
-                let f = write.CreateTextFormat(
-                    pictures,
-                    None,
-                    DWRITE_FONT_WEIGHT_NORMAL,
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    w!(""),
-                )?;
-                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-                f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-                Ok(f)
-            };
-            let [a, b, c, d] = chrome::GLYPH_SIZES;
-            let glyphs = [picture(a)?, picture(b)?, picture(c)?, picture(d)?];
-            // Text that is too long for its column ends in an ellipsis.
-            let hint_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            let cell_format = format(grid::TEXT_SIZE, DWRITE_FONT_WEIGHT_NORMAL)?;
-            cell_format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            cell_format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            let sign = write.CreateEllipsisTrimmingSign(&cell_format)?;
-            let trimming = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                ..Default::default()
-            };
-            cell_format.SetTrimming(&trimming, &sign)?;
-            ui_format.SetTrimming(&trimming, &sign)?;
-            for f in &strong {
-                f.SetTrimming(&trimming, &sign)?;
-            }
-
-            let mut metrics = DWRITE_TEXT_METRICS::default();
-            write
-                .CreateTextLayout(&[0x2026], &name_format, 1000.0, 100.0)?
-                .GetMetrics(&mut metrics)?;
+            let fonts = Fonts::new(&write)?;
 
             let renderer = Renderer {
                 context,
@@ -523,16 +587,7 @@ impl Renderer {
                 paint,
                 theme,
                 write,
-                name_format,
-                ui_format,
-                cell_format,
-                hint_format,
-                notice_format,
-                card_format,
-                strong,
-                centred,
-                glyphs,
-                ellipsis: metrics.width,
+                fonts,
                 size,
                 dpi,
                 texts: Default::default(),
@@ -588,6 +643,17 @@ impl Renderer {
                 .ResizeBuffers(0, size.0, size.1, DXGI_FORMAT_UNKNOWN, Default::default())?;
         }
         self.attach()
+    }
+
+    /// Call when another size of text was chosen.
+    pub fn new_text_size(&mut self) {
+        if let Ok(fonts) = Fonts::new(&self.write) {
+            self.fonts = fonts;
+        }
+        self.preview.forget_text();
+        for p in 0..self.texts.len() {
+            self.forget_names(p);
+        }
     }
 
     /// Call when the items of a pane change.
@@ -785,7 +851,7 @@ impl Renderer {
 
     /// The characters of a text and how wide they are.
     fn measure(&mut self, text: &[u16]) -> Result<Vec<Cluster>> {
-        self.measure_in(text, &self.name_format.clone())
+        self.measure_in(text, &self.fonts.names.clone())
     }
 
     fn measure_in(&mut self, text: &[u16], format: &IDWriteTextFormat) -> Result<Vec<Cluster>> {
@@ -819,7 +885,13 @@ impl Renderer {
     ) -> Result<Name> {
         let clusters = self.measure(name)?;
         let own_line = !below.is_empty() as usize;
-        let mut wrapped = names::wrap(name, &clusters, width, max_lines - own_line, self.ellipsis);
+        let mut wrapped = names::wrap(
+            name,
+            &clusters,
+            width,
+            max_lines - own_line,
+            self.fonts.ellipsis,
+        );
         let own = wrapped.text.len();
         if own_line > 0 {
             wrapped.text.push(b'\n' as u16);
@@ -829,7 +901,7 @@ impl Renderer {
         // Slightly wider than the wrapping width, for differences in letter spacing.
         let layout = unsafe {
             self.write
-                .CreateTextLayout(&wrapped.text, &self.name_format, width + 4.0, 1e4)?
+                .CreateTextLayout(&wrapped.text, &self.fonts.names, width + 4.0, 1e4)?
         };
         let mut name = Name {
             layout,
@@ -856,7 +928,7 @@ impl Renderer {
         self.mark_words(p, &mut out, name, name.len())?;
         // The end of it may have been left out.
         let end = if out.shortened {
-            width - self.ellipsis
+            width - self.fonts.ellipsis
         } else {
             width
         };
@@ -874,7 +946,7 @@ impl Renderer {
         column: Column,
     ) -> Result<f32> {
         const NAMES: usize = 60;
-        let mut widest = self.text_width_in(title(column), &self.cell_format) + 28.0;
+        let mut widest = self.text_width_in(title(column), &self.fonts.cells) + 28.0;
         let mut rows: Vec<usize> = view.grid.visible(view.scroll).collect();
         if column == Column::Name {
             rows.extend(view.items.longest(NAMES));
@@ -930,13 +1002,13 @@ impl Renderer {
             self.texts[p].full = Some((i, full));
         }
         let lines = self.texts[p].full.as_ref().map_or(0, |f| f.1.lines);
-        Ok(lines.saturating_sub(grid::MAX_LINES) as f32 * LINE_HEIGHT)
+        Ok(lines.saturating_sub(grid::max_lines()) as f32 * line_height())
     }
 
     fn cell(&self, text: &[u16], width: f32) -> Result<IDWriteTextLayout> {
         unsafe {
             self.write
-                .CreateTextLayout(text, &self.cell_format, width.max(0.0), ROW_HEIGHT)
+                .CreateTextLayout(text, &self.fonts.cells, width.max(0.0), list_row())
         }
     }
 
@@ -969,16 +1041,16 @@ impl Renderer {
                 x: tile.x + frame::NAME_LEFT,
                 y: tile.y + tile.h / 2.0,
                 w: width,
-                h: LINE_HEIGHT,
+                h: line_height(),
             });
         }
         let full = texts.full.as_ref().filter(|f| f.0 == i);
         let lines = full.map_or(item.name.lines, |f| f.1.lines);
         Some(Rect {
             x: tile.x + (tile.w - width) / 2.0,
-            y: tile.y + grid.text_top() + lines as f32 * LINE_HEIGHT,
+            y: tile.y + grid.text_top() + lines as f32 * line_height(),
             w: width,
-            h: LINE_HEIGHT,
+            h: line_height(),
         })
     }
 
@@ -1008,7 +1080,7 @@ impl Renderer {
         if y < grid.text_top() {
             y >= grid::ICON_TOP - AIR && beside < icon / 2.0
         } else {
-            beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * LINE_HEIGHT + AIR
+            beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * line_height() + AIR
         }
     }
 
@@ -1028,10 +1100,10 @@ impl Renderer {
             _ => t.dim,
         };
         // Layouts are as high as a row, with their text in the middle.
-        let y = self.snap(r.y + (r.h - ROW_HEIGHT) / 2.0);
+        let y = self.snap(r.y + (r.h - list_row()) / 2.0);
         self.layout(layout, self.snap(r.x), y, rgb);
         if hot {
-            let y = r.y + (r.h + LINE_HEIGHT) / 2.0 - 1.5;
+            let y = r.y + (r.h + line_height()) / 2.0 - 1.5;
             let line = Rect {
                 y: self.snap(y),
                 h: 1.0,
@@ -1060,7 +1132,7 @@ impl Renderer {
                     &shown,
                     &below,
                     view.grid.text_width(),
-                    grid::MAX_LINES,
+                    grid::max_lines(),
                 )?
             },
             icon,
@@ -1177,7 +1249,7 @@ impl Renderer {
     }
 
     pub fn text_width(&self, s: &str) -> f32 {
-        self.text_width_in(s, &self.ui_format)
+        self.text_width_in(s, &self.fonts.bar)
     }
 
     fn text_width_in(&self, s: &str, format: &IDWriteTextFormat) -> f32 {
@@ -1273,7 +1345,7 @@ impl Renderer {
                     let y = r.y + 6.0 + i as f32 * 22.0;
                     self.text(
                         l,
-                        &self.ui_format,
+                        &self.fonts.bar,
                         Rect {
                             x: r.x + 12.0,
                             y,
@@ -1639,7 +1711,7 @@ impl Renderer {
         let columns = self.texts[p].shape.1.clone();
         self.type_cell(p, pane, i, &columns);
         let left = r.x - grid::LIST_MARGIN + frame::CELL_PAD;
-        let y = r.y + (r.h - ROW_HEIGHT) / 2.0;
+        let y = r.y + (r.h - list_row()) / 2.0;
         let rgb = if pane.view.is_selected(i) {
             self.theme.dim_selected
         } else {
@@ -1696,29 +1768,29 @@ impl Renderer {
         let item = &self.texts[p].items[&i];
         let below = item.folder.is_some() || is_place;
         let lines = item.name.lines.max(1 + below as usize) as f32;
-        let y = self.snap(r.y + (r.h - lines * CARD_LINE) / 2.0);
+        let y = self.snap(r.y + (r.h - lines * card_line()) / 2.0);
         if let Some((folder, _)) = &item.folder {
             // Its layout is as high as a row, with the text in the middle.
-            let y = y + CARD_LINE - (ROW_HEIGHT - CARD_LINE) / 2.0;
+            let y = y + card_line() - (list_row() - card_line()) / 2.0;
             self.layout(folder, x, self.snap(y), self.theme.dim);
         }
         if let Some(count) = pane.counts.get(i).filter(|_| is_place) {
             let line = Rect {
                 x,
-                y: self.snap(y + CARD_LINE),
+                y: self.snap(y + card_line()),
                 w: r.x + r.w - x - grid::CARD_PAD,
-                h: CARD_LINE,
+                h: card_line(),
             };
-            self.text(count, &self.cell_format, line, self.theme.dim);
+            self.text(count, &self.fonts.cells, line, self.theme.dim);
         }
         (x, y)
     }
 
     /// A name on Home, over up to two lines.
     fn card_name(&mut self, name: &[u16], width: f32) -> Result<Name> {
-        let format = self.card_format.clone();
+        let format = self.fonts.card.clone();
         let clusters = self.measure_in(name, &format)?;
-        let wrapped = names::wrap(name, &clusters, width, 2, self.ellipsis * 1.1);
+        let wrapped = names::wrap(name, &clusters, width, 2, self.fonts.ellipsis * 1.1);
         let layout = unsafe {
             self.write
                 .CreateTextLayout(&wrapped.text, &format, width + 4.0, 1e4)?
@@ -1836,7 +1908,7 @@ impl Renderer {
     /// The width of the button in what is said about a search.
     pub fn note_button(&self, text: Option<&str>) -> f32 {
         text.map_or(0.0, |s| {
-            (self.text_width_in(s, &self.cell_format) + 20.0).ceil()
+            (self.text_width_in(s, &self.fonts.cells) + 20.0).ceil()
         })
     }
 
@@ -1855,7 +1927,7 @@ impl Renderer {
         };
         self.fill(line, t.line);
         let (text, place) = pane.area.note_parts(self.note_button(*button));
-        self.text(said, &self.cell_format, text, t.dim);
+        self.text(said, &self.fonts.cells, text, t.dim);
         if let Some(words) = button.filter(|_| place.w > 0.0) {
             let hot = pane.hover == Some(On::NoteButton);
             if hot {
@@ -1868,7 +1940,7 @@ impl Renderer {
                 ..place
             };
             let rgb = if hot { t.on_hover } else { t.text };
-            self.text(words, &self.cell_format, r, rgb);
+            self.text(words, &self.fonts.cells, r, rgb);
         }
     }
 
@@ -1893,7 +1965,7 @@ impl Renderer {
         let units: Vec<u16> = text.encode_utf16().collect();
         let below = unsafe {
             self.write
-                .CreateTextLayout(&units, &self.centred, w, 1000.0)?
+                .CreateTextLayout(&units, &self.fonts.centred, w, 1000.0)?
         };
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe { below.GetMetrics(&mut m)? };
@@ -1903,14 +1975,16 @@ impl Renderer {
         let mut y = self.snap(area.y + ((area.h - h) / 2.0).max(8.0));
         self.glyph(*icon, Size::Huge, (middle, y + 18.0), t.faint);
         y += 44.0;
-        let wide = self.text_width_in(title, &self.strong[3]).min(all - 16.0);
+        let wide = self
+            .text_width_in(title, &self.fonts.strong[3])
+            .min(all - 16.0);
         let place = Rect {
             x: middle - wide / 2.0,
             y,
             w: wide + 1.0,
             h: 24.0,
         };
-        self.text(title, &self.strong[3], place, t.text);
+        self.text(title, &self.fonts.strong[3], place, t.text);
         y += 32.0;
         self.layout(&below, self.snap(middle - w / 2.0), y, t.dim);
         y += m.height + 16.0;
@@ -1993,9 +2067,9 @@ impl Renderer {
             ..r
         };
         let format = if pane.active {
-            &self.strong[1]
+            &self.fonts.strong[1]
         } else {
-            &self.ui_format
+            &self.fonts.bar
         };
         self.text(&pane.title, format, text, rgb);
         let mut rgb = t.dim;
@@ -2058,7 +2132,7 @@ impl Renderer {
                 r.x += area.x;
                 r.y += area.y;
                 if shown {
-                    self.text(words, &self.strong[2], r, t.text);
+                    self.text(words, &self.fonts.strong[2], r, t.text);
                 }
             }
         }
@@ -2106,7 +2180,7 @@ impl Renderer {
             let mut r = view.grid.hint_place(scroll);
             r.x += area.x;
             r.y += area.y;
-            self.text(NO_FAVOURITES, &self.hint_format, r, t.dim);
+            self.text(NO_FAVOURITES, &self.fonts.hint, r, t.dim);
         }
         // The rows next to the screen get their thumbnails before they come into view, but after
         // those that can be seen.
@@ -2121,8 +2195,8 @@ impl Renderer {
         // Last, because it covers the row below.
         let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
         if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
-            let more = lines.saturating_sub(grid::MAX_LINES);
-            r.h += more as f32 * LINE_HEIGHT;
+            let more = lines.saturating_sub(grid::max_lines());
+            r.h += more as f32 * line_height();
             // Nothing may shine through.
             self.round(r, round, t.ground);
             let rgb = self.mark(pane, r, round, false);
@@ -2178,7 +2252,7 @@ impl Renderer {
             let arrow = if chosen.is_some() { 16.0 } else { 0.0 };
             let room = r.w - 2.0 * frame::CELL_PAD;
             let wide = self
-                .text_width_in(title, &self.cell_format)
+                .text_width_in(title, &self.fonts.cells)
                 .min(room - arrow);
             // Sizes stand at the right, and so does their title.
             let shift = if column == Column::Size {
@@ -2191,7 +2265,7 @@ impl Renderer {
                 w: wide + 1.0,
                 ..r
             };
-            self.text(title, &self.cell_format, text, rgb);
+            self.text(title, &self.fonts.cells, text, rgb);
             if let Some(order) = chosen {
                 let code = if order.descending {
                     glyph::DOWN
@@ -2213,7 +2287,7 @@ impl Renderer {
     fn edit_layout(&self, text: &[u16]) -> Result<IDWriteTextLayout> {
         unsafe {
             self.write
-                .CreateTextLayout(text, &self.ui_format, 1e6, 32.0)
+                .CreateTextLayout(text, &self.fonts.bar, 1e6, 32.0)
         }
     }
 
@@ -2439,7 +2513,9 @@ fn fonts(write: &IDWriteFactory) -> (PCWSTR, PCWSTR) {
 }
 
 /// Between the lines of a card on Home.
-const CARD_LINE: f32 = 17.0;
+fn card_line() -> f32 {
+    grid::line_height() + 1.0
+}
 const NO_FAVOURITES: &str = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.";
 
 fn star_points() -> impl Iterator<Item = (f32, f32)> {

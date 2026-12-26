@@ -1,6 +1,8 @@
 //! All colours of the program, in dark, light and the contrast themes of Windows. Everything that is drawn takes them
 //! from here, so another accent or theme needs no change anywhere else. A colour is 0xRRGGBB.
 
+use crate::choices::{self, Accent};
+
 /// The accents that are used when Windows does not tell its own.
 pub const ACCENT_DARK: u32 = 0x4CC2FF;
 pub const ACCENT_LIGHT: u32 = 0x005FB8;
@@ -14,6 +16,37 @@ pub struct Look {
     pub contrast: Option<Contrast>,
     /// Animations are turned off.
     pub still: bool,
+}
+
+impl Look {
+    /// With what the person chose instead. A contrast theme of Windows always wins.
+    pub fn with(self, theme: choices::Theme, accent: Accent) -> Look {
+        use choices::Theme::*;
+        Look {
+            light: match theme {
+                Windows => self.light,
+                Dark | FrostedDark => false,
+                Light | FrostedLight => true,
+            },
+            accent: match own_accent(accent) {
+                // Darker on light ground, where it would hardly be seen.
+                Some(rgb) => Some((rgb, mix(rgb, 0, 0.62))),
+                None => self.accent,
+            },
+            ..self
+        }
+    }
+}
+
+/// The colour of an accent of ours.
+pub fn own_accent(accent: Accent) -> Option<u32> {
+    Some(match accent {
+        Accent::Windows => return None,
+        Accent::Amber => 0xFFB454,
+        Accent::Green => 0x7ED492,
+        Accent::Pink => 0xF59AC0,
+        Accent::Violet => 0xC3A6FF,
+    })
 }
 
 /// The colours of a contrast theme. Nothing else may be used there.
@@ -136,8 +169,8 @@ impl Theme {
     pub fn new(look: &Look) -> Self {
         match (look.contrast, look.light) {
             (Some(c), _) => Self::contrasting(&c),
-            (None, false) => Self::dark(look.accent.map_or(ACCENT_DARK, |a| a.0)),
-            (None, true) => Self::bright(look.accent.map_or(ACCENT_LIGHT, |a| a.1)),
+            (None, false) => Self::dark(Self::usual_accent(look)),
+            (None, true) => Self::bright(Self::usual_accent(look)),
         }
     }
 
@@ -247,6 +280,14 @@ impl Theme {
         }
     }
 
+    /// The accent that Windows is set to, as it is used in the dark or the light theme.
+    pub fn usual_accent(look: &Look) -> u32 {
+        match look.light {
+            true => look.accent.map_or(ACCENT_LIGHT, |a| a.1),
+            false => look.accent.map_or(ACCENT_DARK, |a| a.0),
+        }
+    }
+
     /// Only the few colours of the theme, side by side as Windows itself uses them. Surfaces are told apart by lines.
     fn contrasting(c: &Contrast) -> Self {
         Theme {
@@ -310,6 +351,7 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::choices::ACCENTS;
 
     fn all() -> Vec<Theme> {
         // The accents that Windows offers, from yellow to black, and more.
@@ -325,6 +367,11 @@ mod tests {
                     accent: Some((accent, accent)),
                     ..Look::default()
                 }));
+            }
+        }
+        for accent in ACCENTS {
+            for theme in [choices::Theme::Dark, choices::Theme::Light] {
+                out.push(Theme::new(&Look::default().with(theme, accent)));
             }
         }
         out

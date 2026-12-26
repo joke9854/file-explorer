@@ -18,6 +18,7 @@ pub enum Tool {
     Sort,
     Dual,
     Preview,
+    Settings,
 }
 
 impl Tool {
@@ -129,15 +130,18 @@ impl Bar {
         }
         let mut x = frame.width - BAR_PAD;
         let put = |bar: &mut Bar, x: &mut f32, tool, w: f32| {
-            let w = width(tool, right.then_some(w));
+            let w = width(tool, (right && tool != Settings).then_some(w));
             *x -= w;
             bar.buttons.push(Button {
                 tool,
                 place: rect(*x, y, w, BUTTON),
-                word: right,
+                word: right && tool != Settings,
             });
             *x -= GAP;
         };
+        if rare {
+            put(&mut bar, &mut x, Settings, 0.0);
+        }
         if frame.width > NO_PREVIEW {
             put(&mut bar, &mut x, Preview, words.preview);
         }
@@ -179,8 +183,7 @@ pub enum Act {
     Hidden,
     Dual,
     Preview,
-    /// Starts with the tabs from last time, instead of Home.
-    LastTabs,
+    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq)]

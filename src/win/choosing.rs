@@ -1,9 +1,12 @@
 //! What was chosen in the settings, and what a folder has of its own, applied to what is on screen.
 
-use super::App;
-use file_explorer::choices::{Choices, Look, Own};
+use super::{App, look};
+use file_explorer::choices::{Choices, Look, Own, TEXTS};
+use file_explorer::grid;
 use file_explorer::listing::{Column, Dirs, Location};
+use file_explorer::theme::Theme;
 
+const ALL_FOLLOW: &str = "All folders follow the settings again.";
 const FOLLOWS: &str = "Order and view follow the settings again.";
 
 impl App {
@@ -25,9 +28,73 @@ impl App {
     pub fn choose(&mut self, change: impl FnOnce(&mut Choices)) {
         let before = self.choices.clone();
         change(&mut self.choices);
-        if self.choices != before {
-            self.follow_choices();
+        if self.choices == before {
+            return;
         }
+        self.new_text_size();
+        self.new_theme();
+        self.follow_choices();
+    }
+
+    /// The colours for what Windows is set to and what was chosen here.
+    pub fn theme(&self) -> Theme {
+        Theme::new(
+            &self
+                .controls
+                .look
+                .with(self.choices.theme, self.choices.accent),
+        )
+    }
+
+    /// Shows the colours that are right now.
+    pub fn new_theme(&mut self) {
+        let theme = self.theme();
+        let Some(r) = &mut self.renderer else { return };
+        if r.theme != theme {
+            r.theme = theme;
+            look::set_frame(self.hwnd, theme.light);
+            self.settings_look();
+            self.redraw();
+        }
+    }
+
+    /// Takes the size of names and how many lines they have.
+    pub fn new_text_size(&mut self) {
+        let (size, lines) = (TEXTS[self.choices.text], self.choices.lines);
+        let tops: Vec<_> = self
+            .tabs
+            .now
+            .panes
+            .iter()
+            .map(|p| p.view.top_item())
+            .collect();
+        let (new_size, new_lines) = grid::choose_text(size, lines);
+        if !new_size && !new_lines {
+            return;
+        }
+        if let Some(r) = &mut self.renderer {
+            if new_size {
+                r.new_text_size();
+            }
+            (0..tops.len()).for_each(|p| r.forget_names(p));
+        }
+        self.controls.words = None;
+        self.part_widths.clear();
+        if new_size {
+            self.fit();
+            self.settings_look();
+        }
+        for (p, top) in tops.into_iter().enumerate() {
+            self.tabs.now.panes[p].view.keep_top(top);
+            self.measure_selection(p);
+        }
+    }
+
+    /// Lets all folders follow the settings again.
+    pub fn reset_owns(&mut self) {
+        let before = std::mem::take(&mut self.owns);
+        self.follow_choices();
+        self.notify_owns(ALL_FOLLOW, before);
     }
 
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.

@@ -20,7 +20,7 @@ use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
 use file_explorer::sidebar::Spot;
 use file_explorer::tabs::{Part, Strip};
-use file_explorer::theme::{Look, Theme};
+use file_explorer::theme::Look;
 
 /// A second look at the colours of Windows, which changes some of them a moment after it said so.
 pub const TIMER_LOOK: usize = 20;
@@ -36,7 +36,7 @@ pub struct Controls {
     pub look: Look,
     /// Where the buttons for files are, and the words that this was made for.
     pub bar: Bar,
-    words: Option<(&'static str, Words)>,
+    pub words: Option<(&'static str, Words)>,
     pub menu: Option<Menu>,
     /// What the entries were for when it opened.
     menu_for: Option<About>,
@@ -103,10 +103,6 @@ impl Controls {
         }
     }
 
-    pub fn theme(&self) -> Theme {
-        Theme::new(&self.look)
-    }
-
     /// How far the menu and the message have appeared, from 0 to 1.
     pub fn appeared(&self) -> [f32; 2] {
         self.appeared.map(|since| {
@@ -165,11 +161,7 @@ impl App {
         let now = look::read();
         if now != self.controls.look {
             self.controls.look = now;
-            let theme = self.controls.theme();
-            look::set_frame(self.hwnd, theme.light);
-            if let Some(r) = &mut self.renderer {
-                r.theme = theme;
-            }
+            self.new_theme();
             self.redraw();
         }
     }
@@ -207,7 +199,7 @@ impl App {
         } else {
             0
         };
-        let mut out = vec![Tool::More, Tool::Dual];
+        let mut out = vec![Tool::More, Tool::Dual, Tool::Settings];
         let mut add = |tool, can: bool| {
             if can {
                 out.push(tool);
@@ -478,6 +470,7 @@ impl App {
             Tool::Undo => self.undo(false),
             Tool::Dual => self.switch_dual(),
             Tool::Preview => self.toggle_preview(),
+            Tool::Settings => self.open_settings(),
         }
     }
 
@@ -594,7 +587,7 @@ impl App {
                 .checked(self.preview.open)
                 .only_if(self.can_preview()),
             Row::Line,
-            Row::new(Act::LastTabs, LAST_TABS, "").checked(self.restore),
+            Row::new(Act::Settings, "Settings", "Ctrl+,"),
         ]
     }
 
@@ -698,10 +691,7 @@ impl App {
             Act::Hidden => self.switch_hidden(),
             Act::Dual => self.switch_dual(),
             Act::Preview => self.toggle_preview(),
-            Act::LastTabs => {
-                self.restore = !self.restore;
-                self.redraw();
-            }
+            Act::Settings => self.open_settings(),
         }
     }
 
@@ -1053,6 +1043,7 @@ impl App {
                 Tool::Sort => ("Sort", ""),
                 Tool::Dual => ("Two panes", "Ctrl+P"),
                 Tool::Preview => ("Preview", "Alt+P"),
+                Tool::Settings => ("Settings", "Ctrl+,"),
             },
             Hit::Counts => {
                 let (folders, files) = self.status_scene().counts?;
@@ -1147,5 +1138,4 @@ const DIRS: [(Dirs, &str); 3] = [
 const LIKE_ALL: &str = "Use the order and view from settings";
 const PIN: &str = "Add to favourites";
 const UNPIN: &str = "Remove from favourites";
-const LAST_TABS: &str = "Start with the tabs from last time";
 const OPENS_TAB: &str = "opens it in a new tab";

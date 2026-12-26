@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::grid::{ROW_HEIGHT, Rect};
+use crate::grid::{Rect, list_row};
 use crate::guard;
 
 /// Folders open, and tabs are shown, when files are held over them this long.
@@ -160,9 +160,9 @@ pub fn panel(name: Rect, rows: usize, width: f32, below: bool, window: (f32, f32
     }
     let width = width.clamp(NARROWEST, WIDEST);
     let height = |room: f32| {
-        let fit = ((room - 2.0 * PANEL_PAD) / ROW_HEIGHT).floor().max(0.0) as usize;
+        let fit = ((room - 2.0 * PANEL_PAD) / list_row()).floor().max(0.0) as usize;
         let rows = rows.min(MOST_ROWS).min(fit);
-        (rows > 0).then_some(rows as f32 * ROW_HEIGHT + 2.0 * PANEL_PAD)
+        (rows > 0).then_some(rows as f32 * list_row() + 2.0 * PANEL_PAD)
     };
     // Where it begins, pushed in from the end of the window.
     let along = |at: f32, long: f32, end: f32| at.min(end - EDGE - long).max(EDGE);
@@ -217,8 +217,8 @@ impl Rows {
     pub fn row(&self, i: usize) -> Rect {
         let space = self.space();
         Rect {
-            y: space.y + i as f32 * ROW_HEIGHT - self.scroll,
-            h: ROW_HEIGHT,
+            y: space.y + i as f32 * list_row() - self.scroll,
+            h: list_row(),
             ..space
         }
     }
@@ -226,20 +226,20 @@ impl Rows {
     /// The name at a place in the panel, or none in the empty room.
     pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
         let space = self.space();
-        let i = ((y - space.y + self.scroll) / ROW_HEIGHT) as usize;
+        let i = ((y - space.y + self.scroll) / list_row()) as usize;
         (space.contains(x, y) && i < self.count).then_some(i)
     }
 
     pub fn visible(&self) -> std::ops::Range<usize> {
-        let first = (self.scroll / ROW_HEIGHT) as usize;
-        let last = ((self.scroll + self.space().h) / ROW_HEIGHT).ceil() as usize;
+        let first = (self.scroll / list_row()) as usize;
+        let last = ((self.scroll + self.space().h) / list_row()).ceil() as usize;
         first.min(self.count)..last.min(self.count)
     }
 
     /// Returns whether that moved anything.
     pub fn scroll_by(&mut self, dy: f32) -> bool {
         let before = self.scroll;
-        let most = self.count as f32 * ROW_HEIGHT - self.space().h;
+        let most = self.count as f32 * list_row() - self.space().h;
         self.scroll = (self.scroll + dy).clamp(0.0, most.max(0.0));
         self.scroll != before
     }
@@ -402,7 +402,7 @@ mod tests {
                         assert!(apart(r, name), "{r:?} covers {name:?}");
                         assert!(r.x >= 0.0 && r.y >= 0.0 && r.w >= NARROWEST, "{r:?}");
                         assert!(r.x + r.w <= window.0 && r.y + r.h <= window.1, "{r:?}");
-                        let rows_fit = (r.h - 2.0 * PANEL_PAD) / ROW_HEIGHT;
+                        let rows_fit = (r.h - 2.0 * PANEL_PAD) / list_row();
                         assert!(rows_fit >= 1.0 && rows_fit.fract() < 0.01);
                     }
                 }

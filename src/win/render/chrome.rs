@@ -45,6 +45,9 @@ pub mod glyph {
     pub const PICTURES: u16 = 0xE8B9;
     pub const MUSIC: u16 = 0xE8D6;
     pub const VIDEOS: u16 = 0xE714;
+    pub const SETTINGS: u16 = 0xE713;
+    pub const COLOUR: u16 = 0xE790;
+    pub const MOUSE: u16 = 0xE962;
 }
 
 /// The sizes of those pictures.
@@ -58,7 +61,7 @@ pub enum Size {
 pub const GLYPH_SIZES: [f32; 4] = [10.0, 16.0, 24.0, 36.0];
 
 /// The button that closes the window, as everywhere in Windows.
-const CLOSE: u32 = 0xC42B1C;
+pub const CLOSE: u32 = 0xC42B1C;
 /// How round buttons, fields and rows are.
 pub const ROUND: f32 = 5.0;
 pub const EDIT_PAD: f32 = 10.0;
@@ -138,6 +141,7 @@ fn tool_glyph(tool: Tool) -> u16 {
         Tool::Undo => glyph::UNDO,
         Tool::More => glyph::MORE,
         Tool::Sort => glyph::SORT,
+        Tool::Settings => glyph::SETTINGS,
         // These two are drawn with lines.
         Tool::Dual | Tool::Preview => 0,
     }
@@ -162,7 +166,7 @@ impl Renderer {
         let n = GLYPH_SIZES[size as usize];
         let mut kept = self.laid_out.borrow_mut();
         let layout = kept.entry((code, size)).or_insert_with(|| {
-            let format = &self.glyphs[size as usize];
+            let format = &self.fonts.glyphs[size as usize];
             unsafe { self.write.CreateTextLayout(&[code], format, n, n) }.ok()
         });
         if let Some(layout) = layout {
@@ -330,7 +334,7 @@ impl Renderer {
             w: (cross.x - 4.0 - left - 24.0).max(0.0),
             ..r
         };
-        self.text(title, &self.ui_format, text, rgb);
+        self.text(title, &self.fonts.bar, text, rgb);
         if on_cross {
             self.round(cross, 4.0, t.press);
         }
@@ -392,7 +396,7 @@ impl Renderer {
                         w: 14.0,
                         ..r
                     };
-                    self.text("…", &self.ui_format, hidden, t.dim);
+                    self.text("…", &self.fonts.bar, hidden, t.dim);
                 }
                 for &(i, p) in *places {
                     let last = i + 1 == parts.len();
@@ -411,7 +415,7 @@ impl Renderer {
                         w: p.w - 2.0 * PART_PAD + 1.0,
                         ..p
                     };
-                    self.text(&parts[i].0, &self.ui_format, text, rgb);
+                    self.text(&parts[i].0, &self.fonts.bar, text, rgb);
                     if !last {
                         let at = (p.x + p.w + PART_GAP / 2.0, p.y + p.h / 2.0);
                         self.glyph(glyph::RIGHT, Size::Small, at, t.faint);
@@ -446,7 +450,7 @@ impl Renderer {
             w: below.w - 24.0,
             ..below
         };
-        self.text(problem, &self.ui_format, text, self.theme.bad);
+        self.text(problem, &self.fonts.bar, text, self.theme.bad);
     }
 
     fn search(&mut self, scene: &Scene) {
@@ -467,7 +471,7 @@ impl Renderer {
                 w: parts.field.x + parts.field.w - 8.0 - parts.text.x,
                 ..parts.text
             };
-            self.text(&search.hint, &self.ui_format, hint, t.dim);
+            self.text(&search.hint, &self.fonts.bar, hint, t.dim);
         }
         if let Some(field) = search.field {
             let room = Rect {
@@ -542,7 +546,7 @@ impl Renderer {
                     w: r.w,
                     ..r
                 };
-                self.text(tool_word(tool, scene.sort_word), &self.ui_format, text, rgb);
+                self.text(tool_word(tool, scene.sort_word), &self.fonts.bar, text, rgb);
             }
             if tool.opens() {
                 let pad = if button.word { bar::PAD } else { 6.0 };
@@ -610,7 +614,7 @@ impl Renderer {
         };
         if let Some(mut r) = scene.sidebar.favourites_title(area.w) {
             r.y += area.y;
-            self.text(FAVOURITES, &self.cell_format, heading(r), t.dim);
+            self.text(FAVOURITES, &self.fonts.cells, heading(r), t.dim);
         }
         for (spot, mut r) in scene.sidebar.spots(area.w) {
             r.y += area.y;
@@ -661,24 +665,24 @@ impl Renderer {
             match spot {
                 Spot::Home => {
                     self.glyph(glyph::HOME, Size::Usual, (icon, y), place_rgb);
-                    self.text(file_explorer::path::HOME, &self.ui_format, text, rgb);
+                    self.text(file_explorer::path::HOME, &self.fonts.bar, text, rgb);
                 }
                 Spot::Place(i) => {
                     let place = &bar.places[i];
                     let code = place_glyph(&place.path);
                     self.glyph(code, Size::Usual, (icon, y), place_rgb);
-                    self.text(&place.name, &self.ui_format, text, rgb);
+                    self.text(&place.name, &self.fonts.bar, text, rgb);
                 }
                 Spot::Favourite(i) => {
                     self.icon(None, &What::Folder, icon - 8.0, y - 8.0, 16.0);
                     let name = listing::last_part(&bar.favourites[i].path);
                     let name = String::from_utf16_lossy(name);
-                    self.text(&name, &self.ui_format, text, rgb);
+                    self.text(&name, &self.fonts.bar, text, rgb);
                 }
                 Spot::Drives => {
                     let rgb = if here || rgb != t.text { rgb } else { t.dim };
                     let words = file_explorer::path::DRIVES;
-                    self.text(words, &self.cell_format, heading(r), rgb);
+                    self.text(words, &self.fonts.cells, heading(r), rgb);
                 }
                 Spot::Drive(i) => {
                     let drive = &bar.drives[i];
@@ -690,12 +694,12 @@ impl Renderer {
                     };
                     let code = drive_glyph(drive.kind);
                     self.glyph(code, Size::Usual, (icon, r.y + 16.0), place_rgb);
-                    self.text(&drive.title(), &self.ui_format, line(7.0, 18.0), rgb);
+                    self.text(&drive.title(), &self.fonts.bar, line(7.0, 18.0), rgb);
                     if let Some(used) = drive.used() {
                         self.meter(line(29.0, 3.0), used);
                     }
                     let below = line(34.0, 16.0);
-                    self.text(&drive.free_of(), &self.cell_format, below, t.dim);
+                    self.text(&drive.free_of(), &self.fonts.cells, below, t.dim);
                 }
             }
         }
@@ -746,22 +750,22 @@ impl Renderer {
             for (code, n) in [(glyph::FOLDER, folders), (glyph::FILE, files)] {
                 self.glyph(code, Size::Usual, (x + 8.0, y), t.dim);
                 let number = format::grouped(n);
-                let w = self.text_width_in(&number, &self.cell_format) + 1.0;
-                self.text(&number, &self.cell_format, place(x + 21.0, w), t.dim);
+                let w = self.text_width_in(&number, &self.fonts.cells) + 1.0;
+                self.text(&number, &self.fonts.cells, place(x + 21.0, w), t.dim);
                 x += 21.0 + w + 13.0;
             }
         }
         if let Some((selected, rest)) = &status.selected {
-            let w = self.text_width_in(selected, &self.strong[0]) + 1.0;
-            self.text(selected, &self.strong[0], place(x, w), t.text);
-            let more = self.text_width_in(rest, &self.cell_format) + 1.0;
-            self.text(rest, &self.cell_format, place(x + w - 1.0, more), t.dim);
+            let w = self.text_width_in(selected, &self.fonts.strong[0]) + 1.0;
+            self.text(selected, &self.fonts.strong[0], place(x, w), t.text);
+            let more = self.text_width_in(rest, &self.fonts.cells) + 1.0;
+            self.text(rest, &self.fonts.cells, place(x + w - 1.0, more), t.dim);
             x += w + more + 13.0;
         }
         if let Some(text) = &status.text {
             self.text(
                 text,
-                &self.cell_format,
+                &self.fonts.cells,
                 place(x, (room - x).max(0.0)),
                 t.dim,
             );
@@ -818,7 +822,7 @@ impl Renderer {
                 widest.0 = widest.0.max(self.text_width(text).ceil());
                 widest.1 = widest
                     .1
-                    .max(self.text_width_in(key, &self.cell_format).ceil());
+                    .max(self.text_width_in(key, &self.fonts.cells).ceil());
             }
         }
         widest
@@ -857,7 +861,7 @@ impl Renderer {
                 self.glyph(glyph::CHECK, Size::Usual, at, rgb);
             }
             let left = r.x + bar::ROW_PAD + bar::CHECK + bar::CHECK_GAP;
-            let w = self.text_width_in(key, &self.cell_format).ceil();
+            let w = self.text_width_in(key, &self.fonts.cells).ceil();
             let right = Rect {
                 x: r.x + r.w - bar::ROW_PAD - w,
                 w: w + 1.0,
@@ -868,8 +872,8 @@ impl Renderer {
                 w: (right.x - left).max(0.0),
                 ..r
             };
-            self.text(text, &self.ui_format, room, rgb);
-            self.text(key, &self.cell_format, right, dim);
+            self.text(text, &self.fonts.bar, room, rgb);
+            self.text(key, &self.fonts.cells, right, dim);
         }
     }
 
@@ -882,7 +886,7 @@ impl Renderer {
         let full: f32 = self.measure(tip.text)?.iter().map(|c| c.width).sum();
         let key = match tip.key {
             "" => 0.0,
-            key => self.text_width_in(key, &self.cell_format).ceil() + 10.0,
+            key => self.text_width_in(key, &self.fonts.cells).ceil() + 10.0,
         };
         let most = (scene.frame.width - 4.0 * PAD - key).clamp(40.0, 420.0);
         let width = (full + 1.0).min(most).ceil();
@@ -893,7 +897,7 @@ impl Renderer {
         };
         let (w, h) = (
             width + key + 2.0 * PAD,
-            text.lines as f32 * LINE_HEIGHT + 8.0,
+            text.lines as f32 * line_height() + 8.0,
         );
         let about = tip.about;
         let near_mouse = about.w == 0.0;
@@ -920,9 +924,9 @@ impl Renderer {
             x: x + width + 10.0,
             y,
             w: key,
-            h: LINE_HEIGHT,
+            h: line_height(),
         };
-        self.text(tip.key, &self.cell_format, place, self.theme.dim);
+        self.text(tip.key, &self.fonts.cells, place, self.theme.dim);
         Ok(())
     }
 
@@ -935,7 +939,7 @@ impl Renderer {
         };
         let t = self.theme;
         let most = (scene.frame.width - 12.0 - 2.0 * PAD).clamp(60.0, 374.0);
-        let width = |r: &Self, s: &str| r.text_width_in(s, &r.cell_format).ceil() + 1.0;
+        let width = |r: &Self, s: &str| r.text_width_in(s, &r.fonts.cells).ceil() + 1.0;
         let label = card.facts.iter().map(|f| width(self, f.0));
         let label = label.fold(0.0, f32::max) + 14.0;
         let facts = card.facts.iter().map(|f| label + width(self, &f.1));
@@ -964,7 +968,7 @@ impl Renderer {
                 .layout
                 .SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, all)?;
         }
-        let names = title.lines as f32 * LINE_HEIGHT;
+        let names = title.lines as f32 * line_height();
         let mut h = 10.0 + names + 6.0 + card.facts.len() as f32 * ROW + 11.0;
         if how.is_some() {
             h += 34.0;
@@ -993,9 +997,9 @@ impl Renderer {
                 w,
                 h: ROW,
             };
-            self.text(what, &self.cell_format, line(0.0, label), t.dim);
+            self.text(what, &self.fonts.cells, line(0.0, label), t.dim);
             let room = line(label, inner - label + 1.0);
-            self.text(value, &self.cell_format, room, t.text);
+            self.text(value, &self.fonts.cells, room, t.text);
             y += ROW;
         }
         if let (Some((does, with)), Some((_, w, _))) = (card.how, how) {
@@ -1021,13 +1025,13 @@ impl Renderer {
                 w: key.w,
                 ..key
             };
-            self.text(with, &self.cell_format, text, t.text);
+            self.text(with, &self.fonts.cells, text, t.text);
             let rest = Rect {
                 x: key.x + key.w + 8.0,
                 w: inner,
                 ..key
             };
-            self.text(does, &self.cell_format, rest, t.dim);
+            self.text(does, &self.fonts.cells, rest, t.dim);
         }
         Ok(())
     }
@@ -1056,7 +1060,7 @@ impl Renderer {
             w: w + 1.0,
             ..r
         };
-        self.text(text, &self.ui_format, place, rgb);
+        self.text(text, &self.fonts.bar, place, rgb);
     }
 }
 

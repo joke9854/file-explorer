@@ -1,0 +1,597 @@
+//! The window for the settings. It is a window of Windows by itself that belongs to the main one: it stays in front of
+//! that, and both go on working. Everything chosen in it is taken at once. `settings.rs` in the folder above has the places.
+
+use std::mem::size_of;
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
+    DwmSetWindowAttribute,
+};
+use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{Error, Result, w};
+
+use super::render::{Renderer, SettingsScene};
+use super::{App, SETTINGS, held, look, point, title, with_app};
+use file_explorer::choices::{ACCENTS, Accent, LINES, TEXTS, Theme, Wheel};
+use file_explorer::grid::ICONS;
+use file_explorer::listing::{Column, Dirs};
+use file_explorer::session;
+use file_explorer::settings::{Ask, Control, Hit, Key, Page, Row, SIZE, What, Window as Places};
+use file_explorer::theme;
+use file_explorer::wheel::NOTCH;
+
+/// How far a click of the wheel moves a page here.
+const WHEEL: f32 = 60.0;
+
+pub struct Settings {
+    hwnd: HWND,
+    renderer: Renderer,
+    places: Places,
+    hover: Option<Hit>,
+    pressed: Option<Hit>,
+    keys: bool,
+    focused: bool,
+    tracking: bool,
+}
+
+/// Opens the window, or brings it to the front. Must not be called while the app is in use, since Windows sends
+/// messages to both windows meanwhile.
+pub fn open(main: HWND) {
+    let Some(there) = with_app(|app| app.settings.as_ref().map(|s| s.hwnd)) else {
+        return;
+    };
+    match there {
+        Some(window) => {
+            let _ = unsafe { SetForegroundWindow(window) };
+        }
+        None => {
+            if let Ok(window) = create(main) {
+                unsafe {
+                    let _ = ShowWindow(window, SW_SHOW);
+                }
+            }
+        }
+    }
+}
+
+fn create(main: HWND) -> Result<HWND> {
+    unsafe {
+        let instance = GetModuleHandleW(None)?.into();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(settings_proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: w!("FileExplorerSettings"),
+            ..Default::default()
+        };
+        // It is known already the second time, which does no harm.
+        RegisterClassW(&class);
+        let dpi = GetDpiForWindow(main).max(96) as i32;
+        let mut around = RECT::default();
+        GetWindowRect(main, &mut around)?;
+        let (w, h) = (SIZE.0 as i32 * dpi / 96, SIZE.1 as i32 * dpi / 96);
+        // In the middle of the main window, but always on the screen.
+        let place = title::on_screen(session::Window {
+            x: (around.left + around.right - w) / 2,
+            y: (around.top + around.bottom - h) / 2,
+            w,
+            h,
+            dpi,
+            maximized: false,
+        });
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            class.lpszClassName,
+            w!("Settings"),
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
+            place.x,
+            place.y,
+            place.w,
+            place.h,
+            Some(main),
+            None,
+            Some(instance),
+            None,
+        )?;
+        let round = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&raw const round).cast(),
+            size_of_val(&round) as u32,
+        );
+        // This is what gives a window without a frame of Windows its shadow.
+        let margins = MARGINS {
+            cyBottomHeight: 1,
+            ..Default::default()
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let how = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, how);
+        let made = with_app(|app| app.settings_opened(hwnd));
+        match made {
+            Some(Ok(())) => Ok(hwnd),
+            other => {
+                let _ = DestroyWindow(hwnd);
+                other.unwrap_or(Ok(())).and(Err(Error::empty()))
+            }
+        }
+    }
+}
+
+extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_ERASEBKGND => return LRESULT(1),
+            // All of it is ours, also where Windows would put a title.
+            WM_NCCALCSIZE if wp.0 != 0 => return LRESULT(0),
+            WM_NCHITTEST => {
+                let mut p = point(lp);
+                let _ = ScreenToClient(hwnd, &mut p);
+                let hit = with_app(|app| app.settings_hit(p)).flatten();
+                let title = hit == Some(Hit::Title);
+                return LRESULT(if title { HTCAPTION } else { HTCLIENT } as isize);
+            }
+            WM_DESTROY => {
+                with_app(|app| {
+                    app.settings = None;
+                    app.redraw();
+                });
+                return LRESULT(0);
+            }
+            WM_DPICHANGED => {
+                let r = *(lp.0 as *const RECT);
+                let (w, h) = (r.right - r.left, r.bottom - r.top);
+                let how = SWP_NOZORDER | SWP_NOACTIVATE;
+                let _ = SetWindowPos(hwnd, None, r.left, r.top, w, h, how);
+                with_app(App::paint_settings);
+                return LRESULT(0);
+            }
+            WM_PAINT => {
+                with_app(App::paint_settings);
+                let _ = ValidateRect(Some(hwnd), None);
+                return LRESULT(0);
+            }
+            _ => {}
+        }
+        // What is asked for may change other windows, so it is done when the app is no longer in use.
+        match with_app(|app| app.settings_message(msg, wp, lp)).flatten() {
+            Some(true) => {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                LRESULT(0)
+            }
+            Some(false) => LRESULT(0),
+            None => DefWindowProcW(hwnd, msg, wp, lp),
+        }
+    }
+}
+
+impl App {
+    /// The window for the settings is made when the app is no longer in use.
+    pub fn open_settings(&mut self) {
+        self.hide_tip();
+        let _ = unsafe { PostMessageW(Some(self.hwnd), SETTINGS, WPARAM(0), LPARAM(0)) };
+    }
+
+    fn settings_opened(&mut self, hwnd: HWND) -> Result<()> {
+        let theme = self.theme();
+        look::set_frame(hwnd, theme.light);
+        let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+        let Some(main) = &self.renderer else {
+            return Err(Error::empty());
+        };
+        let renderer = main.beside(hwnd, size_of_client(hwnd), dpi, theme)?;
+        self.settings = Some(Settings {
+            hwnd,
+            renderer,
+            places: Places::default(),
+            hover: None,
+            pressed: None,
+            keys: false,
+            focused: true,
+            tracking: false,
+        });
+        self.paint_settings();
+        Ok(())
+    }
+
+    /// Call when something may be different that has a row there.
+    pub fn settings_changed(&self) {
+        if let Some(s) = &self.settings
+            && s.places.rows != self.rows(s.places.page)
+        {
+            s.redraw();
+        }
+    }
+
+    /// Call when colours or the size of text changed.
+    pub fn settings_look(&mut self) {
+        let theme = self.theme();
+        if let Some(s) = &mut self.settings {
+            s.renderer.theme = theme;
+            s.renderer.new_text_size();
+            look::set_frame(s.hwnd, theme.light);
+            s.redraw();
+        }
+    }
+
+    fn arrange_settings(&mut self) {
+        let Some(page) = self.settings.as_ref().map(|s| s.places.page) else {
+            return;
+        };
+        let (rows, intro) = (self.rows(page), intro(page));
+        let Some(s) = &mut self.settings else { return };
+        let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
+        let (w, h) = size_of_client(s.hwnd);
+        s.places.size = (w as f32 * 96.0 / dpi, h as f32 * 96.0 / dpi);
+        (s.places.rows, s.places.intro) = (rows, intro.into());
+        s.renderer.arrange_settings(&mut s.places, &NAMES);
+    }
+
+    fn paint_settings(&mut self) {
+        self.arrange_settings();
+        let Some(s) = &mut self.settings else { return };
+        let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
+        let scene = SettingsScene {
+            title: "Settings",
+            pages: &NAMES,
+            window: &s.places,
+            hover: s.hover,
+            pressed: s.pressed.is_some() && s.pressed == s.hover,
+            keys: s.keys,
+            focused: s.focused,
+        };
+        let drawn = s.renderer.resize(size_of_client(s.hwnd), dpi);
+        let drawn = drawn.and_then(|_| s.renderer.draw_settings(&scene));
+        if drawn.and_then(|_| s.renderer.present()).is_err() {
+            // The graphics card was changed or restarted. The main window finds out by itself.
+            let _ = unsafe { PostMessageW(Some(s.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+        }
+    }
+
+    fn settings_hit(&self, p: POINT) -> Option<Hit> {
+        let s = self.settings.as_ref()?;
+        let scale = 96.0 / unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
+        s.places.hit(p.x as f32 * scale, p.y as f32 * scale)
+    }
+
+    /// Says whether the window shall close, and nothing if the message is not about anything here.
+    fn settings_message(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<bool> {
+        let hit = match msg {
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => self.settings_hit(point(lp)),
+            _ => None,
+        };
+        let s = self.settings.as_mut()?;
+        let ask = match msg {
+            WM_ACTIVATE => {
+                s.focused = wp.0 & 0xFFFF != 0;
+                s.places.open = None;
+                s.redraw();
+                return None;
+            }
+            WM_MOUSEMOVE => {
+                if !s.tracking {
+                    let mut track = TRACKMOUSEEVENT {
+                        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: s.hwnd,
+                        dwHoverTime: 0,
+                    };
+                    s.tracking = unsafe { TrackMouseEvent(&mut track) }.is_ok();
+                }
+                if let (Some(Hit::Entry(i)), Some(open)) = (hit, &mut s.places.open)
+                    && open.chosen != i
+                {
+                    open.chosen = i;
+                    s.redraw();
+                }
+                if s.hover != hit {
+                    s.hover = hit;
+                    s.redraw();
+                }
+                Ask::Nothing
+            }
+            WM_MOUSELEAVE => {
+                (s.tracking, s.hover) = (false, None);
+                s.redraw();
+                Ask::Nothing
+            }
+            WM_LBUTTONDOWN => {
+                unsafe { SetCapture(s.hwnd) };
+                (s.pressed, s.hover, s.keys) = (hit, hit, false);
+                if hit.is_none() {
+                    s.places.click(None);
+                }
+                s.redraw();
+                Ask::Nothing
+            }
+            WM_LBUTTONUP => {
+                let _ = unsafe { ReleaseCapture() };
+                let pressed = s.pressed.take();
+                s.redraw();
+                if pressed.is_some() && pressed == hit {
+                    s.places.click(hit)
+                } else {
+                    Ask::Nothing
+                }
+            }
+            WM_CAPTURECHANGED => {
+                s.pressed = None;
+                Ask::Nothing
+            }
+            WM_MOUSEWHEEL => {
+                let clicks = (wp.0 >> 16) as i16 as f32 / NOTCH as f32;
+                s.places.scroll_by(-clicks * WHEEL);
+                s.hover = None;
+                s.redraw();
+                Ask::Nothing
+            }
+            WM_KEYDOWN => {
+                let again = lp.0 >> 30 & 1 != 0;
+                let key = match VIRTUAL_KEY(wp.0 as u16) {
+                    VK_UP => Key::Up,
+                    VK_DOWN => Key::Down,
+                    VK_LEFT => Key::Left,
+                    VK_RIGHT => Key::Right,
+                    VK_HOME => Key::First,
+                    VK_END => Key::Last,
+                    VK_TAB if held(VK_SHIFT) => Key::TabBack,
+                    VK_TAB => Key::Tab,
+                    VK_RETURN | VK_SPACE if !again => Key::Press,
+                    VK_ESCAPE => Key::Escape,
+                    VK_W if held(VK_CONTROL) => return Some(true),
+                    _ => return None,
+                };
+                s.keys = true;
+                s.redraw();
+                s.places.key(key)
+            }
+            _ => return None,
+        };
+        match ask {
+            Ask::Nothing => {}
+            Ask::Close => return Some(true),
+            Ask::Take(what, n) => self.take(what, n),
+        }
+        Some(false)
+    }
+
+    /// The rows of a page, with what is chosen now.
+    fn rows(&self, page: Page) -> Vec<Row> {
+        let c = &self.choices;
+        let all = |words: &[&str]| words.iter().map(|&w| w.to_string()).collect();
+        let parts = |words: &[&str], on: usize| Control::Parts {
+            words: all(words),
+            on,
+            wide: false,
+        };
+        let wide = |words: &[&str], on: usize| Control::Parts {
+            words: all(words),
+            on,
+            wide: true,
+        };
+        let picker = |words: &[&str], on: usize| Control::Picker {
+            words: all(words),
+            on,
+        };
+        let row = |what, title: &str, text: &str, control| Row {
+            what,
+            title: title.into(),
+            text: text.into(),
+            control,
+        };
+        match page {
+            Page::Look => vec![
+                row(
+                    What::Theme,
+                    "Theme",
+                    "“Same as Windows” changes between dark and light together with Windows.",
+                    wide(&THEMES.map(|t| t.1), place(&THEMES.map(|t| t.0), c.theme)),
+                ),
+                row(
+                    What::Accent,
+                    "Accent colour",
+                    "The first one is the colour set in Windows.",
+                    Control::Swatches {
+                        colours: ACCENTS.map(|a| self.swatch(a)).to_vec(),
+                        on: place(&ACCENTS, c.accent),
+                    },
+                ),
+                row(What::Text, "Text size", "", wide(&SIZES, c.text)),
+            ],
+            Page::Files => {
+                let sizes = ICONS.map(|s| s.to_string());
+                let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
+                vec![
+                    row(
+                        What::Lines,
+                        "Lines for a file name in the grid",
+                        "A selected file always shows its whole name.",
+                        parts(&["2", "3", "5"], place(&LINES, c.lines)),
+                    ),
+                    row(
+                        What::Pictures,
+                        "Picture size in the grid",
+                        "Also with Ctrl and the wheel, and at the bottom right of the window.",
+                        wide(&sizes, c.level),
+                    ),
+                    row(
+                        What::Hidden,
+                        "Hidden files",
+                        "",
+                        Control::Switch(self.show_hidden),
+                    ),
+                ]
+            }
+            Page::Order => {
+                let own = match self.owns.len() {
+                    0 => "None at the moment.".into(),
+                    1 => "1 place keeps its own.".into(),
+                    n => format!("{n} places keep their own."),
+                };
+                let order = c.look.order;
+                vec![
+                    row(
+                        What::List,
+                        "Show files as",
+                        "",
+                        parts(&["Grid", "List"], c.look.list as usize),
+                    ),
+                    row(
+                        What::OrderBy,
+                        "Order by",
+                        "",
+                        picker(
+                            &COLUMNS.map(|c| c.1),
+                            place(&COLUMNS.map(|c| c.0), order.by),
+                        ),
+                    ),
+                    row(
+                        What::Direction,
+                        "Direction",
+                        "A to Z also means small to large and old to new.",
+                        parts(&["A to Z", "Z to A"], order.descending as usize),
+                    ),
+                    row(
+                        What::Dirs,
+                        "Folders and files",
+                        "",
+                        parts(
+                            &["Folders first", "Mixed", "Files first"],
+                            place(&DIRS, order.dirs),
+                        ),
+                    ),
+                    row(
+                        What::Reset,
+                        "Folders with their own order or view",
+                        &own,
+                        Control::Button {
+                            word: "Reset all".into(),
+                            usable: !self.owns.is_empty(),
+                        },
+                    ),
+                ]
+            }
+            Page::Start => vec![row(
+                What::Start,
+                "When the program starts",
+                "",
+                picker(
+                    &["Open Home", "Open the tabs from last time"],
+                    self.restore as usize,
+                ),
+            )],
+            Page::Mouse => vec![
+                row(
+                    What::Wheel,
+                    "Distance of one wheel click",
+                    "The touchpad is not affected.",
+                    picker(&WHEELS.map(|w| w.1), place(&WHEELS.map(|w| w.0), c.wheel)),
+                ),
+                row(
+                    What::Preview,
+                    "Preview at the side",
+                    "",
+                    Control::Switch(self.preview.open),
+                ),
+            ],
+        }
+    }
+
+    /// How an accent looks among the others.
+    fn swatch(&self, accent: Accent) -> u32 {
+        theme::own_accent(accent).unwrap_or_else(|| {
+            theme::Theme::usual_accent(&self.controls.look.with(self.choices.theme, accent))
+        })
+    }
+
+    /// Something was chosen in a row.
+    fn take(&mut self, what: What, n: usize) {
+        match what {
+            What::Theme => self.choose(|c| c.theme = THEMES[n].0),
+            What::Accent => self.choose(|c| c.accent = ACCENTS[n]),
+            What::Text => self.choose(|c| c.text = n),
+            What::Lines => self.choose(|c| c.lines = LINES[n]),
+            What::Pictures => self.choose(|c| c.level = n),
+            What::Hidden => self.switch_hidden(),
+            What::List => self.choose(|c| c.look.list = n == 1),
+            What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
+            What::Direction => self.choose(|c| c.look.order.descending = n == 1),
+            What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n]),
+            What::Reset => self.reset_owns(),
+            What::Start => self.restore = n == 1,
+            What::Wheel => self.choose(|c| c.wheel = WHEELS[n].0),
+            What::Preview => self.toggle_preview(),
+        }
+        self.save_soon();
+        self.settings_changed();
+    }
+}
+
+impl Settings {
+    fn redraw(&self) {
+        let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
+    }
+}
+
+fn size_of_client(hwnd: HWND) -> (u32, u32) {
+    let mut r = RECT::default();
+    let _ = unsafe { GetClientRect(hwnd, &mut r) };
+    (r.right.max(0) as u32, r.bottom.max(0) as u32)
+}
+
+/// Which one of them it is.
+fn place<T: PartialEq>(all: &[T], one: T) -> usize {
+    all.iter().position(|a| *a == one).unwrap_or(0)
+}
+
+fn intro(page: Page) -> &'static str {
+    match page {
+        Page::Order => ORDER,
+        _ => "",
+    }
+}
+
+/// Of the pages, in their order.
+const NAMES: [&str; 5] = [
+    "Look",
+    "Files",
+    "Order and view",
+    "Start and Home",
+    "Mouse and preview",
+];
+const ORDER: &str =
+    "This applies to every folder. A folder where you change the order or the view keeps its own.";
+const THEMES: [(Theme, &str); 3] = [
+    (Theme::Windows, "Same as Windows"),
+    (Theme::Dark, "Dark"),
+    (Theme::Light, "Light"),
+];
+const SIZES: [&str; TEXTS.len()] = [
+    "Small",
+    "Normal",
+    "Medium",
+    "Large",
+    "Larger",
+    "Very large",
+    "Largest",
+];
+const COLUMNS: [(Column, &str); 4] = [
+    (Column::Name, "Name"),
+    (Column::Date, "Changed"),
+    (Column::Type, "Type"),
+    (Column::Size, "Size"),
+];
+const DIRS: [Dirs; 3] = [Dirs::First, Dirs::Mixed, Dirs::Last];
+const WHEELS: [(Wheel, &str); 4] = [
+    (Wheel::Short, "Short"),
+    (Wheel::Normal, "Normal"),
+    (Wheel::Long, "Long"),
+    (Wheel::Windows, "Same as Windows"),
+];

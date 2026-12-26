@@ -21,7 +21,7 @@ use super::thumbs::Thumb;
 use super::{App, News};
 use file_explorer::format;
 use file_explorer::frame::Frame;
-use file_explorer::grid::{LINE_HEIGHT, Rect};
+use file_explorer::grid::{Rect, line_height};
 use file_explorer::listing::{self, Facts, Kind, Location};
 use file_explorer::messages::{Ask, Pixels, Tell, Why};
 use file_explorer::picture;
@@ -761,21 +761,21 @@ impl App {
                 let cell = self.renderer.as_mut().map_or(7.0, |r| r.code_width());
                 // The row at the top stays there when rows get longer or shorter.
                 let first = page
-                    .row_range((p.scroll.at / LINE_HEIGHT as f64) as usize)
+                    .row_range((p.scroll.at / line_height() as f64) as usize)
                     .start;
                 if page.wrap((room.w / cell) as usize) {
                     if let Some(r) = &mut self.renderer {
                         r.forget_rows();
                     }
-                    let height = page.rows() as f64 * LINE_HEIGHT as f64;
+                    let height = page.rows() as f64 * line_height() as f64;
                     p.scroll.set_room(height, room.h as f64);
                     if first > 0 {
                         p.scroll
-                            .jump(page.row_of(first) as f64 * LINE_HEIGHT as f64);
+                            .jump(page.row_of(first) as f64 * line_height() as f64);
                     }
                 }
                 let rows = page.rows() + if page.cut { 2 } else { 0 };
-                let height = rows as f64 * LINE_HEIGHT as f64;
+                let height = rows as f64 * line_height() as f64;
                 p.scroll.set_room(height, room.h as f64);
             }
             Contents::Document(doc) => {
@@ -1240,7 +1240,7 @@ impl App {
             return None;
         };
         let c = self.preview.parts.contents;
-        let row = ((y - c.y) as f64 + self.preview.scroll.at) / LINE_HEIGHT as f64;
+        let row = ((y - c.y) as f64 + self.preview.scroll.at) / line_height() as f64;
         let row = (row.max(0.0) as usize).min(page.rows().saturating_sub(1));
         let r = self.renderer.as_ref()?;
         Some(page.row_range(row).start + r.code_hit(page.row(row), x - c.x))

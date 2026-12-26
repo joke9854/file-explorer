@@ -75,6 +75,15 @@ pub struct Kept {
     pictures: HashMap<usize, (ID2D1Bitmap1, u32, u32)>,
 }
 
+impl Kept {
+    /// Forgets everything that depends on the size of letters.
+    pub fn forget_text(&mut self) {
+        (self.name, self.code) = (None, None);
+        self.facts.clear();
+        self.rows.clear();
+    }
+}
+
 impl Renderer {
     /// Call when the pane is about something else, or closes.
     pub fn forget_preview(&mut self) {
@@ -96,7 +105,7 @@ impl Renderer {
         let name = name.filter(|n| n.1 == width && n.0 == *title);
         self.preview.name = name.or_else(|| {
             let name = self
-                .wrapped_in(&title, width, 12, &self.strong[2].clone())
+                .wrapped_in(&title, width, 12, &self.fonts.strong[2].clone())
                 .ok()?;
             Some((title.into_owned(), width, name))
         });
@@ -109,13 +118,13 @@ impl Renderer {
                 Some(n) => Ok(old.swap_remove(n)),
                 None => {
                     let text: Vec<u16> = fact.1.encode_utf16().collect();
-                    let format = self.name_format.clone();
+                    let format = self.fonts.names.clone();
                     let made = self.wrapped_in(&text, room, FACT_LINES, &format);
                     made.map(|m| (fact, room, m))
                 }
             };
             if let Ok(new) = new {
-                height += new.2.lines as f32 * LINE_HEIGHT + FACT_GAP;
+                height += new.2.lines as f32 * line_height() + FACT_GAP;
                 self.preview.facts.push(new);
             }
         }
@@ -131,14 +140,20 @@ impl Renderer {
         format: &IDWriteTextFormat,
     ) -> Result<Name> {
         let clusters = self.measure_in(text, format)?;
-        let wrapped = names::wrap(text, &clusters, width.max(20.0), lines, self.ellipsis * 1.2);
+        let wrapped = names::wrap(
+            text,
+            &clusters,
+            width.max(20.0),
+            lines,
+            self.fonts.ellipsis * 1.2,
+        );
         let layout = unsafe {
             let layout = self
                 .write
                 .CreateTextLayout(&wrapped.text, format, width + 4.0, 1e4)?;
             layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING)?;
             layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)?;
-            if format == &self.strong[2] {
+            if format == &self.fonts.strong[2] {
                 let line = preview::TITLE_LINE;
                 layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, line, 14.5)?;
             }
@@ -200,11 +215,15 @@ impl Renderer {
                 DWRITE_FONT_WEIGHT_NORMAL,
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
-                grid::TEXT_SIZE,
+                grid::text_size(),
                 w!(""),
             )?;
             format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            format.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, LINE_HEIGHT, 12.0)?;
+            format.SetLineSpacing(
+                DWRITE_LINE_SPACING_METHOD_UNIFORM,
+                line_height(),
+                12.0 + grid::grown(),
+            )?;
             // Measured over many letters, because of rounding.
             let width = self.text_width_in(&"0".repeat(100), &format) / 100.0;
             format.SetIncrementalTabStop(width * file_explorer::text::TAB as f32)?;
@@ -218,7 +237,7 @@ impl Renderer {
             .code
             .as_ref()
             .ok_or(windows::core::Error::empty())?;
-        unsafe { self.write.CreateTextLayout(row, format, 1e5, LINE_HEIGHT) }
+        unsafe { self.write.CreateTextLayout(row, format, 1e5, line_height()) }
     }
 
     /// The place in a row of text that is nearest to `x`.
@@ -286,13 +305,13 @@ impl Renderer {
             let line = Rect {
                 y: self.snap(y),
                 w: preview::LABEL - 8.0,
-                h: LINE_HEIGHT,
+                h: line_height(),
                 ..parts.facts
             };
-            self.text(label, &self.cell_format, line, self.theme.dim);
+            self.text(label, &self.fonts.cells, line, self.theme.dim);
             let x = self.snap(parts.facts.x + preview::LABEL);
             self.layout(&value.layout, x, line.y, self.theme.text);
-            y += value.lines as f32 * LINE_HEIGHT + FACT_GAP;
+            y += value.lines as f32 * line_height() + FACT_GAP;
         }
         if let Contents::Plain(Some(why)) = pane.contents {
             let y = parts.facts.y + parts.facts.h + 14.0;
@@ -301,7 +320,7 @@ impl Renderer {
                 h: (pane.area.y + pane.area.h - y).max(0.0),
                 ..parts.facts
             };
-            self.text(why, &self.hint_format, r, self.theme.dim);
+            self.text(why, &self.fonts.hint, r, self.theme.dim);
         }
         if parts.frame.h > 0.0 {
             self.round(parts.frame, 4.0, self.theme.ground);
@@ -600,8 +619,8 @@ impl Renderer {
         let room = pane.parts.contents;
         let scale = self.dpi as f64 / 96.0;
         let scroll = (pane.scroll * scale).round() / scale;
-        let first = (scroll / LINE_HEIGHT as f64) as usize;
-        let last = ((scroll + room.h as f64) / LINE_HEIGHT as f64) as usize + 1;
+        let first = (scroll / line_height() as f64) as usize;
+        let last = ((scroll + room.h as f64) / line_height() as f64) as usize + 1;
         let seen = first..last.min(page.rows());
         self.preview.rows.retain(|n, _| seen.contains(n));
         self.code_width();
@@ -614,7 +633,7 @@ impl Renderer {
             let Some(row) = self.preview.rows.get(&n) else {
                 continue;
             };
-            let y = room.y + (n as f64 * LINE_HEIGHT as f64 - scroll) as f32;
+            let y = room.y + (n as f64 * line_height() as f64 - scroll) as f32;
             let units = page.row_range(n);
             let mut marked = None;
             if let Some(mark) = &mark
@@ -634,20 +653,20 @@ impl Renderer {
                     x: room.x + from,
                     y,
                     w: to - from + beyond,
-                    h: LINE_HEIGHT,
+                    h: line_height(),
                 });
             }
             self.markable(row, room.x, y, marked);
         }
         if page.cut {
-            let y = (page.rows() as f64 + 0.5) * LINE_HEIGHT as f64 - scroll;
+            let y = (page.rows() as f64 + 0.5) * line_height() as f64 - scroll;
             if y < room.h as f64 {
                 let r = Rect {
                     y: room.y + y as f32,
-                    h: LINE_HEIGHT,
+                    h: line_height(),
                     ..room
                 };
-                self.text(CUT, &self.cell_format, r, self.theme.dim);
+                self.text(CUT, &self.fonts.cells, r, self.theme.dim);
             }
         }
         Ok(())
@@ -749,13 +768,13 @@ impl Renderer {
         } else {
             clock(player.at)
         };
-        let w = self.text_width_in(&time, &self.cell_format) + 1.0;
+        let w = self.text_width_in(&time, &self.fonts.cells) + 1.0;
         let place = Rect {
             x: parts.time.x + (parts.time.w - w).max(0.0) / 2.0,
             w: w.min(parts.time.w),
             ..parts.time
         };
-        self.text(&time, &self.cell_format, place, self.theme.dim);
+        self.text(&time, &self.fonts.cells, place, self.theme.dim);
         let (x, y) = back(InPreview::Sound, parts.sound);
         let box_ = [
             (x - 7.0, y - 2.5),

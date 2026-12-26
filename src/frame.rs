@@ -1,6 +1,6 @@
 //! How the window is divided. All sizes are in 1/96 inch units.
 
-use crate::grid::{ICONS, LIST_MARGIN, Rect};
+use crate::grid::{self, ICONS, LIST_MARGIN, Rect};
 use crate::listing::Column;
 use crate::tabs::TITLE;
 
@@ -18,7 +18,11 @@ pub const SCROLLBAR: f32 = 14.0;
 /// Room at the sides of the bars, and all their buttons.
 pub const BAR_PAD: f32 = 8.0;
 pub const BUTTON: f32 = 32.0;
-const SIDEBAR: f32 = 208.0;
+/// It grows with the words in it.
+fn sidebar_width() -> f32 {
+    208.0 + 16.0 * grid::grown()
+}
+
 /// Up to this width of the window the sidebar is gone, and of two panes only the active one is shown.
 const NARROW: f32 = 620.0;
 /// Up to this width there is no preview, and the search is a button.
@@ -42,8 +46,10 @@ const NARROWEST_PREVIEW: f32 = 180.0;
 /// The items get this much at least; with less, there is no preview.
 const LEAST_ITEMS: f32 = 220.0;
 /// A message in the corner: its text, the lines of it, and the room around it.
-pub const NOTICE_TEXT: f32 = 13.0;
-pub const NOTICE_LINE: f32 = 18.0;
+pub fn notice_line() -> f32 {
+    18.0 + (1.5 * grid::grown()).round()
+}
+
 pub const NOTICE_WIDEST: f32 = 480.0;
 /// Where the names begin in a panel with subfolders, and the room after them.
 pub const PANEL_NAME: f32 = 32.0;
@@ -154,7 +160,11 @@ impl Frame {
     }
 
     pub fn sidebar(&self) -> Rect {
-        let w = if self.width > NARROW { SIDEBAR } else { 0.0 };
+        let w = if self.width > NARROW {
+            sidebar_width()
+        } else {
+            0.0
+        };
         self.middle(0.0, w)
     }
 
@@ -728,6 +738,6 @@ mod tests {
             PREVIEW_LESS
         );
         assert_eq!(of(1536.0, None, None).preview(), None);
-        assert_eq!(of(1536.0, None, Some(PREVIEW)).sidebar().w, SIDEBAR);
+        assert_eq!(of(1536.0, None, Some(PREVIEW)).sidebar().w, sidebar_width());
     }
 }

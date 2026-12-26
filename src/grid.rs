@@ -1,6 +1,7 @@
 //! Where each item sits, in the grid or in the list. All sizes are in 1/96 inch units, so
 //! they do not depend on the screen's scaling.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 /// Icons in the grid come in these sizes, one for all folders.
@@ -13,15 +14,47 @@ const TILE_WIDTH: f32 = 104.0;
 const TILE_PAD: f32 = 8.0;
 pub const ART_GAP: f32 = 7.0;
 const TILE_BOTTOM: f32 = 9.0;
-const BELOW_ICON: f32 = ART_GAP + LINE_HEIGHT * MAX_LINES as f32 + TILE_BOTTOM;
 pub const ICON_TOP: f32 = 12.0;
 /// The free space between tiles.
 const GAP: f32 = 2.0;
-pub const LINE_HEIGHT: f32 = 16.0;
-/// Of names and columns, and of the toolbar.
-pub const TEXT_SIZE: f32 = 12.0;
-pub const TOOLBAR_TEXT_SIZE: f32 = 13.0;
-pub const MAX_LINES: usize = 3;
+/// The usual size of names and columns, and how many lines a name has.
+pub const USUAL_TEXT: f32 = 12.0;
+pub const USUAL_LINES: usize = 3;
+
+thread_local! {
+    /// What was chosen for these two. Everything about the window happens in one thread.
+    static CHOSEN: Cell<(f32, usize)> = const { Cell::new((USUAL_TEXT, USUAL_LINES)) };
+}
+
+/// Chooses how large names are and on how many lines. Returns whether each of them is new.
+pub fn choose_text(size: f32, lines: usize) -> (bool, bool) {
+    let was = CHOSEN.replace((size, lines));
+    (was.0 != size, was.1 != lines)
+}
+
+/// Of names and columns.
+pub fn text_size() -> f32 {
+    CHOSEN.get().0
+}
+
+/// How much larger all text is than usual.
+pub fn grown() -> f32 {
+    text_size() - USUAL_TEXT
+}
+
+/// Of the toolbar and everything else that is pressed.
+pub fn bar_text() -> f32 {
+    text_size() + 1.0
+}
+
+pub fn line_height() -> f32 {
+    (text_size() * 4.0 / 3.0).round()
+}
+
+/// How many lines a name has in the grid while it is not selected.
+pub fn max_lines() -> usize {
+    CHOSEN.get().1
+}
 /// Around the tiles. There is more room at the right already, for the scrollbar.
 const LEFT: f32 = 10.0;
 const TOP: f32 = 7.0;
@@ -48,9 +81,15 @@ const STAR: f32 = 22.0;
 const HINT_WIDTH: f32 = 700.0;
 
 /// In the list, one row per item.
-pub const ROW_HEIGHT: f32 = 28.0;
+pub fn list_row() -> f32 {
+    28.0 + (2.0 * grown()).round()
+}
+
 /// Rows of results have the folder below the name.
-const TALL_ROW: f32 = 42.0;
+fn tall_row() -> f32 {
+    list_row() + line_height() - 2.0
+}
+
 pub const LIST_MARGIN: f32 = 8.0;
 const LIST_TOP: f32 = 3.0;
 /// Icons in the list and in the sidebar.
@@ -102,12 +141,13 @@ impl Grid {
     /// The height of an item, without the space between two.
     pub fn row_height(&self) -> f32 {
         if self.cards {
-            CARD_HEIGHT
+            CARD_HEIGHT + (2.0 * grown()).round().max(0.0)
         } else if self.list {
-            if self.below { TALL_ROW } else { ROW_HEIGHT }
+            if self.below { tall_row() } else { list_row() }
         } else {
-            let below = if self.below { LINE_HEIGHT } else { 0.0 };
-            ICON_TOP + self.icon() + BELOW_ICON + below
+            // The name, and the folder of a result.
+            let lines = max_lines() + self.below as usize;
+            self.text_top() + lines as f32 * line_height() + TILE_BOTTOM
         }
     }
 
@@ -277,7 +317,7 @@ impl Grid {
         let lines = HINT_WIDTH / title.w.max(1.0);
         Rect {
             y: title.y + title.h + HOME_TITLE_GAP,
-            h: lines.ceil().min(5.0) * LINE_HEIGHT,
+            h: lines.ceil().min(5.0) * line_height(),
             ..title
         }
     }
