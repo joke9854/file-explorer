@@ -17,10 +17,18 @@ pub const CARBON: u32 = 0x111313;
 const MOST: f32 = 0.36;
 /// The sheet with the files, on top of the light.
 pub const SHEET: u32 = veil(0xF5F5FF, 4);
-/// No place may get brighter than this in dark, nor darker than this below the tabs in light, whose veil is the
-/// thinnest. Both leave the quieter text a contrast of 4.5.
+/// No place may get brighter than this in dark, which leaves the quieter text a contrast of 4.5.
 const DARK_LIMIT: f32 = 0.055;
-const LIGHT_LIMIT: f32 = 0.50;
+/// How far the strongest and the weakest of red, green and blue may be apart, and how different two places may be. A wallpaper
+/// with more is made paler, or blurred more. That of the model has less of both.
+const DARK_COLOUR: f32 = 0.6;
+const DARK_SPREAD: f32 = 0.4;
+/// The same in light, where it leaves the bars as much colour as they have in the model.
+const LIGHT_COLOUR: f32 = 0.30;
+const LIGHT_SPREAD: f32 = 0.25;
+/// How bright it is below the veils in light, for a black wallpaper and for a white one. With so little between them, the files are
+/// always lighter than the bars, and those lighter than what is behind the tabs.
+const LIGHT_LEVEL: [f32; 2] = [0.725, 0.795];
 
 /// The colours of a wallpaper in a coarse grid, and which wallpaper it was.
 #[derive(Clone, Debug, PartialEq)]
@@ -133,17 +141,58 @@ impl Wallpaper {
         out
     }
 
+    /// The light with its colours, blurred further until places are not too different. `seen` is how much of each is shown.
+    fn soft(
+        &self,
+        [across, down]: [[f32; 2]; 2],
+        blur: [f32; 2],
+        more: f32,
+        [most, spread]: [f32; 2],
+        seen: &dyn Fn(usize) -> f32,
+    ) -> Vec<[f32; 3]> {
+        let mut by = 1.0;
+        loop {
+            let colours = self.blurred(across, down, blur.map(|b| b * by));
+            let colours = colours.into_iter().map(|c| paler(saturated(c, more), most));
+            let colours: Vec<_> = colours.collect();
+            // Only the colour, not how bright it is. A few places are enough.
+            let some = colours.iter().enumerate().step_by(37).map(|(i, c)| {
+                let grey = grey(*c);
+                c.map(|v| (v - grey) * seen(i))
+            });
+            let some: Vec<_> = some.collect();
+            let apart = |a: &[f32; 3], b: &[f32; 3]| {
+                let all: f32 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+                all.sqrt() > spread
+            };
+            // After so much blur, hardly anything but one colour is left.
+            if by > 8.0 || !some.iter().any(|a| some.iter().any(|b| apart(a, b))) {
+                return colours;
+            }
+            by *= 1.3;
+        }
+    }
+
     /// Fullest at the top left, and gone at about 60 % of the height.
     pub fn dark(&self) -> Light {
         // The model shows this part of the wallpaper, large.
-        let blurred = self.blurred([0.044, 0.48], [0.27, 0.73], [0.03, 0.05]);
+        let seen = |i: usize| {
+            let x = ((i % WIDTH) as f32 + 0.5) / WIDTH as f32;
+            let y = ((i / WIDTH) as f32 + 0.5) / HEIGHT as f32;
+            fades((x / 1.2).hypot(y / 0.62))
+        };
+        let limits = [DARK_COLOUR, DARK_SPREAD];
+        let blurred = self.soft(
+            [[0.044, 0.48], [0.27, 0.73]],
+            [0.03, 0.05],
+            1.9,
+            limits,
+            &seen,
+        );
         let mut part = MOST;
         let mut pixels = Vec::with_capacity(blurred.len() * 4);
         for (i, c) in blurred.into_iter().enumerate() {
-            let x = ((i % WIDTH) as f32 + 0.5) / WIDTH as f32;
-            let y = ((i / WIDTH) as f32 + 0.5) / HEIGHT as f32;
-            let seen = fades((x / 1.2).hypot(y / 0.62));
-            let c = saturated(c, 1.9);
+            let seen = seen(i);
             let rgb = whole(c);
             while part > 0.0 && brightness(over(SHEET, mix(rgb, CARBON, part * seen))) > DARK_LIMIT
             {
@@ -159,19 +208,13 @@ impl Wallpaper {
 
     /// Bright and even below the whole window.
     pub fn bright(&self) -> Light {
-        let blurred = self.blurred([0.0, 1.0], [0.0, 1.0], [0.035, 0.05]);
-        let colours = blurred.into_iter();
-        let colours: Vec<_> = colours
-            .map(|c| whole(saturated(c, 1.35).map(|v| (v * 1.1).min(1.0))))
-            .collect();
-        let mut white = 0.0;
-        for &c in &colours {
-            while white < 1.0 && brightness(over(BEHIND, mix(0xFFFFFF, c, white))) < LIGHT_LIMIT {
-                white += 0.01;
-            }
-        }
-        let pixels = colours.iter().flat_map(|&c| {
-            let [_, r, g, b] = mix(0xFFFFFF, c, white).to_be_bytes();
+        // As much as in the dark one, which shows a part of the wallpaper large.
+        let limits = [LIGHT_COLOUR, LIGHT_SPREAD];
+        let blurred = self.soft([[0.0, 1.0]; 2], [0.07, 0.11], 1.35, limits, &|_| 1.0);
+        let pixels = blurred.into_iter().flat_map(|c| {
+            let [from, to] = LIGHT_LEVEL;
+            let level = from + (to - from) * grey(c) - grey(c);
+            let [_, r, g, b] = whole(c.map(|v| (v + level).clamp(0.0, 1.0))).to_be_bytes();
             [b, g, r, 255]
         });
         Light {
@@ -198,8 +241,26 @@ fn whole(c: [f32; 3]) -> u32 {
         .fold(0, |all, v| all << 8 | (v * 255.0).round() as u32)
 }
 
+fn grey(c: [f32; 3]) -> f32 {
+    0.213 * c[0] + 0.715 * c[1] + 0.072 * c[2]
+}
+
+/// How colourful it is.
+fn colour(c: [f32; 3]) -> f32 {
+    c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(1.0, f32::min)
+}
+
+fn paler(c: [f32; 3], most: f32) -> [f32; 3] {
+    let much = colour(c);
+    if much <= most {
+        return c;
+    }
+    let grey = grey(c);
+    c.map(|v| grey + (v - grey) * most / much)
+}
+
 fn saturated(c: [f32; 3], more: f32) -> [f32; 3] {
-    let grey = 0.213 * c[0] + 0.715 * c[1] + 0.072 * c[2];
+    let grey = grey(c);
     c.map(|v| (grey + (v - grey) * more).clamp(0.0, 1.0))
 }
 
@@ -219,12 +280,84 @@ mod tests {
         Wallpaper::new(7, &picture).unwrap()
     }
 
+    /// That of the model, a very bright one, a very colourful one and one that is nearly white.
+    fn pictures() -> Vec<Wallpaper> {
+        let lines = include_str!("light/wallpapers.txt").lines();
+        lines.map(|l| Wallpaper::read(l).unwrap()).collect()
+    }
+
+    fn whole_places(light: &Light) -> impl Iterator<Item = u32> {
+        let pixels = light.pixels.as_chunks::<4>().0.iter();
+        pixels.map(|&[b, g, r, _]| u32::from_be_bytes([0, r, g, b]))
+    }
+
+    /// The person approved it like this.
+    #[test]
+    fn the_wallpaper_of_the_model_stays_as_it_is() {
+        let light = pictures()[0].dark();
+        assert_eq!(light.part, MOST);
+        let sum = light
+            .pixels
+            .iter()
+            .fold(0u64, |s, &p| s.wrapping_mul(31).wrapping_add(p as u64));
+        assert_eq!(sum, 15783959319153833629);
+    }
+
+    #[test]
+    fn no_wallpaper_makes_a_window_too_colourful() {
+        for wallpaper in all() {
+            let dark = wallpaper.dark();
+            let places: Vec<_> = whole_places(&dark).map(parts).collect();
+            assert!(places.iter().all(|&c| colour(c) <= DARK_COLOUR + 0.01));
+            let t = Theme::new(&Look::default().with(Chosen::FrostedLight, ACCENTS[0]));
+            let light = wallpaper.bright();
+            for at in whole_places(&light) {
+                let bars = [t.shell, t.side].map(|veil| colour(parts(over(veil, at))));
+                // As in the model, where they are a pale turquoise.
+                assert!(bars.iter().all(|&c| c <= 28.5 / 255.0), "{bars:?}");
+                assert!(colour(parts(over(t.ground, at))) <= bars[1] * 0.55 + 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn files_are_lightest_then_bars_then_the_tabs() {
+        let t = Theme::new(&Look::default().with(Chosen::FrostedLight, ACCENTS[0]));
+        for wallpaper in all() {
+            let light = wallpaper.bright();
+            let mut range = [[255.0f32, 0.0f32]; 3];
+            for at in whole_places(&light) {
+                let level = |veil| grey(parts(over(veil, at))) * 255.0;
+                let (files, side, shell, behind) = (
+                    level(t.ground),
+                    level(t.side),
+                    level(t.shell),
+                    level(t.behind),
+                );
+                assert!(
+                    files - side >= 8.0 && files - shell >= 8.0,
+                    "{files} {side}"
+                );
+                assert!(side - behind >= 8.0 && shell - behind >= 8.0);
+                for (r, v) in range.iter_mut().zip([files, side.max(shell), behind]) {
+                    *r = [r[0].min(v), r[1].max(v)];
+                }
+            }
+            // The darkest place of one is still lighter than the lightest of the next.
+            assert!(
+                range[0][0] > range[1][1] && range[1][0] > range[2][1],
+                "{range:?}"
+            );
+        }
+    }
+
     fn all() -> Vec<Wallpaper> {
         let mut out: Vec<_> = [
             0, 0xFFFFFF, 0x808080, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0x00FFFF, 0xD0E8F0,
         ]
         .map(Wallpaper::plain)
         .into();
+        out.extend(pictures());
         out.push(half([0, 0, 0, 255], [255; 4]));
         out.push(half([255; 4], [0, 0, 60, 255]));
         out

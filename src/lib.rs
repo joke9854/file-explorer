@@ -34,6 +34,7 @@ pub mod text;
 pub mod theme;
 pub mod tries;
 pub mod turns;
+pub mod typing;
 pub mod view;
 pub mod walk;
 pub mod wheel;

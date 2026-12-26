@@ -720,6 +720,28 @@ $typed = foreach ($key in 'q', ' ', '{ENTER}', 'q', ' ', '{ENTER}') {
 $typed
 "::notice title=Typing while files are copied::$($typed -join '%0A')"
 Check ($typed.Count -eq 6 -and -not ($typed -match 'not stopped: False')) 'typing stops no copying'
+# But Esc must stop it: in the very moment the window comes, and also straight after typing, once it could be seen for a second.
+foreach ($typing in $false, $true) {
+    In $other
+    Send '{ESC}'
+    [Windows.Forms.SendKeys]::SendWait('^v')
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $came = $null
+    while ($clock.ElapsedMilliseconds -lt 12000 -and ($null -eq $came -or ($typing -and $clock.ElapsedMilliseconds -lt $came + 1100))) {
+        if ($typing) { [Windows.Forms.SendKeys]::SendWait('q') }
+        if ($null -eq $came -and (Asking)) { $came = $clock.ElapsedMilliseconds }
+        Start-Sleep -Milliseconds 20
+    }
+    # One that comes a moment too early only counts for our window, so it is pressed again, as a person would.
+    $clock.Restart()
+    $presses = 0
+    while ((Asking) -and $clock.ElapsedMilliseconds -lt 5000) { [Windows.Forms.SendKeys]::SendWait('{ESC}'); $presses++; Start-Sleep -Milliseconds 100 }
+    Check (-not (Asking) -and $clock.ElapsedMilliseconds -lt 2000) "Esc stops the copying after $($clock.ElapsedMilliseconds) ms and $presses presses$(if ($typing) { ', straight after typing' })"
+    Start-Sleep 2
+    Check (@(Get-ChildItem "$other\many" -Name -ErrorAction Ignore).Count -lt 15000) 'and not all were copied'
+    Remove-Item "$other\many" -Recurse -ErrorAction Ignore
+    Start-Sleep 1
+}
 Same $other ((($otherBefore -split "`n") -notmatch '^.crowd') -join "`n") 'and nothing else happened'
 
 [Windows.Forms.Clipboard]::SetFileDropList([Collections.Specialized.StringCollection]@($many))

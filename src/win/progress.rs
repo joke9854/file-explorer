@@ -10,6 +10,7 @@
 //! When it does come into view, the "Pause" button in it is ready to be pressed with Space. Someone who is typing then does
 //! not mean that, so the rest of what was begun in our window is thrown away.
 
+use file_explorer::typing;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
@@ -17,11 +18,12 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, EVENT_OBJECT_SHOW, FindWindowExW, GetClassNameW, GetForegroundWindow,
     GetWindowThreadProcessId, HHOOK, IsWindow, IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE,
     SetForegroundWindow, SetWindowsHookExW, ShowWindowAsync, UnhookWindowsHookEx, WH_KEYBOARD,
-    WINEVENT_OUTOFCONTEXT,
+    WH_MOUSE, WINEVENT_OUTOFCONTEXT, WM_LBUTTONDOWN, WM_NCLBUTTONDOWN,
 };
 use windows::core::{PCWSTR, w};
 
@@ -146,11 +148,6 @@ unsafe extern "system" fn shown(
     }
 }
 
-/// Keys that follow each other faster than this belong together, in milliseconds.
-const TOGETHER: u64 = 500;
-/// After so long nobody can have missed the window.
-const NOTICED: u64 = 3000;
-
 /// Our window, as a number.
 static MAIN: AtomicUsize = AtomicUsize::new(0);
 /// When the last key was pressed that was meant for our window, and when the window of Windows came.
@@ -173,10 +170,16 @@ fn guard(window: HWND) {
     let thread = unsafe { GetWindowThreadProcessId(window, None) };
     let mut hooks = HOOKS.lock().unwrap();
     CAME.store(now(), Relaxed);
-    if hooks.iter().all(|h| h.0 != thread)
-        && let Ok(hook) = unsafe { SetWindowsHookExW(WH_KEYBOARD, Some(key), None, thread) }
-    {
-        hooks.push((thread, hook.0 as usize));
+    if hooks.iter().any(|h| h.0 == thread) {
+        return;
+    }
+    for (kind, look) in [
+        (WH_KEYBOARD, key as unsafe extern "system" fn(_, _, _) -> _),
+        (WH_MOUSE, mouse),
+    ] {
+        if let Ok(hook) = unsafe { SetWindowsHookExW(kind, Some(look), None, thread) } {
+            hooks.push((thread, hook.0 as usize));
+        }
     }
 }
 
@@ -188,14 +191,22 @@ fn unhook() {
 
 /// Throws away what belongs to the keys typed in our window. A key after a pause is meant for the window that is there now.
 unsafe extern "system" fn key(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let now = now();
-    let together = now.saturating_sub(KEY.load(Relaxed)) < TOGETHER;
-    if code >= 0 && together && now.saturating_sub(CAME.load(Relaxed)) < NOTICED {
-        // The highest bit is set when a key is let go.
-        if lp.0 & (1 << 31) == 0 {
-            KEY.store(now, Relaxed);
+    let ago = |then: &AtomicU64| now().saturating_sub(then.load(Relaxed));
+    let esc = wp.0 == VK_ESCAPE.0 as usize;
+    if code >= 0 && typing::kept_out(ago(&KEY), ago(&CAME), esc) {
+        // The highest bit is set when a key is let go. Esc pressed again and again must work soon.
+        if lp.0 & (1 << 31) == 0 && !esc {
+            key_pressed();
         }
         return LRESULT(1);
+    }
+    unsafe { CallNextHookEx(None, code, wp, lp) }
+}
+
+/// Whoever clicks in the window has seen it, and all keys are for it from then on.
+unsafe extern "system" fn mouse(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0 && matches!(wp.0 as u32, WM_LBUTTONDOWN | WM_NCLBUTTONDOWN) {
+        KEY.store(0, Relaxed);
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }
