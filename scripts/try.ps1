@@ -1080,7 +1080,7 @@ Paint "$new/portrait.jpg" 2400 1600 $colours.portrait $jpeg
 Check (Seen $colours.portrait) 'and another one is started for the next'
 Stop-App 'after resting'
 Get-Content $settings
-Check (Select-String -Path $settings -Pattern '^size \d+$') 'the size of the tiles is remembered'
+Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
 $pane = "$root/pane"
 $wrong = [Collections.Generic.List[string]]::new()
@@ -1398,7 +1398,8 @@ Start-App "`"$root/sharp`""
 [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 Start-Sleep 3
 Shot 'sharp-100'
-Send '^{+}'
+# To tiles of 72.
+foreach ($i in 1..2) { Send '^{+}' }
 Start-Sleep 2
 Shot 'sharp-100-72'
 # The orange ring on nothing must not turn yellow at its soft edges.
@@ -1412,10 +1413,10 @@ foreach ($y in 140..182) {
 }
 $picture.Dispose()
 Check ($orange -gt 40 -and $yellow -eq 0) "a see-through picture keeps its colours: $orange orange and $yellow yellow pixels"
-foreach ($i in 1..2) { Send '^{+}' }
+foreach ($i in 1..4) { Send '^{+}' }
 Start-Sleep 2
 Shot 'sharp-100-large'
-foreach ($i in 1..2) { Send '^{-}' }
+foreach ($i in 1..4) { Send '^{-}' }
 Send 'a page'
 Send '%p'
 Start-Sleep 2
@@ -1506,7 +1507,7 @@ Drag ((Width) - 97) ((Height) - 14) @(@(((Width) - 70), ((Height) - 14)), @(((Wi
 Start-Sleep 1
 Shot 'look-large'
 Stop-App 'after the buttons'
-Check (Select-String -Path $settings -Pattern '^size (176|256)$') 'the slider makes the pictures larger'
+Check (Select-String -Path $settings -Pattern '^pictures (1[5-9]\d|2\d\d)$') 'the slider makes the pictures larger'
 Check (Select-String -Path $settings -Pattern '^preview open') 'the keys opened the preview'
 
 # The length of a video on its thumbnail, and what the details tell about videos and pictures.
