@@ -11,6 +11,12 @@ git worktree add old FETCH_HEAD
 $source = 'old/src/win/mod.rs'
 $text = Get-Content $source -Raw
 $new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
+# An older one also has to know when half of the thumbnails on a screen are there, as `bench_photos` does.
+if ($new -notmatch 'FILE_EXPLORER_TEST_HALF') {
+    $new = $new.Replace('(missing.1 == 0 && known)', '({ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed}; static M: AtomicUsize = AtomicUsize::new(0);
+        let most = M.fetch_max(missing.1, Relaxed).max(missing.1); let left = if std::env::var_os("FILE_EXPLORER_TEST_HALF").is_some() { most / 2 } else { 0 };
+        let good = missing.1 <= left && known; if good { M.store(0, Relaxed); } good })')
+}
 Set-Content $source $new -NoNewline
 cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
 if ($LASTEXITCODE) { throw "$other could not be built" }
@@ -29,11 +35,13 @@ $names = @($programs.Keys)
 function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }
 if ($message -match '\[compare photos (\d+)') {
     $size = $Matches[1]
-    ./scripts/scenes.ps1
+    . ./scripts/scenes.ps1
+    Add-Type -Path ./scripts/native.cs
     $jpeg = [Drawing.Imaging.ImageFormat]::Jpeg
-    foreach ($n in 0..19) {
-        [Scenes]::Page("$folder/page$n.jpg", $jpeg, 1600 + $n, 1200)
-        [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 1600 + $n, 1200)
+    # As large as those of a phone.
+    foreach ($n in 0..9) {
+        [Scenes]::Page("$folder/page$n.jpg", $jpeg, 4000 + $n, 3000)
+        [Scenes]::Nature("$folder/nature$n.jpg", $jpeg, 4000 + $n, 3000)
     }
     $base = Get-ChildItem $folder
     & {
@@ -41,15 +49,20 @@ if ($message -match '\[compare photos (\d+)') {
         foreach ($turn in 0..2) {
             foreach ($place in 0..3) {
                 $name = $names[($turn + $place) % 4]
-                # A folder of its own, which Windows has no thumbnails of yet.
-                $own = "$folder/$size $turn $place"
-                New-Item -ItemType Directory $own | Out-Null
-                foreach ($n in 1..500) { [IO.File]::Copy($base[$n % 40].FullName, "$own/IMG_$n.jpg") }
-                "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
-                foreach ($time in 'first', 'again') {
+                foreach ($time in 'first', 'again', 'half') {
+                    # A folder of its own, which Windows has no thumbnails of yet, or only of every other photo.
+                    $own = "$folder/$size $turn $place $($time -replace 'again', 'first')"
+                    if ($time -ne 'again') {
+                        New-Item -ItemType Directory $own | Out-Null
+                        foreach ($n in 1..300) { [IO.File]::Copy($base[$n % $base.Count].FullName, "$own/IMG_$n.jpg") }
+                    }
+                    if ($time -eq 'half') { foreach ($n in 1..300) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$n.jpg").FullName, 256) | Out-Null } } }
+                    $env:FILE_EXPLORER_TEST_HALF = if ($time -eq 'half') { 1 }
+                    "file-explorer settings 1`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`n" | Set-Content "$folder/photos.txt"
                     $file = "$PWD/out/turn.txt"
                     $p = Start-Process $programs[$name] "--bench `"$file`" --photos --settings `"$folder/photos.txt`"" -PassThru
-                    if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "$name did not finish" }
+                    if (-not $p.WaitForExit(150000)) { $p.Kill(); throw "$name did not finish" }
+                    $env:FILE_EXPLORER_TEST_HALF = $null
                     $text = Get-Content $file -Raw
                     $numbers = [ordered]@{
                         'a new screen, typical' = 'filled in ([\d.]+)'; 'a new screen, worst' = 'typical, ([\d.]+) ms worst\s+photos: scrolling'
@@ -59,11 +72,12 @@ if ($message -match '\[compare photos (\d+)') {
                         if ($text -notmatch $numbers[$what]) { throw "No '$what' in $text" }
                         $found["$time, $what|$name"] += , [double]$Matches[1]
                     }
+                    if ($time -ne 'first') { Remove-Item $own -Recurse -Force }
                 }
-                Remove-Item $own -Recurse -Force
             }
         }
-        $lines = foreach ($time in 'first', 'again') {
+        # With "half", a screen counts as filled when half of it is there, which is what was stored.
+        $lines = foreach ($time in 'first', 'again', 'half') {
             foreach ($what in $numbers.Keys) {
                 "$time, ${what}: " + (($names | ForEach-Object { "$_ $(Middle $found["$time, $what|$_"])" }) -join ', ')
             }

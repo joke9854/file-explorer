@@ -519,6 +519,19 @@ Thumbnails in 0.8.1, after a comparison with Glint. The person chose all three. 
 For all three: sharpness stays that of 0.5.1, the limit of 24 MB stays, nothing that is only online is opened, sticks can still be removed, the queues stay apart for each drive,
 and the memory of a helper is counted and goes when there is nothing to do.
 
+How 0.8.1 is built:
+
+- `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,
+  `win/settings.rs` the window with all its words, and `win/render/settings.rs` draws it. A row only names what it changes; `take` does it, and writes the file.
+- Text sizes are read from one place (`grid::text_size`); everything that depends on them is worked out from the height of a line.
+- **Frosted themes:** `win/wallpaper.rs` has the wallpaper read by a helper with few rights in 160 x 160 pixels, and `light.rs` keeps 16 x 10 colours of it, which are written into the settings file, so that the
+  next start has them at once. A picture of 96 x 64 is made from them once and only stretched when drawn. How bright it may be is limited so that text keeps a contrast of 4.5 on any wallpaper;
+  tests try the worst ones. Menus and the settings window are solid.
+- **Dimensions and lengths** (`win/measures.rs`) come from another helper of the same kind, one file at a time and at most 5 seconds each; it ends after 15 seconds without work. It also draws the first page of a
+  PDF as its thumbnail, only when no program is registered for that.
+- **Recent files** (`win/recent.rs`) are the newest 40 shortcuts that Windows keeps. Only files on drives of this PC are shown, 8 at most, and nothing is looked at while the choice is off, as at first.
+- **Stored thumbnails first:** four workers for each drive look into Windows' store, and at most three of them make what is missing (`stages.rs`).
+
 How 0.8.0 is built:
 
 - `theme.rs` has every colour, for dark, light and contrast themes, and tests that text can be read on each ground. `look.rs` asks Windows, again whenever Windows says that something changed.
@@ -542,7 +555,6 @@ How 0.8.0 is built:
   A `Flush` between the files and the bars changes nothing.
   To look at if the person notices it: what is made anew for each frame and kept until the graphics side is done with it, and whether the distance between slow frames follows the number of draw calls.
   `compare.ps1` counts such frames and the missed refreshes in both versions.
-- For the next version, with the fix for keys lost after Del: all four `[files]` jobs, and a test of typing while a visible progress window comes up. A letter, Enter or Space must not press "Cancel" there unseen.
 
 Agreed with the person on 24 December 2026, besides what the table says:
 

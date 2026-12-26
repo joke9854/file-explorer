@@ -51,18 +51,19 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, bottom line |
 | F10 | To the row of buttons; arrows move along it, Enter presses, Esc goes back to the files |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
+| Ctrl+, (comma), or the gear | Settings: arrows choose a page, Tab goes to the next row, Esc closes them |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
 | Ctrl+I or F12 | Show or hide speed, memory use and version |
 
-The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes.
+The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes. The settings have other choices.
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
 A search looks for parts of names, in any order, and does not care about capitals and accents. `*` and `?` stand for any text and any
 one character, and "quotes" keep words together. Hidden files are only searched while they are shown.
 Resting the mouse on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
-The app starts with the Home page, or with the tabs from last time if you choose that in the menu with three dots.
+The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own order or view.
 The window, view, sorting, size of the tiles, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
 
 ## For development

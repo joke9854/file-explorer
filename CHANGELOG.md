@@ -3,7 +3,27 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.1: settings, frosted themes, faster thumbnails
+
+- **Settings,** in a window of their own: the gear at the right end of the row of buttons, or Ctrl+, (comma). Everything works at once, without a button to confirm. Esc closes it.
+  - Look: the theme, which stays "Same as Windows" unless you change it, the accent colour, and seven sizes of text.
+  - Files: 2, 3 or 5 lines for a name, eleven sizes of the pictures in the grid, and hidden files.
+  - Order and view: how all folders are shown and sorted, and whether folders come first, last or mixed with the files.
+  - Start and Home: Home or the tabs from last time, which was in the menu with three dots before, and recent files on Home.
+  - Mouse and preview: how far one click of the wheel goes, and the preview at the side.
+- **A folder where you change the order or the view keeps its own.** All others follow the settings. The menu for sorting and the settings can take that back. The 500 folders
+  opened last are remembered.
+- **Two new themes,** Frosted dark and Frosted light. The colours of your wallpaper shine softly into the window from the top left. Text stays readable with any wallpaper.
+- **Recent files on Home,** if you turn them on. They come from the list that Windows keeps.
+- Hidden files look faded while they are shown.
+- The details of a file also tell the dimensions of a picture and the length of a video or sound, and the thumbnail of a video shows its length.
+- Thumbnails that Windows has already no longer wait for new ones that are still being made.
+- PDF files show their first page as a thumbnail, also when no program on the PC does that.
+- A key pressed right after Del is no longer lost while Windows starts to delete, except in the first hundredths of a second.
+
 ## 0.8.0 (c8e4a79): the new look
+
+Tried on the test PC and approved on 26 December 2026.
 
 - The whole window has the look that was chosen in the drafts, in dark and in light. It follows Windows in this, also in its accent colour, and
   changes at once when you change it there. The contrast themes of Windows work too.
