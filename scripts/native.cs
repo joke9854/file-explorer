@@ -26,6 +26,10 @@ public static class Thumbnail
         return pixels;
     }
 
+    // Must be this type: any other face of the same object has other functions in the same places, which crashes.
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItem { }
+
     [ComImport, Guid("091162a4-bc96-411f-aae8-c5122cd03363"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface ISharedBitmap { void GetSharedBitmap(out IntPtr bitmap); }
 
@@ -33,11 +37,11 @@ public static class Thumbnail
     interface IThumbnailCache
     {
         [PreserveSig]
-        int GetThumbnail([MarshalAs(UnmanagedType.IUnknown)] object item, uint size, uint how, out ISharedBitmap bitmap, out uint flags, IntPtr id);
+        int GetThumbnail(IShellItem item, uint size, uint how, out ISharedBitmap bitmap, out uint flags, IntPtr id);
     }
 
     [DllImport("shell32.dll", EntryPoint = "SHCreateItemFromParsingName", CharSet = CharSet.Unicode, PreserveSig = false)]
-    static extern void Item(string path, IntPtr nothing, [MarshalAs(UnmanagedType.LPStruct)] Guid id, [MarshalAs(UnmanagedType.IUnknown)] out object item);
+    static extern void Item(string path, IntPtr nothing, [MarshalAs(UnmanagedType.LPStruct)] Guid id, [MarshalAs(UnmanagedType.Interface)] out IShellItem item);
 
     [DllImport("gdi32.dll")]
     static extern int GetObjectW(IntPtr thing, int size, byte[] to);
@@ -50,8 +54,8 @@ public static class Thumbnail
     /// The points of a thumbnail, with its width and height in front. Nothing if Windows has not stored it, unless it may make it now.
     public static byte[] Points(string path, bool make)
     {
-        object item;
-        Item(path, IntPtr.Zero, new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), out item);
+        IShellItem item;
+        Item(path, IntPtr.Zero, typeof(IShellItem).GUID, out item);
         ISharedBitmap shared;
         uint flags;
         if (cache.GetThumbnail(item, 256, make ? 0u : 1u, out shared, out flags, IntPtr.Zero) < 0 || shared == null) return null;
