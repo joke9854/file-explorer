@@ -531,7 +531,8 @@ How 0.8.1 is built:
   Asked for by the hub on 26 December 2026 after the first pictures on real Windows, and **not yet in `DESIGN.md`, because the person has not been asked**: strong wallpapers are made paler and blurred until
   at most two neighbouring colours are left (dark with the wallpaper of the model stays exactly as it was). In the light one, bars are never more colourful than in the model and files about half as much; files
   are always the lightest, then the bars, then what is behind the tabs, whatever the wallpaper; the veil on the files is 83 instead of 80 %; and the lines beside the sidebar and below the toolbar are
-  1B3A4A at 13 % instead of white. Menus and the settings window are solid.
+  1B3A4A at 13 % instead of white. Below the veils every wallpaper now has nearly the same brightness: with that of the model the light theme became lighter by this (sidebar from 216 to 232 of 255), with
+  a nearly white one darker. Menus and the settings window are solid.
 - **Dimensions and lengths** (`win/measures.rs`) come from another helper of the same kind, one file at a time and at most 5 seconds each; it ends after 15 seconds without work. It also draws the first page of a
   PDF as its thumbnail, only when no program is registered for that.
 - **Recent files** (`win/recent.rs`) are the newest 40 shortcuts that Windows keeps. Only files on drives of this PC are shown, 8 at most, and nothing is looked at while the choice is off, as at first.
@@ -543,7 +544,8 @@ How 0.8.1 is built:
 - The trial before that, on a GitHub machine with 4 processors and photos of 12 megapixels: Windows' own process 32 a second, whether asked for 3 or 8 at a time; ours with two threads 57, with four 80,
   with eight 80. A reader of our own reached 98, but its pictures differ from those of Windows. About 40 such processes ended in the middle of their work left no damaged picture in the store.
 - **Typing while Windows' progress window comes up** pressed "Pause" there with Space. Keys that follow each other within half a second now stay out of that window during its first three seconds
-  (`typing.rs`), Esc only during the first one, since it is how one cancels. A key after a pause of half a second, and every key after a click in that window, works at once. After its end our window is brought to the front, because Windows does not always choose it.
+  (`typing.rs`), Esc only during the first one, since it is how one cancels. A key after a pause of half a second, and every key after a click in that window, works at once. **Known limit:** an Esc
+  that comes in the first second of the window, without a pause after other keys, is lost, and a second one works. After its end our window is brought to the front, because Windows does not always choose it.
 
 How 0.8.0 is built:
 
