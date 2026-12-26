@@ -7,6 +7,7 @@ function Open-On($folder, $size, $atOnce) {
     [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 }
 function New-Folder($name) { (New-Item -ItemType Directory "$root/$name").FullName }
+$settingsBefore = Get-Content $settings -Raw
 $said = [Collections.Generic.List[string]]::new()
 
 # Where no photos are, it is not needed.
@@ -144,4 +145,5 @@ $line
 Check ($there -gt 0 -and $gone -gt 0) 'some were stored before the end and some were not'
 Check ($worst.stored -eq 0 -and $worst.again -eq 0) 'what is stored is whole after the process was ended'
 Check ($worst.fresh -eq 0) 'and Windows makes the missing ones as always'
-Remove-Item $settings
+# What comes next goes on from here.
+$settingsBefore | Set-Content $settings -NoNewline
