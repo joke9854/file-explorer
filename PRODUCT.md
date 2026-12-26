@@ -35,7 +35,7 @@ so the clipboard, dragging, the Recycle Bin, right-click entries and keys are th
 - Being built (milestone 8): this design, settings, themes, sizes of icons and text, distance of the wheel, recent files as an option, the language of Windows, an installer.
 - Decided for the design: a toolbar that is always visible; dark and light, dark leading.
 - Designed, to be built after milestone 8: command search, renaming many files, folder sizes, colour tags.
-- Everything must be drawable with Direct2D: flat fills, rounded rectangles, lines, simple shadows, text. No blur behind the window or costly effects,
+- Everything must be drawable with Direct2D: flat fills, rounded rectangles, lines, simple shadows, text. No blur for each frame and no costly effects,
   since memory and speed come first. Fonts must be part of Windows 11.
 - Icons of files and folders come from Windows. Texts must have room for Italian, which is longer than English.
 - Undecided: the name of the program. "File explorer" is a working title.

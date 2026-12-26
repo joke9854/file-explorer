@@ -6,7 +6,7 @@ const D=(n,kids=[],o={})=>({id:++uid,n,dir:1,kids,when:o.when||'2026-12-20T18:04
 const F=(n,size,when,o={})=>({id:++uid,n,size,when,...o});
 const PC=D('This PC',[
  D('Desktop',[F('Lista della spesa.txt',412,'2026-12-22T19:10',{text:'latte\npane\ncaffè\npile AA\ncarta da regalo\n'}),D('Da sistemare',[F('Schermata senza titolo.png',310*KB,'2026-12-18T09:12',{art:'web',dim:'1920 × 1080'})]),F('Bolletta luce novembre-dicembre 2026.pdf',228*KB,'2026-12-19T10:40',{art:'pdf',dim:'3 pages'})]),
- D('Downloads',[F('file-explorer-0.6.0.zip',1.9*MB,'2026-12-23T18:22'),F('Modulo iscrizione palestra (compilabile).pdf',640*KB,'2026-12-21T12:05',{art:'pdf',dim:'4 pages'}),F('locandina_concerto_teatro_18-gennaio-2027_alta_risoluzione.png',5.4*MB,'2026-12-20T21:33',{art:'poster',dim:'2480 × 3508'}),D('Font',[F('OFL.txt',4*KB,'2026-12-02T10:00',{text:'SIL Open Font License 1.1\n'})])]),
+ D('Downloads',[F('file-explorer-0.6.0.zip',1.9*MB,'2026-12-23T18:22',{pack:[F('file-explorer.exe',4.6*MB,'2026-12-23T18:20'),F('README.txt',2*KB,'2026-12-23T18:20',{text:'File explorer 0.6.0\n'})]}),F('Modulo iscrizione palestra (compilabile).pdf',640*KB,'2026-12-21T12:05',{art:'pdf',dim:'4 pages'}),F('locandina_concerto_teatro_18-gennaio-2027_alta_risoluzione.png',5.4*MB,'2026-12-20T21:33',{art:'poster',dim:'2480 × 3508'}),D('Font',[F('OFL.txt',4*KB,'2026-12-02T10:00',{text:'SIL Open Font License 1.1\n'})])]),
  D('Documents',[D('Casa',[F('Contratto affitto, firmato.pdf',2.1*MB,'2026-05-02T09:00',{art:'pdf',dim:'12 pages'})]),D('Lavoro',[],{tag:['work'],when:'2026-12-22T17:45'}),F('Curriculum aggiornato a dicembre.pdf',310*KB,'2026-12-11T15:20',{art:'pdf',dim:'2 pages',tag:['work']}),F('Budget 2027, prima bozza.xlsx',52*KB,'2026-12-22T17:44',{tag:['work']})]),
  D('Pictures',[
   D('Vacanze 2026',[
@@ -37,7 +37,7 @@ const PC=D('This PC',[
  D('Backup (E:)',[D('Foto',[
    F('Lago di Braies, la mattina presto prima della folla.jpg',4.31*MB,'2026-08-15T06:51',{art:'lake',dim:'2400 × 1800'}),
    F('Napoli di notte dal balcone.jpg',3.77*MB,'2026-08-23T23:40',{art:'night',dim:'4000 × 3000'}),
-   D('Estate 2025',[F('Foto.zip',3.4*GB,'2025-09-10T10:00'),F('Tramonto dal faro, versione a colori caldi.jpg',5.87*MB,'2025-08-30T20:14',{art:'peaks',dim:'4000 × 3000'})],{when:'2025-09-10T10:00'})]),D('Nuova cartella',[])],{drive:'E',free:578*GB,total:931*GB}),
+   D('Estate 2025',[F('Foto.zip',3.4*GB,'2025-09-10T10:00',{pack:[F('Spiaggia al mattino.jpg',5.2*MB,'2025-08-27T08:10',{art:'lake',dim:'4000 × 3000'}),F('Video della vacanza.mp4',3.4*GB,'2025-08-31T19:00',{art:'peaks',dur:'48:20'})]}),F('Tramonto dal faro, versione a colori caldi.jpg',5.87*MB,'2025-08-30T20:14',{art:'peaks',dim:'4000 × 3000'})],{when:'2025-09-10T10:00'})]),D('Nuova cartella',[])],{drive:'E',free:578*GB,total:931*GB}),
 ]);
 (function link(p){for(const k of p.kids){k.up=p;if(k.dir)link(k)}})(PC);
 const find=(...p)=>p.reduce((a,n)=>a.kids.find(k=>k.n==n),PC);

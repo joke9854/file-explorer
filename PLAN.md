@@ -476,8 +476,8 @@ model that the person approved. Where the two differ, the model counts.
 | Version | What the person gets |
 |---|---|
 | **0.8.0: the new look** | The colours, sizes and shapes of `DESIGN.md` in dark and light, following Windows; the toolbar that is always visible; the status line with the numbers of folders and files; softer corners of pictures; details after 1 second; messages at the bottom right |
-| **0.8.1: settings** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme, bars under "What takes the most space" |
-| **0.8.2: language and extras** | Italian, following Windows; pictures that look out of a folder; the next picture ready in the preview |
+| **0.8.1: settings, frosted themes, faster thumbnails** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme with "Frosted dark" and "Frosted light", bars under "What takes the most space"; "Order and view" for all folders and for each; thumbnails, see below |
+| **0.8.2: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview |
 | **0.8.3: installer** | Installing and removing like other programs |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
@@ -492,6 +492,32 @@ It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 - **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
 - **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.2.
 - **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
+
+0.8.0 was tried on 26 December 2026 and approved: all 19 steps work. On the test PC 0 of 300 refreshes were missed in a long list at 75 Hz, the longest 14 ms, so the slow
+frames below are not looked for any further. Drawing a frame took 4.27 ms (0.7.4: 3.98) and memory 26.4 MB (26.8), graphics 59.9 MB (55.7), with about 1,000 photos kept. The start took 222 ms
+(0.7.4: 184), but each was started only once.
+
+What 0.8.1 is about, agreed on 26 December 2026. The person changed the model for it; `DESIGN.md` has it in words:
+
+- **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.2,
+  the page "Right-click menu", folder sizes and tags later. "Same as Windows" is the first choice for the theme and stays the default.
+- **Order and view for each folder:** what a folder has of its own is kept in the settings file, with a fixed limit, the ones not opened for longest go first.
+- **Frosted themes must not cost anything while scrolling.** No blur for each frame: the wallpaper becomes one very small, already blurred picture, made by a worker when the wallpaper, the screen
+  or the theme changes, and is only stretched when drawn. The wallpaper is a file like any other, so it is opened by the helper with few rights. Every frame is compared with that of the plain dark theme.
+- **What the design has and 0.8.0 had not:** dimensions of a picture and length of a video in the details, and the length on the thumbnail of a video.
+- **Hidden files** look faded while they are shown.
+- **The start** is compared with 0.7.4 once more, several times in turns.
+
+Thumbnails in 0.8.1, after a comparison with Glint. The person chose all three. Each is measured by itself against 0.8.0 before it stays:
+
+1. **What Windows has already comes first.** Workers that only look into its store (`WTS_INCACHEONLY`), and others that make what is missing, so that a slow new one never holds up a stored one.
+2. **New ones faster, and still outside of our program.** Now every new one goes through Windows' own process, which according to Glint makes about 50 a second however many ask, against 220 with 8 threads
+   that use Windows' own reader directly. That reader may run in a helper process of ours, only for the types that Windows itself can read (JPEG, PNG, GIF, TIFF, BMP) and only while it is the
+   one registered for them. It must be no less safe than now: a damaged file ends the helper at most, and the next one goes on. If it is not clearly faster on the same machine, it is left out.
+3. **The first page of a PDF,** when no program on the PC makes thumbnails for PDFs, drawn by Windows' own reader for PDFs in the helper with few rights, as in the preview.
+
+For all three: sharpness stays that of 0.5.1, the limit of 24 MB stays, nothing that is only online is opened, sticks can still be removed, the queues stay apart for each drive,
+and the memory of a helper is counted and goes when there is nothing to do.
 
 How 0.8.0 is built:
 
@@ -758,10 +784,11 @@ Never tested, by us or on the test PC as far as reported:
 
 ## After milestone 8
 
-Chosen by the person. The order is not fixed. "Glint" and "Cajonera" say whose way of doing it is worth a look first.
+Chosen by the person. Our own right-click menu comes first, the order of the others is not fixed. "Glint" and "Cajonera" say whose way of doing it is worth a look first.
 
 | What | How | Look at |
 |---|---|---|
+| **Our own right-click menu** | In the look of the program, with compressing, extracting, sharing, and in Settings the choice of which programs are shown directly. The entries of other programs still have to run as they do now | The model, Glint |
 | **Command search** | Every command with its key, and folders | |
 | **Several operations at the same time** | Probably a separate process for each, see 0.7.1. A list of what is being done and what waits, with pause, resume, cancel, speed and time left | Glint's copy queue |
 | **Renaming many files** | Names now and afterwards side by side while typing, clashes marked before anything happens, numbers and dates, and "type one new name and the rest follow". All or nothing, and one undo for all of it | Glint |

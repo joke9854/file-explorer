@@ -54,7 +54,8 @@ Where this text and the model differ, the model counts. All sizes are in 1/96 in
 
 Windows 11's own explorer, finished. Every familiar part is where Windows has it; what is ours is that file names are whole. Dark leads, since the
 program is mostly used in the evening; light has the same structure and is equally complete. Everything is flat fills, lines, rounded rectangles, text
-and one simple shadow, so it costs almost nothing to draw. There is no blur, no see-through window and no gradient.
+and one simple shadow, so it costs almost nothing to draw. Two more themes, "Frosted dark" and "Frosted light", take their light from the wallpaper. They can be chosen in Settings;
+the plain dark and light ones stay the default, and have no blur, nothing see-through and no gradient.
 
 ## Colors
 
@@ -87,11 +88,39 @@ The files lie on the darkest surface, so that pictures stand out. The bars aroun
 - **Accent means something can be acted on or is chosen.** It is never decoration.
 - **Tags:** Work 4F9FD8, Trips E2A33A, Keep 5FB878, To send C77BD0. A dot never stands alone where there is room for the name.
 
+### Frosted dark
+
+The person asked for it on 26 December 2026, with Glint's demo as the example. It is **not** a see-through window: the window is plain carbon, and the wallpaper only gives it light.
+
+| Name | For | Colour |
+|---|---|---|
+| window | behind everything: tabs, path row, toolbar, sidebar, status line | 111313 |
+| light | the wallpaper, blurred until only its colours are left, more saturated, at 36 %. Fullest at the top left, gone at about 60 % of the height | from the wallpaper |
+| sheet | the files and the preview, one surface with a line at its top and left and a corner of 10 at the top left | F5F5FF at 4 % |
+| field, its line | path, search, input | F5F5FF at 8 %, 9 % |
+| hover; on; pressed; active tab | veils, so that the light runs on below them | F5F5FF at 6; 11; 14; 11 % |
+| menu, its line | everything that floats; nearly solid | 232427, F5F5FF at 13 % |
+| line, line2 | borders; separators | F5F5FF at 8 %, 20 % |
+| text, dim, faint, off | as in dark | F7F7F8, B9B9BE, 94949B, 73737A |
+| selected, its line | in the active pane | accent at 22 %, 45 % |
+
+Buttons, fields and tabs have corners of 7. Bars, sidebar and tabs have no surface and no line of their own. A view on the sheet has none either: a patch on it would cut the light off.
+
+### Frosted light
+
+The wallpaper lies evenly blurred and bright behind the whole window, with white veils of 44 to 80 % on it. Its values are in `style.css` under `.glass`.
+
+### Both
+
+- **Text must be readable on any wallpaper.** The light is limited by how bright the wallpaper is, worked out from its own colours, not from the one in the model.
+- **The picture in the model is only an example** (`wallpaper.webp`, drawn for this). The program takes the wallpaper of Windows. Without one, or with a plain colour, that colour is the light.
+- With a contrast theme of Windows neither is used.
+
 ## Typography
 
 Segoe UI in two sizes: 12 for files and facts, 13 for anything pressed or typed in. 14 semibold for the title in the preview and for groups. 18 for
 a question in a window, 18 for the title of a page in Settings. Semibold marks rank; there are no capitals for effect. Numbers have equal widths.
-"Text size" in Settings adds 1 or 2 to both sizes, and the sidebar grows 16 for each.
+"Text size" in Settings has seven steps: 11, 12 (normal), 12.5, 13, 13.5, 14 and 15 for files; what is pressed is always 1 larger, and the sidebar grows 16 for each whole step.
 
 ## Layout
 
@@ -141,15 +170,23 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   Files. With animations turned off in Windows they appear at once.
 - **Folders that open while dragging:** a panel with only the subfolders, 8 beside the folder (4 between panels), like a menu. The folder that gets the files has the
   accent; the words at the mouse name it. Panels stay where they opened and never cover the name they belong to.
-- **Settings:** a window of its own, 740 by 520, with four pages: Look, Files, Start and Home, Mouse and preview. It stays in front of the main window, which
+- **Settings:** a window of its own, 740 by 520, with six pages: Look, Files, Order and view, Start and Home, Right-click menu, Mouse and preview. A page or a row is only there once what it is about works. It stays in front of the main window, which
   goes on working. Changes show at once; there is no OK button. Only one can be open; Esc closes it. In the program it is a real window of Windows that can
   also be moved outside the main one.
 - **Counts at the bottom left:** a folder with its number, a sheet with its number, then what is selected and its size. Hidden files and folders are not counted, nor hinted at,
   unless they are shown (the person asked for that); the same goes for "Contains". Only a kind chosen in a search gives "2/3": 2 of the 3 found. The tip says
   it in words.
+- **Order and view:** the page in Settings has what applies to every folder: grid or list, order, direction, groups, and folders first, mixed or last. A folder where the
+  person changes one of these keeps its own. "Use the order and view from settings" in the sort menu gives that up for one folder, "Reset all" in Settings for all, with undo.
+  A search looks like the folder it searches.
+- **Groups:** a heading over the files that belong together, by name, date, type, size or tag, with their number. A click folds a group; the menu of the button "Group" folds or opens all.
+- **Hidden files,** while they are shown: picture at 50 %, name in the dim colour, so that they are never taken for ordinary ones.
+- **Sizes of the grid:** 48, 60, 72, 84, 96, 112, 128, 152, 176, 216 and 256.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Menus:** icon, words, key at the right. Our own entries first, then "From other programs".
+- **Right-click menu:** cut, copy, rename, share and delete as icons at the top. "Compress to" has ZIP, 7z and TAR, and "More options" with name and strength; on an archive it is "Extract",
+  here, to a folder of its own, or elsewhere. "Share with" has what Windows offers. The page in Settings says which programs are shown directly and in which order; the others are under "More programs".
 - **Command search (Ctrl+Shift+P):** every command with its key, and folders. What cannot be used now stays in the list and says why.
 - **Renaming many files:** rules at the left, "Now" and "Afterwards" at the right, the changed part marked. The button gives the number, and is off as long as
   one name does not work. One undo takes all of it back.
@@ -177,8 +214,9 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 | Step | Parts |
 |---|---|
 | Milestone 7 | Behaviour only: selection, renaming, deleting, undo, dragging, folders that open while dragging. Windows shows its own questions, progress and right-click menu for now |
-| Milestone 8 | This look in dark and light: colours, toolbar, status line, menus of our own buttons, states, Settings, recent files, details under the mouse, pictures looking out of folders |
-| After that | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress with a list of what is being done; our own right-click menu; much later a photo timeline |
+| Milestone 8 | This look in dark, light and frosted: colours, toolbar, status line, menus of our own buttons, states, Settings with order and view for each folder, groups, recent files, details under the mouse, pictures looking out of folders |
+| After that, first | Our own right-click menu, with compressing, extracting, sharing and the choice of programs |
+| Later | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress with a list of what is being done; much later a photo timeline |
 
 Different from 0.6.0: a second row for the toolbar and a status line (together 62 more in height), Windows' greys and accent instead of the present blue greys, the
 sidebar 8 wider, the preview 10 wider. Scrolling, the order of search results and what Home shows stay as they are.
