@@ -85,6 +85,12 @@ impl Link {
 fn run(id: u64, post: &Post, state: &Arc<Mutex<State>>, asks: Receiver<Ask>) -> Option<()> {
     let mut child = Command::new(std::env::current_exe().ok()?)
         .arg(HELPER)
+        // Only for whoever looks at the list of processes, tests included.
+        .arg(match id >> 62 {
+            0 => "for-preview",
+            1 => "for-details",
+            _ => "for-wallpaper",
+        })
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

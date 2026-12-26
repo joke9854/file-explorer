@@ -1165,7 +1165,7 @@ Copy-Item "$pane/password.pdf" "$root/first"
 Bench 'bench-first-pdf' "$root/first" "--preview --settings `"$root/pane.txt`""
 Check ((Get-Content out/bench-first-pdf.txt -Raw) -notmatch 'nothing shown') 'the pane was open while it was measured'
 function InPane($colour, $seconds = 10) { Seen $colour $seconds 706 }
-function Helpers { @(Others 'preview-helper').Count }
+function Helpers { @(Others 'for-preview').Count }
 # Whether another program could rename, replace or delete it: nobody may have it open.
 function Free($file, $what) {
     foreach ($i in 1..40) {
@@ -1205,7 +1205,7 @@ Pick 'photo'
 Send '%p'
 Check ((InPane $left) -and (InPane $right)) 'a photo in the preview pane'
 Shot 'pane-photo'
-$helper = Get-Process -Id @(Others 'preview-helper')[0].ProcessId
+$helper = Get-Process -Id @(Others 'for-preview')[0].ProcessId
 Check ($helper -and [Rights]::Of($helper.Handle) -eq 0x1000 -and [Rights]::Of($app.Handle) -ge 0x2000) 'the helper may not change files'
 Free "$pane/photo.jpg" 'the photo in the pane is not held on to'
 Pick 'upright'
@@ -1351,7 +1351,7 @@ Start-Sleep 1
 Check ((Helpers) -eq 0) 'closing the pane ends the helper'
 Send '%p'
 Check (InPane $left) 'opening it again starts another'
-Others 'preview-helper' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+Others 'for-preview' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Pick 'upright'
 Check (InPane (210, 120, 20)) 'a helper that was ended is replaced'
 Send '%p'
@@ -1487,6 +1487,7 @@ Send '{ESC}'
 Send '{F10}'
 Send '{END}'
 Shot 'look-focus-last'
+Send '{LEFT}'
 Send '{ENTER}'
 Start-Sleep 1
 Shot 'look-preview'
@@ -1532,7 +1533,7 @@ foreach ($n in 'video', 'photo.jpg') {
 }
 Free "$pane/video.mp4" 'a video whose length was read is not held on to'
 Start-Sleep 16
-Check ((Helpers) -eq 0) 'the helper that reads lengths ends when there is nothing to do'
+Check (@(Others 'for-details').Count -eq 0) 'the helper that reads lengths ends when there is nothing to do'
 Stop-App 'after lengths'
 $paneNow = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 if (Compare-Object ($paneBefore -notmatch '^little') $paneNow) { throw 'The files whose lengths were read were changed' }
