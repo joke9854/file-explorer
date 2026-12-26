@@ -20,7 +20,9 @@ $ways = @('windows', 3), @('windows', 8), @('inside', 2), @('inside', 4), @('ins
 $lines = [Collections.Generic.List[string]]::new()
 # The first one only warms up.
 Fill 'warm' 20
-& $trial make windows 3 "$root/warm"
+$warm = & $trial make windows 3 "$root/warm"
+$warm
+if ($warm[0] -notmatch " 0 failed") { throw "Windows makes none" }
 Remove-Item "$root/warm" -Recurse
 foreach ($turn in 0..2) {
     foreach ($k in 0..($ways.Count - 1)) {

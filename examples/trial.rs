@@ -19,7 +19,7 @@ mod trial {
     type Pixels = (u32, u32, Vec<u8>);
 
     fn files(folder: &str) -> Vec<PathBuf> {
-        let mut all: Vec<_> = std::fs::read_dir(folder)
+        let mut all: Vec<_> = std::fs::read_dir(folder.replace('/', "\\"))
             .unwrap()
             .map(|e| e.unwrap().path())
             .collect();
@@ -172,7 +172,11 @@ mod trial {
         let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
         let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
         let ok = unsafe { K32GetProcessMemoryInfo(p, (&raw mut m).cast(), size) };
-        if ok.as_bool() { m.PrivateUsage as u64 } else { 0 }
+        if ok.as_bool() {
+            m.PrivateUsage as u64
+        } else {
+            0
+        }
     }
 
     fn rights(p: HANDLE) -> String {
@@ -204,7 +208,10 @@ mod trial {
         let all = files(folder);
         let (next, failed) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let (done, screen) = (AtomicUsize::new(0), AtomicU64::new(0));
-        let (over, peak) = (AtomicBool::new(false), (AtomicU64::new(0), AtomicU64::new(0)));
+        let (over, peak) = (
+            AtomicBool::new(false),
+            (AtomicU64::new(0), AtomicU64::new(0)),
+        );
         let seen = std::sync::Mutex::new(BTreeMap::new());
         let before: u64 = hosts().iter().map(|h| memory(h.1.0)).sum();
         let started = Instant::now();
@@ -215,10 +222,14 @@ mod trial {
                     while !over.load(SeqCst) {
                         let hosts = hosts();
                         let sum: u64 = hosts.iter().map(|h| memory(h.1.0)).sum();
-                        peak.0.fetch_max(memory(unsafe { GetCurrentProcess() }), SeqCst);
+                        peak.0
+                            .fetch_max(memory(unsafe { GetCurrentProcess() }), SeqCst);
                         peak.1.fetch_max(sum, SeqCst);
                         for h in &hosts {
-                            seen.lock().unwrap().entry(h.0).or_insert_with(|| rights(h.1.0));
+                            seen.lock()
+                                .unwrap()
+                                .entry(h.0)
+                                .or_insert_with(|| rights(h.1.0));
                         }
                         std::thread::sleep(Duration::from_millis(25));
                     }
@@ -302,7 +313,10 @@ mod trial {
                 let good = &base[k];
                 if (good.0, good.1) != (found.0, found.1) {
                     sizes += 1;
-                    println!("  size {}x{} instead of {}x{}", found.0, found.1, good.0, good.1);
+                    println!(
+                        "  size {}x{} instead of {}x{}",
+                        found.0, found.1, good.0, good.1
+                    );
                     continue;
                 }
                 for (i, (a, b)) in good.2.iter().zip(&found.2).enumerate() {
