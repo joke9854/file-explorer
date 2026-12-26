@@ -523,6 +523,7 @@ How 0.8.1 is built:
 
 - `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,
   `win/settings.rs` the window with all its words, and `win/render/settings.rs` draws it. A row only names what it changes; `take` does it, and writes the file.
+  Tried with words 40% longer in the usual text size. For Italian in 0.8.2, look at the five themes and the seven text sizes in the largest text: their words just fit in English.
 - Text sizes are read from one place (`grid::text_size`); everything that depends on them is worked out from the height of a line.
 - **Frosted themes:** `win/wallpaper.rs` has the wallpaper read by a helper with few rights in 160 x 160 pixels, and `light.rs` keeps 16 x 10 colours of it, which are written into the settings file, so that the
   next start has them at once. A picture of 96 x 64 is made from them once and only stretched when drawn. How bright it may be is limited so that text keeps a contrast of 4.5 on any wallpaper;

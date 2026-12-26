@@ -114,7 +114,8 @@ pub struct Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placed {
     pub all: Rect,
-    pub title: Rect,
+    /// The name, on more than one line if need be.
+    pub title: Vec<(String, Rect)>,
     pub text: Vec<(String, Rect)>,
     pub control: Rect,
     /// Of choices that can be seen.
@@ -284,8 +285,10 @@ impl Window {
             let wide = row.control.wide();
             let room = if wide { w } else { w - cw - BESIDE };
             let title_height = (bar_text() + 5.0).round();
+            let title = lines(&row.title, room, m.bar);
+            let below_title = title.len() as f32 * title_height;
             let text = lines(&row.text, room.min(WIDEST + 30.0 * grown()), m.small);
-            let words = title_height + text.len() as f32 * line_height();
+            let words = below_title + text.len() as f32 * line_height();
             let inner = if wide {
                 words + BELOW + ch
             } else {
@@ -324,10 +327,17 @@ impl Window {
             };
             self.placed.push(Placed {
                 all: rect(x, y, w, h),
-                title: rect(x, top, room, title_height),
+                title: (title.into_iter().enumerate())
+                    .map(|(i, l)| {
+                        (
+                            l,
+                            rect(x, top + i as f32 * title_height, room, title_height),
+                        )
+                    })
+                    .collect(),
                 text: (text.into_iter().enumerate())
                     .map(|(i, l)| {
-                        let below = top + title_height + i as f32 * line_height();
+                        let below = top + below_title + i as f32 * line_height();
                         (l, rect(x, below, room, line_height()))
                     })
                     .collect(),
@@ -564,7 +574,7 @@ mod tests {
     fn row(what: What, control: Control) -> Row {
         Row {
             what,
-            title: "Theme".into(),
+            title: "What happens when the program starts".into(),
             text: "“Same as Windows” changes between dark and light together with Windows.".into(),
             control,
         }
@@ -628,7 +638,11 @@ mod tests {
                 let control = p.control;
                 assert!(control.y >= p.all.y && control.y + control.h <= end);
                 assert!(control.x + control.w <= p.all.x + p.all.w + 0.5);
-                for (_, line) in &p.text {
+                for (words, line) in &p.title {
+                    assert!(words.chars().count() as f32 * letter <= line.w);
+                    assert!(line.y >= p.all.y && line.y + line.h <= end);
+                }
+                for (_, line) in p.title.iter().chain(&p.text) {
                     let beside = line.x + line.w <= control.x;
                     assert!(beside || line.y + line.h <= control.y);
                 }

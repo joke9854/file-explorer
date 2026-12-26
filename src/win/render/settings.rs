@@ -141,7 +141,9 @@ impl Renderer {
                 },
                 t.line,
             );
-            self.text(&row.title, &self.fonts.bar, w.seen(p.title), t.text);
+            for (line, r) in &p.title {
+                self.text(line, &self.fonts.bar, w.seen(*r), t.text);
+            }
             for (line, r) in &p.text {
                 self.text(line, &self.fonts.cells, w.seen(*r), t.dim);
             }
