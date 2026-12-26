@@ -82,6 +82,8 @@ struct Queue {
     workers: usize,
     /// How many of them make a thumbnail that Windows did not have.
     making: usize,
+    /// Whether the page moves. Then only one of them does, because all processors are needed to draw.
+    moving: bool,
     /// The thumbnails that Windows does not have yet.
     missing: HashMap<Thumb, Stamp>,
 }
@@ -91,7 +93,8 @@ impl Queue {
     fn next(&mut self) -> Option<(Want, bool)> {
         let known =
             |w: &Want| matches!(w, Want::Thumb(t, stamp, _) if self.missing.get(t) == Some(stamp));
-        let i = stages::next(&self.wants, known, self.making < thumb_makers())?;
+        let most = if self.moving { 1 } else { thumb_makers() };
+        let i = stages::next(&self.wants, known, self.making < most)?;
         let make = known(&self.wants[i]);
         let want = self.wants.remove(i);
         self.making += make as usize;
@@ -178,7 +181,7 @@ impl Loader {
     pub fn let_go(&mut self, volume: String) {
         let until = Instant::now() + Duration::from_millis(500);
         for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
-            lane.want(Vec::new(), &self.post);
+            lane.want(Vec::new(), false, &self.post);
             wait_for(&lane.shared, until);
         }
         self.held = Some((volume, Instant::now()));
@@ -189,7 +192,7 @@ impl Loader {
     pub fn pause(&mut self, volume: String) -> impl FnOnce() + Send + use<> {
         let mut busy = Vec::new();
         for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
-            lane.want(Vec::new(), &self.post);
+            lane.want(Vec::new(), false, &self.post);
             busy.push(lane.shared.clone());
         }
         self.held = Some((volume, Instant::now()));
@@ -207,7 +210,8 @@ impl Loader {
     }
 
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
-    pub fn want(&mut self, wants: Vec<Want>) {
+    /// While the page moves, only one new thumbnail is made at a time.
+    pub fn want(&mut self, wants: Vec<Want>, moving: bool) {
         self.held.take_if(|held| held.1.elapsed() > HOLD);
         let mut sorted: HashMap<Name, Vec<Want>> = HashMap::new();
         for want in wants.into_iter().rev() {
@@ -217,7 +221,7 @@ impl Loader {
             }
         }
         for (name, lane) in &mut self.lanes {
-            lane.want(sorted.remove(name).unwrap_or_default(), &self.post);
+            lane.want(sorted.remove(name).unwrap_or_default(), moving, &self.post);
         }
         for (name, wants) in sorted {
             // One more, so that thumbnails Windows has already never wait for new ones.
@@ -230,7 +234,7 @@ impl Loader {
             self.lanes
                 .entry(name)
                 .or_insert(new)
-                .want(wants, &self.post);
+                .want(wants, moving, &self.post);
         }
     }
 }
@@ -246,7 +250,7 @@ impl Want {
 }
 
 impl Lane {
-    fn want(&mut self, wants: Vec<Want>, post: &Post) {
+    fn want(&mut self, wants: Vec<Want>, moving: bool, post: &Post) {
         let idle = wants.is_empty();
         if idle && self.idle {
             return;
@@ -255,6 +259,7 @@ impl Lane {
         let (queue, more) = &*self.shared;
         let mut q = queue.lock().unwrap();
         q.wants = wants;
+        q.moving = moving;
         let Queue {
             wants, busy, still, ..
         } = &mut *q;

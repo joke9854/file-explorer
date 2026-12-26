@@ -271,6 +271,8 @@ struct App {
     hwnd: HWND,
     renderer: Option<Renderer>,
     tabs: Tabs<Tab>,
+    /// How far each pane was scrolled when it was drawn last.
+    scrolled: Vec<f64>,
     tabs_scroll: f32,
     /// Whether the window has no room for the sidebar. Home then shows the way to This PC.
     narrow: bool,
@@ -602,6 +604,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             renderer: None,
             tabs: restore(&session, start),
             tabs_scroll: 0.0,
+            scrolled: Vec::new(),
             narrow: false,
             scrolling: false,
             tab_drag: None,
@@ -3324,7 +3327,10 @@ impl App {
         let unmeasured = std::mem::take(&mut renderer.unmeasured);
         let covers = std::mem::take(&mut renderer.covers);
         if let Some(loader) = &mut self.loader {
-            loader.want(wants);
+            let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
+            let moving = at.len() == self.scrolled.len() && at != self.scrolled;
+            self.scrolled = at;
+            loader.want(wants, moving);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();
