@@ -52,6 +52,24 @@ pub fn open(
     }
 }
 
+/// The size of a picture as it is seen, from the first few parts of the file.
+pub fn size(path: &Path) -> std::result::Result<(u32, u32), Why> {
+    let stream = files::open(path)?;
+    let look = || unsafe {
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let how = WICDecodeMetadataCacheOnDemand;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), how)?;
+        let frame = decoder.GetFrame(0)?;
+        let size = size_of(&frame)?;
+        Ok(match picture::is_on_its_side(orientation(&frame)) {
+            true => (size.1, size.0),
+            false => size,
+        })
+    };
+    look().map_err(|_: windows::core::Error| Why::Unknown)
+}
+
 fn read(
     stream: &IStream,
     room: (u32, u32),

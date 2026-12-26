@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::io::{BufReader, Stdout};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 
 use windows::Win32::Foundation::HANDLE;
@@ -87,6 +87,7 @@ pub fn run() {
     let (worker, tells) = (shared.clone(), out.clone());
     std::thread::spawn(move || work(&worker, &tells));
     let mut player: Option<Sender<Input>> = None;
+    let mut measurer: Option<Sender<Ask>> = None;
     let mut from = BufReader::new(std::io::stdin());
     while let Ok(ask) = Ask::receive(&mut from) {
         match &ask {
@@ -110,6 +111,15 @@ pub fn run() {
                     work.width = *width;
                     shared.more.notify_one();
                 }
+            }
+            Ask::Measure { .. } => {
+                let measurer = measurer.get_or_insert_with(|| {
+                    let (sender, asks) = channel();
+                    let tells = out.clone();
+                    std::thread::spawn(move || measure(asks, &tells));
+                    sender
+                });
+                let _ = measurer.send(ask);
             }
             Ask::Stop => {
                 shared.wanted.store(0, Ordering::Relaxed);
@@ -180,6 +190,32 @@ impl Shared {
 
     fn wants(&self, ticket: u64) -> bool {
         self.wanted.load(Ordering::Relaxed) == ticket
+    }
+}
+
+/// Looks at files that are not shown in the pane, one after the other.
+fn measure(asks: Receiver<Ask>, out: &Out) {
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    for ask in asks {
+        if let Ask::Measure {
+            ticket,
+            picture,
+            path,
+        } = ask
+        {
+            let path = to_path(&path);
+            let found = if picture {
+                images::size(&path).map(|size| (size, 0.0))
+            } else {
+                player::facts(&path)
+            };
+            let (size, seconds) = found.unwrap_or_default();
+            out.tell(Tell::Measured {
+                ticket,
+                size,
+                seconds: if seconds.is_finite() { seconds } else { 0.0 },
+            });
+        }
     }
 }
 

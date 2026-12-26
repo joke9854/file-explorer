@@ -1118,6 +1118,7 @@ impl App {
 
     /// Someone wants to take out this drive.
     pub fn preview_let_go(&mut self, volume: String) {
+        self.measure_let_go();
         let subject = self.preview.subject.as_ref();
         if subject.is_some_and(|s| listing::volume(&s.path) == volume) {
             // Ending the helper closes its files at once.

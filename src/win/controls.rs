@@ -9,6 +9,7 @@ use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use super::measures::Which;
 use super::pane::{self, Pane};
 use super::render::{self, Hit, On, StatusScene, TabIcon, TipScene};
 use super::{App, Tab, held, look, system};
@@ -18,6 +19,7 @@ use file_explorer::format;
 use file_explorer::grid::Rect;
 use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
+use file_explorer::preview;
 use file_explorer::sidebar::Spot;
 use file_explorer::tabs::{Part, Strip};
 use file_explorer::theme::Look;
@@ -1059,11 +1061,22 @@ impl App {
         Some((text.into(), key))
     }
 
-    /// What is known about an item without asking anyone.
+    /// What is known about an item. Whatever takes longer to find out comes a moment later.
     fn card(&mut self, p: usize, i: usize, at: (f32, f32)) -> Option<Card> {
         let item = self.tabs.now.panes[p].item(i);
-        let folder = item.filter(|(kind, _)| !kind.is_file() && *kind != Kind::Drive);
+        let folder = item
+            .clone()
+            .filter(|(kind, _)| !kind.is_file() && *kind != Kind::Drive);
         let contains = folder.and_then(|(_, path)| self.count(&path));
+        let file = item.filter(|(kind, _)| kind.is_file());
+        let measured = file.and_then(|(_, path)| {
+            let facts = self.tabs.now.panes[p].view.items.facts(i);
+            self.measured(Which {
+                path,
+                modified: facts.modified,
+                size: facts.size,
+            })
+        });
         let pane = &self.tabs.now.panes[p];
         let view = &pane.view;
         let facts = view.items.facts(i);
@@ -1071,6 +1084,14 @@ impl App {
         let mut out = Vec::new();
         if let Some(kind) = render::known_type(view, i) {
             out.push(("Type", String::from_utf16_lossy(&kind)));
+        }
+        if let Some(m) = measured {
+            if m.size.0 > 0 {
+                out.push(("Dimensions", format!("{} × {}", m.size.0, m.size.1)));
+            }
+            if m.seconds > 0.0 {
+                out.push(("Length", preview::clock(m.seconds)));
+            }
         }
         match facts.kind {
             Kind::File => out.push(("Size", format::bytes(facts.size))),

@@ -27,6 +27,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 use super::clipboard::Cut;
 use super::dragging::HeldScene;
 use super::icons::{Icon, Picture, Want, What};
+use super::measures::{Measures, Which};
 use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
 use file_explorer::bar::{self, Tool};
@@ -40,6 +41,7 @@ use file_explorer::light::{self, Light};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
+use file_explorer::preview as previews;
 use file_explorer::query::Query;
 use file_explorer::sidebar::{Drive, Sidebar, Spot};
 use file_explorer::sort;
@@ -194,6 +196,7 @@ pub struct Scene<'a> {
     pub appeared: [f32; 2],
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
+    pub measures: &'a Measures,
 }
 
 pub struct PaneScene<'a> {
@@ -287,6 +290,7 @@ struct Prepared {
     own_icon: Option<What>,
     /// It was cut, so it looks as if it was half gone.
     cut: bool,
+    hidden: bool,
     /// The other columns, in the list only. The type may still be missing.
     date: Option<IDWriteTextLayout>,
     kind: Option<IDWriteTextLayout>,
@@ -454,6 +458,8 @@ pub struct Renderer {
     pub missing: (usize, usize),
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
+    /// The videos whose length it did not know.
+    pub unmeasured: Vec<Which>,
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
@@ -603,6 +609,7 @@ impl Renderer {
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
                 wants: Vec::new(),
+                unmeasured: Vec::new(),
                 took: [0.0; 3],
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 2],
@@ -1151,6 +1158,7 @@ impl Renderer {
                 }
                 _ => false,
             },
+            hidden: facts.hidden,
             date: None,
             kind: None,
             size: None,
@@ -1313,6 +1321,7 @@ impl Renderer {
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.missing = (0, 0);
+            self.unmeasured.clear();
             self.named = None;
             let mut items = Ok(());
             for p in 0..scene.panes.len() {
@@ -1733,8 +1742,47 @@ impl Renderer {
         }
     }
 
+    /// How long a video is, on its thumbnail, if that is large enough.
+    fn length(&mut self, scene: &Scene, pane: &PaneScene, i: usize, picture: Rect) {
+        const LEAST: f32 = 64.0;
+        let items = &pane.view.items;
+        if picture.w < LEAST || previews::kind(items.name(i)) != previews::Kind::Video {
+            return;
+        }
+        let name = PathBuf::from(listing::os_string(&items.path(i)));
+        let facts = items.facts(i);
+        let which = Which {
+            path: match &pane.shown.1 {
+                Location::Folder(folder) => folder.join(name),
+                _ => name,
+            },
+            modified: facts.modified,
+            size: facts.size,
+        };
+        let Some(known) = scene.measures.get(&which) else {
+            return self.unmeasured.push(which);
+        };
+        if known.seconds <= 0.0 {
+            return;
+        }
+        let text = previews::clock(known.seconds);
+        let w = self.text_width_in(&text, &self.fonts.cells).ceil() + 9.0;
+        let h = line_height();
+        let r = Rect {
+            x: self.snap(picture.x + picture.w - w - 6.0),
+            y: self.snap(picture.y + picture.h - h - 6.0),
+            w,
+            h,
+        };
+        // The same on every picture, and in every theme.
+        self.round(r, 3.0, theme::veil(0, 80));
+        let r = Rect { x: r.x + 4.0, ..r };
+        self.text(&text, &self.fonts.cells, r, 0xFFFFFF);
+    }
+
     /// Icon and columns of one item; the name goes at the returned place.
-    fn item(&mut self, p: usize, pane: &PaneScene, i: usize, r: Rect) -> (f32, f32) {
+    fn item(&mut self, scene: &Scene, p: usize, i: usize, r: Rect) -> (f32, f32) {
+        let pane = &scene.panes[p];
         let grid = &pane.view.grid;
         if grid.cards {
             return self.home_card(p, pane, i, r);
@@ -1743,7 +1791,11 @@ impl Renderer {
         let prepared = &self.texts[p].items[&i];
         let mut what = prepared.icon.clone();
         let own_icon = prepared.own_icon.clone();
-        let seen = if prepared.cut { 0.45 } else { 1.0 };
+        let seen = match (prepared.cut, prepared.hidden) {
+            (true, _) => 0.45,
+            (_, true) => 0.5,
+            _ => 1.0,
+        };
         let (x, y, size) = if list {
             (
                 r.x + frame::CELL_PAD + (frame::ICON_BOX - SMALL_ICON) / 2.0,
@@ -1768,6 +1820,7 @@ impl Renderer {
             Some(at) => {
                 let marked = pane.active && pane.view.is_selected(i);
                 self.picture_edge(at, 6.0, marked);
+                self.length(scene, pane, i, at);
             }
             None => self.icon_seen(Some(&pane.shown.1), &what, (x, y), size, seen),
         }
@@ -2239,14 +2292,18 @@ impl Renderer {
                 continue;
             }
             let hot = pane.hover.and_then(On::item) == Some(i);
-            let mut rgb = t.text;
+            let mut rgb = match self.texts[p].items[&i].hidden {
+                true => t.dim,
+                false => t.text,
+            };
             if selected {
                 rgb = self.mark(pane, r, round, hot);
             } else if hot {
-                rgb = self.hovered(r, round);
+                let on_it = self.hovered(r, round);
+                rgb = if rgb == t.text { on_it } else { rgb };
             }
             self.keys_at(pane, i, r, round);
-            let (x, y) = self.item(p, pane, i, r);
+            let (x, y) = self.item(scene, p, i, r);
             let name = &self.texts[p].items[&i].name;
             if !renaming {
                 self.layout(&name.layout, x, y, rgb);
@@ -2282,7 +2339,7 @@ impl Renderer {
             self.round(r, round, t.solid);
             let rgb = self.mark(pane, r, round, false);
             self.keys_at(pane, i, r, round);
-            let (x, y) = self.item(p, pane, i, r);
+            let (x, y) = self.item(scene, p, i, r);
             if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, rgb);
                 self.draw_marks(full, x, y, true);

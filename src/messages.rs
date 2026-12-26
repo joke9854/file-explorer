@@ -28,6 +28,13 @@ pub enum Ask {
         ticket: u64,
         path: Vec<u16>,
     },
+    /// The size and length of a file that is not shown in the pane. These are answered one after the other.
+    Measure {
+        ticket: u64,
+        /// Whether it is a picture, and not a video or sound.
+        picture: bool,
+        path: Vec<u16>,
+    },
     Document {
         ticket: u64,
         path: Vec<u16>,
@@ -88,6 +95,12 @@ pub enum Tell {
     },
     /// Zero for whatever is not known.
     Facts {
+        ticket: u64,
+        size: (u32, u32),
+        seconds: f64,
+    },
+    /// The answer to `Measure`. Zero for whatever is not known.
+    Measured {
         ticket: u64,
         size: (u32, u32),
         seconds: f64,
@@ -405,6 +418,11 @@ impl Message for Ask {
             Ask::Volume(v) => out.u8(8).f32(*v),
             Ask::Taken => out.u8(9),
             Ask::Stop => out.u8(10),
+            Ask::Measure {
+                ticket,
+                picture,
+                path,
+            } => out.u8(11).u64(*ticket).u8(*picture as u8).path(path),
         }
         .0
     }
@@ -443,6 +461,11 @@ impl Message for Ask {
             8 => Ask::Volume(b.f32()?),
             9 => Ask::Taken,
             10 => Ask::Stop,
+            11 => Ask::Measure {
+                ticket: b.u64()?,
+                picture: b.flag()?,
+                path: b.path()?,
+            },
             _ => return None,
         })
     }
@@ -474,6 +497,11 @@ impl Message for Tell {
                 size,
                 seconds,
             } => out.u8(3).u64(*ticket).pair(*size).f64(*seconds),
+            Tell::Measured {
+                ticket,
+                size,
+                seconds,
+            } => out.u8(11).u64(*ticket).pair(*size).f64(*seconds),
             Tell::Document {
                 ticket,
                 pages,
@@ -566,6 +594,11 @@ impl Message for Tell {
                 code: b.u32()?,
             },
             10 => Tell::Crashed(b.path()?, b.path()?),
+            11 => Tell::Measured {
+                ticket: b.u64()?,
+                size: b.pair()?,
+                seconds: b.f64()?,
+            },
             _ => return None,
         })
     }
@@ -641,6 +674,11 @@ mod tests {
                 ticket,
                 path: path.clone(),
             },
+            Ask::Measure {
+                ticket,
+                picture: true,
+                path: path.clone(),
+            },
             Ask::Document {
                 ticket,
                 path: path.clone(),
@@ -681,6 +719,11 @@ mod tests {
                 ticket,
                 size: (1920, 1080),
                 seconds: 61.5,
+            },
+            Tell::Measured {
+                ticket,
+                size: (4000, 3000),
+                seconds: 0.0,
             },
             Tell::Document {
                 ticket,

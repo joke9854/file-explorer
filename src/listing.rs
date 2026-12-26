@@ -131,6 +131,8 @@ pub struct Facts {
     pub kind: Kind,
     /// It may have an icon of its own, so it cannot share the one of its type.
     pub own_icon: bool,
+    /// It is only shown because someone asked for hidden files.
+    pub hidden: bool,
     /// In Windows' unit: 100 nanoseconds since 1601. Zero if unknown.
     pub modified: u64,
     pub size: u64,
@@ -141,6 +143,7 @@ impl Facts {
         Facts {
             kind,
             own_icon: false,
+            hidden: false,
             modified: 0,
             size: 0,
         }
@@ -155,8 +158,12 @@ struct Entry {
     name_start: u32,
     name_len: u16,
     kind: Kind,
-    own_icon: bool,
+    marks: u8,
 }
+
+/// What `marks` of an entry says. Together they leave it at 24 bytes.
+const OWN_ICON: u8 = 1;
+const HIDDEN: u8 = 2;
 
 /// Cheap to copy: copies share their content, so a worker can sort one while another is shown.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -219,7 +226,7 @@ impl Listing {
             name_start: names.len() as u32,
             name_len: name.len() as u16,
             kind: facts.kind,
-            own_icon: facts.own_icon,
+            marks: facts.own_icon as u8 * OWN_ICON | facts.hidden as u8 * HIDDEN,
         });
         names.extend_from_slice(name);
     }
@@ -361,7 +368,8 @@ impl Listing {
         let e = &self.entries[i];
         Facts {
             kind: e.kind,
-            own_icon: e.own_icon,
+            own_icon: e.marks & OWN_ICON != 0,
+            hidden: e.marks & HIDDEN != 0,
             modified: e.modified,
             size: e.size,
         }
@@ -533,8 +541,8 @@ pub fn read_folder(
         }
         let entry = entry?;
         let name = wide(&entry.file_name());
-        let (facts, hidden) = facts(&entry, &name);
-        if !hidden || show_hidden {
+        let facts = facts(&entry, &name);
+        if !facts.hidden || show_hidden {
             list.push(&name, facts);
         }
     }
@@ -589,6 +597,7 @@ pub fn facts_from(attributes: u32, modified: u64, size: u64, name: &[u16]) -> Fa
     Facts {
         kind: if folder { Kind::Folder } else { Kind::File },
         own_icon: has_own_icon(attributes, name),
+        hidden: hidden(attributes),
         modified,
         size: if folder { 0 } else { size },
     }
@@ -600,26 +609,24 @@ pub fn hidden(attributes: u32) -> bool {
 }
 
 #[cfg(windows)]
-fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
+fn facts(e: &std::fs::DirEntry, name: &[u16]) -> Facts {
     use std::os::windows::fs::MetadataExt;
     // On Windows this comes with the listing and costs no extra disk access.
     let Ok(m) = e.metadata() else {
-        return (Facts::new(Kind::File), false);
+        return Facts::new(Kind::File);
     };
     let attributes = m.file_attributes();
-    let facts = facts_from(attributes, m.last_write_time(), m.file_size(), name);
-    (facts, hidden(attributes))
+    facts_from(attributes, m.last_write_time(), m.file_size(), name)
 }
 
 #[cfg(not(windows))]
-fn facts(e: &std::fs::DirEntry, name: &[u16]) -> (Facts, bool) {
+fn facts(e: &std::fs::DirEntry, name: &[u16]) -> Facts {
     let folder = e.path().is_dir();
-    let facts = Facts {
+    Facts {
         own_icon: has_own_icon(if folder { 0x10 } else { 0 }, name),
         size: e.metadata().map_or(0, |m| if folder { 0 } else { m.len() }),
         ..Facts::new(if folder { Kind::Folder } else { Kind::File })
-    };
-    (facts, false)
+    }
 }
 
 #[cfg(windows)]

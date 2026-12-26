@@ -13,6 +13,7 @@ mod folder;
 mod helper;
 mod icons;
 mod look;
+mod measures;
 mod menu;
 mod pane;
 mod preview;
@@ -336,6 +337,7 @@ struct App {
     repeated: bool,
     controls: controls::Controls,
     counts: counts::Counts,
+    measures: measures::Measures,
     mouse: (f32, f32),
     tracking: bool,
     /// The same for the title bar.
@@ -639,6 +641,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             repeated: false,
             controls: controls::Controls::new(),
             counts: Default::default(),
+            measures: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
             tracking_title: false,
@@ -897,6 +900,7 @@ impl App {
                 self.ask_wallpaper();
                 return None;
             }
+            WM_TIMER if wp.0 == measures::TIMER_MEASURE => self.measure_timer(),
             WM_TIMER if wp.0 == controls::TIMER_LOOK => self.look_again(false),
             WM_ENDSESSION => {
                 // Windows is shutting down and will not wait for the window to be destroyed.
@@ -1569,12 +1573,12 @@ impl App {
             }
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
-                if !self.wallpaper_told(id, &tell) {
+                if !self.wallpaper_told(id, &tell) && !self.measure_told(id, &tell) {
                     self.helper_told(id, tell);
                 }
             }
             News::HelperEnded(id) => {
-                if !self.wallpaper_ended(id) {
+                if !self.wallpaper_ended(id) && !self.measure_ended(id) {
                     self.helper_ended(id);
                 }
             }
@@ -3287,6 +3291,7 @@ impl App {
             appeared: self.controls.appeared(),
             notice: self.works.notice().map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
+            measures: &self.measures,
         };
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);
@@ -3295,11 +3300,14 @@ impl App {
         renderer.draw(&scene)?;
         // Also what the preview asked for while its lines were laid out, before the drawing began.
         let wants = std::mem::take(&mut renderer.wants);
+        let unmeasured = std::mem::take(&mut renderer.unmeasured);
         if let Some(loader) = &mut self.loader {
             loader.want(wants);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
-        renderer.present()
+        let shown = renderer.present();
+        self.measure(unmeasured);
+        shown
     }
 
     /// What the places on Home tell about themselves.
