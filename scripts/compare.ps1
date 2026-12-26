@@ -1,30 +1,35 @@
 # Compares this version with an earlier one, by taking turns on the same machine, because the
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
-# main, or [compare <commit>], with all 40 characters. [compare photos 72 <commit>] compares
+# main, or [compare <commit>], with all 40 characters. [compare <commit> <older commit>] has both take turns. [compare photos 72 <commit>] compares
 # thumbnails in tiles of that size, which takes about 15 minutes.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
-$other = if ($message -match '\[compare( photos \d+)? ([0-9a-f]{40})\]') { $Matches[2] } else { 'main' }
-git fetch --depth 1 origin $other
-git worktree add old FETCH_HEAD
-# The older one counts late frames too, in the place where it tells those at 99%.
-$source = 'old/src/win/mod.rs'
-$text = Get-Content $source -Raw
-$new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
-# An older one drew once more for every thumbnail that arrives while the measurement scrolls, which real scrolling never does.
-if ($new -notmatch 'fn bench_scrolls') {
-    $new = $new.Replace('with_app(|app| app.gliding()) == Some(true)', 'with_app(|app| app.gliding() || app.bench.as_ref().is_some_and(|b| b.frames.len() < BENCH_FRAMES && b.find.is_none() && b.preview.is_none())) == Some(true)')
+$other = if ($message -match '\[compare( photos \d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
+$older = if ($message -match '\[compare [0-9a-f]{40} ([0-9a-f]{40})\]') { $Matches[1] }
+function Build-Old($other, $into) {
+    git fetch --depth 1 origin $other
+    git worktree add $into FETCH_HEAD
+    # The older one counts late frames too, in the place where it tells those at 99%.
+    $source = "$into/src/win/mod.rs"
+    $text = Get-Content $source -Raw
+    $new = $text.Replace('v[v.len() * 99 / 100]', 'v.iter().filter(|&x| *x > v[v.len() / 2] + 8.0).count() as f64')
+    # An older one drew once more for every thumbnail that arrives while the measurement scrolls, which real scrolling never does.
+    if ($new -notmatch 'fn bench_scrolls') {
+        $new = $new.Replace('with_app(|app| app.gliding()) == Some(true)', 'with_app(|app| app.gliding() || app.bench.as_ref().is_some_and(|b| b.frames.len() < BENCH_FRAMES && b.find.is_none() && b.preview.is_none())) == Some(true)')
+    }
+    Set-Content $source $new -NoNewline
+    cargo build --release --locked --manifest-path $into/Cargo.toml --target-dir $into/target
+    if ($LASTEXITCODE) { throw "$other could not be built" }
 }
-Set-Content $source $new -NoNewline
-cargo build --release --locked --manifest-path old/Cargo.toml --target-dir old/target
-if ($LASTEXITCODE) { throw "$other could not be built" }
+Build-Old $other 'old'
+if ($older) { Build-Old $older 'older' }
 $folder = Join-Path ([IO.Path]::GetTempPath()) 'compare'
 New-Item -ItemType Directory $folder, out -Force | Out-Null
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
-foreach ($name in 'before', 'now', 'before again', 'now again') {
-    $from = if ($name -like 'before*') { 'old/target' } else { 'target' }
+foreach ($name in 'before', 'now', $(if ($older) { 'before that' } else { 'before again' }), 'now again') {
+    $from = if ($name -eq 'before that') { 'older/target' } elseif ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
     Copy-Item "$from/release/file-explorer.exe" $programs[$name]
@@ -49,7 +54,7 @@ if ($message -match '\[compare photos (\d+)') {
         $picture.Dispose()
     }
     # Once without the process that makes several at a time, which shows what comes from that.
-    $programs['now, all while moving'] = $programs['now again']
+    $programs['now, Windows alone'] = $programs['now again']
     $programs.Remove('now again')
     $names = @($programs.Keys)
     # Each has a square in the middle that nothing else on the screen looks like, so that thumbnails can be counted from outside,
@@ -75,8 +80,8 @@ if ($message -match '\[compare photos (\d+)') {
     function Run-For($name, $own, $more, $do) {
         "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
-        Remove-Item env:FILE_EXPLORER_TEST_ALL_MOVING -ErrorAction Ignore
-        if ($name -like '*moving') { $env:FILE_EXPLORER_TEST_ALL_MOVING = 1 }
+        Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
+        if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
         & $do (Start-Process $programs[$name] "$more --settings `"$folder/photos.txt`"" -PassThru)
     }
     $found = [ordered]@{}

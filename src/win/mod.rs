@@ -3333,9 +3333,7 @@ impl App {
             let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
             let moving = at.len() == self.scrolled.len() && at != self.scrolled;
             self.scrolled = at;
-            // Only for one comparison.
-            let all = std::env::var_os("FILE_EXPLORER_TEST_ALL_MOVING").is_some_and(|v| v == "1");
-            loader.want(wants, moving && !all);
+            loader.want(wants, moving);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();

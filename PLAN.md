@@ -541,6 +541,12 @@ How 0.8.1 is built:
   same store of Windows to make them inside itself (`WTS_EXTRACTINPROC`), four at a time. The pictures are exactly those that Windows makes, and they land in its store like all others. Only for jpg, png, gif, tif
   and bmp, only while Windows' own maker is the one registered for them, and only on drives of this PC. It may use 256 MB, may not start other programs, and ends after 20 seconds without work. A file that takes more
   than 5 seconds is given up, and after three bad ends within a minute the usual way through Windows is used until the next start. Before a drive is let go it gets half a second to finish.
+- **In the program itself** (74e0607 against 0.8.0, in turns, 5 each, timed from outside by what is on the screen, start included, 35 photos of 12 megapixels in tiles of 72 that Windows had never seen): all there
+  after 726 ms instead of 904 to 930. If Windows has every other one already, those are there after 235 instead of about 400 ms. Memory of the window as before, that process 5 MB. Scrolling through new photos misses
+  30 of 240 refreshes instead of 25 to 27; with several made at once also while the page moves it was 40, so then it is one at a time.
+- **Ended in the middle of its work 12 times:** 164 thumbnails were in the store already and all the same as others from there; 316 were missing, and Windows made them exactly as always. A thumbnail just made
+  and the same one from the store differ by up to 92 of 255, because the store compresses it. Four PNG and four TIFF of 50 megapixels took 8 MB.
+- `--bench --photos` goes through the whole folder before it measures how fast a screen fills, so it only tells about stored thumbnails. `compare.ps1` looks at the screen instead.
 - The trial before that, on a GitHub machine with 4 processors and photos of 12 megapixels: Windows' own process 32 a second, whether asked for 3 or 8 at a time; ours with two threads 57, with four 80,
   with eight 80. A reader of our own reached 98, but its pictures differ from those of Windows. About 40 such processes ended in the middle of their work left no damaged picture in the store.
 - **Typing while Windows' progress window comes up** pressed "Pause" there with Space. Keys that follow each other within half a second now stay out of that window during its first three seconds
