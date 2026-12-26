@@ -3,7 +3,8 @@
 #   scripts/wine.sh setup            install what is needed (once per machine, about 2 minutes)
 #   scripts/wine.sh build            build the Windows program
 #   scripts/wine.sh start [folder]   open a window of 1000x700 on an invisible screen. With LOOK=light or
-#                                    LOOK=contrast in other colours, with SIZE=1280x720 in another size
+#                                    LOOK=contrast in other colours, with SIZE=1280x720 in another size, and with
+#                                    WALL=<picture> as wallpaper for the frosted themes
 #   scripts/wine.sh do <xdotool...>  send input, e.g. `do key Down` or `do mousemove 80 90 click 1`
 #   scripts/wine.sh shot <file.png>  take a picture of the screen
 #   scripts/wine.sh stop             close it
@@ -17,7 +18,7 @@ mkdir -p "$work/home"
 clean() {
     env -i HOME="$work/home" PATH=/usr/bin:/bin DISPLAY=:77 LANG=C.UTF-8 LC_ALL=C.UTF-8 \
         WINEARCH=win64 WINEPREFIX="$work/prefix" WINEDEBUG="${WINEDEBUG:--all}" \
-        FILE_EXPLORER_LOOK="${LOOK:-dark}" "$@"
+        FILE_EXPLORER_LOOK="${LOOK:-dark}" ${WALL:+"FILE_EXPLORER_TEST_WALLPAPER=Z:$(realpath "$WALL")"} "$@"
 }
 case ${1:-} in
 setup)

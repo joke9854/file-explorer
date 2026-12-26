@@ -76,6 +76,7 @@ impl Renderer {
         } else {
             t.accent
         };
+        self.round(space, 3.0, t.solid);
         self.round(space, 3.0, t.field);
         self.outline_round(space, 3.0, line);
 

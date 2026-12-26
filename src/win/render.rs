@@ -36,6 +36,7 @@ use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
+use file_explorer::light::{self, Light};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
@@ -436,6 +437,8 @@ pub struct Renderer {
     brush: ID2D1SolidColorBrush,
     /// Paints with a picture, for those with round corners.
     paint: ID2D1BitmapBrush1,
+    /// What lies below a frosted window, and how much of it is seen.
+    light: Option<(ID2D1Bitmap1, f32)>,
     pub theme: Theme,
     write: IDWriteFactory,
     fonts: Fonts,
@@ -466,6 +469,9 @@ pub struct Renderer {
     named: Option<works::NameField>,
 }
 
+/// The corner of the sheet with the files in the frosted dark theme.
+const SHEET_CORNER: f32 = 10.0;
+
 /// The path bar for `edit_hit`, and the search.
 pub const PATH_BAR: usize = 0;
 pub const SEARCH: usize = 1;
@@ -476,7 +482,7 @@ fn color(rgb: u32) -> D2D1_COLOR_F {
         r: c(16),
         g: c(8),
         b: c(0),
-        a: 1.0,
+        a: theme::solidity(rgb),
     }
 }
 
@@ -585,6 +591,7 @@ impl Renderer {
                 swap,
                 brush,
                 paint,
+                light: None,
                 theme,
                 write,
                 fonts,
@@ -1200,6 +1207,9 @@ impl Renderer {
     }
 
     fn fill(&self, r: Rect, rgb: u32) {
+        if theme::solidity(rgb) == 0.0 {
+            return;
+        }
         unsafe {
             self.brush.SetColor(&color(rgb));
             self.context.FillRectangle(&d2d(r), &self.brush);
@@ -1299,7 +1309,7 @@ impl Renderer {
         let ms = || started.elapsed().as_secs_f64() * 1000.0;
         unsafe {
             self.context.BeginDraw();
-            self.context.Clear(Some(&color(self.theme.ground)));
+            self.ground(scene);
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.missing = (0, 0);
@@ -1361,6 +1371,66 @@ impl Renderer {
             self.took = [files, bars - files, ms() - bars];
             items.and(tip).and(said)
         }
+    }
+
+    /// Gives a frosted window its light.
+    pub fn set_light(&mut self, light: Option<&Light>) {
+        self.light = light.and_then(|l| {
+            let picture = Picture {
+                width: light::WIDTH as u32,
+                height: light::HEIGHT as u32,
+                pixels: l.pixels.clone(),
+            };
+            Some((self.bitmap(Some(&picture)).ok()??, l.part))
+        });
+    }
+
+    /// What lies below everything else.
+    fn ground(&self, scene: &Scene) {
+        let t = &self.theme;
+        let below = if t.frosted { light::CARBON } else { t.ground };
+        unsafe { self.context.Clear(Some(&color(below))) };
+        if !t.frosted {
+            return;
+        }
+        let f = &scene.frame;
+        if let Some((bitmap, part)) = &self.light {
+            let all = Rect {
+                w: f.width,
+                h: f.height,
+                ..Rect::default()
+            };
+            let how = D2D1_INTERPOLATION_MODE_LINEAR;
+            unsafe {
+                self.context
+                    .DrawBitmap(bitmap, Some(&d2d(all)), *part, how, None, None);
+            }
+        }
+        let side = f.sidebar();
+        let files = Rect {
+            x: side.x + side.w,
+            y: side.y,
+            w: f.width - side.x - side.w,
+            h: side.h,
+        };
+        if t.light {
+            let preview = scene.preview.as_ref().map_or(0.0, |p| p.area.w);
+            let w = files.w - preview;
+            return self.fill(Rect { w, ..files }, t.ground);
+        }
+        // One sheet for files and preview, with a round corner and a line where the bars meet it.
+        let sheet = Rect {
+            w: files.w + 20.0,
+            h: files.h + 20.0,
+            ..files
+        };
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(files), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.round(sheet, SHEET_CORNER, light::SHEET);
+        self.outline_round(sheet, SHEET_CORNER, t.line);
+        unsafe { self.context.PopAxisAlignedClip() };
     }
 
     /// A line between two parts of the window that can be dragged.
@@ -1869,10 +1939,21 @@ impl Renderer {
             self.context
                 .PushAxisAlignedClip(&d2d(whole), D2D1_ANTIALIAS_MODE_ALIASED);
         }
+        // Files that are scrolled out of sight would shine through what is above them.
+        let below = Rect {
+            y: area.items.y,
+            h: area.items.h,
+            ..whole
+        };
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(below), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
         let items = match &pane.state {
             Some(state) => self.state(pane, p, state),
             None => self.items(scene, p),
         };
+        unsafe { self.context.PopAxisAlignedClip() };
         if let Some(frame) = pane.frame {
             let accent = self.theme.accent;
             unsafe {
@@ -2198,7 +2279,7 @@ impl Renderer {
             let more = lines.saturating_sub(grid::max_lines());
             r.h += more as f32 * line_height();
             // Nothing may shine through.
-            self.round(r, round, t.ground);
+            self.round(r, round, t.solid);
             let rgb = self.mark(pane, r, round, false);
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(p, pane, i, r);
@@ -2224,7 +2305,9 @@ impl Renderer {
             return;
         }
         let t = &self.theme;
-        self.fill(area, t.ground);
+        if !t.frosted {
+            self.fill(area, t.ground);
+        }
         for (column, x, w) in frame::columns(pane.view.grid.width, pane.widths) {
             let r = Rect {
                 x: area.x + x,
@@ -2394,7 +2477,7 @@ impl Renderer {
     fn markable(&self, layout: &IDWriteTextLayout, x: f32, y: f32, mark: Option<Rect>) {
         let t = &self.theme;
         if let Some(mark) = mark.filter(|_| !t.contrast) {
-            self.fill(mark, theme::mix(t.accent, t.field, 0.4));
+            self.fill(mark, t.found);
         }
         self.layout(layout, x, y, t.text);
         // In contrast themes the marked letters have a colour of their own.

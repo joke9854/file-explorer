@@ -8,6 +8,7 @@ use crate::choices::{self, COLUMNS, Choices, Look, Own, Owns};
 use crate::favourites::Favourite;
 use crate::frame::Widths;
 use crate::grid;
+use crate::light::Wallpaper;
 use crate::listing::{Location, Order, os_string, wide};
 use crate::sidebar::Place;
 
@@ -32,6 +33,8 @@ pub struct Session {
     pub places: Vec<Place>,
     pub choices: Choices,
     pub owns: Owns,
+    /// The colours of the wallpaper, if a frosted theme was used.
+    pub wallpaper: Option<Wallpaper>,
     pub favourites: Vec<Favourite>,
     /// The tab that is shown.
     pub shown: usize,
@@ -132,6 +135,9 @@ impl Session {
         }
         self.choices.write(&mut out);
         self.owns.write(&mut out);
+        if let Some(w) = &self.wallpaper {
+            let _ = writeln!(out, "wallpaper {}", w.write());
+        }
         for f in &self.favourites {
             let kind = if f.folder { "folder" } else { "file" };
             let _ = writeln!(out, "favourite {kind} {}", escape(&f.path));
@@ -186,6 +192,7 @@ impl Session {
                     }
                 }
                 "own" => out.owns.read(rest),
+                "wallpaper" => out.wallpaper = Wallpaper::read(rest),
                 "shown" => out.shown = rest.parse().unwrap_or(0),
                 "tab" if out.tabs.len() < MOST_TABS => {
                     let (split, active) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -421,6 +428,7 @@ mod tests {
                 recent: true,
                 ..Choices::default()
             },
+            wallpaper: Some(Wallpaper::plain(0x336699)),
             owns: {
                 let mut owns = Owns::default();
                 let place = Location::Folder(r"D:\Foto  è".into());

@@ -323,7 +323,7 @@ impl Renderer {
             self.text(why, &self.fonts.hint, r, self.theme.dim);
         }
         if parts.frame.h > 0.0 {
-            self.round(parts.frame, 4.0, self.theme.ground);
+            self.round(parts.frame, 4.0, self.theme.paper);
             self.outline_round(parts.frame, 4.0, self.theme.line);
         }
         let room = parts.contents;

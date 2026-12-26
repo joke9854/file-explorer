@@ -296,7 +296,11 @@ impl Renderer {
         let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
         let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
         // The lower corners are out of sight, so the shown one grows out of the row below.
-        let ground = Rect { h: r.h + 10.0, ..r };
+        // In the frosted dark theme it lies on the light by itself.
+        let ground = match t.frosted && !t.light {
+            true => Rect { h: r.h - 3.0, ..r },
+            false => Rect { h: r.h + 10.0, ..r },
+        };
         let mut rgb = if shown && scene.focused {
             t.text
         } else {
@@ -306,7 +310,7 @@ impl Renderer {
             self.round(ground, 7.0, t.selected);
             rgb = t.on_selected;
         } else if shown {
-            self.round(ground, 7.0, t.shell);
+            self.round(ground, 7.0, t.tab);
         } else if hot {
             self.round(ground, 7.0, t.hover_behind);
             rgb = t.on_hover;
@@ -502,7 +506,7 @@ impl Renderer {
             h: 1.0,
             ..row
         };
-        self.fill(below, t.line);
+        self.fill(below, t.seam);
         for &x in &scene.tools.lines {
             let line = Rect {
                 x: self.snap(x),
@@ -704,7 +708,7 @@ impl Renderer {
             }
         }
         unsafe { self.context.PopAxisAlignedClip() };
-        self.fill(edge, t.line);
+        self.fill(edge, t.seam);
     }
 
     /// How full a drive is. Less than a tenth free is worth a warning.

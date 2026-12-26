@@ -1,5 +1,6 @@
 //! All colours of the program, in dark, light and the contrast themes of Windows. Everything that is drawn takes them
-//! from here, so another accent or theme needs no change anywhere else. A colour is 0xRRGGBB.
+//! from here, so another accent or theme needs no change anywhere else. A colour is 0xRRGGBB, and in the frosted themes the
+//! byte above says how much of what is below shines through: 0 for nothing, which is what all others have.
 
 use crate::choices::{self, Accent};
 
@@ -14,6 +15,8 @@ pub struct Look {
     /// The accent in the shade that Windows uses on a dark and on a light ground.
     pub accent: Option<(u32, u32)>,
     pub contrast: Option<Contrast>,
+    /// The wallpaper gives the window light.
+    pub frosted: bool,
     /// Animations are turned off.
     pub still: bool,
 }
@@ -28,6 +31,7 @@ impl Look {
                 Dark | FrostedDark => false,
                 Light | FrostedLight => true,
             },
+            frosted: matches!(theme, FrostedDark | FrostedLight),
             accent: match own_accent(accent) {
                 // Darker on light ground, where it would hardly be seen.
                 Some(rgb) => Some((rgb, mix(rgb, 0, 0.62))),
@@ -64,16 +68,25 @@ pub struct Contrast {
 pub struct Theme {
     pub light: bool,
     pub contrast: bool,
+    pub frosted: bool,
     pub accent: u32,
     pub on_accent: u32,
     /// Behind the tabs.
     pub behind: u32,
-    /// The active tab, path row, toolbar and status line.
+    /// The active tab. In all but one theme it is a part of the row below.
+    pub tab: u32,
+    /// The path row, toolbar and status line.
     pub shell: u32,
     pub side: u32,
     /// Below the files.
     pub ground: u32,
+    /// What must hide what is below it, on the ground.
+    pub solid: u32,
+    /// Below text in the preview.
+    pub paper: u32,
     pub pane: u32,
+    /// Between the sidebar and the files, and below the toolbar.
+    pub seam: u32,
     pub field: u32,
     pub field_line: u32,
     pub menu: u32,
@@ -107,6 +120,8 @@ pub struct Theme {
     pub selected: u32,
     pub selected_hover: u32,
     pub selected_line: u32,
+    /// Below the letters that were looked for.
+    pub found: u32,
     /// Selected in the pane that is not active.
     pub selected_off: u32,
     pub on_selected: u32,
@@ -120,7 +135,25 @@ pub struct Theme {
     pub shadow: f32,
 }
 
-/// `part` of one colour over another.
+/// A colour of which so many of 100 parts are seen, and the rest of what is below.
+pub const fn veil(rgb: u32, percent: u32) -> u32 {
+    (255 - (percent * 255 + 50) / 100) << 24 | rgb
+}
+
+/// Nothing at all.
+const CLEAR: u32 = veil(0, 0);
+
+/// How solid a colour is, from 0 to 1.
+pub fn solidity(rgb: u32) -> f32 {
+    1.0 - (rgb >> 24) as f32 / 255.0
+}
+
+/// How a colour looks on another one that is solid.
+pub fn over(veil: u32, below: u32) -> u32 {
+    mix(veil, below, solidity(veil))
+}
+
+/// `part` of one colour over another. Both are taken as solid.
 pub fn mix(over: u32, below: u32, part: f32) -> u32 {
     let one = |shift: u32| {
         let (a, b) = (
@@ -167,10 +200,135 @@ fn readable(accent: u32, ground: u32, least: f32) -> u32 {
 
 impl Theme {
     pub fn new(look: &Look) -> Self {
-        match (look.contrast, look.light) {
-            (Some(c), _) => Self::contrasting(&c),
-            (None, false) => Self::dark(Self::usual_accent(look)),
-            (None, true) => Self::bright(Self::usual_accent(look)),
+        let accent = Self::usual_accent(look);
+        match (look.contrast, look.light, look.frosted) {
+            (Some(c), ..) => Self::contrasting(&c),
+            (None, false, false) => Self::dark(accent),
+            (None, true, false) => Self::bright(accent),
+            (None, false, true) => Self::carbon(accent),
+            (None, true, true) => Self::glass(accent),
+        }
+    }
+
+    /// Frosted and dark: the window itself is plain, and everything on it a thin white veil, so that the light runs
+    /// on below.
+    fn carbon(accent: u32) -> Self {
+        let usual = Self::dark(accent);
+        let accent = usual.accent;
+        let white = |percent| veil(0xF5F5FF, percent);
+        let (hover, on) = (white(6), white(11));
+        Theme {
+            frosted: true,
+            behind: CLEAR,
+            tab: on,
+            shell: CLEAR,
+            side: CLEAR,
+            ground: CLEAR,
+            solid: 0x1D1E1F,
+            paper: veil(0, 20),
+            pane: CLEAR,
+            seam: CLEAR,
+            field: white(8),
+            field_line: white(9),
+            menu: 0x232427,
+            menu_line: white(13),
+            line: white(8),
+            line2: white(20),
+            text: 0xF7F7F8,
+            dim: 0xB9B9BE,
+            faint: 0x94949B,
+            off: 0x73737A,
+            hover,
+            hover_shell: hover,
+            hover_side: hover,
+            hover_behind: hover,
+            hover_menu: hover,
+            hover_field: on,
+            on_hover: 0xF7F7F8,
+            press: white(14),
+            on,
+            on_side: on,
+            selected: veil(accent, 22),
+            selected_hover: veil(accent, 30),
+            selected_line: veil(accent, 45),
+            found: veil(accent, 40),
+            selected_off: white(9),
+            on_selected: 0xF7F7F8,
+            dim_selected: 0xD0D0D4,
+            edge: (0xFFFFFF, 0.15),
+            shadow: 0.5,
+            ..usual
+        }
+    }
+
+    /// Frosted and light: white veils on a bright, blurred wallpaper.
+    fn glass(accent: u32) -> Self {
+        let usual = Self::bright(accent);
+        let accent = readable(accent, 0xDCE4E8, 4.5);
+        let ink = |percent| veil(0x1B3A4A, percent);
+        let white = |percent| veil(0xFFFFFF, percent);
+        let (hover, on) = (ink(7), ink(10));
+        Theme {
+            frosted: true,
+            accent,
+            on_accent: Self::on(accent, 0xFFFFFF),
+            behind: crate::light::BEHIND,
+            tab: white(64),
+            shell: white(64),
+            side: white(66),
+            ground: white(80),
+            solid: 0xF3F8FA,
+            paper: white(66),
+            pane: white(70),
+            seam: white(70),
+            field: white(66),
+            field_line: ink(30),
+            menu: 0xF7FBFC,
+            menu_line: ink(20),
+            line: ink(13),
+            line2: ink(26),
+            text: 0x10191E,
+            dim: 0x3B484F,
+            faint: 0x56646B,
+            off: 0x7B8990,
+            hover,
+            hover_shell: hover,
+            hover_side: hover,
+            hover_behind: hover,
+            hover_menu: hover,
+            hover_field: white(80),
+            on_hover: 0x10191E,
+            press: ink(13),
+            on,
+            on_side: on,
+            selected: veil(accent, 19),
+            selected_hover: veil(accent, 27),
+            selected_line: veil(accent, 50),
+            found: veil(accent, 40),
+            selected_off: ink(12),
+            on_selected: 0x10191E,
+            dim_selected: 0x3B484F,
+            place: accent,
+            on_icon: accent,
+            on_place: accent,
+            edge: (0x1B3A4A, 0.17),
+            shadow: 0.25,
+            ..usual
+        }
+    }
+
+    /// For a window of its own beside the main one, which gets no light.
+    pub fn plain(self) -> Self {
+        let (ground, side) = match (self.frosted, self.light) {
+            (false, _) => return self,
+            (true, false) => (0x1B1D1D, 0x161818),
+            (true, true) => (0xF4FAFC, 0xEAF2F5),
+        };
+        Theme {
+            ground,
+            behind: ground,
+            side,
+            ..self
         }
     }
 
@@ -184,12 +342,17 @@ impl Theme {
         Theme {
             light: false,
             contrast: false,
+            frosted: false,
             accent,
             on_accent: Self::on(accent, 0x00131F),
             behind,
             shell,
             side,
             ground,
+            tab: shell,
+            solid: ground,
+            paper: ground,
+            seam: 0x353535,
             pane: 0x202020,
             field,
             field_line: 0x454545,
@@ -214,6 +377,7 @@ impl Theme {
             selected,
             selected_hover: mix(0xFFFFFF, selected, 0.12),
             selected_line: mix(accent, ground, 0.62),
+            found: mix(accent, field, 0.4),
             selected_off: 0x363636,
             on_selected: 0xFFFFFF,
             dim_selected: 0xC2C2C2,
@@ -237,12 +401,17 @@ impl Theme {
         Theme {
             light: true,
             contrast: false,
+            frosted: false,
             accent,
             on_accent: Self::on(accent, 0xFFFFFF),
             behind,
             shell,
             side,
             ground,
+            tab: shell,
+            solid: ground,
+            paper: ground,
+            seam: 0xE2E2E2,
             pane: 0xFAFAFA,
             field,
             field_line: 0xC4C4C4,
@@ -267,6 +436,7 @@ impl Theme {
             selected,
             selected_hover: mix(0x1A1A1A, selected, 0.12),
             selected_line: mix(accent, ground, 0.6),
+            found: mix(accent, field, 0.4),
             selected_off: 0xE5E5E5,
             on_selected: 0x1A1A1A,
             dim_selected: 0x5A5A5A,
@@ -293,6 +463,7 @@ impl Theme {
         Theme {
             light: brightness(c.ground) > 0.18,
             contrast: true,
+            frosted: false,
             accent: c.selected,
             on_accent: c.on_selected,
             behind: c.ground,
@@ -300,6 +471,10 @@ impl Theme {
             side: c.ground,
             ground: c.ground,
             pane: c.ground,
+            tab: c.selected,
+            solid: c.ground,
+            paper: c.ground,
+            seam: c.text,
             field: c.ground,
             field_line: c.text,
             menu: c.ground,
@@ -323,6 +498,7 @@ impl Theme {
             selected: c.selected,
             selected_hover: c.selected,
             selected_line: c.text,
+            found: mix(c.selected, c.ground, 0.4),
             selected_off: c.selected,
             on_selected: c.on_selected,
             dim_selected: c.on_selected,

@@ -29,7 +29,7 @@ use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller, Shape};
 use file_explorer::sidebar::DriveKind;
 use file_explorer::text::{self, Page};
 use file_explorer::view::Total;
-use link::Link;
+pub use link::Link;
 
 /// Loading starts when nothing else was selected for this long, so that holding an arrow key loads
 /// nothing. The first item after a pause is loaded at once.

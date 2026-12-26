@@ -180,7 +180,7 @@ impl App {
     }
 
     fn settings_opened(&mut self, hwnd: HWND) -> Result<()> {
-        let theme = self.theme();
+        let theme = self.theme().plain();
         look::set_frame(hwnd, theme.light);
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
         let Some(main) = &self.renderer else {
@@ -212,7 +212,7 @@ impl App {
 
     /// Call when colours or the size of text changed.
     pub fn settings_look(&mut self) {
-        let theme = self.theme();
+        let theme = self.theme().plain();
         if let Some(s) = &mut self.settings {
             s.renderer.theme = theme;
             s.renderer.new_text_size();
@@ -568,10 +568,12 @@ const NAMES: [&str; 5] = [
 ];
 const ORDER: &str =
     "This applies to every folder. A folder where you change the order or the view keeps its own.";
-const THEMES: [(Theme, &str); 3] = [
+const THEMES: [(Theme, &str); 5] = [
     (Theme::Windows, "Same as Windows"),
     (Theme::Dark, "Dark"),
     (Theme::Light, "Light"),
+    (Theme::FrostedLight, "Frosted light"),
+    (Theme::FrostedDark, "Frosted dark"),
 ];
 const SIZES: [&str; TEXTS.len()] = [
     "Small",

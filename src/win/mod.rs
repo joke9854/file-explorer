@@ -26,6 +26,7 @@ mod store;
 mod system;
 mod thumbs;
 mod title;
+mod wallpaper;
 mod works;
 
 use std::cell::RefCell;
@@ -76,6 +77,7 @@ use render::{
 };
 use store::Store;
 use thumbs::{Stamp, Thumb};
+use wallpaper::Wall;
 
 const NEWS: u32 = WM_APP + 1;
 /// Files are ready to be dragged.
@@ -161,6 +163,8 @@ enum News {
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
+    /// Which wallpaper Windows shows.
+    Wallpaper(wallpaper::Which),
     /// A task that changes files is finished.
     Done(u64, files::Done),
     /// Files are ready to be dragged, or this one was not found.
@@ -286,6 +290,7 @@ struct App {
     choices: Choices,
     /// What folders have of their own instead.
     owns: Owns,
+    wall: Wall,
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
     sidebar: Sidebar,
@@ -597,6 +602,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             show_hidden: session.show_hidden,
             choices: session.choices,
             owns: session.owns,
+            wall: Wall::new(session.wallpaper),
             settings: None,
             sidebar: Sidebar {
                 places: session.places,
@@ -682,6 +688,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             app.dpi(),
             app.theme(),
         )?);
+        app.light_up();
+        app.ask_wallpaper();
         app.fit();
         app.show_shown_tab();
         // The names of the drives, and maybe more, came while the graphics started.
@@ -886,6 +894,7 @@ impl App {
             | WM_THEMECHANGED
             | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 self.look_again(true);
+                self.ask_wallpaper();
                 return None;
             }
             WM_TIMER if wp.0 == controls::TIMER_LOOK => self.look_again(false),
@@ -1179,6 +1188,7 @@ impl App {
             places: self.sidebar.places.clone(),
             choices: self.choices.clone(),
             owns: self.owns.clone(),
+            wallpaper: self.wall.now.clone(),
             favourites: self.sidebar.favourites.clone(),
             shown: self.tabs.at(),
             tabs: self.tabs.iter().map(tab).collect(),
@@ -1557,8 +1567,17 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
-            News::Helper(id, tell) => self.helper_told(id, tell),
-            News::HelperEnded(id) => self.helper_ended(id),
+            News::Wallpaper(which) => self.wallpaper_is(which),
+            News::Helper(id, tell) => {
+                if !self.wallpaper_told(id, &tell) {
+                    self.helper_told(id, tell);
+                }
+            }
+            News::HelperEnded(id) => {
+                if !self.wallpaper_ended(id) {
+                    self.helper_ended(id);
+                }
+            }
             News::Done(id, done) => self.done(id, done),
             News::Lifted(ticket, load) => self.lifted(ticket, load),
             News::Below(ticket, names) => self.below(ticket, names),
@@ -3139,6 +3158,7 @@ impl App {
         let (size, dpi) = (self.client_size(), self.dpi());
         if self.renderer.is_none() {
             self.renderer = Renderer::new(self.hwnd, size, dpi, self.theme()).ok();
+            self.light_up();
             self.preview_pictures_lost();
         }
         let result = self.draw(size, dpi);

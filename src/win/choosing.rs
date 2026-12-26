@@ -53,8 +53,9 @@ impl App {
         if r.theme != theme {
             r.theme = theme;
             look::set_frame(self.hwnd, theme.light);
+            self.light_up();
+            self.ask_wallpaper();
             self.settings_look();
-            self.redraw();
         }
     }
 

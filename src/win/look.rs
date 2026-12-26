@@ -99,6 +99,7 @@ pub fn read() -> Look {
         light: light.is_none_or(|v| u32::from_le_bytes(v) != 0),
         accent: accent(),
         contrast: contrast(),
+        frosted: false,
         still: !moves.as_bool(),
     };
     match std::env::var(CHOICE).as_deref() {
