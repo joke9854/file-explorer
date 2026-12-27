@@ -209,7 +209,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **What pictures in folders may cost:** nothing the person waits for. The pictures of the open folder itself come first. Folders on the screen are looked into afterwards by a worker, one at a
   time, only on the drives of this PC, never through links or into online folders, and that stops as soon as another folder is opened. What is found is kept like other thumbnails.
 - **In place of Windows Explorer:** the page Windows in Settings (asked for by the person on 27 December 2026 after Glint's), everything off to begin with: one switch for all; the entry in the
-  right-click menu; opening folders; Win+E; "Open" and "Save as" (whether and when is still open); keep running when the window is closed; start with Windows. A switch that needs
+  right-click menu; opening folders; Win+E; "Open" and "Save as" (after 1.0, decided by the person on 27 December 2026; until then the row is not shown and no text names it); keep running when the window is closed; start with Windows. A switch that needs
   another turns it on too, and off with it. Switching off leaves Windows exactly as it was before.
 - **Icons of places** in the sidebar, on Home and in tabs: "Icons of places" on the page Look has "One colour" (as before), "Lines in colour" (Lucide's, with a fill of 20 %; darker on
   light) and "Full colour" (the one to begin with). Home, Documents, Pictures and Videos in full colour are Microsoft's Fluent colour icons; Desktop, Downloads, Music and the drives are

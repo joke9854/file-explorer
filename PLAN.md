@@ -497,7 +497,8 @@ For 0.8.6, read how Glint does it first (`docs/explorer-integration.md`, `crates
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
   program without a signature: first find out whether the test PC needs it.
 - **Running in the background** needs one program for all windows and an icon beside the clock. Measure what it uses while it waits; the aim is less than 10 MB.
-- **"Open" and "Save as" in other programs:** not decided yet. It is by far the largest part (about 2,400 lines in Glint) and the riskiest: a fault there stops the other program from saving.
+- **"Open" and "Save as" in other programs come after 1.0** (the person decided this on 27 December 2026). It is by far the largest part (about 2,400 lines in Glint) and the riskiest: a fault there
+  stops the other program from saving. Until then the page does not show that row, and the text of "Keep running" does not name it.
 
 - **A small set of our own controls comes first** (button, button with a menu, menu, switch, choice, slider, text field, tip), with their states and keys in one place. The toolbar, the menus and
   the settings window all use them. We keep drawing everything ourselves: GPUI was built and measured on the test PC on 24 December 2026 and needed about three times the memory
@@ -937,6 +938,7 @@ Chosen by the person. Our own right-click menu comes first, the order of the oth
 | What | How | Look at |
 |---|---|---|
 | **Our own right-click menu** | In the look of the program, with compressing, extracting, sharing, and in Settings the choice of which programs are shown directly. The entries of other programs still have to run as they do now | The model, Glint |
+| **"Open" and "Save as" in other programs** | This program in place of the window of Windows, right after the right-click menu. The window of Windows stays the real one underneath, and comes back whenever ours is late or fails, so that no program is ever kept from saving. Needs the program running in the background (0.8.6) | Glint's `file_dialog` |
 | **Command search** | Every command with its key, and folders | |
 | **Several operations at the same time** | Probably a separate process for each, see 0.7.1. A list of what is being done and what waits, with pause, resume, cancel, speed and time left | Glint's copy queue |
 | **Renaming many files** | Names now and afterwards side by side while typing, clashes marked before anything happens, numbers and dates, and "type one new name and the rest follow". All or nothing, and one undo for all of it | Glint |
