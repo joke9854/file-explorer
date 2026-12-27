@@ -1,7 +1,9 @@
 //! Drawing everything around the files: the bars, the sidebar, the menus of our own buttons, tips and cards.
 
 use super::*;
-use file_explorer::bar::{self, Menu, Row, Tool};
+use file_explorer::bar::{self, Act, Menu, Row, Tool};
+use file_explorer::frame::rect;
+use file_explorer::lift::{self, Lift};
 use file_explorer::sidebar::{DriveKind, TITLE_ABOVE};
 
 /// Pictures from the font for icons that comes with Windows.
@@ -21,6 +23,11 @@ pub mod glyph {
     pub const BACK: u16 = 0xE72B;
     pub const FORWARD: u16 = 0xE72A;
     pub const UP: u16 = 0xE74A;
+    pub const REFRESH: u16 = 0xE72C;
+    pub const NEW_FOLDER: u16 = 0xE8F4;
+    pub const STAR: u16 = 0xE734;
+    pub const SELECT_ALL: u16 = 0xE8B3;
+    pub const HIDDEN: u16 = 0xED1A;
     pub const LENS: u16 = 0xE721;
     pub const CLOSE: u16 = 0xE8BB;
     pub const MINIMIZE: u16 = 0xE921;
@@ -147,6 +154,20 @@ fn tool_glyph(tool: Tool) -> u16 {
     }
 }
 
+/// The pictures in the menus. What can only be chosen has a check mark and no picture.
+fn act_glyph(act: Act) -> Option<u16> {
+    Some(match act {
+        Act::NewFolder => glyph::NEW_FOLDER,
+        Act::LikeAll => glyph::UNDO,
+        Act::Favourite => glyph::STAR,
+        Act::SelectAll => glyph::SELECT_ALL,
+        Act::Refresh => glyph::REFRESH,
+        Act::Hidden => glyph::HIDDEN,
+        Act::Settings => glyph::SETTINGS,
+        _ => return None,
+    })
+}
+
 fn middle(r: Rect) -> (f32, f32) {
     (r.x + r.w / 2.0, r.y + r.h / 2.0)
 }
@@ -235,6 +256,24 @@ impl Renderer {
         };
         self.fill(whole, self.theme.behind);
         let room = strip.room();
+        let clip = |r: Rect| unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(r), D2D1_ANTIALIAS_MODE_ALIASED);
+        };
+        // Its shadow reaches further than the tabs, also over the row below.
+        clip(Rect {
+            x: room.x - 8.0,
+            y: 0.0,
+            w: room.w + 16.0,
+            h: TITLE + lift::BELOW,
+        });
+        let mut raised = strip.tab(scene.tab);
+        if let Some(left) = scene.tab_left {
+            raised.x = left;
+        }
+        raised.x = self.snap(raised.x);
+        self.raised(raised);
+        unsafe { self.context.PopAxisAlignedClip() };
         unsafe {
             self.context
                 .PushAxisAlignedClip(&d2d(room), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -243,8 +282,8 @@ impl Renderer {
         let others = (0..strip.count).filter(|&i| i != scene.tab);
         for i in others.chain([scene.tab]) {
             let mut r = strip.tab(i);
-            if let Some(left) = scene.tab_left.filter(|_| i == scene.tab) {
-                r.x = left;
+            if i == scene.tab {
+                r = raised;
             }
             if r.x < room.x + room.w && r.x + r.w > room.x {
                 self.tab(scene, i, r);
@@ -259,7 +298,7 @@ impl Renderer {
         if hot {
             self.round(plus, ROUND, t.hover_behind);
         }
-        let rgb = if hot { t.on_hover } else { quiet };
+        let rgb = if hot { t.on_hover } else { t.dim };
         self.glyph(glyph::ADD, Size::Usual, middle(plus), rgb);
 
         let maximize = if scene.maximized {
@@ -290,39 +329,80 @@ impl Renderer {
         }
     }
 
+    /// The shape of the active tab, which lies above the rest.
+    fn raised(&mut self, r: Rect) {
+        let t = self.theme;
+        if t.contrast {
+            return self.round(r, lift::RADIUS, t.selected);
+        }
+        self.round(r, lift::RADIUS, t.tab);
+        let made = (self.dpi, t.light);
+        if self.lift.as_ref().is_none_or(|l| l.0 != made) {
+            let l = Lift::new(TAB, self.dpi / 96.0, t.light);
+            let picture = Picture {
+                width: l.width as u32,
+                height: l.height as u32,
+                pixels: l.pixels,
+            };
+            let Ok(Some(bitmap)) = self.bitmap(Some(&picture)) else {
+                return;
+            };
+            self.lift = Some((made, bitmap, l.end as f32));
+        }
+        let Some((_, bitmap, end)) = &self.lift else {
+            return;
+        };
+        let size = unsafe { bitmap.GetSize() };
+        let unit = 96.0 / self.dpi;
+        let all = Rect {
+            x: r.x - lift::AROUND,
+            y: r.y - lift::AROUND,
+            w: r.w + 2.0 * lift::AROUND,
+            h: size.height * unit,
+        };
+        let ends = (end * unit).min(all.w / 2.0);
+        // The two ends as they are, and what is between them stretched.
+        let parts = [
+            (all.x, ends, 0.0, *end),
+            (
+                all.x + ends,
+                all.w - 2.0 * ends,
+                *end,
+                size.width - 2.0 * end,
+            ),
+            (all.x + all.w - ends, ends, size.width - end, *end),
+        ];
+        for (x, w, from, wide) in parts {
+            let to = d2d(Rect { x, w, ..all });
+            let from = d2d(rect(from, 0.0, wide, size.height));
+            unsafe {
+                self.context.DrawBitmap(
+                    bitmap,
+                    Some(&to),
+                    1.0,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    Some(&from),
+                    None,
+                );
+            }
+        }
+    }
+
     fn tab(&mut self, scene: &Scene, i: usize, r: Rect) {
         let t = self.theme;
         let shown = i == scene.tab;
         let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
         let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
-        // The lower corners are out of sight, so the shown one grows out of the row below.
-        // In the frosted dark theme it lies on the light by itself.
-        let ground = match t.frosted && !t.light {
-            true => Rect { h: r.h - 3.0, ..r },
-            false => Rect { h: r.h + 10.0, ..r },
-        };
         let mut rgb = if shown && scene.focused {
             t.text
         } else {
             t.dim
         };
         if shown && t.contrast {
-            self.round(ground, 7.0, t.selected);
             rgb = t.on_selected;
-        } else if shown {
-            self.round(ground, 7.0, t.tab);
-        } else if hot {
-            self.round(ground, 7.0, t.hover_behind);
+        } else if !shown && hot {
+            self.round(r, lift::RADIUS, t.hover_behind);
             rgb = t.on_hover;
-        } else if i + 1 != scene.tab {
-            // A line between two tabs that would otherwise run into each other.
-            let line = Rect {
-                x: self.snap(r.x + r.w - 1.0),
-                y: r.y + 8.0,
-                w: 1.0,
-                h: r.h - 16.0,
-            };
-            self.fill(line, t.line2);
         }
         let (title, icon) = &scene.tabs[i];
         let left = r.x + 11.0;
@@ -359,6 +439,7 @@ impl Renderer {
             (0, Hit::Back, glyph::BACK, scene.can_back),
             (1, Hit::Forward, glyph::FORWARD, scene.can_forward),
             (2, Hit::Up, glyph::UP, scene.can_up),
+            (3, Hit::Refresh, glyph::REFRESH, true),
         ] {
             let r = scene.frame.button(n);
             let rgb = self.button_ground(scene, hit, r, usable, t.hover_shell);
@@ -838,11 +919,11 @@ impl Renderer {
         for (i, row) in menu.rows.iter().enumerate() {
             let r = menu.row(i);
             let Row::Entry {
+                act,
                 text,
                 key,
                 check,
                 enabled,
-                ..
             } = row
             else {
                 let line = Rect {
@@ -860,9 +941,13 @@ impl Renderer {
                 self.round(r, 4.0, t.hover_menu);
                 (rgb, dim) = (t.on_hover, t.on_hover);
             }
-            if *check == Some(true) {
-                let at = (r.x + bar::ROW_PAD + bar::CHECK / 2.0, r.y + r.h / 2.0);
-                self.glyph(glyph::CHECK, Size::Usual, at, rgb);
+            let (x, y) = (r.x + bar::ROW_PAD + bar::CHECK / 2.0, r.y + r.h / 2.0);
+            // What is on has a check mark instead of its icon.
+            match (act, act_glyph(*act)) {
+                _ if *check == Some(true) => self.glyph(glyph::CHECK, Size::Usual, (x, y), rgb),
+                (Act::Dual | Act::Preview, _) => self.panes_icon(*act == Act::Dual, x, y, rgb),
+                (_, Some(code)) => self.glyph(code, Size::Usual, (x, y), rgb),
+                _ => {}
             }
             let left = r.x + bar::ROW_PAD + bar::CHECK + bar::CHECK_GAP;
             let w = self.text_width_in(key, &self.fonts.cells).ceil();

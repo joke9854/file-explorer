@@ -45,7 +45,7 @@ use file_explorer::preview as previews;
 use file_explorer::query::Query;
 use file_explorer::sidebar::{Drive, Sidebar, Spot};
 use file_explorer::sort;
-use file_explorer::tabs::{Part, Strip, TITLE};
+use file_explorer::tabs::{Part, Strip, TAB, TITLE};
 use file_explorer::theme::{self, Theme};
 use file_explorer::view::View;
 
@@ -75,6 +75,7 @@ pub enum Hit {
     Back,
     Forward,
     Up,
+    Refresh,
     /// A part of the path.
     Part(usize),
     /// The rest of the path bar.
@@ -443,6 +444,8 @@ pub struct Renderer {
     paint: ID2D1BitmapBrush1,
     /// What lies below a frosted window, and how much of it is seen.
     light: Option<(ID2D1Bitmap1, f32)>,
+    /// The shadow and the light edge of the active tab, for which scaling and theme, and how long its ends are.
+    lift: Option<((f32, bool), ID2D1Bitmap1, f32)>,
     pub theme: Theme,
     write: IDWriteFactory,
     fonts: Fonts,
@@ -600,6 +603,7 @@ impl Renderer {
                 brush,
                 paint,
                 light: None,
+                lift: None,
                 theme,
                 write,
                 fonts,

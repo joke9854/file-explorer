@@ -12,6 +12,7 @@ pub mod grid;
 pub mod guard;
 pub mod held;
 pub mod history;
+pub mod lift;
 pub mod light;
 pub mod listing;
 pub mod marks;

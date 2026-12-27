@@ -302,8 +302,8 @@ impl App {
         if frame.tools().contains(x, y) {
             return self.controls.bar.hit(x, y).map(Hit::Tool);
         }
-        let buttons = [Hit::Back, Hit::Forward, Hit::Up];
-        if let Some(n) = (0..3).find(|&n| frame.button(n).contains(x, y)) {
+        let buttons = [Hit::Back, Hit::Forward, Hit::Up, Hit::Refresh];
+        if let Some(n) = (0..4).find(|&n| frame.button(n).contains(x, y)) {
             return Some(buttons[n]);
         }
         let search = frame.search();
@@ -353,6 +353,7 @@ impl App {
             Hit::Back => frame.button(0),
             Hit::Forward => frame.button(1),
             Hit::Up => frame.button(2),
+            Hit::Refresh => frame.button(3),
             Hit::Path => self.path_box,
             Hit::Search => frame.search().field,
             Hit::SearchCross => frame.search().cross,
@@ -421,6 +422,7 @@ impl App {
             Hit::Back => self.back(),
             Hit::Forward => self.forward(),
             Hit::Up => self.up(),
+            Hit::Refresh => self.refresh(),
             Hit::Path => self.edit_path(),
             Hit::Search => self.open_search(),
             Hit::SearchCross => self.close_search(self.tabs.now.active),
@@ -731,7 +733,9 @@ impl App {
     fn group_of(hit: Option<Hit>) -> Group {
         match hit {
             Some(Hit::Title(_)) => Group::Tabs,
-            Some(Hit::Back | Hit::Forward | Hit::Up | Hit::Path | Hit::Search) => Group::Path,
+            Some(Hit::Back | Hit::Forward | Hit::Up | Hit::Refresh | Hit::Path | Hit::Search) => {
+                Group::Path
+            }
             Some(Hit::Tool(_)) => Group::Tools,
             Some(Hit::Side(_)) => Group::Side,
             Some(Hit::View(_) | Hit::Slider) => Group::Status,
@@ -753,6 +757,7 @@ impl App {
                     (Hit::Back, pane.history.can_back()),
                     (Hit::Forward, pane.history.can_forward()),
                     (Hit::Up, pane.here().parent().is_some()),
+                    (Hit::Refresh, true),
                 ];
                 out.extend(ways.iter().filter(|w| w.1).map(|w| w.0));
                 out.extend([Hit::Path, Hit::Search]);
@@ -1021,6 +1026,7 @@ impl App {
             Hit::Back => ("Back", "Alt+Left"),
             Hit::Forward => ("Forward", "Alt+Right"),
             Hit::Up => ("Up one folder", "Alt+Up"),
+            Hit::Refresh => ("Refresh", "F5"),
             Hit::Search => ("Search", "Ctrl+F"),
             Hit::SearchCross => ("End the search", "Esc"),
             Hit::Title(Part::New) => ("New tab", "Ctrl+T"),

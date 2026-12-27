@@ -73,7 +73,7 @@ pub struct Theme {
     pub on_accent: u32,
     /// Behind the tabs.
     pub behind: u32,
-    /// The active tab. In all but one theme it is a part of the row below.
+    /// The active tab, which is raised above what is behind it.
     pub tab: u32,
     /// The path row, toolbar and status line.
     pub shell: u32,
@@ -220,7 +220,7 @@ impl Theme {
         Theme {
             frosted: true,
             behind: CLEAR,
-            tab: on,
+            tab: white(15),
             shell: CLEAR,
             side: CLEAR,
             ground: CLEAR,

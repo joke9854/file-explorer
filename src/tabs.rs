@@ -157,13 +157,17 @@ impl<T> Tabs<T> {
 /// The height of the title bar.
 pub const TITLE: f32 = 36.0;
 /// Free space above the tabs. It also makes the window larger or smaller when dragged.
-const ABOVE: f32 = 6.0;
+const ABOVE: f32 = 4.0;
+/// A tab, with as much below it as above.
+pub const TAB: f32 = 28.0;
+/// Between two tabs, and between the last one and the button for a new one.
+const GAP: f32 = 4.0;
 const LEFT: f32 = 8.0;
 const WIDEST: f32 = 200.0;
 /// Tabs never get narrower than this; beyond that they scroll.
 const NARROWEST: f32 = 72.0;
 const CROSS: f32 = 22.0;
-const PLUS: f32 = 34.0;
+const PLUS: f32 = 32.0;
 /// Always kept free, to drag the window by.
 const FREE: f32 = 48.0;
 /// Of the buttons that minimise, maximise and close the window.
@@ -191,24 +195,30 @@ pub struct Strip {
 impl Strip {
     /// Where the tabs may be drawn.
     pub fn room(&self) -> Rect {
-        let w = self.width - LEFT - PLUS - FREE - 3.0 * BUTTON;
+        let w = self.width - LEFT - GAP - PLUS - FREE - 3.0 * BUTTON;
         Rect {
             x: LEFT,
             y: ABOVE,
             w: w.max(0.0),
-            h: TITLE - ABOVE,
+            h: TAB,
         }
     }
 
     fn each(&self) -> f32 {
         let room = self.room().w;
-        (room / self.count.max(1) as f32).clamp(NARROWEST.min(room), WIDEST)
+        let count = self.count.max(1) as f32;
+        ((room + GAP) / count - GAP).clamp(NARROWEST.min(room), WIDEST)
+    }
+
+    /// All tabs next to each other.
+    fn all(&self) -> f32 {
+        self.count as f32 * (self.each() + GAP) - GAP
     }
 
     pub fn tab(&self, i: usize) -> Rect {
         let w = self.each();
         Rect {
-            x: LEFT + i as f32 * w - self.scroll,
+            x: LEFT + i as f32 * (w + GAP) - self.scroll,
             w,
             ..self.room()
         }
@@ -226,12 +236,11 @@ impl Strip {
 
     /// The button for a new tab.
     pub fn plus(&self) -> Rect {
-        let used = (self.count as f32 * self.each()).min(self.room().w);
         Rect {
-            x: LEFT + used + 2.0,
-            y: ABOVE + 1.0,
-            w: PLUS - 4.0,
-            h: TITLE - ABOVE - 2.0,
+            x: LEFT + self.all().min(self.room().w) + GAP,
+            y: TITLE - 2.0 - PLUS,
+            w: PLUS,
+            h: PLUS,
         }
     }
 
@@ -269,7 +278,7 @@ impl Strip {
     }
 
     pub fn scroll_by(&mut self, dx: f32) {
-        let most = self.count as f32 * self.each() - self.room().w;
+        let most = self.all() - self.room().w;
         self.scroll = (self.scroll + dx).clamp(0.0, most.max(0.0));
     }
 
@@ -283,7 +292,7 @@ impl Strip {
 
     /// The place a dragged tab belongs, from where its left edge is.
     pub fn place(&self, left: f32) -> usize {
-        let i = ((left + self.scroll - LEFT) / self.each().max(1.0)).round();
+        let i = ((left + self.scroll - LEFT) / (self.each() + GAP)).round();
         (i.max(0.0) as usize).min(self.count.saturating_sub(1))
     }
 }
@@ -375,6 +384,7 @@ mod tests {
                 assert_eq!(s.hit(c.x + 5.0, c.y + 5.0), Some(Part::Cross(i)));
                 assert_eq!(s.place(t.x), i);
                 assert!(t.x + t.w <= s.plus().x);
+                assert!(i == 0 || t.x - s.tab(i - 1).x - t.w > GAP - 0.01);
             }
             if width > 0.0 {
                 let p = s.plus();

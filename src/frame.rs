@@ -144,7 +144,7 @@ pub struct SearchParts {
     pub cross: Rect,
 }
 
-pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect {
         x,
         y,
@@ -287,7 +287,7 @@ impl Frame {
         }
     }
 
-    /// Back, forward and up.
+    /// Back, forward, up and refresh.
     pub fn button(&self, n: usize) -> Rect {
         let x = BAR_PAD + n as f32 * (BUTTON + 2.0);
         rect(x, TITLE + (PATH_ROW - BUTTON) / 2.0, BUTTON, BUTTON)
@@ -295,9 +295,9 @@ impl Frame {
 
     /// The bar with the path.
     pub fn path(&self) -> Rect {
-        let up = self.button(2);
-        let x = up.x + up.w + 8.0;
-        rect(x, up.y, self.search().field.x - 8.0 - x, up.h)
+        let last = self.button(3);
+        let x = last.x + last.w + 8.0;
+        rect(x, last.y, self.search().field.x - 8.0 - x, last.h)
     }
 
     /// Whether only the last part of the path has room.
@@ -316,8 +316,8 @@ impl Frame {
             _ if self.searching => SEARCH_LESS,
             _ => SEARCH_BUTTON,
         };
-        let up = self.button(2);
-        let f = rect(self.width - BAR_PAD - w, up.y, w, up.h);
+        let last = self.button(3);
+        let f = rect(self.width - BAR_PAD - w, last.y, w, last.h);
         let cross = f.h - 8.0;
         SearchParts {
             field: f,
