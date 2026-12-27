@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::folder::{self, Folder, Loaded, Results};
+use super::grouping::with_folds;
 use super::render::{self, On, State, glyph};
 use super::{News, Post};
-use file_explorer::choices::Look;
+use file_explorer::choices::{self, Look};
 use file_explorer::field::Field;
 use file_explorer::frame::{self, Area, Shown, Widths};
 use file_explorer::grid::Rect;
+use file_explorer::groups::{Label, Part};
 use file_explorer::history::{self, History, Visit};
 use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::path;
@@ -441,7 +443,7 @@ impl Pane {
             self.kept = Some(Kept {
                 id: wanted.id,
                 order: self.shown_order,
-                items: s.whole.as_ref().unwrap_or(&self.view.items).clone(),
+                items: s.whole.as_ref().unwrap_or(self.view.full()).clone(),
                 counts: s.counts,
                 end: end.clone(),
                 query: query.clone(),
@@ -461,7 +463,7 @@ impl Pane {
     /// Everything there is, also what the search box leaves out.
     pub fn whole(&self) -> &Listing {
         let whole = self.search.as_ref().and_then(|s| s.whole.as_ref());
-        whole.unwrap_or(&self.view.items)
+        whole.unwrap_or(self.view.full())
     }
 
     /// Takes what a worker read for this pane.
@@ -489,7 +491,7 @@ impl Pane {
             };
             return self.filter(how, post, sidebar);
         }
-        if loaded.update && items == self.view.items && message == self.message {
+        if loaded.update && items == *self.view.full() && message == self.message {
             return Change::Nothing;
         }
         if let Some(s) = &mut self.search {
@@ -500,17 +502,61 @@ impl Pane {
         self.shown_order = Some(loaded.order);
         self.version = number();
         if loaded.update {
-            self.view.update(items);
+            self.replace(|view| view.update(items));
             return Change::Updated;
         }
         let visit = self.history.current();
         self.shown = (loaded.generation, visit.location.clone());
         self.view.grid.below = false;
         self.view.grid.list = self.list;
-        self.view
-            .show(items, visit.place, visit.selected.as_deref());
+        let (place, selected) = (visit.place, visit.selected.clone());
+        self.replace(|view| view.show(items, place, selected.as_deref()));
         Change::Opened {
-            reveal: visit.place.is_none(),
+            reveal: place.is_none(),
+        }
+    }
+
+    fn searching(&self) -> bool {
+        let search = self.search.as_ref();
+        search.is_some_and(|s| s.results || s.whole.is_some())
+    }
+
+    /// Lets the view show other items, with the groups folded that are so in this folder. What a search finds is not hidden.
+    fn replace(&mut self, change: impl FnOnce(&mut View)) {
+        let folder = choices::key(self.here()).filter(|_| !self.searching());
+        with_folds(&mut self.view, folder, self.shown_order, change);
+    }
+
+    /// Folds groups or opens them.
+    pub fn fold(&mut self, labels: &[Label], shut: bool, at: Option<usize>) {
+        match self.searching() {
+            true => self.view.fold(labels, shut, at),
+            false => self.replace(|view| view.fold(labels, shut, at)),
+        }
+        self.version = number();
+    }
+
+    /// Opens the folded groups that these new files are in, by their names.
+    pub fn open_groups_of(&mut self, names: &[Vec<u16>]) {
+        let parts = self.view.grid.parts.as_ref();
+        if !parts.is_some_and(|p| p.all.iter().any(|p| p.folded)) {
+            return;
+        }
+        let full = self.view.full();
+        let found: Vec<usize> = names.iter().filter_map(|n| full.find(n)).collect();
+        let of = |p: &&Part| {
+            found
+                .iter()
+                .any(|i| (p.start..p.start + p.count).contains(i))
+        };
+        let labels: Vec<Label> = full
+            .parts()
+            .iter()
+            .filter(of)
+            .map(|p| p.label.clone())
+            .collect();
+        if labels.iter().any(|l| self.view.shut.contains(l)) {
+            self.fold(&labels, false, None);
         }
     }
 
@@ -523,8 +569,8 @@ impl Pane {
         {
             s.whole = Some(whole);
         }
-        if let Some(items) = self.view.items.remade(&mut new) {
-            self.view.update(items);
+        if let Some(items) = self.view.full().remade(&mut new) {
+            self.replace(|view| view.update(items));
             self.version = number();
         }
     }
@@ -613,7 +659,7 @@ impl Pane {
         };
         if s.whole.is_none() {
             // Nothing is here yet, or nothing at all, which has a message of its own.
-            if self.loading || self.view.items.is_empty() {
+            if self.loading || self.view.full().is_empty() {
                 return Change::Nothing;
             }
             if !s.results && s.wanted().is_some() {
@@ -635,7 +681,7 @@ impl Pane {
             }
             return self.show(whole, how);
         };
-        let whole = s.whole.get_or_insert_with(|| self.view.items.clone());
+        let whole = s.whole.get_or_insert_with(|| self.view.full().clone());
         let mut scratch = Scratch::default();
         if whole.len() <= FEW {
             // On Home and This PC they are known by their titles.
@@ -693,12 +739,12 @@ impl Pane {
         let empty = items.is_empty();
         let change = match how {
             How::Updated => {
-                self.view.update(items);
+                self.replace(|view| view.update(items));
                 Change::Updated
             }
             How::Typed => {
                 self.view.grid.list = self.list;
-                self.view.show_same(items);
+                self.replace(|view| view.show_same(items));
                 Change::Opened { reveal: true }
             }
             How::Opened => {
@@ -739,7 +785,7 @@ impl Pane {
         self.shown = (self.generation, self.here().clone());
         self.view.grid.below = self.shows_results();
         self.view.grid.list = self.list;
-        self.view.show(items, place, selected.as_deref());
+        self.replace(|view| view.show(items, place, selected.as_deref()));
         Change::Opened {
             reveal: place.is_none(),
         }
@@ -795,7 +841,7 @@ impl Pane {
             return self.filter(How::Opened, post, sidebar);
         }
         let any = !new.items.is_empty();
-        if first || (any && self.view.items.is_empty() && !self.sorting) {
+        if first || (any && self.view.full().is_empty() && !self.sorting) {
             self.shown_order = new.order;
             self.version = number();
             self.back_to(new.items, None, None);
@@ -812,7 +858,7 @@ impl Pane {
         };
         match &s.end {
             Some(End::Failed(e)) => self.message = Some(Message::of(e)),
-            Some(_) if self.view.items.is_empty() => self.message = Some(Message::NothingFound),
+            Some(_) if self.view.full().is_empty() => self.message = Some(Message::NothingFound),
             _ => {}
         }
         if s.end.is_some()
@@ -838,7 +884,7 @@ impl Pane {
     }
 
     fn back_to_results(&mut self, place: Place, selected: Option<Vec<u16>>) -> Change {
-        let (items, message) = (self.view.items.clone(), self.message.take());
+        let (items, message) = (self.view.full().clone(), self.message.take());
         let change = self.back_to(items, Some(place), selected);
         self.message = message;
         change
@@ -1099,7 +1145,7 @@ impl Pane {
             s.whole = Some(items);
             return self.filter(How::Typed, post, sidebar);
         }
-        self.view.show_same(items);
+        self.replace(|view| view.show_same(items));
         for more in std::mem::take(&mut self.late) {
             self.view.append(&more);
             self.shown_order = None;
@@ -1151,6 +1197,10 @@ impl Pane {
         let items = area.items;
         if items.contains(x, y) {
             let grid = &self.view.grid;
+            let head = grid.head_hit(x - items.x, y - items.y, self.view.scroll);
+            if let Some(k) = head.filter(|_| !self.loading) {
+                return Some(On::Heading(k));
+            }
             let item = grid.hit(x - items.x, y - items.y, self.view.scroll);
             return Some(match item.filter(|_| !self.loading) {
                 Some(i) => {

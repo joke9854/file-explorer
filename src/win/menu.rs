@@ -153,7 +153,12 @@ impl App {
         let Some(Hit::Pane(p, on)) = hit else { return };
         if !matches!(
             on,
-            On::Item(_) | On::Star(_) | On::Folder(_) | On::Empty | On::StateButton
+            On::Item(_)
+                | On::Star(_)
+                | On::Folder(_)
+                | On::Empty
+                | On::Heading(_)
+                | On::StateButton
         ) {
             return;
         }
@@ -168,7 +173,7 @@ impl App {
                 view.select(Some(i));
                 self.selection_changed(p, true);
             }
-            On::Empty if view.count_selected() > 0 => {
+            On::Empty | On::Heading(_) if view.count_selected() > 0 => {
                 view.select(None);
                 self.selection_changed(p, true);
             }
@@ -189,7 +194,10 @@ impl App {
         }
         let mut at = p;
         let _ = unsafe { ClientToScreen(self.hwnd, &mut at) };
-        self.ask_menu(matches!(on, On::Empty | On::StateButton), at);
+        self.ask_menu(
+            matches!(on, On::Empty | On::Heading(_) | On::StateButton),
+            at,
+        );
     }
 
     /// The key for the menu, or Shift+F10.

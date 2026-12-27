@@ -526,7 +526,7 @@ impl App {
             title: title.encode_utf16().collect(),
             facts: Facts::new(kind),
             free: drive.map_or(String::new(), |d| d.free_of()),
-            contains: Some(match pane.view.items.len() {
+            contains: Some(match pane.view.full().len() {
                 1 => words::common::ONE_ITEM.now().into(),
                 n => words::common::ITEMS.with(format::grouped(n)),
             }),

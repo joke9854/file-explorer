@@ -156,6 +156,14 @@ pub const COLUMNS: [(Column, &str); 4] = [
     (Column::Size, "size"),
 ];
 
+pub const GROUPS: [(Option<Column>, &str); 5] = [
+    (None, "none"),
+    (Some(Column::Name), "name"),
+    (Some(Column::Date), "date"),
+    (Some(Column::Type), "type"),
+    (Some(Column::Size), "size"),
+];
+
 pub fn word<T: PartialEq>(all: &[(T, &'static str)], value: &T) -> &'static str {
     all.iter().find(|a| a.0 == *value).map_or(all[0].1, |a| a.1)
 }
@@ -184,10 +192,11 @@ impl Choices {
             by,
             descending,
             dirs,
+            group,
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -201,6 +210,7 @@ impl Choices {
             word(&WHEELS, &self.wheel),
             yes(self.movement),
             word(&SPEAKS, &self.speaks),
+            word(&GROUPS, &group),
         );
     }
 
@@ -231,6 +241,9 @@ impl Choices {
             }
             "recent" => self.recent = rest == "yes",
             "wheel" => self.wheel = meant(&WHEELS, rest).unwrap_or(self.wheel),
+            "groups" => {
+                self.look.order.group = meant(&GROUPS, rest).unwrap_or(self.look.order.group)
+            }
             "language" => self.speaks = meant(&SPEAKS, rest).unwrap_or(self.speaks),
             "movement" => self.movement = rest != "no",
             _ => {}
@@ -247,6 +260,8 @@ pub struct Own {
     /// Changing one of them settles both, since a direction means something else for every column.
     pub order: Option<(Column, bool)>,
     pub dirs: Option<Dirs>,
+    /// No groups are something of its own too.
+    pub group: Option<Option<Column>>,
 }
 
 impl Own {
@@ -258,6 +273,7 @@ impl Own {
                 by,
                 descending,
                 dirs: self.dirs.unwrap_or(look.order.dirs),
+                group: self.group.unwrap_or(look.order.group),
             },
         }
     }
@@ -284,6 +300,7 @@ impl Own {
             plain: first == PLAIN,
             order: by.zip(down),
             dirs: meant(&DIRS, next()),
+            group: None,
         }
     }
 }
@@ -465,6 +482,10 @@ impl Owns {
     pub fn write(&self, out: &mut String) {
         for (path, own) in &self.own {
             let _ = writeln!(out, "own {} {}", own.write(), escape(path));
+            // On a line of its own, as versions before 0.8.4 know only the other one.
+            if let Some(group) = own.group {
+                let _ = writeln!(out, "grouped {} {}", word(&GROUPS, &group), escape(path));
+            }
         }
         for (path, list) in &self.below {
             let _ = writeln!(out, "below {} {}", view(*list), escape(path));
@@ -478,6 +499,29 @@ impl Owns {
             && self.below.len() < MOST_BELOW
         {
             self.below.push((unescape(path), list));
+        }
+    }
+
+    /// Takes one line about the groups of a folder, which comes after that about the rest.
+    pub fn read_grouped(&mut self, rest: &str) {
+        let Some((group, path)) = rest.split_once(' ') else {
+            return;
+        };
+        let Some(group) = meant(&GROUPS, group) else {
+            return;
+        };
+        let path = unescape(path);
+        let room = self.own.len() < MOST;
+        match self.own.last_mut().filter(|o| o.0 == path) {
+            Some(own) => own.1.group = Some(group),
+            None if room => {
+                let own = Own {
+                    group: Some(group),
+                    ..Own::default()
+                };
+                self.own.push((path, own));
+            }
+            None => {}
         }
     }
 
@@ -547,18 +591,23 @@ mod tests {
         c.recent = true;
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {
-                for on in [true, false] {
+                for (on, (group, _)) in [true, false].into_iter().zip(GROUPS) {
                     c.look = Look {
                         list: on,
                         order: Order {
                             by,
                             descending: !on,
                             dirs,
+                            group,
                         },
                     };
                     check(&c);
                 }
             }
+        }
+        for (group, _) in GROUPS {
+            c.look.order.group = group;
+            check(&c);
         }
     }
 
@@ -566,7 +615,7 @@ mod tests {
     fn nonsense_changes_nothing() {
         let mut c = Choices::default();
         for what in [
-            "theme", "accent", "text", "lines", "pictures", "look", "wheel", "language",
+            "theme", "accent", "text", "lines", "pictures", "look", "wheel", "language", "groups",
         ] {
             for rest in ["", " ", "x", "-1", "NaN", "inf", "4", "a b c d"] {
                 if (what, rest) != ("text", "4") && (what, rest) != ("pictures", "4") {
@@ -578,6 +627,9 @@ mod tests {
         let mut owns = Owns::default();
         for rest in ["", "list", "list - - -", "- - - - C:\\a", "x y z w C:\\a"] {
             owns.read(rest);
+        }
+        for rest in ["", "name", "x C:\\a", "Name C:\\a"] {
+            owns.read_grouped(rest);
         }
         assert!(owns.is_empty());
     }
@@ -596,6 +648,7 @@ mod tests {
             by: Column::Date,
             descending: true,
             dirs: Dirs::Mixed,
+            group: Some(Column::Date),
         };
         let general = Look {
             list: false,
@@ -611,17 +664,27 @@ mod tests {
         owns.keep(&Location::Drives, |o| o.list = Some(true));
         owns.keep(&Location::Home, |o| o.list = Some(true));
         assert_eq!(owns.len(), 2);
+        // No groups can be what a folder has of its own, and all that it has.
+        assert_eq!(look.order.group, Some(Column::Date));
+        owns.keep(&photos, |o| o.group = Some(None));
+        assert_eq!(owns.of(&photos).unwrap().over(general).order.group, None);
+        owns.keep(&folder(r"D:\Musica"), |o| {
+            o.group = Some(Some(Column::Type))
+        });
 
         let mut text = String::new();
         owns.write(&mut text);
         let mut back = Owns::default();
         for line in text.lines() {
-            back.read(line.strip_prefix("own ").unwrap());
+            match line.split_once(' ').unwrap() {
+                ("own", rest) => back.read(rest),
+                (_, rest) => back.read_grouped(rest),
+            }
         }
         assert_eq!(back, owns);
 
         assert!(owns.give_up(&photos) && !owns.give_up(&photos));
-        assert_eq!(owns.len(), 1);
+        assert_eq!(owns.len(), 2);
     }
 
     #[test]

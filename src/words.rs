@@ -188,6 +188,37 @@ pub mod controls {
     }
 }
 
+/// Files in groups: the headings, the button and its menu.
+pub mod groups {
+    use super::Text;
+    words! {
+        DIGITS = "0 to 9", "Da 0 a 9";
+        OTHER = "Other", "Altro";
+        UNDATED = "Before 1980", "Prima del 1980";
+        THIS_YEAR = "Earlier this year", "Prima, quest’anno";
+        THIS_MONTH = "Earlier this month", "Prima, questo mese";
+        LAST_WEEK = "Last week", "La settimana scorsa";
+        THIS_WEEK = "Earlier this week", "Prima, questa settimana";
+        YESTERDAY = "Yesterday", "Ieri";
+        TODAY = "Today", "Oggi";
+        FOLDERS = "Folders", "Cartelle";
+        EMPTY = "Empty", "Vuoti";
+        UNDER_1_MB = "Under 1 MB", "Meno di 1 MB";
+        UNDER_10_MB = "1 to 10 MB", "Da 1 a 10 MB";
+        UNDER_100_MB = "10 to 100 MB", "Da 10 a 100 MB";
+        UNDER_1_GB = "100 MB to 1 GB", "Da 100 MB a 1 GB";
+        OVER_1_GB = "Over 1 GB", "Più di 1 GB";
+        GROUP_BY = "Group by", "Raggruppa per";
+        GROUP = "Group", "Raggruppa";
+        /// The button while there are groups.
+        GROUPED = "Group: {}", "Gruppi: {}";
+        NONE = "No groups", "Nessun gruppo";
+        FOLD_ALL = "Collapse all groups", "Comprimi tutti i gruppi";
+        OPEN_ALL = "Expand all groups", "Espandi tutti i gruppi";
+        WHY = "Puts files that belong together under a heading.", "Mette sotto un titolo i file che stanno insieme.";
+    }
+}
+
 /// The pane with the preview.
 pub mod preview {
     use super::Text;
@@ -458,8 +489,8 @@ pub mod settings {
         ORDER = "Order and view", "Ordine e vista";
         START = "Start and Home", "Avvio e Home";
         MOUSE = "Mouse and preview", "Mouse e anteprima";
-        ORDER_INTRO = "This applies to every folder. A folder where you change the order or the view keeps its own.",
-            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine o la vista mantiene i propri.";
+        ORDER_INTRO = "This applies to every folder. A folder where you change the order, the groups or the view keeps its own.",
+            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine, i gruppi o la vista mantiene i propri.";
         THEME = "Theme", "Tema";
         THEME_WHY = "“Same as Windows” changes between dark and light together with Windows.",
             "“Come Windows” passa da scuro a chiaro insieme a Windows.";

@@ -12,6 +12,7 @@ mod dragging;
 mod dropping;
 mod files;
 mod folder;
+mod grouping;
 mod helper;
 mod icons;
 mod look;
@@ -1166,7 +1167,7 @@ impl App {
                     ) => self.pressed = None,
                     Some(Hit::Pane(
                         _,
-                        On::Star(_) | On::Close | On::StateButton | On::NoteButton,
+                        On::Star(_) | On::Close | On::StateButton | On::NoteButton | On::Heading(_),
                     )) => {
                         self.pressed = None;
                     }
@@ -2547,7 +2548,7 @@ impl App {
             On::Empty if !pane.loading => {
                 self.press_empty(p, x, y);
             }
-            On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Close => {}
+            On::Empty | On::Star(_) | On::Column(_) | On::Title | On::Close | On::Heading(_) => {}
             On::Note | On::NoteButton | On::StateButton => {}
         }
     }
@@ -3435,10 +3436,11 @@ impl App {
         let frame = self.frame();
         let (renaming, cut) = (self.renaming.as_ref(), self.cut.as_ref());
         let panes = self.tabs.now.panes.iter().enumerate();
-        let new_places = self.moving.moves.previews().is_some();
+        let moves = &self.moving.moves;
+        let new_places = |p| moves.previews().is_some() || moves.folds() == Some(p);
         let places = &self.moving.places;
         let panes = panes.map(|(p, pane)| PaneScene {
-            was: places.get(p).filter(|_| new_places),
+            was: places.get(p).filter(|_| new_places(p)),
             title: pane.label(),
             icon: self.tab_icon(pane),
             active: p == self.tabs.now.active,
@@ -3489,6 +3491,7 @@ impl App {
             tools: &self.controls.bar,
             usable: self.usable(),
             sort_word: self.sort_word(),
+            group_word: self.controls.words.as_ref().map_or("", |w| &w.1),
             menu: self.controls.menu.as_ref(),
             status: self.status_scene(),
             stats: stats.as_deref(),

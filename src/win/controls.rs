@@ -39,7 +39,7 @@ pub struct Controls {
     pub look: Look,
     /// Where the buttons for files are, and the words that this was made for.
     pub bar: Bar,
-    pub words: Option<(&'static str, Words)>,
+    pub words: Option<(&'static str, String, Words)>,
     pub menu: Option<Menu>,
     /// What the entries were for when it opened.
     menu_for: Option<About>,
@@ -94,6 +94,8 @@ enum Group {
     Path,
     Tools,
     Side,
+    /// Those of groups of files.
+    Headings,
     Files,
     Status,
 }
@@ -180,17 +182,20 @@ impl App {
     /// Finds the places of the buttons for the present size of the window.
     pub fn fit_tools(&mut self) {
         let sort = render::title(self.tabs.now.pane().order().by);
+        let group = self.group_word();
         let Some(r) = &self.renderer else { return };
-        if self.controls.words.is_none_or(|w| w.0 != sort) {
-            self.controls.words = Some((sort, r.words(sort)));
+        let known = self.controls.words.as_ref();
+        if known.is_none_or(|w| w.0 != sort || w.1 != group) {
+            let words = r.words(sort, &group);
+            self.controls.words = Some((sort, group, words));
         }
-        if let Some((_, words)) = self.controls.words {
+        if let Some((_, _, words)) = self.controls.words {
             self.controls.bar = Bar::new(&self.frame(), &words);
         }
     }
 
     pub fn sort_word(&self) -> &'static str {
-        self.controls.words.map_or("", |w| w.0)
+        self.controls.words.as_ref().map_or("", |w| w.0)
     }
 
     /// The buttons that do something now. The others stay where they are, but grey.
@@ -217,6 +222,7 @@ impl App {
         add(Tool::Delete, chosen > 0);
         add(Tool::Undo, self.works.can_undo());
         add(Tool::Sort, folder);
+        add(Tool::Group, folder);
         add(Tool::Preview, self.can_preview());
         out
     }
@@ -263,7 +269,7 @@ impl App {
         if home {
             return out;
         }
-        let shown = pane.view.items.len();
+        let shown = pane.view.full().len();
         let all = pane.whole().len();
         let folders = pane.view.folders;
         // Drives are no folders.
@@ -377,6 +383,21 @@ impl App {
             Hit::View(list) => frame.views()[list as usize],
             Hit::Slider => frame.slider()?,
             Hit::Pane(p, On::Close) => self.area(p).cross(),
+            Hit::Pane(p, On::Heading(k)) => {
+                let (view, area) = (&self.tabs.now.panes[p].view, self.area(p).items);
+                let there = view
+                    .grid
+                    .parts
+                    .as_ref()
+                    .is_some_and(|all| k < all.all.len());
+                let mut r = view.grid.head(k, view.scroll);
+                if !there || r.y < 0.0 || r.y + r.h > area.h {
+                    return None;
+                }
+                r.x += area.x;
+                r.y += area.y;
+                r
+            }
             _ => return None,
         })
     }
@@ -456,6 +477,7 @@ impl App {
                 self.switch_dual();
             }
             Hit::Pane(p, On::NoteButton) => self.search_button(p),
+            Hit::Pane(p, On::Heading(k)) => self.fold_one(p, k),
             Hit::Pane(p, On::Folder(i)) => self.open_folder_of(p, i),
             Hit::Pane(p, On::Star(i)) => self.pin(p, i),
             Hit::Pane(p, On::Column(c)) => self.sort_by(p, c),
@@ -477,7 +499,7 @@ impl App {
             return;
         }
         match tool {
-            Tool::New | Tool::Sort | Tool::More => self.open_menu(tool),
+            Tool::New | Tool::Sort | Tool::Group | Tool::More => self.open_menu(tool),
             Tool::Cut => self.copy_selected(true),
             Tool::Copy => self.copy_selected(false),
             Tool::Paste => self.paste(),
@@ -521,6 +543,7 @@ impl App {
                 words::keys::NEW_FOLDER.now(),
             )],
             Tool::Sort => self.sort_rows(),
+            Tool::Group => self.group_rows(),
             _ => self.more_rows(),
         };
         let (Some(r), Some(button)) = (&self.renderer, self.controls.bar.place(tool)) else {
@@ -711,6 +734,8 @@ impl App {
             Act::SortBy(by) => sort(self, &|o| if o.by == by { o } else { o.click(by) }),
             Act::Descending(descending) => sort(self, &|o| Order { descending, ..o }),
             Act::Folders(dirs) => self.keep_dirs(p, dirs),
+            Act::GroupBy(group) => self.group_by(p, group),
+            Act::FoldAll(shut) => self.fold_all(p, shut),
             Act::LikeAll => self.follow_settings(),
             Act::Favourite => self.pin_chosen(),
             Act::SelectAll => self.select_all(),
@@ -761,6 +786,7 @@ impl App {
             }
             Some(Hit::Tool(_)) => Group::Tools,
             Some(Hit::Side(_)) => Group::Side,
+            Some(Hit::Pane(_, On::Heading(_))) => Group::Headings,
             Some(Hit::View(_) | Hit::Slider) => Group::Status,
             _ => Group::Files,
         }
@@ -801,6 +827,11 @@ impl App {
                 let all = self.sidebar.spots(side.w);
                 all.into_iter().map(|s| Hit::Side(s.0)).collect()
             }
+            Group::Headings => {
+                let count = pane.view.grid.parts.as_ref().map_or(0, |p| p.all.len());
+                let p = self.tabs.now.active;
+                (0..count).map(|k| Hit::Pane(p, On::Heading(k))).collect()
+            }
             Group::Files => Vec::new(),
             Group::Status if *pane.here() == Location::Home => Vec::new(),
             Group::Status => {
@@ -815,11 +846,12 @@ impl App {
 
     /// Goes to the next part of the window, or the one before.
     fn next_group(&mut self, back: bool) {
-        const ALL: [Group; 6] = [
+        const ALL: [Group; 7] = [
             Group::Tabs,
             Group::Path,
             Group::Tools,
             Group::Side,
+            Group::Headings,
             Group::Files,
             Group::Status,
         ];
@@ -840,6 +872,13 @@ impl App {
                     .iter()
                     .copied()
                     .find(|&h| self.place_of(h).as_ref() == Some(self.tabs.now.pane().here())),
+                // The first one that can be seen.
+                Group::Headings => {
+                    let view = &self.tabs.now.pane().view;
+                    stops
+                        .get(view.grid.heads_visible(view.scroll).start)
+                        .copied()
+                }
                 _ => None,
             };
             if let Some(hit) = here.or(stops.first().copied()) {
@@ -850,8 +889,14 @@ impl App {
         self.redraw();
     }
 
-    fn focus_on(&mut self, hit: Hit) {
+    pub fn focus_on(&mut self, hit: Hit) {
         self.controls.focus = Some(hit);
+        if let Hit::Pane(p, On::Heading(k)) = hit {
+            let view = &mut self.tabs.now.panes[p].view;
+            let r = view.grid.head(k, view.scroll);
+            let beyond = (r.y + r.h + 8.0 - view.grid.height).max(0.0);
+            view.jump_by((beyond + (r.y - 8.0).min(0.0)) as f64);
+        }
         if let Hit::Side(_) = hit
             && let Some(r) = self.place_of_hit(hit)
         {
@@ -960,7 +1005,10 @@ impl App {
                             menu.step(false);
                         }
                     }
-                    Hit::Tool(Tool::Dual | Tool::Preview) | Hit::View(_) | Hit::Slider => {}
+                    Hit::Tool(Tool::Dual | Tool::Preview)
+                    | Hit::View(_)
+                    | Hit::Slider
+                    | Hit::Pane(_, On::Heading(_)) => {}
                     _ => self.controls.focus = None,
                 }
             }
@@ -1075,6 +1123,7 @@ impl App {
                 Tool::Undo => (words::common::UNDO.now(), "Ctrl+Z"),
                 Tool::More => (words::controls::MORE.now(), ""),
                 Tool::Sort => (words::controls::SORT.now(), ""),
+                Tool::Group => (words::groups::GROUP_BY.now(), ""),
                 Tool::Dual => (words::common::TWO_PANES.now(), "Ctrl+P"),
                 Tool::Preview => (words::common::PREVIEW.now(), "Alt+P"),
                 Tool::Settings => (words::common::SETTINGS.now(), "Ctrl+,"),

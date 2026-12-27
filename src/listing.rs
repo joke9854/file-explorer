@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::groups::{self, Days, Label, Part};
 use crate::marks::Marks;
 use crate::sort;
 
@@ -114,6 +115,8 @@ pub struct Order {
     pub by: Column,
     pub descending: bool,
     pub dirs: Dirs,
+    /// What the files under one heading have in common.
+    pub group: Option<Column>,
 }
 
 impl Order {
@@ -182,6 +185,8 @@ pub struct Listing {
     origins: Arc<Vec<Origin>>,
     /// The paths of those folders.
     paths: Arc<Vec<u16>>,
+    /// The groups, one after the other. There are none unless it was sorted that way.
+    parts: Arc<Vec<Part>>,
 }
 
 /// From here on in the names, they are of items in this folder.
@@ -257,6 +262,8 @@ impl Listing {
 
     /// Adds more results behind the ones that are there.
     pub fn append(&mut self, more: &Listing) {
+        // What comes later belongs anywhere in them.
+        self.parts = Arc::default();
         let (names, paths) = (self.names.len() as u32, self.paths.len() as u32);
         Arc::make_mut(&mut self.names).extend_from_slice(&more.names);
         Arc::make_mut(&mut self.paths).extend_from_slice(&more.paths);
@@ -287,18 +294,68 @@ impl Listing {
         cancelled: impl Fn() -> bool,
     ) -> Option<Listing> {
         let mut entries = Vec::new();
+        let mut kept = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             if i % 1024 == 0 && cancelled() {
                 return None;
             }
             if keep(i) {
                 entries.push(*e);
+                if !self.parts.is_empty() {
+                    kept.push(i as u32);
+                }
             }
         }
         Some(Listing {
             entries: Arc::new(entries),
+            parts: self.parts_with(&kept),
             ..self.clone()
         })
+    }
+
+    pub fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+
+    /// The groups after only these items were kept. Those with nothing left are gone.
+    fn parts_with(&self, kept: &[u32]) -> Arc<Vec<Part>> {
+        let mut parts = Vec::new();
+        let mut start = 0;
+        for part in self.parts.iter() {
+            let end = part.start + part.count;
+            let count = kept[start..].partition_point(|&i| (i as usize) < end);
+            if count > 0 {
+                parts.push(Part {
+                    start,
+                    count,
+                    ..part.clone()
+                });
+            }
+            start += count;
+        }
+        Arc::new(parts)
+    }
+
+    /// The list without the items of these groups, whose headings stay.
+    pub fn folded(&self, shut: &[Label]) -> Listing {
+        let mut entries = Vec::with_capacity(self.len());
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for part in self.parts.iter() {
+            let folded = shut.contains(&part.label);
+            parts.push(Part {
+                start: entries.len(),
+                folded,
+                ..part.clone()
+            });
+            if !folded {
+                entries.extend_from_slice(&self.entries[part.start..part.start + part.count]);
+            }
+        }
+        Listing {
+            entries: Arc::new(entries),
+            parts: Arc::new(parts),
+            ..self.clone()
+        }
     }
 
     /// The same list after files were moved, renamed or deleted: `new` says what the path of an item
@@ -313,7 +370,13 @@ impl Listing {
         if answers.iter().all(Option::is_none) {
             return None;
         }
-        let mut out = Listing::default();
+        let kept: Vec<u32> = (0..self.len() as u32)
+            .filter(|&i| answers[i as usize] != Some(None))
+            .collect();
+        let mut out = Listing {
+            parts: self.parts_with(&kept),
+            ..Listing::default()
+        };
         let mut last = Vec::new();
         for (i, answer) in answers.into_iter().enumerate() {
             let path = match answer {
@@ -458,17 +521,47 @@ impl Listing {
 
     /// Folders are where `order.dirs` says, whatever the rest; equal items are ordered by name, in the way a
     /// person would expect.
-    pub fn sort(&mut self, order: Order, type_names: TypeNames) {
+    /// `days` says what is today, for groups by date.
+    pub fn sort(&mut self, order: Order, type_names: TypeNames, days: &dyn Fn() -> Days) {
         let mut keys = Vec::with_capacity(self.names.len());
         sort::fold_into(&self.names, &mut keys);
         let key = |e: &Entry| &keys[e.name_start as usize..][..e.name_len as usize];
-        let types = match order.by {
-            Column::Type => self.type_ranks(&key, type_names),
-            _ => HashMap::new(),
+        let by_type = [Some(order.by), order.group].contains(&Some(Column::Type));
+        let types = match by_type {
+            true => self.type_ranks(&key, type_names),
+            false => HashMap::new(),
+        };
+        let days = match order.group {
+            Some(Column::Date) => days(),
+            _ => Days::default(),
         };
         let rank = |e: &Entry| match e.kind {
             Kind::File => types.get(extension(key(e))).copied(),
             _ => None,
+        };
+        // The place of a group among the others, which is also what tells two of them apart.
+        let place = |e: &Entry| -> (i8, Option<Label>, Option<usize>) {
+            let file = e.kind == Kind::File;
+            let folders = || (groups::folders_at(order.dirs), Some(Label::Folders), None);
+            match order.group {
+                None | Some(Column::Folder) => (0, None, None),
+                Some(Column::Name) => (0, Some(Label::of_name(key(e))), None),
+                Some(Column::Date) => (0, Some(days.of(e.modified)), None),
+                Some(Column::Size | Column::Type) if !file => folders(),
+                Some(Column::Size) => (0, Some(Label::of_size(e.size)), None),
+                Some(Column::Type) => (0, None, rank(e)),
+            }
+        };
+        let backwards = groups::reversed(order);
+        let grouped = order.group.is_some_and(|g| g != Column::Folder);
+        let by_group = |a: &Entry, b: &Entry| {
+            if !grouped {
+                return Ordering::Equal;
+            }
+            let (a, b) = (place(a), place(b));
+            let among = (&a.1, a.2).cmp(&(&b.1, b.2));
+            let among = if backwards { among.reverse() } else { among };
+            a.0.cmp(&b.0).then(among)
         };
         // Copies the entries only if someone else still shows them.
         let mut entries = std::mem::take(&mut self.entries);
@@ -483,23 +576,47 @@ impl Listing {
                 Column::Folder => self.origin(a).cmp(self.origin(b)),
             };
             let folders = (a.kind == Kind::File).cmp(&(b.kind == Kind::File));
-            match order.dirs {
+            let folders = match order.dirs {
                 Dirs::First => folders,
                 Dirs::Mixed => Ordering::Equal,
                 Dirs::Last => folders.reverse(),
-            }
-            .then(if order.descending {
-                chosen.reverse()
-            } else {
-                chosen
-            })
-            .then_with(|| match order.by {
-                Column::Name => Ordering::Equal,
-                _ => by_name(),
-            })
-            // The same name in several folders.
-            .then_with(|| self.origin(a).cmp(self.origin(b)))
+            };
+            by_group(a, b)
+                .then(folders)
+                .then(if order.descending {
+                    chosen.reverse()
+                } else {
+                    chosen
+                })
+                .then_with(|| match order.by {
+                    Column::Name => Ordering::Equal,
+                    _ => by_name(),
+                })
+                // The same name in several folders.
+                .then_with(|| self.origin(a).cmp(self.origin(b)))
         });
+        let mut parts: Vec<Part> = Vec::new();
+        let mut last = None;
+        for (i, e) in entries.iter().enumerate().filter(|_| grouped) {
+            let now = Some(place(e));
+            if now != last {
+                let label = match (&now, e.kind) {
+                    (Some((_, Some(label), _)), _) => label.clone(),
+                    _ => Label::Type(type_names(Some(extension(key(e)))).into()),
+                };
+                parts.push(Part {
+                    label,
+                    start: i,
+                    count: 0,
+                    folded: false,
+                });
+                last = now;
+            }
+            if let Some(part) = parts.last_mut() {
+                part.count += 1;
+            }
+        }
+        self.parts = Arc::new(parts);
         self.entries = entries;
     }
 
@@ -677,11 +794,15 @@ mod tests {
             descending,
             ..Order::default()
         };
-        l.sort(order, &mut |ext| match ext {
-            Some(e) if e == w("jpg") || e == w("jpeg") => w("A picture"),
-            Some(e) => e.to_vec(),
-            None => vec![],
-        });
+        l.sort(
+            order,
+            &mut |ext| match ext {
+                Some(e) if e == w("jpg") || e == w("jpeg") => w("A picture"),
+                Some(e) => e.to_vec(),
+                None => vec![],
+            },
+            &Days::default,
+        );
         names(l)
     }
 
@@ -758,12 +879,73 @@ mod tests {
                 by: Date,
                 descending: true,
                 dirs,
+                group: None,
             };
-            l.sort(order, &mut |_| vec![]);
+            l.sort(order, &mut |_| vec![], &Days::default);
             assert_eq!(names(&l), expected, "{dirs:?}");
         }
         // Sorting a copy leaves the one on screen alone.
         assert_eq!(shown.name(0), w("b.txt"));
+    }
+
+    #[test]
+    fn groups_have_headings_and_can_be_folded() {
+        let mut l = Listing::default();
+        for (n, kind, size) in [
+            ("b.txt", Kind::File, 5),
+            ("a.jpeg", Kind::File, 9 << 20),
+            ("Be.jpg", Kind::File, 0),
+            ("12.txt", Kind::File, 1),
+            ("beta", Kind::Folder, 0),
+        ] {
+            let facts = Facts {
+                size,
+                ..Facts::new(kind)
+            };
+            l.push(&w(n), facts);
+        }
+        let mut sorted = |by, descending, group, dirs| {
+            let order = Order {
+                by,
+                descending,
+                dirs,
+                group: Some(group),
+            };
+            l.sort(
+                order,
+                &mut |e| e.map_or(vec![], <[u16]>::to_vec),
+                &Days::default,
+            );
+            let parts = l.parts().iter();
+            let heads: Vec<_> = parts.map(|p| (p.label.clone(), p.start, p.count)).collect();
+            (names(&l), heads, l.clone())
+        };
+        let b = Label::Letter(b'b' as u16);
+        let (all, heads, list) = sorted(Column::Name, false, Column::Name, Dirs::First);
+        assert_eq!(all, ["12.txt", "a.jpeg", "beta", "b.txt", "Be.jpg"]);
+        assert_eq!(heads[0], (Label::Digits, 0, 1));
+        assert_eq!(heads[2], (b.clone(), 2, 3));
+
+        // Files of a folded group are gone, its heading is not.
+        let less = list.folded(&[Label::Letter(b'a' as u16)]);
+        assert_eq!(names(&less), ["12.txt", "beta", "b.txt", "Be.jpg"]);
+        let parts: Vec<_> = less
+            .parts()
+            .iter()
+            .map(|p| (p.start, p.count, p.folded))
+            .collect();
+        assert_eq!(parts, [(0, 1, false), (1, 1, true), (1, 3, false)]);
+
+        // Folders have no size. They are where the settings want them.
+        let (all, heads, _) = sorted(Column::Name, false, Column::Size, Dirs::First);
+        assert_eq!(all[0], "beta");
+        assert_eq!(heads[0].0, Label::Folders);
+        assert_eq!(heads.iter().map(|h| h.2).sum::<usize>(), 5);
+        let (all, heads, _) = sorted(Column::Size, false, Column::Size, Dirs::Last);
+        assert_eq!(all, ["Be.jpg", "12.txt", "b.txt", "a.jpeg", "beta"]);
+        assert_eq!(heads.last().unwrap().0, Label::Folders);
+        let (all, ..) = sorted(Column::Size, true, Column::Size, Dirs::Last);
+        assert_eq!(all, ["a.jpeg", "b.txt", "12.txt", "Be.jpg", "beta"]);
     }
 
     #[test]

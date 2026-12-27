@@ -53,7 +53,7 @@ use chrome::Size;
 pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
-use file_explorer::moves::{Files, Moves, Pose};
+use file_explorer::moves::{Files, LIFTS, Moves, Pose};
 use file_explorer::words::{self, Text};
 pub use preview::{InPreview, PreviewScene};
 pub use settings::SettingsScene;
@@ -133,6 +133,8 @@ pub enum On {
     Star(usize),
     /// The name of the folder that a result is in.
     Folder(usize),
+    /// The heading of a group.
+    Heading(usize),
     /// Beside the items.
     Empty,
     Scrollbar,
@@ -194,6 +196,7 @@ pub struct Scene<'a> {
     /// The buttons that can be used now.
     pub usable: Vec<Tool>,
     pub sort_word: &'a str,
+    pub group_word: &'a str,
     pub menu: Option<&'a bar::Menu>,
     pub status: StatusScene,
     pub stats: Option<&'a str>,
@@ -2569,7 +2572,8 @@ impl Renderer {
             groups: [0, 0],
             cards: false,
             hint: false,
-            ..pane.view.grid
+            parts: None,
+            ..pane.view.grid.clone()
         };
         let rgb = self.theme.hover;
         for i in grid.visible(0.0) {
@@ -2669,18 +2673,36 @@ impl Renderer {
         let scroll = (view.scroll * scale).round() / scale;
         let visible = view.grid.visible(scroll);
         let keep = visible.start.saturating_sub(visible.len())..visible.end + visible.len();
-        self.texts[p].items.retain(|i, _| keep.contains(i));
+        // While groups are folded or opened, some go through the window whose places before or after are not in it.
+        let was = pane.was.filter(|_| scene.moves.folds() == Some(p));
+        let was = was.filter(|w| {
+            let count = |grid: &Grid| grid.parts.as_ref().map(|p| p.all.len());
+            count(&w.0) == count(&view.grid)
+        });
+        let passing = was.map_or(Vec::new(), |w| passing(w, &view.grid, &visible));
+        self.texts[p]
+            .items
+            .retain(|i, _| keep.contains(i) || passing.contains(i));
 
         let whole = |v: f32| ((v as f64 * scale).round() / scale) as f32;
+        let left = 1.0 - scene.moves.part();
+        // How far a heading still is from its place, and the files below it.
+        let away = |k: usize| {
+            was.map_or(0.0, |(grid, before, _)| {
+                (grid.head(k, *before).y - view.grid.head(k, scroll).y) * left
+            })
+        };
+        let part_of = |i: usize| view.grid.parts.as_ref().map_or(0, |parts| parts.of(i));
         let place = |i| {
             let mut r = view.grid.tile(i, scroll);
             r.x += area.x;
             r.y += area.y;
-            if let Some((grid, scroll, area)) = pane.was
+            if was.is_some() {
+                r.y = whole(r.y + away(part_of(i)));
+            } else if let Some((grid, scroll, area)) = pane.was
                 && i < grid.count
             {
                 let from = grid.tile(i, *scroll);
-                let left = 1.0 - scene.moves.part();
                 r.x = whole(r.x + (from.x + area.x - r.x) * left);
                 r.y = whole(r.y + (from.y + area.y - r.y) * left);
             }
@@ -2712,14 +2734,26 @@ impl Renderer {
                 }
             }
         }
+        if let Some((grid, before, _)) = was {
+            self.folded_files(scene, pane, grid, *before);
+        }
         let mut on_top = None;
         let missing = self.missing.1;
-        for i in visible {
+        let comes = |i: usize| {
+            let k = part_of(i);
+            was.is_some_and(|(grid, ..)| grid.parts.as_ref().is_some_and(|p| p.all[k].folded))
+        };
+        for i in visible.chain(passing) {
             if !self.texts[p].items.contains_key(&i) {
                 let prepared = self.prepare(scene, p, i)?;
                 self.texts[p].items.insert(i, prepared);
             }
-            let r = place(i);
+            let mut r = place(i);
+            let fresh = comes(i);
+            if fresh {
+                r.y = whole(r.y - LIFTS * left);
+            }
+            let layer = fresh.then(|| self.see_through(1.0 - left));
             let selected = view.is_selected(i);
             let texts = &self.texts[p];
             // The box for renaming shows the whole name, and nothing of it may look out below.
@@ -2730,6 +2764,7 @@ impl Renderer {
                 && texts.full.as_ref().is_some_and(|f| f.0 == i)
             {
                 on_top = Some((i, r));
+                self.solid(layer);
                 continue;
             }
             let hot = pane.hover.and_then(On::item) == Some(i);
@@ -2754,6 +2789,19 @@ impl Renderer {
                 self.folder(p, pane, i, r);
             }
             self.star(p, pane, i, r);
+            self.solid(layer);
+        }
+        let heads = view.grid.heads_visible(scroll);
+        let others = was.map_or(0..0, |(grid, before, _)| grid.heads_visible(*before));
+        let others = others.filter(|k| !heads.contains(k));
+        for k in heads.clone().chain(others) {
+            let mut r = view.grid.head(k, scroll);
+            r.x += area.x;
+            r.y = whole(r.y + area.y + away(k));
+            let turned = was
+                .and_then(|(grid, ..)| grid.parts.as_ref())
+                .map(|p| p.all[k].folded);
+            self.heading(pane, k, r, turned.map(|t| (t, left)));
         }
         if view.grid.hint {
             let mut r = view.grid.hint_place(scroll);
@@ -2792,6 +2840,134 @@ impl Renderer {
             self.name_field(pane, rename, place(rename.i))?;
         }
         Ok(())
+    }
+
+    /// What is drawn until `solid` is only so far to be seen.
+    fn see_through(&self, seen: f32) {
+        let everywhere = D2D_RECT_F {
+            left: -1e6,
+            top: -1e6,
+            right: 1e6,
+            bottom: 1e6,
+        };
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: everywhere,
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+            maskTransform: Matrix3x2::identity(),
+            opacity: seen,
+            ..Default::default()
+        };
+        unsafe { self.context.PushLayer(&layer, None) };
+    }
+
+    fn solid(&self, layer: Option<()>) {
+        if layer.is_some() {
+            unsafe { self.context.PopLayer() };
+        }
+    }
+
+    /// The files of the groups that were just folded, on the picture that was taken of them before.
+    fn folded_files(&self, scene: &Scene, pane: &PaneScene, before: &Grid, scroll: f64) {
+        let (Some(picture), Some(pose)) = (&self.leaves, scene.moves.folded()) else {
+            return;
+        };
+        let (Some(old), Some(new)) = (&before.parts, &pane.view.grid.parts) else {
+            return;
+        };
+        let area = pane.area.items;
+        for k in before.heads_visible(scroll).start.saturating_sub(1)..old.all.len() {
+            if old.all[k].folded || !new.all[k].folded {
+                continue;
+            }
+            let head = before.head(k, scroll);
+            let top = (head.y + head.h).max(0.0);
+            if top >= area.h {
+                break;
+            }
+            let next = (k + 1 < old.all.len()).then(|| before.head(k + 1, scroll).y);
+            // The next heading comes up over them.
+            let above = (k + 1 < old.all.len()).then(|| {
+                let (from, to) = (
+                    before.head(k + 1, scroll).y,
+                    pane.view.grid.head(k + 1, pane.view.scroll).y,
+                );
+                to + (from - to) * (1.0 - scene.moves.part())
+            });
+            let end = next
+                .unwrap_or(area.h)
+                .min(above.unwrap_or(area.h))
+                .min(area.h);
+            let room = Rect {
+                y: area.y + top,
+                w: before.width,
+                h: (end - top).max(0.0),
+                ..area
+            };
+            self.put(picture, &pose, room);
+        }
+    }
+
+    /// The heading of a group. `turns` says which way its arrow was, and how much of the way from there is left.
+    fn heading(&self, pane: &PaneScene, k: usize, r: Rect, turns: Option<(bool, f32)>) {
+        let t = &self.theme;
+        let Some(part) = pane.view.grid.parts.as_ref().and_then(|p| p.all.get(k)) else {
+            return;
+        };
+        let hot = pane.hover == Some(On::Heading(k));
+        let (rgb, dim) = match hot {
+            true => (
+                self.hovered(r, 5.0),
+                if t.contrast { t.text } else { t.dim },
+            ),
+            false => (t.text, t.dim),
+        };
+        let y = r.y + r.h / 2.0;
+        let middle = (r.x + 8.0 + bar::ARROW / 2.0, y);
+        let code = if part.folded {
+            glyph::RIGHT
+        } else {
+            glyph::DOWN
+        };
+        let angle = match turns {
+            Some((before, left)) if before != part.folded => {
+                90.0 * left * if part.folded { 1.0 } else { -1.0 }
+            }
+            _ => 0.0,
+        };
+        if angle != 0.0 {
+            let (sin, cos) = angle.to_radians().sin_cos();
+            let turned = Matrix3x2 {
+                m11: cos,
+                m12: sin,
+                m21: -sin,
+                m22: cos,
+                m31: middle.0 - middle.0 * cos + middle.1 * sin,
+                m32: middle.1 - middle.0 * sin - middle.1 * cos,
+            };
+            unsafe { self.context.SetTransform(&turned) };
+        }
+        self.glyph(code, Size::Small, middle, dim);
+        if angle != 0.0 {
+            unsafe { self.context.SetTransform(&Matrix3x2::identity()) };
+        }
+        let words = part.label.text();
+        let x = r.x + 8.0 + bar::ARROW + 8.0;
+        let count = format::grouped(part.count);
+        let number = self.text_width_in(&count, &self.fonts.cells).ceil() + 1.0;
+        let room = (r.x + r.w - x - 8.0 - number - 8.0).max(0.0);
+        let width = self.text_width_in(&words, &self.fonts.strong[2]).ceil() + 1.0;
+        let name = Rect {
+            x,
+            w: width.min(room),
+            ..r
+        };
+        self.text(&words, &self.fonts.strong[2], name, rgb);
+        let beside = Rect {
+            x: x + name.w + 8.0,
+            w: number,
+            ..r
+        };
+        self.text(&count, &self.fonts.cells, beside, dim);
     }
 
     /// The rows next to the screen get their thumbnails before they come into view, but after all that can be seen. When nothing
@@ -3155,6 +3331,23 @@ fn star_points() -> impl Iterator<Item = (f32, f32)> {
         let angle = n as f32 * std::f32::consts::PI / 5.0;
         (size * angle.sin(), -size * angle.cos())
     })
+}
+
+/// The items that were on screen before groups were folded or opened, still are in the list, and no longer are on screen.
+fn passing(
+    (grid, scroll, _): &(Grid, f64, Rect),
+    now: &Grid,
+    visible: &std::ops::Range<usize>,
+) -> Vec<usize> {
+    let (Some(old), Some(new)) = (&grid.parts, &now.parts) else {
+        return Vec::new();
+    };
+    let there = |i: usize| {
+        let k = old.of(i);
+        let i = i - old.all[k].start + new.all[k].start;
+        (i < new.end(k) && !visible.contains(&i)).then_some(i)
+    };
+    grid.visible(*scroll).filter_map(there).collect()
 }
 
 /// Drives show their own name rather than just the letter, and in the grid their free space.

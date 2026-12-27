@@ -15,6 +15,8 @@ const AHEAD: f64 = 0.016;
 /// So far the content of another tab comes from the side, and that of a folder somewhere else from below.
 const ASIDE: f32 = 18.0;
 const RISES: f32 = 12.0;
+/// So far above their place the files of a group come from and go to.
+pub const LIFTS: f32 = 10.0;
 /// How much larger everything gets on the way into a folder.
 const NEARER: f32 = 1.06;
 
@@ -151,11 +153,16 @@ pub struct Moves {
     files: Option<Files>,
     /// Whether the preview opens or closes.
     preview: Option<bool>,
+    /// The pane in which groups are folded or opened.
+    fold: Option<usize>,
 }
 
 impl Moves {
     pub fn going(&self) -> bool {
-        self.strip.is_some() || self.files.is_some() || self.preview.is_some()
+        self.strip.is_some()
+            || self.files.is_some()
+            || self.preview.is_some()
+            || self.fold.is_some()
     }
 
     /// The first step of it. Until then its time does not count.
@@ -215,6 +222,27 @@ impl Moves {
     pub fn preview(&mut self, opens: bool) {
         self.begin();
         self.preview = Some(opens);
+    }
+
+    pub fn fold(&mut self, pane: usize) {
+        self.begin();
+        self.fold = Some(pane);
+    }
+
+    pub fn folds(&self) -> Option<usize> {
+        self.fold
+    }
+
+    /// Where the files of a group that was folded are, as a picture. `None` as soon as they are gone.
+    pub fn folded(&self) -> Option<Pose> {
+        let part = (self.passed / CLOSES).min(1.0);
+        let solid = 1.0 - ease(part);
+        (solid > 0.0).then_some(Pose {
+            scale: 1.0,
+            around: (0.0, 0.0),
+            beside: (0.0, -LIFTS * (1.0 - solid)),
+            solid,
+        })
     }
 
     /// The files are not there yet, so they come without moving.

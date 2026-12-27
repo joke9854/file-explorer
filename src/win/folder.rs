@@ -17,6 +17,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result};
 
+use super::grouping;
 use super::search::{self, Disk};
 use super::shell;
 use super::{News, Post};
@@ -150,8 +151,9 @@ impl Folder {
 }
 
 pub fn sort(list: &mut Listing, order: Order) {
-    let _com = (order.by == Column::Type).then(shell::Com::start);
-    list.sort(order, &mut shell::type_name_for_sorting());
+    let types = order.by == Column::Type || order.group == Some(Column::Type);
+    let _com = types.then(shell::Com::start);
+    list.sort(order, &mut shell::type_name_for_sorting(), &grouping::days);
 }
 
 fn work(post: &Post, request: &Request, shared: &Shared) {

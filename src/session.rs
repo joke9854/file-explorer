@@ -192,6 +192,7 @@ impl Session {
                     }
                 }
                 "own" => out.owns.read(rest),
+                "grouped" => out.owns.read_grouped(rest),
                 "below" => out.owns.read_below(rest),
                 "wallpaper" => out.wallpaper = Wallpaper::read(rest),
                 "shown" => out.shown = rest.parse().unwrap_or(0),

@@ -16,6 +16,7 @@ pub enum Tool {
     Undo,
     More,
     Sort,
+    Group,
     Dual,
     Preview,
     Settings,
@@ -24,7 +25,7 @@ pub enum Tool {
 impl Tool {
     /// Whether it opens a menu.
     pub fn opens(self) -> bool {
-        matches!(self, Tool::New | Tool::Sort)
+        matches!(self, Tool::New | Tool::Sort | Tool::Group)
     }
 }
 
@@ -33,6 +34,7 @@ impl Tool {
 pub struct Words {
     pub new: f32,
     pub sort: f32,
+    pub group: f32,
     pub dual: f32,
     pub preview: f32,
 }
@@ -83,9 +85,15 @@ impl Bar {
         // Longer words of another language may need more room than there is. Then those at the right go first.
         let right = frame.width > NO_WORDS;
         let new = frame.width > NO_NEW;
-        let wishes = [(new, right), (new, false), (false, false)];
-        let tried = wishes.map(|(new, right)| Self::with(frame, words, new, right));
-        let last = tried[2].clone();
+        let group = frame.width > NO_RARE;
+        let wishes = [
+            (new, right, group),
+            (new, false, group),
+            (false, false, group),
+            (false, false, false),
+        ];
+        let tried = wishes.map(|(new, right, group)| Self::with(frame, words, new, right, group));
+        let last = tried[3].clone();
         tried.into_iter().find(Self::fits).unwrap_or(last)
     }
 
@@ -100,7 +108,7 @@ impl Bar {
         }
     }
 
-    fn with(frame: &Frame, words: &Words, new: bool, right: bool) -> Bar {
+    fn with(frame: &Frame, words: &Words, new: bool, right: bool, group: bool) -> Bar {
         use Tool::*;
         let rare = frame.width > NO_RARE;
         let y = frame.tools().y + (frame.tools().h - 1.0 - BUTTON) / 2.0;
@@ -151,6 +159,9 @@ impl Bar {
             bar.lines.push(x);
             x -= LINE_GAP;
         }
+        if group {
+            put(&mut bar, &mut x, Group, words.group);
+        }
         put(&mut bar, &mut x, Sort, words.sort);
         bar
     }
@@ -175,6 +186,10 @@ pub enum Act {
     Descending(bool),
     /// Where the folders are among the files.
     Folders(Dirs),
+    /// Puts them under headings, or no longer.
+    GroupBy(Option<Column>),
+    /// Folds all groups, or opens them.
+    FoldAll(bool),
     /// The folder follows the settings again.
     LikeAll,
     Favourite,
@@ -354,6 +369,7 @@ mod tests {
     const WORDS: Words = Words {
         new: 28.0,
         sort: 60.0,
+        group: 64.0,
         dual: 62.0,
         preview: 46.0,
     };
@@ -367,6 +383,7 @@ mod tests {
         let words = Words {
             new: WORDS.new * longer,
             sort: WORDS.sort * longer,
+            group: WORDS.group * longer,
             dual: WORDS.dual * longer,
             preview: WORDS.preview * longer,
         };
@@ -396,6 +413,7 @@ mod tests {
         let has = |width, tool| bar(width, 1.0).place(tool).is_some();
         assert!(has(1000.0, Tool::Preview) && !has(860.0, Tool::Preview));
         assert!(has(500.0, Tool::Dual) && !has(480.0, Tool::Dual));
+        assert!(has(1000.0, Tool::Group) && has(1000.0, Tool::Sort));
         assert!(!has(480.0, Tool::Undo) && has(480.0, Tool::Delete));
         let word = |width, longer, tool| {
             let all = bar(width, longer).buttons;

@@ -3,6 +3,9 @@
 
 use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
+
+use crate::groups::Parts;
 
 /// Icons in the grid come in these sizes, one for all folders.
 pub const ICONS: [f32; 11] = [
@@ -80,6 +83,14 @@ const STAR: f32 = 22.0;
 /// How wide a hint is in one line, with something to spare. It gets more lines in a narrow window.
 const HINT_WIDTH: f32 = 700.0;
 
+/// Above the heading of a group, except for the first.
+const HEAD_ABOVE: f32 = 6.0;
+
+/// The heading of a group.
+pub fn head_height() -> f32 {
+    32.0 + (2.0 * grown()).round()
+}
+
 /// In the list, one row per item.
 pub fn list_row() -> f32 {
     28.0 + (2.0 * grown()).round()
@@ -111,7 +122,7 @@ impl Rect {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Grid {
     /// One item per row, over the full width.
     pub list: bool,
@@ -128,6 +139,8 @@ pub struct Grid {
     pub below: bool,
     /// The Home page. It shows cards, whatever the other settings are.
     pub cards: bool,
+    /// The headings over the files, if they are in groups.
+    pub parts: Option<Rc<Parts>>,
     /// Whether there is a hint in place of the favourites.
     pub hint: bool,
 }
@@ -230,6 +243,68 @@ impl Grid {
         (((self.room() + self.gap()) / (least + self.gap())) as usize).max(1)
     }
 
+    /// From the top of a heading to that of what comes below it.
+    fn head_step(&self) -> f32 {
+        head_height() + self.gap()
+    }
+
+    /// The same for so many groups, with the space between them.
+    fn heads(&self, groups: usize) -> f64 {
+        let between = groups.saturating_sub(1) as f64 * HEAD_ABOVE as f64;
+        groups as f64 * self.head_step() as f64 + between
+    }
+
+    /// Where the heading of a group is, relative to the top left of all contents.
+    fn head_top(&self, parts: &Parts, k: usize) -> f64 {
+        let rows = parts.rows(self.columns())[k] as f64;
+        self.top() as f64 + rows * self.step() as f64 + self.heads(k + 1) - self.head_step() as f64
+    }
+
+    /// The heading of a group on screen, relative to the top left of the grid area.
+    pub fn head(&self, k: usize, scroll: f64) -> Rect {
+        let top = self
+            .parts
+            .as_ref()
+            .map_or(0.0, |parts| self.head_top(parts, k));
+        let x = if self.list { LIST_MARGIN } else { LEFT };
+        Rect {
+            x,
+            y: (top - scroll) as f32,
+            w: (self.width - x).max(0.0),
+            h: head_height(),
+        }
+    }
+
+    /// The last group whose heading begins at or above a place, among all contents.
+    fn part_at(&self, parts: &Parts, y: f64) -> usize {
+        let (mut from, mut to) = (0, parts.all.len());
+        while to - from > 1 {
+            let middle = (from + to) / 2;
+            if self.head_top(parts, middle) <= y {
+                from = middle;
+            } else {
+                to = middle;
+            }
+        }
+        from
+    }
+
+    /// The groups whose headings are on screen.
+    pub fn heads_visible(&self, scroll: f64) -> Range<usize> {
+        let Some(parts) = &self.parts else {
+            return 0..0;
+        };
+        let first = self.part_at(parts, scroll);
+        let hidden = self.head_top(parts, first) + head_height() as f64 <= scroll;
+        let last = self.part_at(parts, scroll + self.height as f64) + 1;
+        (first + hidden as usize).min(last)..last
+    }
+
+    pub fn head_hit(&self, x: f32, y: f32, scroll: f64) -> Option<usize> {
+        self.heads_visible(scroll)
+            .find(|&k| self.head(k, scroll).contains(x, y))
+    }
+
     /// The room for titles above the group of an item, besides that of the first one.
     fn titles_above(&self, i: usize) -> f32 {
         let [second, third] = self.groups;
@@ -284,6 +359,10 @@ impl Grid {
 
     /// The place of an item.
     pub fn slot(&self, i: usize) -> usize {
+        if let Some(parts) = &self.parts {
+            let (k, columns) = (parts.of(i), self.columns());
+            return parts.rows(columns)[k] * columns + i - parts.all[k].start;
+        }
         let starts = self.starts();
         let group = starts.iter().rfind(|s| s.0 <= i);
         group.map_or(i, |s| s.1 + i - s.0)
@@ -291,6 +370,16 @@ impl Grid {
 
     /// The first item at or after a place, and the last one at or before it.
     fn around(&self, slot: usize) -> (usize, usize) {
+        if let Some(parts) = &self.parts {
+            let columns = self.columns();
+            let rows = parts.rows(columns);
+            let all = &rows[..parts.all.len()];
+            // Groups without rows begin where the next one does.
+            let k = all.partition_point(|&r| r * columns <= slot).max(1) - 1;
+            let i = parts.all[k].start + slot - rows[k] * columns;
+            let end = parts.end(k);
+            return (i.min(end).min(self.count), i.min(end.max(1) - 1));
+        }
         let starts = self.starts();
         let group = starts.iter().rposition(|s| s.1 <= slot).unwrap_or(0);
         let i = starts[group].0 + slot - starts[group].1;
@@ -316,6 +405,7 @@ impl Grid {
     // Positions use f64: with hundreds of thousands of files, f32 would make scrolling jitter.
     pub fn max_scroll(&self) -> f64 {
         let end = match self.count.checked_sub(1) {
+            _ if self.parts.is_some() => self.end_of_parts(),
             Some(last) => self.row_top(last) + self.row_height() as f64,
             None => self.top() as f64,
         };
@@ -328,6 +418,15 @@ impl Grid {
         let after = if self.cards { HOME_TOP } else { AFTER };
         let content = end.max(hint) + (after + self.extra) as f64;
         (content - self.height as f64).max(0.0)
+    }
+
+    fn end_of_parts(&self) -> f64 {
+        let Some(parts) = &self.parts else {
+            return 0.0;
+        };
+        let rows = parts.rows(self.columns())[parts.all.len()] as f64;
+        self.top() as f64 + rows * self.step() as f64 + self.heads(parts.all.len())
+            - self.gap() as f64
     }
 
     /// Where the hint is, relative to the top left of the grid area.
@@ -346,13 +445,23 @@ impl Grid {
     }
 
     pub fn row_top(&self, i: usize) -> f64 {
+        if let Some(parts) = &self.parts {
+            let heads = self.heads(parts.of(i) + 1);
+            return self.top() as f64 + self.row(i) as f64 * self.step() as f64 + heads;
+        }
         self.row(i) as f64 * self.step() as f64 + (self.top() + self.titles_above(i)) as f64
     }
 
     /// How far to scroll so that an item is the first one, with what is above it when that is the start.
     pub fn scroll_to(&self, i: usize) -> f64 {
-        if self.row(i) == 0 {
+        if self.row(i) == 0 && self.parts.as_ref().is_none_or(|p| p.of(i) == 0) {
             0.0
+        } else if let Some(parts) = &self.parts
+            && let k = parts.of(i)
+            && self.row(i) == parts.rows(self.columns())[k]
+        {
+            // With the heading, so that one sees where the group begins.
+            self.head_top(parts, k) - self.gap().max(LIST_TOP) as f64
         } else {
             self.row_top(i) - self.gap().max(LIST_TOP) as f64
         }
@@ -382,6 +491,16 @@ impl Grid {
     /// The first row that can reach below `y`, and the first one that surely begins after `end`. Titles
     /// between the rows can make this a row too many, never one too few.
     fn rows_between(&self, y: f64, end: f64) -> Range<usize> {
+        if let Some(parts) = &self.parts {
+            let rows = parts.rows(self.columns());
+            let row = |y: f64, whole: fn(f64) -> f64| {
+                let k = self.part_at(parts, y);
+                let below = y - self.head_top(parts, k) - self.head_step() as f64;
+                let row = whole(below / self.step() as f64).max(0.0) as usize;
+                (rows[k] + row).min(rows[k + 1])
+            };
+            return row(y, f64::floor)..row(end, f64::ceil);
+        }
         let titles = self.titles_above(self.count);
         let row = |y: f64| ((y - self.top() as f64) / self.step() as f64).max(0.0);
         row(y - titles as f64).floor() as usize..row(end).ceil() as usize
@@ -531,7 +650,7 @@ mod tests {
         // Three groups: rows of 5 and 2, then 1, then 3.
         let three = Grid {
             groups: [7, 8],
-            ..g
+            ..g.clone()
         };
         assert_eq!((three.row(6), three.row(7), three.row(8)), (1, 2, 3));
         assert_eq!(
@@ -547,21 +666,35 @@ mod tests {
         // Nothing before the second group, or before the third.
         let no_first = Grid {
             groups: [0, 3],
-            ..g
+            ..g.clone()
         };
         assert_eq!((no_first.row(2), no_first.row(3)), (0, 1));
         // Only first ones, or none at all.
-        assert_eq!(Grid { count: 7, ..g }.rows(), 2);
+        assert_eq!(
+            Grid {
+                count: 7,
+                ..g.clone()
+            }
+            .rows(),
+            2
+        );
         assert_eq!(
             Grid {
                 count: 0,
                 groups: [0, 0],
-                ..g
+                ..g.clone()
             }
             .rows(),
             0
         );
-        assert_eq!(Grid { list: true, ..g }.rows(), 11);
+        assert_eq!(
+            Grid {
+                list: true,
+                ..g.clone()
+            }
+            .rows(),
+            11
+        );
     }
 
     #[test]
@@ -649,7 +782,7 @@ mod tests {
                 count: 6,
                 groups: [6, 6],
                 hint: true,
-                ..g
+                ..g.clone()
             };
             let hint = empty.hint_place(0.0);
             assert_eq!(hint.y, g.tile(6, 0.0).y);
@@ -658,7 +791,7 @@ mod tests {
                 let g = Grid {
                     groups: [6, second],
                     hint,
-                    ..g
+                    ..g.clone()
                 };
                 let title = g.titles(0.0)[2];
                 let above = match hint {
@@ -716,6 +849,84 @@ mod tests {
             };
             assert!(g.columns() * g.rows() >= count);
             let _ = (g.visible(0.0), g.hit(5.0, 5.0, 0.0), g.max_scroll());
+        }
+    }
+
+    /// Every place that is computed for groups agrees with counting one after the other.
+    #[test]
+    fn groups_lie_one_below_the_other() {
+        use crate::groups::{Label, Part, Parts};
+        for list in [false, true] {
+            for counts in [
+                vec![5, 0, 1, 12, 0, 0, 7],
+                vec![0, 0],
+                vec![3],
+                vec![0, 90, 200],
+            ] {
+                let mut start = 0;
+                let part = |(k, &count): (usize, &usize)| {
+                    start += count;
+                    Part {
+                        label: Label::Size(k as u8),
+                        start: start - count,
+                        count,
+                        folded: count == 0,
+                    }
+                };
+                let all: Vec<Part> = counts.iter().enumerate().map(part).collect();
+                let g = Grid {
+                    width: 700.0,
+                    height: 400.0,
+                    count: start,
+                    list,
+                    level: 3,
+                    parts: Some(Rc::new(Parts::new(all.clone()))),
+                    ..Grid::default()
+                };
+                let columns = g.columns();
+                let mut bottom = 0.0_f32;
+                let mut rows = 0;
+                for (k, p) in all.iter().enumerate() {
+                    let head = g.head(k, 0.0);
+                    assert!(head.y >= bottom && head.y < bottom + 20.0, "{counts:?} {k}");
+                    bottom = head.y + head.h;
+                    for i in p.start..p.start + p.count {
+                        let n = i - p.start;
+                        let r = g.tile(i, 0.0);
+                        assert_eq!(g.slot(i), (rows + n / columns) * columns + n % columns);
+                        assert!(r.y >= bottom - 0.1 || n % columns > 0);
+                        let hit = g.hit(r.x + r.w / 2.0, 10.0, r.y as f64);
+                        assert_eq!(hit, Some(i));
+                        if n % columns == columns - 1 || n == p.count - 1 {
+                            bottom = r.y + r.h;
+                        }
+                    }
+                    rows += p.count.div_ceil(columns);
+                }
+                let end = (bottom + AFTER - 400.0).max(0.0) as f64;
+                assert!((g.max_scroll() - end).abs() < 1.0, "{counts:?} {end}");
+                // What is on screen, wherever one is.
+                let mut y = 0.0;
+                while y <= g.max_scroll() {
+                    let seen = |r: Rect| r.y + r.h > 0.0 && r.y < 400.0;
+                    let visible = g.visible(y);
+                    for i in 0..start {
+                        assert!(
+                            !seen(g.tile(i, y)) || visible.contains(&i),
+                            "{counts:?} {i} {y}"
+                        );
+                    }
+                    assert!(visible.len() <= (400.0 / g.step()) as usize * columns + 3 * columns);
+                    for k in 0..all.len() {
+                        assert_eq!(
+                            seen(g.head(k, y)),
+                            g.heads_visible(y).contains(&k),
+                            "{k} {y}"
+                        );
+                    }
+                    y += 13.0;
+                }
+            }
         }
     }
 }

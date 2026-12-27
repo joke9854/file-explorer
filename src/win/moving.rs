@@ -211,8 +211,9 @@ impl App {
     /// Where the files are, before there are other columns.
     pub fn places_of_files(&self) -> Vec<(Grid, f64, Rect)> {
         let panes = self.tabs.now.panes.iter().enumerate();
-        let place =
-            |(p, pane): (usize, &Pane)| (pane.view.grid, pane.view.scroll, self.area(p).items);
+        let place = |(p, pane): (usize, &Pane)| {
+            (pane.view.grid.clone(), pane.view.scroll, self.area(p).items)
+        };
         panes.map(place).collect()
     }
 
@@ -222,6 +223,17 @@ impl App {
             self.moving.places = places;
             self.moving.moves.preview(opens);
             self.moving.changed.set(true);
+        }
+    }
+
+    /// Groups were folded or opened. A picture of the files before was taken.
+    pub fn groups_move(&mut self, p: usize, places: Vec<(Grid, f64, Rect)>) {
+        if self.may_move() {
+            self.moving.places = places;
+            self.moving.moves.fold(p);
+            self.moving.changed.set(true);
+        } else if let Some(r) = &mut self.renderer {
+            r.moves_end();
         }
     }
 

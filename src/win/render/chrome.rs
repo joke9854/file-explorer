@@ -150,8 +150,8 @@ fn tool_glyph(tool: Tool) -> u16 {
         Tool::More => glyph::MORE,
         Tool::Sort => glyph::SORT,
         Tool::Settings => glyph::SETTINGS,
-        // These two are drawn with lines.
-        Tool::Dual | Tool::Preview => 0,
+        // These are drawn with lines.
+        Tool::Group | Tool::Dual | Tool::Preview => 0,
     }
 }
 
@@ -159,6 +159,8 @@ fn tool_glyph(tool: Tool) -> u16 {
 fn act_glyph(act: Act) -> Option<u16> {
     Some(match act {
         Act::NewFolder => glyph::NEW_FOLDER,
+        Act::FoldAll(true) => glyph::RIGHT,
+        Act::FoldAll(false) => glyph::DOWN,
         Act::LikeAll => glyph::UNDO,
         Act::Favourite => glyph::STAR,
         Act::SelectAll => glyph::SELECT_ALL,
@@ -657,6 +659,10 @@ impl Renderer {
                 && match tool {
                     Tool::Dual => scene.panes.len() > 1,
                     Tool::Preview => scene.preview_open,
+                    Tool::Group => scene
+                        .panes
+                        .iter()
+                        .any(|p| p.active && p.order.is_some_and(|o| o.group.is_some())),
                     _ => false,
                 };
             let open = scene.menu.is_some_and(|m| m.of == tool);
@@ -675,6 +681,7 @@ impl Renderer {
                 _ => r.x + r.w / 2.0,
             };
             match tool {
+                Tool::Group => self.groups_icon(x, y, icon_rgb),
                 Tool::Dual | Tool::Preview => self.panes_icon(tool == Tool::Dual, x, y, icon_rgb),
                 _ => self.glyph(tool_glyph(tool), Size::Usual, (x, y), icon_rgb),
             }
@@ -684,7 +691,12 @@ impl Renderer {
                     w: r.w,
                     ..r
                 };
-                self.text(tool_word(tool, scene.sort_word), &self.fonts.bar, text, rgb);
+                self.text(
+                    tool_word(tool, scene.sort_word, scene.group_word),
+                    &self.fonts.bar,
+                    text,
+                    rgb,
+                );
             }
             if tool.opens() {
                 let pad = if button.word { bar::PAD } else { 6.0 };
@@ -696,6 +708,24 @@ impl Renderer {
                 };
                 self.glyph(glyph::DOWN, Size::Small, (x, y), rgb);
             }
+        }
+    }
+
+    /// Two headings, each with a line below it.
+    fn groups_icon(&self, x: f32, y: f32, rgb: u32) {
+        for (from, wide, below) in [
+            (-7.0, 6.0, -6.0),
+            (-3.0, 10.0, -2.0),
+            (-7.0, 6.0, 2.0),
+            (-3.0, 10.0, 6.0),
+        ] {
+            let line = Rect {
+                x: self.snap(x + from),
+                y: self.snap(y + below),
+                w: wide,
+                h: 1.0,
+            };
+            self.fill(line, rgb);
         }
     }
 
@@ -718,11 +748,12 @@ impl Renderer {
     }
 
     /// The widths of the words on the buttons.
-    pub fn words(&self, sort: &str) -> bar::Words {
-        let w = |tool| self.text_width(tool_word(tool, sort));
+    pub fn words(&self, sort: &str, group: &str) -> bar::Words {
+        let w = |tool| self.text_width(tool_word(tool, sort, group));
         bar::Words {
             new: w(Tool::New),
             sort: w(Tool::Sort),
+            group: w(Tool::Group),
             dual: w(Tool::Dual),
             preview: w(Tool::Preview),
         }
@@ -1212,10 +1243,11 @@ impl Renderer {
     }
 }
 
-fn tool_word(tool: Tool, sort: &str) -> &str {
+fn tool_word<'a>(tool: Tool, sort: &'a str, group: &'a str) -> &'a str {
     match tool {
         Tool::New => words::controls::NEW.now(),
         Tool::Sort => sort,
+        Tool::Group => group,
         Tool::Dual => words::common::TWO_PANES.now(),
         Tool::Preview => words::common::PREVIEW.now(),
         _ => "",

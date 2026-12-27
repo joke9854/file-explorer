@@ -1,6 +1,9 @@
 //! What the folder view shows: items, selection and scrolling.
 
+use std::rc::Rc;
+
 use crate::grid::{Grid, ICONS};
+use crate::groups::{Label, Parts};
 use crate::listing::{Kind, Listing};
 use crate::marks::Marks;
 use crate::motion;
@@ -43,6 +46,10 @@ pub struct View {
     marks: Marks,
     /// Where a range begins when Shift is held.
     anchor: Option<usize>,
+    /// All items, while some of them are in folded groups and so not among the others.
+    full: Option<Listing>,
+    /// The groups that are folded. They stay so when the items are replaced.
+    pub shut: Vec<Label>,
     /// Several items that were selected before a click, an arrow key or Esc let go of them.
     lost: Marks,
 }
@@ -72,36 +79,123 @@ impl View {
     }
 
     pub fn show(&mut self, items: Listing, place: Option<Place>, selected: Option<&[u16]>) {
-        self.select(selected.and_then(|n| items.find(n)));
+        self.open_for(&items, selected.and_then(|n| items.find(n)));
         self.lost.clear();
         self.grid.extra = 0.0;
         self.take(items);
+        self.select(selected.and_then(|n| self.items.find(n)));
+        self.lost.clear();
         self.jump(place.map_or(0.0, |p| self.grid.row_top(p.first) + p.offset));
     }
 
-    fn take(&mut self, items: Listing) {
+    /// Everything there is, also what is in folded groups.
+    pub fn full(&self) -> &Listing {
+        self.full.as_ref().unwrap_or(&self.items)
+    }
+
+    /// Opens the folded group of an item of these: what is selected is never hidden.
+    fn open_for(&mut self, items: &Listing, i: Option<usize>) {
+        if let Some(i) = i.filter(|_| !self.shut.is_empty()) {
+            let within = |start: usize, count: usize| (start..start + count).contains(&i);
+            if let Some(part) = items.parts().iter().find(|p| within(p.start, p.count)) {
+                self.shut.retain(|label| *label != part.label);
+            }
+        }
+    }
+
+    fn take(&mut self, full: Listing) {
+        let any = full.parts().iter().any(|p| self.shut.contains(&p.label));
+        let items = match any {
+            true => full.folded(&self.shut),
+            false => full.clone(),
+        };
+        self.grid.parts = match items.parts() {
+            [] => None,
+            parts => Some(Rc::new(Parts::new(parts.to_vec()))),
+        };
+        self.full = any.then_some(full);
         self.grid.count = items.len();
         self.grid.groups = items.groups();
         self.grid.cards = self.grid.groups[1] > 0;
         self.grid.hint = items.lacks_favourites();
-        self.folders = folders(&items);
+        self.folders = folders(self.full.as_ref().unwrap_or(&items));
         self.items = items;
     }
 
     /// Shows other items from the top, with those selected that were and are still there.
     pub fn show_same(&mut self, items: Listing) {
-        let selected = self.selected.and_then(|i| items.find_from(&self.items, i));
-        let anchor = self.anchor.and_then(|i| items.find_from(&self.items, i));
-        let marks = items.find_all(&self.items, &self.marks);
-        let lost = items.find_all(&self.items, &self.lost);
+        let before = self.items.clone();
+        let (selected, anchor) = (self.selected, self.anchor);
+        let marks = std::mem::take(&mut self.marks);
+        let lost = std::mem::take(&mut self.lost);
+        self.open_for_all(&items, &before, selected, &marks);
         self.show(items, None, None);
-        (self.selected, self.marks, self.anchor) = (selected, marks, anchor);
-        self.lost = lost;
+        self.selected = selected.and_then(|i| self.items.find_from(&before, i));
+        self.anchor = anchor.and_then(|i| self.items.find_from(&before, i));
+        self.marks = self.items.find_all(&before, &marks);
+        self.lost = self.items.find_all(&before, &lost);
         self.tidy();
+    }
+
+    /// The same for all that were selected in another version of the list.
+    fn open_for_all(
+        &mut self,
+        items: &Listing,
+        before: &Listing,
+        selected: Option<usize>,
+        marks: &Marks,
+    ) {
+        if self.shut.is_empty() || items.parts().is_empty() {
+            return;
+        }
+        self.open_for(items, selected.and_then(|i| items.find_from(before, i)));
+        for i in items.find_all(before, marks).iter() {
+            self.open_for(items, Some(i));
+        }
+    }
+
+    /// Folds groups or opens them. What was selected in those that are folded no longer is. The heading that the mouse is at, or
+    /// the first one on screen, stays where it is.
+    pub fn fold(&mut self, labels: &[Label], shut: bool, at: Option<usize>) {
+        let Some(parts) = self.grid.parts.clone() else {
+            return;
+        };
+        let k = at.unwrap_or(self.grid.heads_visible(self.scroll).start);
+        let k = k.min(parts.all.len() - 1);
+        let y = (self.grid.head(k, self.scroll).y).max(0.0);
+        self.shut.retain(|l| !labels.contains(l));
+        if shut {
+            self.shut.extend_from_slice(labels);
+            let gone = |i: usize| labels.contains(&parts.all[parts.of(i)].label);
+            let left: Marks = self.marks.iter().filter(|&i| !gone(i)).collect();
+            self.marks = left;
+            self.lost.clear();
+            self.selected = self.selected.filter(|&i| !gone(i));
+            self.anchor = self.anchor.filter(|&i| !gone(i));
+            self.tidy();
+        }
+        let before = self.items.clone();
+        let full = self.full().clone();
+        let marks = std::mem::take(&mut self.marks);
+        self.take(full);
+        self.selected = self.selected.and_then(|i| self.items.find_from(&before, i));
+        self.anchor = self.anchor.and_then(|i| self.items.find_from(&before, i));
+        self.marks = self.items.find_all(&before, &marks);
+        self.lost = Marks::default();
+        self.grid.extra = 0.0;
+        self.jump(self.grid.head(k, 0.0).y as f64 - y as f64);
     }
 
     /// Adds items at the end, so that nothing on screen moves.
     pub fn append(&mut self, more: &Listing) {
+        if self.grid.parts.is_some() {
+            // In groups they are in no order, so there are none until all are here.
+            let top = self.scroll;
+            let mut all = self.full().clone();
+            all.append(more);
+            self.show_same(all);
+            return self.jump(top);
+        }
         self.items.append(more);
         self.grid.count = self.items.len();
         self.folders += folders(more);
@@ -142,7 +236,13 @@ impl View {
 
     /// Replaces the items with newer or reordered ones, disturbing as little as possible:
     /// the same item stays selected, and what was on screen stays where it was.
-    pub fn update(&mut self, items: Listing) {
+    pub fn update(&mut self, full: Listing) {
+        let (before, marks) = (self.items.clone(), self.marks.clone());
+        self.open_for_all(&full, &before, self.selected, &marks);
+        let items = match full.parts() {
+            [] => full.clone(),
+            _ => full.folded(&self.shut),
+        };
         let find = |i: usize| Some((i, items.find_from(&self.items, i)?));
         let visible = self.grid.visible(self.scroll);
         let selected = self.selected.and_then(find);
@@ -161,7 +261,7 @@ impl View {
         self.selected = selected.map(|(_, new)| new);
         self.marks = marks;
         self.tidy();
-        self.take(items);
+        self.take(full);
         let moved = match (anchor, before) {
             (Some((_, new)), Some(before)) => self.grid.row_top(new) - before,
             _ => 0.0,
@@ -520,6 +620,92 @@ mod tests {
     fn walk(v: &mut View, m: Move) -> usize {
         v.step(m);
         v.selected.unwrap()
+    }
+
+    /// Files with these names in groups by name.
+    fn grouped(names: &[&str]) -> Listing {
+        let mut items = Listing::default();
+        for n in names {
+            items.push(&w(n), Facts::new(Kind::File));
+        }
+        let order = crate::listing::Order {
+            group: Some(crate::listing::Column::Name),
+            ..Default::default()
+        };
+        items.sort(order, &mut |_| vec![], &Default::default);
+        items
+    }
+
+    #[test]
+    fn folding_groups_never_hides_what_is_selected() {
+        let label = |c: u8| Label::Letter(c as u16);
+        let names = ["a1", "a2", "b1", "b2", "b3", "c1"];
+        let mut v = View::default();
+        v.resize(560.0, 400.0);
+        v.show(grouped(&names), None, None);
+        assert_eq!((v.items.len(), v.grid.count), (6, 6));
+        v.select(Some(2));
+        v.fold(&[label(b'a')], true, Some(0));
+        assert_eq!((v.items.len(), v.full().len()), (4, 6));
+        assert_eq!(v.folders, 0);
+        assert_eq!(v.selected, Some(0));
+        assert_eq!(v.items.name(0), w("b1"));
+        // What goes away is no longer selected.
+        v.fold(&[label(b'b')], true, Some(1));
+        assert_eq!(
+            (v.items.len(), v.selected, v.count_selected()),
+            (1, None, 0)
+        );
+
+        // The list was read again: the same groups stay folded, unless what is selected is in one.
+        v.show_same(grouped(&["a1", "a2", "a3", "b1", "c1"]));
+        assert_eq!((v.items.len(), v.full().len()), (1, 5));
+        v.update(grouped(&names));
+        assert_eq!((v.items.len(), v.full().len()), (1, 6));
+        v.show(grouped(&names), None, Some(&w("b2")));
+        assert_eq!(v.items.len(), 4);
+        assert_eq!(v.items.name(v.selected.unwrap()), w("b2"));
+
+        v.update(grouped(&["a1", "a2", "b1", "b3", "c1"]));
+        v.fold(&[label(b'a'), label(b'b'), label(b'c')], true, None);
+        assert_eq!((v.items.len(), v.scroll), (0, 0.0));
+        v.fold(&[label(b'a'), label(b'b'), label(b'c')], false, None);
+        assert_eq!(v.items.len(), 5);
+
+        // Without groups everything can be seen.
+        v.fold(&[label(b'a')], true, None);
+        v.show_same(View::plain(&names));
+        assert_eq!(v.items.len(), 6);
+    }
+
+    impl View {
+        fn plain(names: &[&str]) -> Listing {
+            let mut items = Listing::default();
+            names
+                .iter()
+                .for_each(|n| items.push(&w(n), Facts::new(Kind::File)));
+            items
+        }
+    }
+
+    #[test]
+    fn arrows_go_from_one_group_to_the_next() {
+        let mut v = View::default();
+        v.resize(560.0, 400.0);
+        v.show(
+            grouped(&["a1", "a2", "a3", "a4", "b1", "c1", "c2"]),
+            None,
+            None,
+        );
+        v.select(Some(3));
+        assert_eq!(walk(&mut v, Move::Down), 4);
+        assert_eq!(walk(&mut v, Move::Down), 5);
+        assert_eq!(walk(&mut v, Move::Down), 5);
+        assert_eq!(walk(&mut v, Move::Right), 6);
+        assert_eq!(walk(&mut v, Move::Up), 4);
+        assert_eq!(walk(&mut v, Move::Up), 0);
+        assert_eq!(walk(&mut v, Move::Last), 6);
+        assert_eq!(walk(&mut v, Move::First), 0);
     }
 
     #[test]

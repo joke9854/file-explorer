@@ -517,7 +517,15 @@ impl App {
                 let name = String::from_utf16_lossy(&name);
                 (name, shared(place, items), Hit::Pane(p, On::Item(i)))
             }
-            Hit::Pane(p, On::Empty | On::Title | On::StateButton | On::Column(_) | On::Line(_)) => {
+            Hit::Pane(
+                p,
+                On::Empty
+                | On::Heading(_)
+                | On::Title
+                | On::StateButton
+                | On::Column(_)
+                | On::Line(_),
+            ) => {
                 return self.pane_goal(p);
             }
             _ => return None,

@@ -71,6 +71,7 @@ pub enum What {
     OrderBy,
     Direction,
     Dirs,
+    Group,
     /// Folders give up what they have of their own.
     Reset,
     Start,

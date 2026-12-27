@@ -19,13 +19,14 @@ use windows::core::{Error, HSTRING, Result, w};
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, held, look, point, title, with_app};
-use file_explorer::choices::{ACCENTS, Accent, LINES, Speaks, TEXTS, Theme, Wheel};
+use file_explorer::choices::{ACCENTS, Accent, GROUPS, LINES, Speaks, TEXTS, Theme, Wheel};
 use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
 use file_explorer::session;
 use file_explorer::settings::{Ask, Control, Hit, Key, Page, Row, SIZE, What, Window as Places};
 use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
+use file_explorer::words::groups::{GROUP_BY, NONE, WHY};
 use file_explorer::words::settings::*;
 use file_explorer::words::{Language, Text, common};
 
@@ -503,6 +504,15 @@ impl App {
                         None,
                         parts(&DIRS.map(|d| d.1), place(&DIRS.map(|d| d.0), order.dirs)),
                     ),
+                    row(
+                        What::Group,
+                        GROUP_BY,
+                        Some(WHY),
+                        picker(
+                            &GROUPS.map(|g| group_text(g.0)),
+                            place(&GROUPS.map(|g| g.0), order.group),
+                        ),
+                    ),
                     Row {
                         text: own,
                         ..row(
@@ -573,6 +583,7 @@ impl App {
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
             What::Direction => self.choose(|c| c.look.order.descending = n == 1),
+            What::Group => self.choose(|c| c.look.order.group = GROUPS[n].0),
             What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n].0),
             What::Reset => self.reset_owns(),
             What::Start => self.restore = n == 1,
@@ -628,6 +639,10 @@ const THEMES: [(Theme, Text); 5] = [
     (Theme::FrostedDark, FROSTED_DARK),
 ];
 const SIZES: [Text; TEXTS.len()] = [SMALL, NORMAL, MEDIUM, LARGE, LARGER, VERY_LARGE, LARGEST];
+fn group_text(by: Option<Column>) -> Text {
+    let named = COLUMNS.iter().find(|c| Some(c.0) == by);
+    named.map_or(NONE, |c| c.1)
+}
 const COLUMNS: [(Column, Text); 4] = [
     (Column::Name, common::NAME),
     (Column::Date, common::CHANGED),

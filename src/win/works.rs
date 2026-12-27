@@ -647,7 +647,13 @@ impl App {
         if self.tabs.now.panes[p].loading {
             return;
         }
+        // Those in a folded group would not be found, and nothing new shall be hidden.
+        let names = e.names.clone();
+        self.tabs.now.panes[p].open_groups_of(&names);
         let view = &self.tabs.now.panes[p].view;
+        let Some(e) = &self.works.expected else {
+            return;
+        };
         let found: Marks = match e.names.as_slice() {
             [name] => view.items.find(name).into_iter().collect(),
             names => {
