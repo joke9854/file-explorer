@@ -78,7 +78,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
         if ($time -eq 'half') { foreach ($n in 1..120) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, 256) | Out-Null } } }
     }
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
@@ -86,6 +86,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     $found = [ordered]@{}
     function Note($what, $name, $value) { if (-not $found.Contains($what)) { $found[$what] = @{} }; $found[$what][$name] += , [double]$value }
+    if ($opening) { $programs['now, no movement'] = $programs['now again']; $names = @('before', 'now', 'before again', 'now, no movement') }
     # The program is there already. A folder is opened in it, and then its end is shown.
     if ($opening) {
         Add-Type -AssemblyName System.Windows.Forms

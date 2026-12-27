@@ -520,6 +520,16 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
+How 0.8.4 is built:
+
+- **Italian:** `words.rs` has both languages side by side, and a test fails if a text is anywhere else. "Same as Windows" is the first choice.
+- **Groups** are ranges of the sorted list, so they need no memory for each file. Nothing selected is ever hidden: its group opens. While searching nothing is folded.
+  What is folded is remembered for at most 100 folders until the program ends. Weeks begin on Monday. Sorting 50,000 files on a Linux machine: 19 ms without groups, 24 by name, 34 by date, 46 by type, 25 by size.
+- **Pictures that look out:** after 150 ms on a folder a worker looks at its first 128 entries and asks Windows for thumbnails of up to three pictures or videos that it has already. None is made, and nothing is opened.
+  Our own picture of a folder shows only meanwhile. Not in tiles below 72, which includes the usual size of 48. A folder that was never looked into has nothing to show.
+- **The next picture:** `win/preview/next.rs`. It is asked for 80 ms after the present one is there, one at a time, and not while an arrow key is held, over a network, or if it is only online.
+  Before files are changed or a drive is removed, reading is ended at once.
+
 How 0.8.3 is built:
 
 - **Thumbnails that stay** are found by the path of the file, no longer by the number of the opened folder. Each knows when its folder was left. `forget_old` drops them after two minutes, looking every 20 seconds and only while

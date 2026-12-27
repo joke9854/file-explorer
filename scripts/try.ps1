@@ -480,7 +480,7 @@ Shot 'five-lines'
 Set-Row 'Files' 1 @('{LEFT}')
 # Hidden files, and an order of its own for one folder, while all others follow the settings.
 GoTo "$root\sorted" 'sorted'
-Set-Row 'Files' 3 @('{ENTER}')
+Set-Row 'Files' 4 @('{ENTER}')
 Start-Sleep 1
 Shot 'hidden-files'
 Send '^h'
@@ -502,7 +502,7 @@ Check (@($now -match '^own .*sorted').Count -eq 1) 'the folder with an order of 
 Start-App "`"$root\sorted`""
 Send '{HOME}'
 Send '^d'
-Set-Row 'Order' 5 @('{ENTER}')
+Set-Row 'Order' 6 @('{ENTER}')
 Start-Sleep 1
 Send '{HOME}'
 Send '^d'
@@ -1180,6 +1180,7 @@ Stop-App 'after resting'
 . ./scripts/try-photos.ps1
 . ./scripts/try-videos.ps1
 . ./scripts/try-stay.ps1
+. ./scripts/try-more.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
@@ -1562,7 +1563,7 @@ Point 335 97
 Button 2; Button 4
 foreach ($i in 1..4) { Shot "look-appears-$i" }
 Send '{ESC}'
-Click 841 97
+Click 795 97
 Shot 'look-sort'
 # The second entry is "Changed", which puts the newest first, and the fifth turns that around. Folders stay before files.
 foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
@@ -1570,14 +1571,14 @@ Send '{HOME}'
 Send '{ENTER}'
 Check ((Title) -ne 'Projects 2026') 'sorted from the menu, newest first'
 Send '%{LEFT}'
-Click 841 97
+Click 795 97
 foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Expect 'Projects 2026' 'sorted from the menu, oldest first'
 Send '%{LEFT}'
 Expect 'names' 'back to the sorted folder'
-Click 841 97
+Click 795 97
 Send '{ESC}'
 Send '{ESC}'
 Send '{F10}'
@@ -1762,6 +1763,7 @@ foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 
 }
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
+if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }

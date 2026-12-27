@@ -36,6 +36,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+Enter, or a click on the folder of a result | Open the folder that a result is in |
 | Ctrl+G, or the two buttons at the bottom right | Switch between grid and list |
 | Ctrl and the mouse wheel, or Ctrl and + or -, or the slider at the bottom right | Larger or smaller tiles; below the smallest is the list |
+| The button beside the one for sorting | Show files in groups by name, date, type or size; a click on a heading, or Enter on it, folds the group |
 | Ctrl+D, a click on the star of an item, or the menu with three dots | Add to the favourites on the Home page, or take off |
 | Alt+1, 2, 3, 4, or the button with two arrows, or a click on a column title | Sort by name, date, type or size; again to reverse |
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
@@ -57,12 +58,12 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+H | Show or hide hidden files |
 | Ctrl+I or F12 | Show or hide speed, memory use and version |
 
-The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes. The settings have other choices.
+The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes. So does the language, English or Italian. The settings have other choices.
 A click on a part of the path goes there. A typed path may contain variables such as `%TEMP%`, and
 a path to a file shows that file in its folder. The sidebar hides when the window is narrow.
 A search looks for parts of names, in any order, and does not care about capitals and accents. `*` and `?` stand for any text and any
 one character, and "quotes" keep words together. Hidden files are only searched while they are shown.
-Resting the mouse on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
+Resting the mouse on a folder in tiles of 72 or larger lets up to three of its pictures look out. Resting it on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
 The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own order or view.
 The window, view, sorting, size of the tiles, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
