@@ -13,5 +13,24 @@ const ART={
  pdf:`<rect width="100" height="136" fill="#fdfcf8"/><rect x="12" y="14" width="42" height="6" fill="#17485c"/><rect x="70" y="12" width="18" height="18" fill="#17485c"/>${Array.from({length:9},(_,i)=>`<rect x="12" y="${40+i*8}" width="${76-(i*13)%26}" height="2.6" fill="#b4b8b5"/>`).join('')}<rect x="12" y="116" width="30" height="8" fill="#d6452e"/>`
 };
 const art=(n,fit)=>{const p=['poster','pdf'].includes(n)?(n=='pdf'?[100,136]:[100,140]):['peaks','lake','houses','night'].includes(n)?[160,120]:[160,90];return `<svg class="art" viewBox="0 0 ${p[0]} ${p[1]}" style="--r2:${p[0]/p[1]}" preserveAspectRatio="xMidYMid slice">${ART[n]}</svg>`};
-const FOLDER=`<svg class="fold" viewBox="0 0 48 40"><path d="M2 6a4 4 0 0 1 4-4h11l5 5h20a4 4 0 0 1 4 4v23a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="#d99a26"/><path d="M2 14a3 3 0 0 1 3-3h38a3 3 0 0 1 3 3v20a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="#f7cb5b"/></svg>`;
+// Folders. Three looks to choose from in the settings, or no pictures at all. All are drawn from the same parts: a back, up to three pictures, a front.
+document.body.insertAdjacentHTML('beforeend',`<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<linearGradient id="fb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2a52f"/><stop offset="1" stop-color="#b97c16"/></linearGradient>
+<linearGradient id="ff" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#ffdc82"/><stop offset="1" stop-color="#f4b93c"/></linearGradient>
+<linearGradient id="fs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".34"/></linearGradient></defs></svg>`);
+const FLOOK={top:'Pictures on top',fan:'Pictures fanned out',win:'Inside, as in Windows',shut:'Without pictures'};
+const FBACK='<path d="M2 7a4 4 0 0 1 4-4h9.6a4 4 0 0 1 2.8 1.2L21.5 7.2H42a4 4 0 0 1 4 4V34a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="url(#fb)"/>';
+// The front, from height y down to the bottom, with a line of light along its upper edge.
+const FRONT=y=>`<path class="ft" d="M2 ${y+4}a4 4 0 0 1 4-4h36a4 4 0 0 1 4 4V34a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="url(#ff)"/><path d="M5.5 ${y+.55}h37" stroke="#fff" stroke-opacity=".62" stroke-width="1.1" stroke-linecap="round"/>`;
+const FWAVE='<path class="ft" d="M2 27.5a3 3 0 0 1 3-3h11.5a4 4 0 0 0 2.7-1.1l2.2-2.1a4 4 0 0 1 2.7-1.1H43a3 3 0 0 1 3 3V34a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z" fill="url(#ff)"/><path d="M5 25.05h11.5a4.5 4.5 0 0 0 3.1-1.25l2.2-2.1a3.5 3.5 0 0 1 2.3-.95H43" stroke="#fff" stroke-opacity=".62" stroke-width="1" fill="none" stroke-linecap="round"/>';
+const FOLDSHUT=`<svg class="fold" viewBox="0 0 48 40">${FBACK}${FRONT(11.5)}</svg>`;
+// One picture out of a folder. Pages and posters show their upper part, everything else its middle.
+const inFold=(n,x,y,w,h)=>{const up=/^(pdf|poster)$/.test(n),b=up?[100,n=='pdf'?136:140]:/^(peaks|lake|houses|night)$/.test(n)?[160,120]:[160,90];return `<svg x="${x}" y="${y}" width="${w}" height="${h}" viewBox="0 0 ${b[0]} ${b[1]}" preserveAspectRatio="xMidYM${up?'in':'id'} slice">${ART[n]}</svg>`};
+const print=(n,x,y,w,h,k,turn='')=>`<g ${turn&&`transform="${turn}"`}><g class="pk k${k}"><rect x="${x-.4}" y="${y-.2}" width="${w+.8}" height="${h+.8}" rx="2" fill="#000" fill-opacity=".28"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.6" fill="#fff"/>${inFold(n,x+1,y+1,w-2,h-2)}</g></g>`;
+// a: the pictures to show, the newest first.
+function folder(look,a){if(look=='shut'||!a.length)return FOLDSHUT;let mid;
+ if(look=='win')mid=`<svg x="4" y="9.2" width="40" height="22" viewBox="0 0 40 22"><g class="pk k0">${inFold(a[0],0,0,40,22.5)}</g><rect y="8" width="40" height="8" fill="url(#fs)"/></svg>${FWAVE}`;
+ else if(look=='fan')mid=a.length==2?print(a[1],12.5,-.6,24,23,1,'rotate(-8 24 40) translate(-3.4 .4)')+print(a[0],11.5,-.6,24,23,0,'rotate(6 24 40) translate(3.4 .4)')+FRONT(20.5):(a[2]?print(a[2],12.5,.5,23,22,2,'rotate(11 24 40) translate(3 1.2)'):'')+(a[1]?print(a[1],12.5,.5,23,22,1,'rotate(-11 24 40) translate(-3 1.2)'):'')+print(a[0],11.5,-1.5,25,24,0)+`<rect x="6" y="15.5" width="36" height="5.5" fill="url(#fs)" opacity=".5"/>`+FRONT(20.5);
+ else mid=(a[1]?print(a[1],10.5,-2.6,27,20,1):'')+print(a[0],7,.6,34,24,0)+`<rect x="7" y="15" width="34" height="5" fill="url(#fs)" opacity=".6"/>`+FRONT(19.5);
+ return `<svg class="fold has" viewBox="0 0 48 40">${FBACK}${mid}</svg>`}
 const DOC=(c,t)=>`<svg class="doc" viewBox="0 0 38 46"><path d="M3 4a3 3 0 0 1 3-3h19l10 10v31a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3z" fill="#f6f6f4" stroke="var(--edge)"/><path d="M25 1l10 10h-8a2 2 0 0 1-2-2z" fill="#c9ccca"/><rect x="0" y="23" width="31" height="13" rx="2" fill="${c}"/><text x="15.5" y="33" text-anchor="middle" font-size="9" font-weight="600" fill="#fff" font-family="Selawik">${t}</text></svg>`;

@@ -480,7 +480,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
 | **0.8.3: no waiting** | Thumbnails that stay, videos without a pause, the movement into folders; see below |
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
-| **0.8.5: installer** | Installing and removing like other programs |
+| **0.8.5: folders and sidebar** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu. See `DESIGN.md`; asked for by the person on 27 December 2026 |
+| **0.8.6: installer** | Installing and removing like other programs |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -505,6 +506,10 @@ graphics 21.2 MB. New photos came "clearly faster" than in 0.8.0, stored ones mo
 0.8.2 was tried on 27 December 2026 and approved: everything that was tried works, nothing is worse than in 0.8.1, and the person prefers it with movement. On the test PC at 75 Hz: start 169 ms, a frame 2.24 and 2.47 ms, memory 13.1 and
 16.2 MB, graphics 21.7 and 25.7 MB; 2 of 306 and 23 of 325 refreshes missed while moving, the longest 27 and 40 ms. **Thumbnails that failed: 123 x 80004005 and 4 to 10 of a code that was cut off, all of them tried again, the slowest after 0.2 s.**
 How many videos were missing in each version was not written down, only that 0.8.2 is faster.
+
+0.8.3 was tried on 27 December 2026 and approved. Pictures are there at once on coming back, the movement is better than in 0.8.2, nothing is worse. After three minutes on Home
+thumbnails kept went from 1,006 to 0, memory from 38.3 to 16.8 MB, graphics from 54.0 to 12.8 MB. Moving: 6 of 312 refreshes missed, the longest 53 ms. 104 mkv and 26 mp4 could not be
+read (A0040002), which 0.8.4 is to repair. Not tried: slow scrolling (step 3) and ejecting a stick (step 10).
 
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:
 
@@ -937,6 +942,7 @@ Files (MIT and MPL-2.0) is a reference for behaviour only; no code is copied. Fi
 
 [Glint](https://github.com/shadijhade/glint) and [Cajonera](https://github.com/javicordero/cajonera) are both under the MIT licence. The person agreed to take over
 pieces of Glint's code for dragging and the right-click menu. That was done in 0.7.3: `src/win/dropping.rs`, the place of the panels in `src/held.rs`, `src/win/menu/maker.rs`,
-`src/win/menu/store_apps.rs`, and what manifests say in `src/menu.rs`; its notice is in `licences/glint.txt`, which has to be in every zip. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
+`src/win/menu/store_apps.rs`, and what manifests say in `src/menu.rs`; its notice is in `licences/glint.txt`, which has to be in every zip. For 0.8.5, `licences/lucide.txt` (ISC) and `licences/fluent-icons.txt` (MIT) are
+in every zip too. Whatever is taken over keeps the copyright notice of its author in this repo, with a word on
 which part it is, and is tested like our own. Ideas need no notice. Cajonera draws in another way, so only its ideas are of use.
 Their figures for speed and memory are their own; none were measured here.

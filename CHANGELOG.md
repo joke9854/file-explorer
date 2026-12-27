@@ -16,6 +16,8 @@ The code in brackets is the commit it was built from.
 
 ## 0.8.3 (4619d5f): folders with pictures without hesitation
 
+Tried on the test PC and approved on 27 December 2026.
+
 - **Thumbnails stay for two minutes** after you leave a folder, so they are there at once when you come back. A picture that changed meanwhile is made again.
 - **They appear softly** over the icon instead of jumping in, and those of the next screen are made before you scroll there.
 - **A folder opens faster:** its list is read while the mouse rests on it. Only on the drives of this PC, and nothing in the folder is opened.

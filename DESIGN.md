@@ -147,7 +147,7 @@ a question in a window, 18 for the title of a page in Settings. Semibold marks r
 | Preview | 330 |
 | Status line | 28 |
 
-- **Toolbar:** New | cut, copy, paste, rename, tags, delete | undo, more ... sort | two panes, preview, settings. Buttons that cannot be used turn grey and stay where they are.
+- **Toolbar:** New | cut, copy, paste, rename, tags, delete | undo, more ... sort | two panes, preview. Settings are at the end of the "more" menu and on Ctrl+, (the person moved them there). Buttons that cannot be used turn grey and stay where they are.
 - **Name column first:** in the list the name takes all the room that is left. Below a pane width of 980 the type goes, then tags (640), date (420) and size (300).
 - **Narrow windows:** below 1180 the words beside the icons on the right go; below 1000 the preview goes when there are two panes; below 860 it always goes and the
   search becomes a button that opens; below 620 the sidebar goes.
@@ -177,7 +177,7 @@ The person added this on 27 December 2026. It shows where something comes from a
 ## Shapes
 
 5 for buttons, files and fields, 8 for tabs, for what floats and for tiles. Pictures and video frames: 6 in the grid, 8 in the preview, 3 and 4 where they are as small as an icon. In a selected tile
-the line around the picture is the text colour at 72 %. Icons are Fluent's regular line icons, 20 and 16, one colour.
+the line around the picture is the text colour at 72 %. Icons are Fluent's regular line icons, 20 and 16, one colour; only those of places have a choice of three styles, see below.
 In the program they come from the font Segoe Fluent Icons, which is part of Windows 11.
 
 ## Components
@@ -194,9 +194,25 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   many items it has and how to open it in a new tab. Above the file (below it where there is no room, and in the list), so that the file stays in sight. It
   goes with the first click, key, turn of the wheel, or when the mouse leaves the file, and never comes over a menu or while dragging. In the program it must
   only show what is already known or comes from a worker: it may never wait for the disk or open an online file.
-- **Pictures looking out of a folder:** in the grid from medium tiles on, up to three small pictures rise behind the front of the folder after the mouse has rested on it for
-  0.15 seconds, and go when it leaves. The folder is a picture of our own in two parts; folders with an icon of their own keep it. Can be turned off on the page
-  Files. With animations turned off in Windows they appear at once.
+- **Pictures in folders:** always there, not only under the mouse (the person decided this on 27 December 2026, after 0.8.3). They are the newest pictures, videos and PDFs directly in the
+  folder, in the grid in tiles of 60 or larger and in the preview. Hidden files are not shown there. A folder without any, and every folder in lists, tabs, menus and tiles of 48, is
+  drawn shut. The folder is our own drawing in parts: a back, the pictures, a front with a line of light along its upper edge. Folders with an icon of their own keep it.
+  Under the mouse the pictures come up by 1.6 of 40, those behind by 2.4, in 160 ms; not with movement turned off.
+  "Folders" on the page Look in Settings has four choices, shown as small pictures. The exact shapes are in `design/prototype/art.js`:
+  - **Pictures on top** (the one to begin with): up to two, with a white edge, standing above the folder.
+  - **Pictures fanned out:** up to three, turned by 11 degrees to the left and right; two are turned by 8 and 6.
+  - **Inside, as in Windows:** one, behind a low front with a wave.
+  - **Without pictures:** always shut, and no folder is looked into.
+- **What pictures in folders may cost:** nothing the person waits for. The pictures of the open folder itself come first. Folders on the screen are looked into afterwards by a worker, one at a
+  time, only on the drives of this PC, never through links or into online folders, and that stops as soon as another folder is opened. What is found is kept like other thumbnails.
+- **Icons of places** in the sidebar, on Home and in tabs: "Icons of places" on the page Look has "One colour" (as before), "Lines in colour" (Lucide's, with a fill of 20 %; darker on
+  light) and "Full colour" (the one to begin with). Home, Documents, Pictures and Videos in full colour are Microsoft's Fluent colour icons; Desktop, Downloads, Music and the drives are
+  drawn for this program in the same manner. All are in `design/prototype/icons.js`. Selecting a place never changes the colours of its icon.
+- **Sidebar** (added by the person to the model on 27 December 2026): its edge can be dragged, from 150 to 480 and at most 40 % of the window; a double click gives the usual width back; with the
+  keyboard the arrow keys move it by 16, Home and End go to the ends. Its sections (places, favourites, tags, This PC) and what is in each can be put in another order by dragging; a line
+  shows where it will go, Esc leaves everything as it was. The same is in the right-click menu ("Move up", "Move down", "Move section up", "Move section down", "Reset sidebar width", "Reset
+  sidebar order") and on Alt+Shift+Up and Down. The places have a heading only when they are not at the top. What moves slides to its new place in 280 ms. With undo.
+  Width and order are kept with the settings.
 - **Folders that open while dragging:** a panel with only the subfolders, 8 beside the folder (4 between panels), like a menu. The folder that gets the files has the
   accent; the words at the mouse name it. Panels stay where they opened and never cover the name they belong to.
 - **Settings:** a window of its own, 740 by 520, with six pages: Look, Files, Order and view, Start and Home, Right-click menu, Mouse and preview. A page or a row is only there once what it is about works. It stays in front of the main window, which
