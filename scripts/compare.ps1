@@ -1,7 +1,8 @@
 # Compares this version with an earlier one, by taking turns on the same machine, because the
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
 # main, or [compare <commit>], with all 40 characters. [compare <commit> <older commit>] has both take turns. [compare photos 72 <commit>] compares
-# thumbnails in tiles of that size, which takes about 15 minutes.
+# thumbnails in tiles of that size, which takes about 15 minutes. [compare photos opening 72 <commit>] opens a folder of new photos,
+# also once with "Movement" off, which shows how much of the time is only movement and fading.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
 $other = if ($message -match '\[compare( photos (?:opening )?\d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
