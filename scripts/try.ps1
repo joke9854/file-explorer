@@ -370,9 +370,11 @@ Check (@($now -match '^own list .*second').Count -eq 1) 'and the view that one o
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
 $pages = 'Look', 'Files', 'Order', 'Start', 'Mouse'
 function Set-Row($page, $row, $keys, $picture) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
     Send '^,'
-    foreach ($i in 1..30) { if ((Settings) -ne 0) { break }; Start-Sleep -Milliseconds 100 }
-    Check ((Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings)) "the settings open, page $page"
+    # The window is there a moment before it can be seen.
+    while (((Settings) -eq 0 -or [Native.Mouse]::GetForegroundWindow() -ne (Settings)) -and $clock.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 20 }
+    Check ((Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings)) "the settings open within $($clock.ElapsedMilliseconds) ms, page $page"
     Send '{HOME}'
     foreach ($i in 1..4) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
     foreach ($i in 1..$row) { Send '{TAB}' }
