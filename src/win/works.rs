@@ -528,6 +528,7 @@ impl App {
     fn let_go_of(&mut self, sources: &[Vec<u16>]) -> Vec<LetGo> {
         let mut waits: Vec<LetGo> = Vec::new();
         self.counts.stop();
+        self.ahead.stop();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))

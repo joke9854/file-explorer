@@ -354,7 +354,7 @@ impl Pane {
 
     /// Starts reading the current folder, or the search in it. The last one stays on screen
     /// meanwhile. Returns results that are here already.
-    pub fn load(&mut self, post: &Post, show_hidden: bool) -> Option<Results> {
+    pub fn load(&mut self, post: &Post, show_hidden: bool, known: bool) -> Option<Results> {
         self.generation = number();
         self.loading = true;
         self.sorting = false;
@@ -393,6 +393,7 @@ impl Pane {
             location: self.here().clone(),
             show_hidden,
             order: self.order.clone(),
+            known,
             query,
         };
         // Replacing the old one stops it.

@@ -135,12 +135,23 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
                     [Windows.Forms.SendKeys]::SendWait('{END}')
                     $end = Watch @()
                     if ($turn -eq 1) { Save-Screen "end-$($name -replace '[ ,]+', '-')" }
+                    # Out of it and in again, as when one goes through several folders.
+                    [Windows.Forms.SendKeys]::SendWait('%{UP}')
+                    Start-Sleep 3
+                    if ([Screen]::Count(4, 100, 1000, 560, 230, 20, 200) -gt 0) { throw 'There are photos after leaving the folder' }
+                    $p.Refresh()
+                    $left = $p.PrivateMemorySize64 / 1MB
+                    $clock.Restart()
+                    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                    $again = Watch @()
                     $p.CloseMainWindow() | Out-Null
                     if (-not $p.WaitForExit(10000)) { $p.Kill(); throw "$name did not close" }
                     if ($turn -eq 0) { return }
                     Note 'folder opened: the first screen is there after' $name $first[0]
                     Note 'folder opened: the first screen and the next row are there after' $name $first[1]
                     Note 'End pressed: that screen is there after' $name $end[0]
+                    Note 'the same folder opened again: the first screen is there after' $name $again[0]
+                    Note 'memory 3 seconds after leaving it' $name ([Math]::Round($left, 1))
                 }
                 Run-For $name $own '' $open
                 Remove-Item $own -Recurse -Force

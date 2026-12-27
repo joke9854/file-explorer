@@ -94,6 +94,7 @@ struct Queue {
 
 struct Later {
     stamp: Stamp,
+    /// Not counting one that Windows refused at once.
     failed: u32,
     after: Instant,
 }
@@ -387,7 +388,9 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
             }
             Want::Thumb(thumb, stamp, path) => {
                 let photo = maker == Some(Maker::Ours);
+                let failed_before = queue.lock().unwrap().failed_before(thumb, stamp);
                 let mut found = Found::Missing;
+                let mut took = Duration::ZERO;
                 if photo && photos::make(path, thumbs::size_for(stamp.room)) {
                     found = thumbs.load(path, stamp.room, Effort::Look);
                 }
@@ -399,17 +402,22 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 if matches!(found, Found::Missing) {
                     let effort = match maker {
                         None => Effort::Look,
-                        Some(_) if queue.lock().unwrap().failed_before(thumb, stamp) => {
-                            Effort::MakeAgain
-                        }
+                        Some(_) if failed_before => Effort::MakeAgain,
                         Some(_) => Effort::Make,
                     };
+                    let asked = Instant::now();
                     found = thumbs.load(path, stamp.room, effort);
+                    took = asked.elapsed();
                 }
                 let picture = match found {
-                    Found::Picture(picture) => Some(picture),
+                    Found::Picture(picture) => {
+                        if failed_before {
+                            thumbs::came_after_all();
+                        }
+                        Some(picture)
+                    }
                     Found::Never(error) => {
-                        if failed(queue, &want, maker, error) {
+                        if failed(queue, &want, maker, error, took) {
                             more.notify_all();
                             continue;
                         }
@@ -421,6 +429,12 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                         continue;
                     }
                 };
+                {
+                    // The folder may be opened again when it is no longer kept, and then Windows has it.
+                    let mut q = queue.lock().unwrap();
+                    q.missing.remove(thumb);
+                    q.later.remove(thumb);
+                }
                 post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
@@ -439,17 +453,26 @@ fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Maker
 
 /// Windows could not make a thumbnail. Returns whether it is to be tried again. It then waits for that as long as it is wanted,
 /// which it is no longer as soon as it cannot be seen.
-fn failed(queue: &Mutex<Queue>, want: &Want, maker: Option<Maker>, error: HRESULT) -> bool {
-    let Want::Thumb(thumb, stamp, _) = want else {
+fn failed(
+    queue: &Mutex<Queue>,
+    want: &Want,
+    maker: Option<Maker>,
+    error: HRESULT,
+    took: Duration,
+) -> bool {
+    let Want::Thumb(thumb, stamp, path) = want else {
         return false;
     };
     let mut q = queue.lock().unwrap();
     let before = q.later.get(thumb).filter(|l| l.stamp == *stamp);
-    let failed = before.map_or(0, |l| l.failed) + 1;
-    let pause = stages::again(error.0 as u32, failed);
-    thumbs::failed(error, pause.is_some());
+    let at_once = before.is_none() && took < stages::AT_ONCE && stages::unexplained(error.0 as u32);
+    let failed = before.map_or(0, |l| l.failed) + !at_once as u32;
+    let pause = match at_once {
+        true => Some(Duration::ZERO),
+        false => stages::again(error.0 as u32, failed),
+    };
+    thumbs::failed(path, error, pause.is_some());
     let Some(pause) = pause else {
-        q.later.remove(thumb);
         return false;
     };
     if q.later.len() >= MOST_MISSING {
@@ -461,8 +484,10 @@ fn failed(queue: &Mutex<Queue>, want: &Want, maker: Option<Maker>, error: HRESUL
         after: Instant::now() + pause,
     };
     q.later.insert(thumb.clone(), later);
-    // Windows may finish it in the meantime, so it is looked up once more before.
-    q.missing.remove(thumb);
+    if !at_once {
+        // Windows may finish it in the meantime, so it is looked up once more before.
+        q.missing.remove(thumb);
+    }
     q.made(maker);
     if q.done(want) {
         q.wants.insert(0, want.clone());

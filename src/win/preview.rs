@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::icons::{Picture, What};
 use super::pane::Message;
 use super::render::{self, Hit, InPreview, PreviewScene};
-use super::thumbs::Thumb;
+use super::thumbs::{Thumb, Use, shown_as};
 use super::{App, News};
 use file_explorer::format;
 use file_explorer::frame::Frame;
@@ -488,10 +488,7 @@ impl App {
             what,
             own,
             place: pane.shown.1.clone(),
-            thumb: Thumb {
-                folder: pane.shown.0,
-                name: items.path(i).into_owned(),
-            },
+            thumb: Thumb::new(&path, shown_as(pane.view.grid.cards)),
             path,
         };
         if pane.view.count_selected() > 1 {
@@ -548,10 +545,7 @@ impl App {
             what: What::Folder,
             own: None,
             place: pane.shown.1.clone(),
-            thumb: Thumb {
-                folder: u64::MAX,
-                name: Vec::new(),
-            },
+            thumb: Thumb::new(Path::new(""), Use::Tile),
             path,
         })
     }
@@ -567,10 +561,8 @@ impl App {
         let marks = view.all_selected();
         let stack = marks.iter().take(3).map(|i| {
             let (what, own) = render::icon_of(&pane.shown, &view.items, &self.sidebar, i);
-            let thumb = Thumb {
-                folder: pane.shown.0,
-                name: view.items.path(i).into_owned(),
-            };
+            let path = render::path_in(&pane.shown.1, &view.items.path(i));
+            let thumb = Thumb::new(&path, shown_as(view.grid.cards));
             (own.unwrap_or(what), thumb)
         });
         let stack = stack.collect();

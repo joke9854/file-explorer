@@ -519,6 +519,17 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
+How the first part of 0.8.3 is built:
+
+- **Thumbnails that stay** are found by the path of the file, no longer by the number of the opened folder. Each knows when its folder was left. `forget_old` drops them after two minutes, looking every 20 seconds and only while
+  there are any. They count in the 24 MB. If the time or size of the file is another one, the icon is shown until the new picture is there. The large ones of the preview and failures do not stay.
+- **Fading** is drawn by the main loop like gliding, and only while a thumbnail on screen is less than 150 ms old. The icon below stays solid for the first half.
+- **One screen ahead:** `look_ahead` in `render.rs`, after everything on screen, and up to 18 MB together with it, so that nothing on screen is pushed out. Until the screen is full it is one row on each side, as before.
+- **Reading in advance:** `win/ahead.rs`. The folder is read once more when it is opened, and only what differs changes on screen. Not for links, folders that are only online, or drives that are not of this PC.
+  It stops at once when Windows wants to remove a drive or files are about to be changed.
+- **A quick refusal:** within 300 ms and for no known reason. Our own `find` now has codes of its own (A0040001 nothing came, A0040002 unreadable, A0040003 no store), so 80004005 in the box always comes from Windows.
+- **The movement** was made from the numbers in `DESIGN.md`. The code of Glint could not be read from the session that built it.
+
 What 0.8.2 is about, agreed on 27 December 2026:
 
 - **Thumbnails of videos** were not all there when a folder was opened for the first time, until it was refreshed or opened again. The person has a codec of another maker. Probably Windows gave up on slow

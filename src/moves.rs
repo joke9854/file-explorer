@@ -6,18 +6,29 @@ use crate::guard;
 use crate::listing::{Location, wide};
 
 const LASTS: f64 = 0.28;
-/// What goes away is gone sooner.
-const LEAVES: f64 = 0.17;
+/// A closed tab is gone sooner.
 const CLOSES: f64 = 0.18;
+/// Into a folder and out of it. The old files are gone after the first half.
+const STEPS: f64 = 0.19;
+/// So far the first picture of that is on its way already.
+const AHEAD: f64 = 0.016;
 /// So far the content of another tab comes from the side, and that of a folder somewhere else from below.
 const ASIDE: f32 = 18.0;
 const RISES: f32 = 12.0;
-/// How large the content of a folder is when one goes into it, at the start, and that of the one around it at the end.
-const SMALL: f32 = 0.9;
-const LARGE: f32 = 1.07;
+/// How much larger everything gets on the way into a folder.
+const NEARER: f32 = 1.06;
 
 /// How far something is after a part of its time: quick at first and slow at the end, as cubic-bezier(.2, .8, .2, 1).
 pub fn ease(part: f64) -> f32 {
+    bezier((0.2, 0.8), (0.2, 1.0), part)
+}
+
+/// The same for a step into a folder: cubic-bezier(.2, 0, 0, 1).
+pub fn step(part: f64) -> f32 {
+    bezier((0.2, 0.0), (0.0, 1.0), part)
+}
+
+fn bezier(a: (f64, f64), b: (f64, f64), part: f64) -> f32 {
     let part = part.clamp(0.0, 1.0);
     let curve = |a: f64, b: f64, t: f64| {
         let u = 1.0 - t;
@@ -26,7 +37,7 @@ pub fn ease(part: f64) -> f32 {
     let (mut from, mut to) = (0.0, 1.0);
     for _ in 0..24 {
         let middle = (from + to) / 2.0;
-        if curve(0.2, 0.2, middle) < part {
+        if curve(a.0, b.0, middle) < part {
             from = middle;
         } else {
             to = middle;
@@ -35,7 +46,12 @@ pub fn ease(part: f64) -> f32 {
     if part == 1.0 {
         return 1.0;
     }
-    curve(0.8, 1.0, from) as f32
+    curve(a.1, b.1, from) as f32
+}
+
+/// How large everything is on the way into a folder. It is the same for the old files and the new ones, as if they were one picture.
+fn nearer(part: f32) -> f32 {
+    1.0 + (NEARER - 1.0) * part
 }
 
 /// How one gets from one place to another.
@@ -154,8 +170,15 @@ impl Moves {
     /// Goes on by some time. It ends by itself.
     pub fn tick(&mut self, seconds: f64) {
         self.passed += seconds;
-        if self.passed >= LASTS {
+        if self.passed >= self.lasts() {
             self.end();
+        }
+    }
+
+    fn lasts(&self) -> f64 {
+        match self.files {
+            Some(Files::Folder { .. }) => STEPS,
+            _ => LASTS,
         }
     }
 
@@ -186,6 +209,7 @@ impl Moves {
     pub fn folder(&mut self, pane: usize, way: Way, at: (f32, f32)) {
         self.begin();
         self.files = Some(Files::Folder { pane, way, at });
+        self.passed = AHEAD;
     }
 
     pub fn preview(&mut self, opens: bool) {
@@ -208,18 +232,27 @@ impl Moves {
 
     /// How far it is, from 0 to 1.
     pub fn part(&self) -> f32 {
-        if !self.going() {
-            return 1.0;
+        let part = self.passed / self.lasts();
+        match self.files {
+            _ if !self.going() => 1.0,
+            Some(Files::Folder { .. }) => step(part),
+            _ => ease(part),
         }
-        ease(self.passed / LASTS)
+    }
+
+    /// How solid the files of the folder that is left are. What comes is as solid as these are not, so that two texts are
+    /// never both there to be read.
+    fn old(&self) -> f32 {
+        let left = 1.0 - (self.passed / (STEPS / 2.0)).min(1.0);
+        (left * left) as f32
     }
 
     /// How solid what fades in is, and nothing else happens to: the path, and what is in the preview.
     pub fn fades(&self) -> f32 {
-        if self.files.is_some() {
-            self.part()
-        } else {
-            1.0
+        match self.files {
+            None => 1.0,
+            Some(Files::Folder { .. }) => 1.0 - self.old(),
+            Some(Files::Tab { .. }) => self.part(),
         }
     }
 
@@ -231,15 +264,15 @@ impl Moves {
             scale: 1.0,
             around: (0.0, 0.0),
             beside: (0.0, 0.0),
-            solid: part,
+            solid: self.fades(),
         };
         match self.files? {
             Files::Tab { from } => pose.beside.0 = from * ASIDE * left,
             Files::Folder { way, at, .. } => {
                 pose.around = at;
                 match way {
-                    Way::In => pose.scale = 1.0 + (SMALL - 1.0) * left,
-                    Way::Out => pose.scale = 1.0 + (LARGE - 1.0) * left,
+                    Way::In => pose.scale = nearer(part) / NEARER,
+                    Way::Out => pose.scale = NEARER / nearer(part),
                     Way::Elsewhere => pose.beside.1 = RISES * left,
                 }
             }
@@ -252,17 +285,17 @@ impl Moves {
         let Files::Folder { way, at, .. } = self.files? else {
             return None;
         };
-        let part = ease(self.passed / LEAVES);
-        let to = match way {
-            Way::In => LARGE,
-            Way::Out => SMALL,
+        let scale = match way {
+            Way::In => nearer(self.part()),
+            Way::Out => 1.0 / nearer(self.part()),
             Way::Elsewhere => 1.0,
         };
-        (self.passed < LEAVES).then_some(Pose {
-            scale: 1.0 + (to - 1.0) * part,
+        let solid = self.old();
+        (solid > 0.0).then_some(Pose {
+            scale,
             around: at,
             beside: (0.0, 0.0),
-            solid: 1.0 - part,
+            solid,
         })
     }
 
@@ -392,22 +425,34 @@ mod tests {
             w: 600.0,
             h: 400.0,
         };
-        let (comes, leaves) = (m.comes().unwrap(), m.leaves().unwrap());
-        assert_eq!((comes.solid, leaves.solid), (0.0, 1.0));
-        assert_eq!(leaves.place(place), place);
-        // It grows out of its point, which stays where it is.
-        let small = comes.place(place);
-        assert!((small.x - 210.0).abs() < 0.01 && (small.w - 540.0).abs() < 0.01);
+        // The first picture is on its way already.
+        let first = m.leaves().unwrap();
+        assert!(first.solid < 0.8 && first.scale > 1.0);
         let mut before = 0.0;
-        for _ in 0..16 {
-            m.tick(1.0 / 60.0);
+        for _ in 0..10 {
             let pose = m.comes().unwrap();
-            assert!(pose.solid > before && pose.scale <= 1.0);
+            // Both are parts of one picture that gets larger around the point.
+            if let Some(old) = m.leaves() {
+                assert!((old.scale / pose.scale - NEARER).abs() < 1e-4);
+                assert!((old.solid + pose.solid - 1.0).abs() < 1e-4);
+                assert_eq!(old.around, pose.around);
+            }
+            assert!(pose.solid >= before && pose.scale <= 1.0);
             before = pose.solid;
+            m.tick(1.0 / 60.0);
         }
-        assert!(m.leaves().is_none() && before > 0.98);
+        assert!(m.leaves().is_none() && before == 1.0);
         m.tick(1.0 / 60.0);
         assert!(!m.going() && m.comes().is_none());
+        // The way back is the same in the other direction.
+        m.folder(0, Way::Out, (300.0, 200.0));
+        let (comes, leaves) = (m.comes().unwrap(), m.leaves().unwrap());
+        assert!(comes.scale > 1.05 && leaves.scale < 1.0);
+        m.tick(0.1);
+        let there = m.comes().unwrap().place(place);
+        assert!(there.w > 600.0 && there.w < 610.0, "{there:?}");
+        m.folder(0, Way::Elsewhere, (300.0, 200.0));
+        assert!(m.comes().unwrap().scale == 1.0 && m.comes().unwrap().beside.1 > 5.0);
     }
 
     #[test]

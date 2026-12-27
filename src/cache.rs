@@ -33,9 +33,13 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
     }
 
     pub fn get(&mut self, key: &K) -> Option<&V> {
+        self.get_mut(key).map(|v| &*v)
+    }
+
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         let slot = self.slots.get_mut(key)?;
         slot.used = self.frame;
-        Some(&slot.value)
+        Some(&mut slot.value)
     }
 
     /// Without noting that it is still in use.
@@ -82,8 +86,8 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
         }
     }
 
-    pub fn retain(&mut self, keep: impl Fn(&K, &V) -> bool) {
-        self.slots.retain(|k, s| keep(k, &s.value));
+    pub fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
+        self.slots.retain(|k, s| keep(k, &mut s.value));
         self.bytes = self.slots.values().map(|s| s.bytes).sum();
     }
 }

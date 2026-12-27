@@ -11,7 +11,7 @@ const FOLLOWS: &str = "Order and view follow the settings again.";
 
 impl App {
     /// How a folder looks.
-    fn look_of(&self, place: &Location) -> Look {
+    pub fn look_of(&self, place: &Location) -> Look {
         self.owns.look(place, self.choices.look)
     }
 

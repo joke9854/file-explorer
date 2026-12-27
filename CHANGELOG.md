@@ -3,6 +3,17 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.3: folders with pictures without hesitation
+
+Not finished yet: this is the first part.
+
+- **Thumbnails stay for two minutes** after you leave a folder, so they are there at once when you come back. A picture that changed meanwhile is made again.
+- **They appear softly** over the icon instead of jumping in, and those of the next screen are made before you scroll there.
+- **A folder opens faster:** its list is read while the mouse rests on it. Only on the drives of this PC, and nothing in the folder is opened.
+- **A new movement** into and out of folders: both views grow a little around the folder you clicked, like one picture.
+- When Windows refuses a thumbnail within a moment, it is asked again at once instead of after 2 seconds.
+- The box with figures (F12) says for which kinds of files thumbnails failed, and breaks long lines.
+
 ## 0.8.2 (1f0eee7): tabs, movement, fixes
 
 Tried on the test PC and approved on 27 December 2026.

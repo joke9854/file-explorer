@@ -22,13 +22,33 @@ pub fn next<T>(wants: &[T], stage: impl Fn(&T) -> Stage) -> Option<(usize, Stage
     find(Stage::Look).or_else(|| find(Stage::Make))
 }
 
+/// Whether an error says nothing at all, except that whoever makes the thumbnail could not.
+///
+/// Windows remembers such a failure and then says so again without trying. So when this comes at once, it probably did not try, and it
+/// is worth telling it to, without waiting.
+pub fn unexplained(error: u32) -> bool {
+    pauses(error) == UNEXPLAINED
+}
+
+/// So quickly nobody makes a thumbnail of a video.
+pub const AT_ONCE: Duration = Duration::from_millis(300);
+
+/// Some that cannot do it only cannot while they have much to do.
+const UNEXPLAINED: &[u64] = &[2, 5];
+
 /// How long to wait before it is tried again, after Windows failed so many times, the last time with this error. Nothing when
 /// it is time to give up.
 ///
 /// Some errors say nothing about the file: Windows only allows a few seconds for each thumbnail, and makes most of them one
 /// after the other in a process that has to be started first. That can be too slow when a folder with many videos is opened.
 pub fn again(error: u32, failed: u32) -> Option<Duration> {
-    let seconds: &[u64] = match error {
+    let pause = pauses(error).get((failed as usize).checked_sub(1)?)?;
+    Some(Duration::from_secs(*pause))
+}
+
+/// In seconds.
+fn pauses(error: u32) -> &'static [u64] {
+    match error {
         // Took too long; the process for it is not there; it is still being made.
         0x8004_B201 | 0x8004_B202 | 0x8004_B205 => &[1, 2, 4, 8, 15],
         // That process ended, or did not answer.
@@ -37,11 +57,8 @@ pub fn again(error: u32, failed: u32) -> Option<Duration> {
         0x8007_0020 | 0x8007_0021 => &[2, 4, 8, 15],
         // The file is not there, or may not be read, or nobody makes thumbnails for it.
         0x8007_0002 | 0x8007_0003 | 0x8007_0005 | 0x8004_B206 | 0x8004_B207 | 0x8004_0154 => &[],
-        // Whoever makes it could not. Some cannot only while they have much to do.
-        _ => &[2, 5],
-    };
-    let pause = seconds.get((failed as usize).checked_sub(1)?)?;
-    Some(Duration::from_secs(*pause))
+        _ => UNEXPLAINED,
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +87,8 @@ mod tests {
         assert_eq!(tries(0x8004_B200), 2);
         assert_eq!(tries(0x8007_0002), 0);
         assert_eq!(again(0x8004_B201, 0), None);
+        assert!(unexplained(0x8000_4005) && unexplained(0x8004_B200));
+        assert!(!unexplained(0x8004_B201) && !unexplained(0x8007_0002));
         let all: Vec<_> = (1..).map_while(|n| again(0x8004_B201, n)).collect();
         assert!(all.is_sorted());
     }

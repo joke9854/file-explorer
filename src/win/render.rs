@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -54,7 +54,7 @@ pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
 use file_explorer::moves::{Files, Moves, Pose};
-pub use preview::{InPreview, PreviewScene, STILL};
+pub use preview::{InPreview, PreviewScene};
 pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
 
@@ -67,6 +67,12 @@ const DRIVE: u32 = 0x8A94A6;
 const ICON_LIMIT: usize = 6 << 20;
 /// The same for thumbnails, whatever the folder and the size of the pictures.
 const THUMB_LIMIT: usize = 24 << 20;
+/// One screen of thumbnails is asked for in advance, as long as everything together takes no more than this.
+const AHEAD_LIMIT: usize = 18 << 20;
+/// How long a thumbnail takes to appear over its icon.
+const FADE: Duration = Duration::from_millis(150);
+/// Thumbnails of a folder that was left stay for so long.
+const KEPT_FOR: Duration = Duration::from_secs(120);
 /// Graphics drivers round up, so small pictures take more room than they need.
 const LEAST_THUMB: usize = 16 << 10;
 
@@ -310,9 +316,24 @@ struct Prepared {
     folder: Option<(IDWriteTextLayout, f32)>,
 }
 
+/// Where an item is that is shown in this place.
+pub fn path_in(place: &Location, path: &[u16]) -> PathBuf {
+    let path = PathBuf::from(listing::os_string(path));
+    match place {
+        Location::Folder(folder) => folder.join(path),
+        _ => path,
+    }
+}
+
 /// A thumbnail that is ready.
 struct Ready {
     stamp: Stamp,
+    /// The number of the folder it was in when it was on screen last.
+    shown: u64,
+    /// When that folder was left. Then it stays for a while, in case one comes back.
+    left: Option<Instant>,
+    /// It came while its icon was on screen, over which it fades in.
+    came: Option<Instant>,
     /// With its size in real pixels, or `None` when Windows could not make it.
     picture: Option<(ID2D1Bitmap1, u32, u32)>,
 }
@@ -335,6 +356,8 @@ type Cutout = (ID2D1Bitmap1, Rect);
 struct Fonts {
     names: IDWriteTextFormat,
     bar: IDWriteTextFormat,
+    /// For the box with figures, with as many lines as it takes.
+    figures: IDWriteTextFormat,
     cells: IDWriteTextFormat,
     hint: IDWriteTextFormat,
     notice: IDWriteTextFormat,
@@ -382,6 +405,7 @@ impl Fonts {
             let bar = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
             bar.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
             bar.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+            let figures = format(grid::bar_text(), DWRITE_FONT_WEIGHT_NORMAL)?;
             let bold = |size| -> Result<IDWriteTextFormat> {
                 let f = format(size + grown, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
                 f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
@@ -442,6 +466,7 @@ impl Fonts {
             Ok(Fonts {
                 names,
                 bar,
+                figures,
                 cells,
                 hint,
                 notice,
@@ -493,6 +518,11 @@ pub struct Renderer {
     pub unmeasured: Vec<Which>,
     /// The documents whose first page is wanted as a thumbnail, because no program makes one.
     pub covers: Vec<Cover>,
+    /// Thumbnails that were asked for and are not on screen, with the number of their folder.
+    ahead: HashMap<Thumb, u64>,
+    /// Where each pane was scrolled to, and whether it moved up last.
+    headed: [(f64, bool); 2],
+    fading: bool,
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
@@ -650,6 +680,9 @@ impl Renderer {
                 wants: Vec::new(),
                 unmeasured: Vec::new(),
                 covers: Vec::new(),
+                ahead: HashMap::new(),
+                headed: Default::default(),
+                fading: false,
                 took: [0.0; 3],
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 2],
@@ -826,17 +859,42 @@ impl Renderer {
         changed
     }
 
-    /// Icons and thumbnails of items in folders left behind are of no more use. True when
-    /// there were thumbnails, so that `give_back` is worth calling.
-    pub fn forget_icons(&mut self, shown: &[u64]) -> bool {
+    /// Icons of items in folders left behind are of no more use. Thumbnails stay for a while, but not those that Windows could
+    /// not make, so that they are asked for again, and not the large ones of the preview. Returns whether anything was dropped, so
+    /// that `give_back` is worth calling, and whether anything waits for `forget_old`.
+    pub fn forget_icons(&mut self, shown: &[u64]) -> (bool, bool) {
         self.icons.retain(|icon, picture| match &icon.what {
             What::Own(folder, _) => shown.contains(folder),
             // Windows had none, which can be a passing problem, so it is asked again.
             what => picture.is_some() || !what.is_shared(),
         });
         let before = self.thumbs.len();
-        self.thumbs.retain(|t, _| shown.contains(&t.folder));
-        self.thumbs.len() < before
+        let mut waits = false;
+        self.thumbs.retain(|thumb, ready| {
+            let still = thumb.shown_as == thumbs::Use::Still;
+            if shown.contains(&ready.shown) && !still {
+                return true;
+            }
+            let left = ready.left.get_or_insert_with(Instant::now).elapsed();
+            let keep = ready.picture.is_some() && !still && left < KEPT_FOR;
+            waits |= keep;
+            keep
+        });
+        (self.thumbs.len() < before, waits)
+    }
+
+    /// Drops the thumbnails of folders that were left long ago, or of all that were left. Returns the same as `forget_icons`.
+    pub fn forget_old(&mut self, all: bool) -> (bool, bool) {
+        let before = self.thumbs.len();
+        let mut waits = false;
+        self.thumbs.retain(|_, ready| {
+            let keep = ready
+                .left
+                .is_none_or(|left| !all && left.elapsed() < KEPT_FOR);
+            waits |= keep && ready.left.is_some();
+            keep
+        });
+        (self.thumbs.len() < before, waits)
     }
 
     /// Direct2D and the graphics driver keep some memory of dropped pictures for later. This asks
@@ -866,12 +924,41 @@ impl Renderer {
         (self.thumbs.len(), self.thumbs.bytes())
     }
 
-    pub fn add_thumb(&mut self, thumb: Thumb, stamp: Stamp, new: Option<&Picture>) -> Result<()> {
+    /// Returns whether it is on screen.
+    pub fn add_thumb(
+        &mut self,
+        thumb: Thumb,
+        stamp: Stamp,
+        new: Option<&Picture>,
+        fades: bool,
+    ) -> Result<bool> {
         let bitmap = self.bitmap(new)?;
         let bytes = new.map_or(0, |p| p.pixels.len().max(LEAST_THUMB));
         let picture = bitmap.zip(new).map(|(b, p)| (b, p.width, p.height));
-        self.thumbs.insert(thumb, Ready { stamp, picture }, bytes);
-        Ok(())
+        let ahead = self.ahead.remove(&thumb);
+        // One of another size is only replaced.
+        let first = self.thumbs.peek(&thumb).is_none_or(|t| t.picture.is_none());
+        let now = Instant::now();
+        let ready = Ready {
+            stamp,
+            shown: ahead.unwrap_or(0),
+            // The next frame says that it is still wanted.
+            left: ahead.is_none().then_some(now),
+            came: (fades && first && ahead.is_none()).then_some(now),
+            picture,
+        };
+        self.thumbs.insert(thumb, ready, bytes);
+        Ok(ahead.is_none())
+    }
+
+    /// Nobody can see it.
+    pub fn fades_end(&mut self) {
+        self.fading = false;
+    }
+
+    /// Whether a thumbnail was still appearing in the last frame.
+    pub fn fading(&self) -> bool {
+        self.fading
     }
 
     pub fn add_icon(&mut self, icon: Icon, picture: Option<&Picture>) -> Result<()> {
@@ -1600,9 +1687,14 @@ impl Renderer {
             if changed {
                 self.unmeasured.clear();
                 self.covers.clear();
+                self.ahead.clear();
+                self.fading = false;
             }
             self.named = None;
             let mut items = self.files(scene, changed);
+            if changed {
+                self.look_ahead(scene);
+            }
             self.notice_places = None;
             items = items.and(self.preview_moving(scene, changed));
             let files = ms();
@@ -1626,28 +1718,7 @@ impl Renderer {
             let said = said.and(self.held(scene));
             let said = said.and(self.appearing(question_seen, 0.0, |r| r.question(scene)));
             if let Some(stats) = scene.stats {
-                let h = 22.0 * stats.lines().count() as f32 + 12.0;
-                let r = Rect {
-                    x: scene.frame.width - 344.0,
-                    y: scene.frame.height - h - 40.0,
-                    w: 320.0,
-                    h,
-                };
-                self.round(r, 6.0, 0x000000);
-                for (i, l) in stats.lines().enumerate() {
-                    let y = r.y + 6.0 + i as f32 * 22.0;
-                    self.text(
-                        l,
-                        &self.fonts.bar,
-                        Rect {
-                            x: r.x + 12.0,
-                            y,
-                            w: r.w - 24.0,
-                            h: 22.0,
-                        },
-                        0xE8E9EC,
-                    );
-                }
+                self.figures(stats, &scene.frame)?;
             }
             let bars = ms();
             self.context.EndDraw(None, None)?;
@@ -1655,6 +1726,39 @@ impl Renderer {
             items.and(tip).and(said)?;
             Ok(changed)
         }
+    }
+
+    /// The box with figures. Lines that are too long go on below.
+    fn figures(&self, stats: &str, frame: &Frame) -> Result<()> {
+        const WIDTH: f32 = 320.0;
+        const PAD: f32 = 12.0;
+        let format = &self.fonts.figures;
+        let lines = stats.lines().map(|line| {
+            let units: Vec<u16> = line.encode_utf16().collect();
+            let mut size = DWRITE_TEXT_METRICS::default();
+            unsafe {
+                let layout = self
+                    .write
+                    .CreateTextLayout(&units, format, WIDTH - 2.0 * PAD, 1e6)?;
+                layout.GetMetrics(&mut size)?;
+                Ok((layout, size.height.ceil() + 4.0))
+            }
+        });
+        let lines = lines.collect::<Result<Vec<_>>>()?;
+        let h = lines.iter().map(|l| l.1).sum::<f32>() + PAD;
+        let r = Rect {
+            x: frame.width - WIDTH - 24.0,
+            y: (frame.height - h - 40.0).max(frame::TOP),
+            w: WIDTH,
+            h,
+        };
+        self.round(r, 6.0, 0x000000);
+        let mut y = r.y + PAD / 2.0;
+        for (layout, h) in &lines {
+            self.layout(layout, r.x + PAD, y, 0xE8E9EC);
+            y += h;
+        }
+        Ok(())
     }
 
     /// Gives a frosted window its light.
@@ -1874,22 +1978,29 @@ impl Renderer {
                 return None;
             }
         }
-        let thumb = Thumb {
-            folder: pane.shown.0,
-            name: items.path(i).into_owned(),
-        };
+        let path = path_in(&pane.shown.1, &items.path(i));
+        let thumb = Thumb::new(&path, thumbs::shown_as(pane.view.grid.cards));
         let stamp = Stamp {
             modified: facts.modified,
             size: facts.size,
             room: self.art_room(&pane.view.grid),
         };
+        let ready = self.thumbs.get_mut(&thumb);
+        let there = ready.is_some_and(|ready| {
+            let file = |s: &Stamp| (s.modified, s.size);
+            let newer = file(&ready.stamp) > file(&stamp) && ready.stamp.room == stamp.room;
+            if ready.left.is_some() && file(&ready.stamp) != file(&stamp) && ready.shown != 0 {
+                // The file has changed since the folder was left.
+                ready.picture = None;
+            } else if ready.left.is_none() && ready.shown != pane.shown.0 && newer {
+                // The other pane shows it too, and knows it better. If each asked for its own, that would go on for ever.
+                return true;
+            }
+            (ready.shown, ready.left) = (pane.shown.0, None);
+            ready.stamp == stamp
+        });
         // An older one stays until the new one is there.
-        if self.thumbs.get(&thumb).is_none_or(|t| t.stamp != stamp) {
-            let name = PathBuf::from(listing::os_string(&thumb.name));
-            let path = match &pane.shown.1 {
-                Location::Folder(folder) => folder.join(name),
-                _ => name,
-            };
+        if !there {
             self.missing.1 += 1;
             if thumbs::known_type(&ext) == Some(false) {
                 self.covers.push(Cover {
@@ -1914,9 +2025,21 @@ impl Renderer {
     }
 
     /// Draws the thumbnail of an item in place of its icon. Returns where, or nothing if there is none.
-    fn thumb(&mut self, pane: &PaneScene, i: usize, tile: Rect, seen: f32) -> Option<Rect> {
+    /// Calls `below` first if it is still appearing, with how solid its icon is.
+    fn thumb(
+        &mut self,
+        pane: &PaneScene,
+        i: usize,
+        tile: Rect,
+        seen: f32,
+        below: impl FnOnce(&mut Self, f32),
+    ) -> Option<Rect> {
         let thumb = self.find_thumb(pane, i)?;
-        let ready = self.thumbs.get(&thumb)?;
+        let ready = self.thumbs.get_mut(&thumb)?;
+        ready.came.take_if(|came| came.elapsed() >= FADE);
+        let came = ready.came.map_or(1.0, |came| {
+            came.elapsed().as_secs_f32() / FADE.as_secs_f32()
+        });
         let stamp = ready.stamp;
         let (bitmap, w, h) = ready.picture.clone()?;
         let scale = self.dpi / 96.0;
@@ -1957,7 +2080,12 @@ impl Renderer {
             h,
         };
         let round = if pane.view.grid.cards { 4.0 } else { 6.0 };
-        self.picture(&bitmap, r, exact, round, seen);
+        if came < 1.0 {
+            self.fading = true;
+            // The icon goes in the second half, so that nothing dark shines through on the way.
+            below(self, seen * (2.0 - 2.0 * came).min(1.0));
+        }
+        self.picture(&bitmap, r, exact, round, seen * came);
         Some(r)
     }
 
@@ -2099,7 +2227,10 @@ impl Renderer {
         let picture = if list {
             None
         } else {
-            self.thumb(pane, i, r, seen)
+            let place = &pane.shown.1;
+            self.thumb(pane, i, r, seen, |r, seen| {
+                r.icon_seen(Some(place), &what, (x, y), size, seen)
+            })
         };
         match picture {
             Some(at) => {
@@ -2166,7 +2297,11 @@ impl Renderer {
                     what = own;
                 }
                 let at = (middle.0 - size / 2.0, middle.1 - size / 2.0);
-                match self.thumb(pane, i, r, 1.0) {
+                let place = &pane.shown.1;
+                let thumb = self.thumb(pane, i, r, 1.0, |r, seen| {
+                    r.icon_seen(Some(place), &what, at, size, seen)
+                });
+                match thumb {
                     Some(at) => self.picture_edge(at, 4.0, false),
                     None => self.icon(Some(&pane.shown.1), &what, at.0, at.1, size),
                 }
@@ -2569,7 +2704,6 @@ impl Renderer {
             }
         }
         let mut on_top = None;
-        let seen = visible.clone();
         let missing = self.missing.1;
         for i in visible {
             if !self.texts[p].items.contains_key(&i) {
@@ -2618,15 +2752,8 @@ impl Renderer {
             r.y += area.y;
             self.text(NO_FAVOURITES, &self.fonts.hint, r, t.dim);
         }
-        // The rows next to the screen get their thumbnails before they come into view, but after
-        // those that can be seen.
         if !view.grid.list && !view.grid.cards {
             self.missing.0 += self.missing.1 - missing;
-            let columns = view.grid.columns();
-            let after = seen.end..(seen.end + columns).min(view.items.len());
-            for i in after.chain(seen.start.saturating_sub(columns)..seen.start) {
-                self.find_thumb(pane, i);
-            }
         }
         // Last, because it covers the row below.
         let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
@@ -2651,6 +2778,58 @@ impl Renderer {
             self.name_field(pane, rename, place(rename.i))?;
         }
         Ok(())
+    }
+
+    /// The rows next to the screen get their thumbnails before they come into view, but after all that can be seen. When nothing
+    /// of that is missing, so does a whole screen in the direction in which the page moved last.
+    fn look_ahead(&mut self, scene: &Scene) {
+        let seen = self.missing.0;
+        let tiles = |pane: &PaneScene| !pane.view.grid.list && !pane.view.grid.cards;
+        let shown = |pane: &PaneScene| pane.view.grid.visible(pane.view.scroll);
+        // As if none of them was smaller than its room.
+        let takes = |r: &Self, pane: &PaneScene| {
+            let room = r.art_room(&pane.view.grid);
+            (room.0 as usize * room.1 as usize * 4).max(LEAST_THUMB)
+        };
+        let panes = scene.panes.iter().filter(|pane| tiles(pane));
+        let mut room = AHEAD_LIMIT;
+        for pane in panes {
+            room = room.saturating_sub(shown(pane).len() * takes(self, pane));
+        }
+        for (p, pane) in scene.panes.iter().enumerate() {
+            let scroll = pane.view.scroll;
+            let (before, up) = self.headed[p];
+            // At the beginning there is only one way to go.
+            let up = scroll > 0.0
+                && if scroll == before {
+                    up
+                } else {
+                    scroll < before
+                };
+            self.headed[p] = (scroll, up);
+            if !tiles(pane) {
+                continue;
+            }
+            let (seen_here, columns) = (shown(pane), pane.view.grid.columns());
+            let many = (room / takes(self, pane) / scene.panes.len()).min(seen_here.len());
+            let many = if seen == 0 {
+                many.max(columns)
+            } else {
+                columns
+            };
+            let (above, after) = if up { (many, columns) } else { (columns, many) };
+            let last = (seen_here.end + after).min(pane.view.items.len());
+            let above = seen_here.start.saturating_sub(above)..seen_here.start;
+            let asked = self.wants.len();
+            for i in (seen_here.end..last).chain(above.rev()) {
+                self.find_thumb(pane, i);
+            }
+            let new = self.wants.iter().skip(asked);
+            self.ahead.extend(new.filter_map(|want| match want {
+                Want::Thumb(thumb, ..) => Some((thumb.clone(), pane.shown.0)),
+                _ => None,
+            }));
+        }
     }
 
     /// The titles of the columns, above a list only.

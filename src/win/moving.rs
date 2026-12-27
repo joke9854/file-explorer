@@ -47,7 +47,7 @@ pub struct Moving {
 }
 
 impl App {
-    fn may_move(&self) -> bool {
+    pub fn may_move(&self) -> bool {
         self.choices.movement
             && !self.controls.look.still
             && self
@@ -236,7 +236,10 @@ impl App {
 
     pub fn moving_text(&self) -> String {
         let s = self.moving.pace.summary();
-        let opened = format!("Last folder on screen after: {:.0} ms", self.moving.opened);
+        let opened = format!(
+            "Last folder on screen after: {:.0} ms\nFolders read in advance: {}",
+            self.moving.opened, self.ahead.used
+        );
         if s.refreshes == 0 {
             return format!("Moving: none yet\n{opened}");
         }

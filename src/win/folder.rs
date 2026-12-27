@@ -55,6 +55,8 @@ pub struct Request {
     pub location: Location,
     pub show_hidden: bool,
     pub order: Arc<Mutex<Order>>,
+    /// Its list was read a moment ago and is on screen. It is only read to see what has changed since.
+    pub known: bool,
     /// Looks for this in the folder and everything below it, instead of showing the folder.
     pub query: Option<Query>,
 }
@@ -202,7 +204,7 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         shared.handle.store(w.folder.0 as usize, Ordering::Relaxed);
     }
     let mut listening = watch.as_mut().is_some_and(|w| w.listen().is_ok());
-    let mut update = false;
+    let mut update = request.known;
     loop {
         let started = Instant::now();
         let order = *request.order.lock().unwrap();

@@ -46,7 +46,7 @@ $told
 # A whole screen of them in our program, opened once and then left alone. Without its line and round corners each counts for 231.
 Add-Type -Path ./scripts/screen.cs -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.Core, System.Private.Windows.GdiPlus -IgnoreWarnings -WarningAction Ignore
 function Slow-Seen { [Math]::Round([Screen]::Count(214, 104, 780, 550, 230, 20, 200) / 231) }
-foreach ($try in @('short', 20, 400), @('long', 6, 4000), @('failing', 8, '100 2')) {
+foreach ($try in @('short', 20, 400), @('long', 6, 4000), @('refused', 8, '100 1'), @('failing', 8, '100 2')) {
     $what, $count, $time = $try
     $folder = Slow-Files "new $what" (@($time) * $count)
     Open-On $folder 48
@@ -57,6 +57,7 @@ foreach ($try in @('short', 20, 400), @('long', 6, 4000), @('failing', 8, '100 2
     Shot "videos-$what"
     Slow-Log | ForEach-Object { "slow program: $_" }
     Check ($seen -ge $count) "all $count thumbnails of $time ms come by themselves after opening a folder once: $seen after $([int]$clock.Elapsed.TotalSeconds) s"
+    if ($what -eq 'refused') { Check ($clock.Elapsed.TotalSeconds -lt 4) 'those that Windows refuses at once are asked for again at once' }
     Stop-App "after $what videos"
 }
 # One that never gets ready does not go on for ever, and nobody waits for it after leaving.

@@ -1179,6 +1179,7 @@ Check (Seen $colours.portrait) 'and another one is started for the next'
 Stop-App 'after resting'
 . ./scripts/try-photos.ps1
 . ./scripts/try-videos.ps1
+. ./scripts/try-stay.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
@@ -1760,6 +1761,7 @@ foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 
     Check ("$report" -match $line) "the pane shows $line"
 }
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
+if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }

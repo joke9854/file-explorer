@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_FAIL, ERROR_FILE_NOT_FOUND};
+use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, PCWSTR, PWSTR, Result, w};
@@ -18,11 +18,35 @@ use super::shell;
 use super::system::attributes;
 use file_explorer::{listing, picture};
 
-/// One thumbnail: the number of the opened folder, and the name of the item in it.
+/// Where a thumbnail is shown. Each has a size of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Use {
+    Tile,
+    /// On Home.
+    Card,
+    /// In the preview, larger than all others.
+    Still,
+}
+
+/// One thumbnail: of which file, whatever folder that is shown in.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Thumb {
-    pub folder: u64,
-    pub name: Vec<u16>,
+    pub path: Vec<u16>,
+    pub shown_as: Use,
+}
+
+/// On Home or in a folder.
+pub fn shown_as(cards: bool) -> Use {
+    if cards { Use::Card } else { Use::Tile }
+}
+
+impl Thumb {
+    pub fn new(path: &Path, shown_as: Use) -> Self {
+        Thumb {
+            path: listing::wide(path.as_os_str()),
+            shown_as,
+        }
+    }
 }
 
 /// What a thumbnail was made from. When this is different, it has to be made again.
@@ -120,45 +144,73 @@ pub enum Found {
     Never(HRESULT),
 }
 
-/// How often Windows could not make one, by its error, and how long the slowest took. For the box with figures.
+/// What went wrong here and not in Windows. The bit for errors of programs keeps them apart from its own.
+const NOTHING_CAME: HRESULT = HRESULT(0xA004_0001_u32 as i32);
+const UNREADABLE: HRESULT = HRESULT(0xA004_0002_u32 as i32);
+const NO_STORE: HRESULT = HRESULT(0xA004_0003_u32 as i32);
+
+/// How often Windows could not make one, by its error and the kind of file, and how long the slowest took. For the box with figures.
 #[derive(Default)]
 struct Failures {
-    counts: BTreeMap<u32, u32>,
+    counts: BTreeMap<u32, BTreeMap<String, u32>>,
     again: u32,
+    /// How many came after all.
+    came: u32,
     slowest: Duration,
 }
 
 static FAILURES: LazyLock<Mutex<Failures>> = LazyLock::new(Default::default);
 
 /// Notes a failure, and whether it is going to be tried again.
-pub fn failed(error: HRESULT, again: bool) {
+pub fn failed(path: &Path, error: HRESULT, again: bool) {
     let mut failures = FAILURES.lock().unwrap();
-    *failures.counts.entry(error.0 as u32).or_default() += 1;
+    let kind = path.extension().map_or("none".into(), |e| {
+        let text = e.to_string_lossy().to_lowercase();
+        text.chars().take(12).collect::<String>()
+    });
+    let kinds = failures.counts.entry(error.0 as u32).or_default();
+    // Nobody has so many kinds of files, but names can end in anything.
+    if kinds.len() < 20 || kinds.contains_key(&kind) {
+        *kinds.entry(kind).or_default() += 1;
+    } else {
+        *kinds.entry("others".into()).or_default() += 1;
+    }
     failures.again += again as u32;
+}
+
+/// One that had failed is there now.
+pub fn came_after_all() {
+    FAILURES.lock().unwrap().came += 1;
 }
 
 /// What the box with figures says about it.
 pub fn failures() -> String {
     let failures = FAILURES.lock().unwrap();
     let name = |error| match error {
-        0x8004_B200 => " (could not)".into(),
-        0x8004_B201 => " (too slow)".into(),
-        0x8004_B202 => " (no process)".into(),
-        0x8004_B205 => " (still at it)".into(),
-        _ => String::new(),
+        0x8004_B200 => " (could not)",
+        0x8004_B201 => " (too slow)",
+        0x8004_B202 => " (no process)",
+        0x8004_B205 => " (still at it)",
+        e if e == NOTHING_CAME.0 as u32 => " (nothing came)",
+        e if e == UNREADABLE.0 as u32 => " (not readable)",
+        e if e == NO_STORE.0 as u32 => " (no store)",
+        _ => "",
     };
-    let counts = failures.counts.iter();
-    let counts: Vec<_> = counts
-        .map(|(error, n)| format!("{n} x {error:X}{}", name(*error)))
-        .collect();
-    let counts = if counts.is_empty() {
-        "none".into()
-    } else {
-        counts.join(", ")
-    };
+    let lines = failures.counts.iter().map(|(error, kinds)| {
+        let all: u32 = kinds.values().sum();
+        let mut kinds: Vec<_> = kinds.iter().collect();
+        kinds.sort_by_key(|k| std::cmp::Reverse(k.1));
+        let some = kinds.iter().take(4).map(|(kind, n)| format!("{n} {kind}"));
+        let some = some.collect::<Vec<_>>().join(", ");
+        let more = if kinds.len() > 4 { ", others" } else { "" };
+        format!("\n{all} x {error:X}{}: {some}{more}", name(*error))
+    });
+    let lines: String = lines.collect();
+    let none = if lines.is_empty() { " none" } else { "" };
     format!(
-        "Thumbnails that failed: {counts}\nTried again: {}, slowest: {:.1} s",
+        "Thumbnails that failed:{none}{lines}\nTried again: {}, came then: {}, slowest: {:.1} s",
         failures.again,
+        failures.came,
         failures.slowest.as_secs_f64()
     )
 }
@@ -261,7 +313,7 @@ impl Source {
         let sizes = [size, LEAST, SMALL];
         let sizes = if online { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path)?;
-        let cache = self.cache().ok_or(E_FAIL)?;
+        let cache = self.cache().ok_or(NO_STORE)?;
         let (mut found, see_through) = unsafe {
             let get = |&size: &u32| {
                 let mut shared: Option<ISharedBitmap> = None;
@@ -269,7 +321,7 @@ impl Source {
                 cache.GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)?;
                 // A smaller one than asked for would be blurred, and a better one can be made.
                 let poor = flags.contains(WTS_LOWQUALITY) && !make && !online;
-                shared.filter(|_| !poor).ok_or(Error::from(E_FAIL))
+                shared.filter(|_| !poor).ok_or(Error::from(NOTHING_CAME))
             };
             let mut found = get(&sizes[0]);
             for size in &sizes[1..] {
@@ -277,7 +329,7 @@ impl Source {
             }
             let shared = found?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.
-            let found = icons::pixels(shared.GetSharedBitmap()?).ok_or(E_FAIL)?;
+            let found = icons::pixels(shared.GetSharedBitmap()?).ok_or(UNREADABLE)?;
             (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))
         };
         if see_through {

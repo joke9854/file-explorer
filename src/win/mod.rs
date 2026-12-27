@@ -1,5 +1,6 @@
 //! The window: input, loading folders, and deciding when to draw.
 
+mod ahead;
 mod asking;
 mod choose;
 mod choosing;
@@ -108,6 +109,8 @@ const TIMER_NOTICE: usize = 16;
 const TIMER_CLIPBOARD: usize = 17;
 const TIMER_HELD: usize = 18;
 const TIMER_MENU: usize = 19;
+// Others are in the files that they belong to.
+const TIMER_OLD: usize = 25;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -115,6 +118,8 @@ const MANY_RESULTS: usize = 1 << 20;
 /// Changes are written down this long after they were made, in case the app cannot end properly.
 const SAVE_AFTER: u32 = 3000;
 const TIDY_AFTER: u32 = 1000;
+/// How often thumbnails of folders that were left are looked through for old ones.
+const OLD_EVERY: u32 = 20_000;
 /// The highlight under the mouse comes back this long after the last scrolling, in milliseconds.
 const STILL_AFTER: u32 = 200;
 const FOLDER_GONE: &str = "“{}” is no longer there. This is the nearest folder above it.";
@@ -167,6 +172,8 @@ enum News {
     Looked(u64, preview::Look),
     /// How many things are in a folder, if that could be found out.
     Counted(PathBuf, Option<usize>),
+    /// The list of the folder that the mouse rests on.
+    Ahead(Option<ahead::Read>),
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
@@ -352,6 +359,7 @@ struct App {
     repeated: bool,
     controls: controls::Controls,
     counts: counts::Counts,
+    ahead: ahead::Ahead,
     measures: measures::Measures,
     mouse: (f32, f32),
     tracking: bool,
@@ -430,6 +438,8 @@ struct Photos {
     /// How long drawing those took.
     frames: Vec<f64>,
     left: Option<Instant>,
+    /// The memory while the thumbnails of the folder that was left are still there.
+    kept: Option<usize>,
 }
 
 /// Measures searching: every letter typed in the box, all of them at once, the subfolders, how soon
@@ -674,6 +684,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             repeated: false,
             controls: controls::Controls::new(),
             counts: Default::default(),
+            ahead: Default::default(),
             measures: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
@@ -769,8 +780,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 // leave it out: Windows has others of its own, for menus and for moving windows.
                 if message.message == WM_PAINT
                     && message.hwnd == hwnd
-                    && with_app(|app| app.gliding() || app.moving() || app.bench_scrolls())
-                        == Some(true)
+                    && with_app(|app| app.draws_steps()) == Some(true)
                 {
                     // It may come again at once, so the step is done first.
                     let _ = ValidateRect(Some(hwnd), None);
@@ -1073,7 +1083,15 @@ impl App {
                     self.redraw();
                 }
             }
+            WM_TIMER if wp.0 == TIMER_OLD => {
+                if let Some(r) = &mut self.renderer {
+                    let forgotten = r.forget_old(false);
+                    self.forgotten(forgotten);
+                }
+            }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
+            WM_TIMER if wp.0 == ahead::TIMER_REST => self.mouse_rests(),
+            WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
@@ -1556,9 +1574,30 @@ impl App {
         }
         unsafe { SetTimer(Some(self.hwnd), TIMER_LOADING, LOADING_DELAY, None) };
         self.search_mouse = self.mouse;
-        let kept = self.tabs.now.panes[p].load(&self.post, self.show_hidden);
+        let pane = &self.tabs.now.panes[p];
+        let known = match pane.here() {
+            // Refreshing is for what is there now, so it does not count.
+            here @ Location::Folder(path) if !pane.shows_results() && pane.shown.1 != *here => {
+                self.ahead.take(path, self.show_hidden)
+            }
+            _ => None,
+        };
+        let pane = &mut self.tabs.now.panes[p];
+        let kept = pane.load(&self.post, self.show_hidden, known.is_some());
         if let Some(results) = kept {
             return self.results(results);
+        }
+        if let Some(known) = known {
+            // As if the worker had just read it.
+            let loaded = Loaded {
+                generation: pane.generation,
+                update: false,
+                order: known.order,
+                result: Ok(known.items),
+                took: known.took,
+                above: None,
+            };
+            return self.loaded(loaded);
         }
         self.redraw();
     }
@@ -1634,6 +1673,7 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
+            News::Ahead(read) => self.read_ahead(read),
             News::Recent(paths) => self.recent_are(paths),
             News::RecentKept(kept) => self.recent_kept(kept),
             News::Wallpaper(which) => self.wallpaper_is(which),
@@ -1658,13 +1698,16 @@ impl App {
     }
 
     fn thumb_is(&mut self, thumb: Thumb, stamp: Stamp, picture: Option<Picture>) {
-        // The folder may have been left, or its tab closed, while this was made.
-        let mut panes = self.tabs.now.panes.iter();
-        let still = thumb.folder == render::STILL && self.preview.subject.is_some();
-        if (still || panes.any(|p| p.shown.0 == thumb.folder))
-            && let Some(r) = &mut self.renderer
+        if thumb.shown_as == thumbs::Use::Still && self.preview.subject.is_none() {
+            return;
+        }
+        // While something moves, its picture has one more thing in it, and that is all.
+        let fades = self.may_move() && !self.moving();
+        // The folder may have been left while this was made. Then it stays for a while like the others.
+        if let Some(r) = &mut self.renderer
+            && r.add_thumb(thumb, stamp, picture.as_ref(), fades)
+                .is_ok_and(|seen| seen)
         {
-            let _ = r.add_thumb(thumb, stamp, picture.as_ref());
             self.redraw();
         }
     }
@@ -1720,14 +1763,26 @@ impl App {
         self.redraw();
     }
 
-    /// Keeps only the icons and thumbnails of the folders on screen.
+    /// Keeps only the icons of the folders on screen, and the thumbnails of others for a while.
     fn forget_icons(&mut self) {
         let shown: Vec<u64> = self.tabs.now.panes.iter().map(|p| p.shown.0).collect();
-        if let Some(r) = &mut self.renderer
-            && r.forget_icons(&shown)
-        {
+        if let Some(r) = &mut self.renderer {
+            let forgotten = r.forget_icons(&shown);
+            self.forgotten(forgotten);
+        }
+    }
+
+    fn forgotten(&mut self, (dropped, waits): (bool, bool)) {
+        if dropped {
             // A little later, so that the next folder does not have to wait for it.
             unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
+        }
+        unsafe {
+            if waits {
+                SetTimer(Some(self.hwnd), TIMER_OLD, OLD_EVERY, None);
+            } else {
+                let _ = KillTimer(Some(self.hwnd), TIMER_OLD);
+            }
         }
     }
 
@@ -2027,6 +2082,7 @@ impl App {
         let kind = unsafe { (*(lp.0 as *const DEV_BROADCAST_HDR)).dbch_devicetype };
         match event {
             DBT_DEVICEQUERYREMOVE if kind == DBT_DEVTYP_HANDLE => {
+                self.ahead.stop();
                 // Someone wants to take out the drive we are showing: do not hold on to it.
                 let handle = unsafe { (*(lp.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
                 for p in 0..self.tabs.now.panes.len() {
@@ -2225,6 +2281,7 @@ impl App {
             if self.hover != hit {
                 self.hide_tip();
                 self.hover = hit;
+                self.hover_changed();
             }
         }
     }
@@ -2233,6 +2290,7 @@ impl App {
         if self.hover != hit {
             self.hide_tip();
             self.hover = hit;
+            self.hover_changed();
             self.redraw();
         }
     }
@@ -3221,14 +3279,28 @@ impl App {
         self.glide_step()
     }
 
+    /// Whether the main loop draws one step after the other now.
+    fn draws_steps(&self) -> bool {
+        self.gliding() || self.moving() || self.fading() || self.bench_scrolls()
+    }
+
+    /// Whether a thumbnail is appearing.
+    fn fading(&self) -> bool {
+        self.renderer.as_ref().is_some_and(|r| r.fading()) && !self.hold
+    }
+
     fn glide_step(&mut self) -> bool {
         let gliding = self.gliding();
         let moving = self.moving();
-        if !gliding && !moving {
+        let fading = self.fading();
+        if !gliding && !moving && !fading {
             return false;
         }
         self.moves_step();
         let (now, rate) = system::ticks();
+        if fading {
+            self.moving.changed.set(true);
+        }
         if gliding {
             let period = self.pace.period(self.period);
             let passed = self.clock.next(now as f64 / rate, period);
@@ -3243,6 +3315,9 @@ impl App {
             panes.iter_mut().for_each(|p| p.view.finish());
             self.preview.scroll.finish();
             self.moves_end();
+            if let Some(r) = &mut self.renderer {
+                r.fades_end();
+            }
         } else {
             if let Some(r) = self.renderer.as_ref().filter(|_| gliding) {
                 let now = system::ticks().0 as f64 / rate;
@@ -3252,7 +3327,7 @@ impl App {
                 self.moves_shown();
             }
         }
-        let more = self.gliding() || self.moving();
+        let more = self.gliding() || self.moving() || self.fading();
         if !more && let Some(loader) = &self.loader {
             loader.stands_still();
         }
@@ -3539,6 +3614,17 @@ impl App {
                 self.bench.as_mut().unwrap().photos = Some(photos);
                 return true;
             }
+            // First with the thumbnails that stay for a while, and then without them.
+            if photos.kept.is_none() {
+                photos.kept = Some(system::memory());
+                if let Some(r) = &mut self.renderer {
+                    let forgotten = r.forget_old(true);
+                    self.forgotten(forgotten);
+                }
+                photos.left = Some(Instant::now());
+                self.bench.as_mut().unwrap().photos = Some(photos);
+                return true;
+            }
             let before = photos.memory.0;
             photos.memory.0 = system::memory();
             photos.graphics.0 = graphics;
@@ -3550,6 +3636,7 @@ impl App {
                  photos: scrolling slowly, {} of {} frames lacked a thumbnail on screen\n\
                  photos: drawing a frame then: {:.2} ms typical, {:.2} ms worst\n\
                  photos: memory: {:.1} MB before, {:.1} MB at most, {:.1} MB after leaving\n\
+                 photos: memory while they are kept after leaving: {:.1} MB\n\
                  photos: memory of the process that makes new ones: {:.1} MB at most\n\
                  photos: giving memory back took {:.1} ms\n\
                  photos: memory for graphics: {:.1} MB at most, {:.1} MB after leaving\n\
@@ -3563,6 +3650,7 @@ impl App {
                 mb(before as f64),
                 mb(photos.memory.1 as f64),
                 mb(photos.memory.0 as f64),
+                mb(photos.kept.unwrap_or(0) as f64),
                 mb(photos.helper as f64),
                 self.stats.tidy,
                 mb(photos.graphics.1 as f64),
@@ -3577,7 +3665,7 @@ impl App {
             let waited = since.elapsed();
             // The first frame does not know yet which types have thumbnails.
             let known = photos.screens.len() > 1 || waited > Duration::from_millis(100);
-            if (missing.1 == 0 && known) || waited > Duration::from_secs(20) {
+            if (missing.0 == 0 && known) || waited > Duration::from_secs(20) {
                 photos.screens.push(waited.as_secs_f64() * 1000.0);
                 photos.since = None;
             }

@@ -9,15 +9,13 @@ use windows::core::{Result, w};
 
 use super::super::icons::{Picture, Want};
 use super::super::preview::{Contents, Player, Several, Subject};
-use super::super::thumbs::{self, Stamp, Thumb};
+use super::super::thumbs::{self, Stamp, Thumb, Use};
 use super::super::{shell, system};
 use super::*;
 use file_explorer::picture;
 use file_explorer::preview::{self, Parts, Shape, clock};
 
-/// The number of the "folder" that the larger thumbnails for the pane belong to.
-pub const STILL: u64 = u64::MAX;
-/// Their size. Windows has none between 256 and 768, and those of 1280 take too much memory.
+/// The size of the larger thumbnails for the pane. Windows has none between 256 and 768, and those of 1280 take too much memory.
 const FACT_GAP: f32 = 5.0;
 /// A value over more lines than this is cut.
 const FACT_LINES: usize = 3;
@@ -575,10 +573,7 @@ impl Renderer {
         if !subject.facts.kind.is_file() {
             return None;
         }
-        let large = Thumb {
-            folder: STILL,
-            name: listing::wide(subject.path.as_os_str()),
-        };
+        let large = Thumb::new(&subject.path, Use::Still);
         let ready = |thumb: &Thumb| {
             let ready = self.thumbs.peek(thumb)?;
             let (bitmap, w, h) = ready.picture.clone()?;
@@ -601,10 +596,7 @@ impl Renderer {
             Some(false) => return,
             None => return self.want(Want::HasThumbs(ext)),
         }
-        let thumb = Thumb {
-            folder: STILL,
-            name: listing::wide(subject.path.as_os_str()),
-        };
+        let thumb = Thumb::new(&subject.path, Use::Still);
         let stamp = Stamp {
             modified: subject.facts.modified,
             size: subject.facts.size,
