@@ -480,10 +480,24 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
 | **0.8.3: no waiting** | Thumbnails that stay, videos without a pause, the movement into folders; see below |
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
-| **0.8.5: folders and sidebar** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu. See `DESIGN.md`; asked for by the person on 27 December 2026 |
-| **0.8.6: installer** | Installing and removing like other programs |
+| **0.8.5: folders and sidebar** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
+| **0.8.6: in place of Windows Explorer** | The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
+| **0.8.7: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
+
+For 0.8.6, read how Glint does it first (`docs/explorer-integration.md`, `crates/glint-core/src/verbs.rs` and `win_e.rs`; MIT, with credit):
+
+- **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
+  entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
+- **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
+  say it plainly, and removing the program (0.8.7) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+- **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
+- **"Show in folder" of other programs** has to select the file, not only open the folder.
+- **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
+  program without a signature: first find out whether the test PC needs it.
+- **Running in the background** needs one program for all windows and an icon beside the clock. Measure what it uses while it waits; the aim is less than 10 MB.
+- **"Open" and "Save as" in other programs:** not decided yet. It is by far the largest part (about 2,400 lines in Glint) and the riskiest: a fault there stops the other program from saving.
 
 - **A small set of our own controls comes first** (button, button with a menu, menu, switch, choice, slider, text field, tip), with their states and keys in one place. The toolbar, the menus and
   the settings window all use them. We keep drawing everything ourselves: GPUI was built and measured on the test PC on 24 December 2026 and needed about three times the memory

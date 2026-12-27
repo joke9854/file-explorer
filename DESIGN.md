@@ -195,7 +195,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   goes with the first click, key, turn of the wheel, or when the mouse leaves the file, and never comes over a menu or while dragging. In the program it must
   only show what is already known or comes from a worker: it may never wait for the disk or open an online file.
 - **Pictures in folders:** always there, not only under the mouse (the person decided this on 27 December 2026, after 0.8.3). They are the newest pictures, videos and PDFs directly in the
-  folder, in the grid in tiles of 60 or larger and in the preview. Hidden files are not shown there. A folder without any, and every folder in lists, tabs, menus and tiles of 48, is
+  folder, in the grid in tiles of 60 or larger, in the list from the second size on, and in the preview. Hidden files are not shown there. A folder without any, and every folder in tabs, menus, tiles of 48 and the smallest list, is
   drawn shut. The folder is our own drawing in parts: a back, the pictures, a front with a line of light along its upper edge. Folders with an icon of their own keep it.
   Under the mouse the pictures come up by 1.6 of 40, those behind by 2.4, in 160 ms; not with movement turned off.
   "Folders" on the page Look in Settings has four choices, shown as small pictures. The exact shapes are in `design/prototype/art.js`:
@@ -203,8 +203,14 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   - **Pictures fanned out:** up to three, turned by 11 degrees to the left and right; two are turned by 8 and 6.
   - **Inside, as in Windows:** one, behind a low front with a wave.
   - **Without pictures:** always shut, and no folder is looked into.
+- **Pictures in the list** (asked for by the person on 27 December 2026; the program showed only icons there until 0.8.4): thumbnails of files, and pictures in folders. The slider at the bottom
+  right and Ctrl with the wheel give the list five sizes of its own, kept apart from those of the grid: pictures 16, 24, 32, 44 and 60 high in rows of 28, 34, 42, 54 and 70. It begins with
+  24. The room for the picture is 1.35 times as wide as high, so that all names begin at the same place. No length of videos on them.
 - **What pictures in folders may cost:** nothing the person waits for. The pictures of the open folder itself come first. Folders on the screen are looked into afterwards by a worker, one at a
   time, only on the drives of this PC, never through links or into online folders, and that stops as soon as another folder is opened. What is found is kept like other thumbnails.
+- **In place of Windows Explorer:** the page Windows in Settings (asked for by the person on 27 December 2026 after Glint's), everything off to begin with: one switch for all; the entry in the
+  right-click menu; opening folders; Win+E; "Open" and "Save as" (whether and when is still open); keep running when the window is closed; start with Windows. A switch that needs
+  another turns it on too, and off with it. Switching off leaves Windows exactly as it was before.
 - **Icons of places** in the sidebar, on Home and in tabs: "Icons of places" on the page Look has "One colour" (as before), "Lines in colour" (Lucide's, with a fill of 20 %; darker on
   light) and "Full colour" (the one to begin with). Home, Documents, Pictures and Videos in full colour are Microsoft's Fluent colour icons; Desktop, Downloads, Music and the drives are
   drawn for this program in the same manner. All are in `design/prototype/icons.js`. Selecting a place never changes the colours of its icon.
