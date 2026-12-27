@@ -1,6 +1,8 @@
 //! What may be done to files and folders: names that are allowed, places that must stay as they are,
 //! and what can be undone. All of it only decides; `win/files.rs` acts.
 
+use crate::words::names;
+
 const BACKSLASH: u16 = b'\\' as u16;
 
 /// Letters are the same in capitals, as in the names of files.
@@ -76,30 +78,22 @@ pub fn outermost(paths: &[Vec<u16>]) -> Vec<usize> {
 
 // Names ---------------------------------------------------------------------
 
-pub const NAME_EMPTY: &str = "A name needs at least one character.";
-pub const NAME_CHARACTER: &str = "A name cannot contain any of these: \\ / : * ? \" < > |";
-pub const NAME_END: &str = "A name cannot end with a dot or a space.";
-pub const NAME_START: &str = "A name cannot consist of spaces only.";
-pub const NAME_RESERVED: &str = "Windows keeps this name for itself.";
-pub const NAME_LONG: &str = "This name is too long: 255 characters are allowed.";
-pub const NAME_TAKEN: &str = "There is already something with this name here.";
-
 /// Says why a name that someone typed is not possible.
 pub fn problem(name: &[u16]) -> Option<&'static str> {
     let bad = |&c: &u16| c < 32 || (c < 127 && br#"\/:*?"<>|"#.contains(&(c as u8)));
     let space = |c: &u16| *c == b' ' as u16;
     if name.is_empty() {
-        Some(NAME_EMPTY)
+        Some(names::EMPTY.now())
     } else if name.iter().all(space) {
-        Some(NAME_START)
+        Some(names::START.now())
     } else if name.iter().any(bad) {
-        Some(NAME_CHARACTER)
+        Some(names::CHARACTER.now())
     } else if ends_badly(name) {
-        Some(NAME_END)
+        Some(names::END.now())
     } else if reserved(name) {
-        Some(NAME_RESERVED)
+        Some(names::RESERVED.now())
     } else if name.len() > 255 {
-        Some(NAME_LONG)
+        Some(names::LONG.now())
     } else {
         None
     }
@@ -284,24 +278,24 @@ mod tests {
             assert_eq!(problem(&w(good)), None, "{good}");
         }
         for (bad, why) in [
-            ("", NAME_EMPTY),
-            ("   ", NAME_START),
-            ("a/b", NAME_CHARACTER),
-            ("a\tb", NAME_CHARACTER),
-            ("what?", NAME_CHARACTER),
-            ("a:b", NAME_CHARACTER),
-            ("a.", NAME_END),
-            ("a ", NAME_END),
-            ("..", NAME_END),
-            ("nul", NAME_RESERVED),
-            ("Con.txt", NAME_RESERVED),
-            ("com1", NAME_RESERVED),
-            ("LPT².tar.gz", NAME_RESERVED),
+            ("", names::EMPTY.now()),
+            ("   ", names::START.now()),
+            ("a/b", names::CHARACTER.now()),
+            ("a\tb", names::CHARACTER.now()),
+            ("what?", names::CHARACTER.now()),
+            ("a:b", names::CHARACTER.now()),
+            ("a.", names::END.now()),
+            ("a ", names::END.now()),
+            ("..", names::END.now()),
+            ("nul", names::RESERVED.now()),
+            ("Con.txt", names::RESERVED.now()),
+            ("com1", names::RESERVED.now()),
+            ("LPT².tar.gz", names::RESERVED.now()),
         ] {
             assert_eq!(problem(&w(bad)), Some(why), "{bad}");
         }
         assert_eq!(problem(&vec![97; 255]), None);
-        assert_eq!(problem(&vec![97; 256]), Some(NAME_LONG));
+        assert_eq!(problem(&vec![97; 256]), Some(names::LONG.now()));
         assert!(exact(&w(r"C:\a\b.txt")) && exact(&w(r"\\nas\share\x")));
         for bad in [r"C:\a.\b", r"C:\a \b", r"C:\a\b.", r"C:\a\nul", r"C:\a/b"] {
             assert!(!exact(&w(bad)), "{bad}");

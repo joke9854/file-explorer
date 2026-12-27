@@ -45,8 +45,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   Prepare text and pictures only for items near the screen, and cap every cache.
 - Icon and text sizes will become options (milestone 8): use the constants in `grid.rs` and `frame.rs`,
   and do not write such sizes anywhere else.
-- The app will follow the language of Windows (milestone 8). Until then, keep new texts shown to the
-  person whole and easy to find, not pieced together, so that they can be collected in one place.
+- Every text shown to the person is in `src/words.rs`, in English and Italian side by side, and nowhere else (`tests/safety.rs` looks). Only the box
+  with figures (F12) and notes about crashes stay in English. `FILE_EXPLORER_TEST_LANGUAGE=it`, or `SAYS=it` with `scripts/wine.sh`, shows it in Italian.
 - Sizes are in 1/96 inch units; text must be sharp at any scaling, on every monitor.
 - No warnings: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`, the latter also
   with `--target x86_64-pc-windows-gnu` when not on Windows.

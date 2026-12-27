@@ -16,6 +16,7 @@ use super::{News, Post};
 use file_explorer::listing::{self, Facts, Kind, Listing, Location};
 use file_explorer::path;
 use file_explorer::sidebar::{Drive, DriveKind, Place};
+use file_explorer::words;
 
 /// Shell functions need this on every thread that uses them.
 pub struct Com(bool);
@@ -42,6 +43,11 @@ type Types = HashMap<Option<Vec<u16>>, Arc<[u16]>>;
 /// Shared by sorting and drawing. Keys are folded extensions; `None` is for folders.
 static TYPES: LazyLock<Mutex<Types>> = LazyLock::new(Default::default);
 const MOST_TYPES: usize = 2000;
+
+/// What was found out is asked again, since some of it is in our words.
+pub fn forget_types() {
+    TYPES.lock().unwrap().clear();
+}
 
 pub fn known_type(ext: Option<&[u16]>) -> Option<Arc<[u16]>> {
     TYPES
@@ -94,10 +100,14 @@ pub fn type_name(ext: Option<&[u16]>) -> Arc<[u16]> {
 /// What Windows would answer for a type it does not know.
 fn plain_type(ext: Option<&[u16]>) -> Vec<u16> {
     match ext {
-        None => "Folder".encode_utf16().collect(),
+        None => words::common::FOLDER.now().encode_utf16().collect(),
         Some(e) => {
             let ext = String::from_utf16_lossy(e).to_uppercase();
-            format!("{ext} File").trim().encode_utf16().collect()
+            words::common::SOME_FILE
+                .with(ext)
+                .trim()
+                .encode_utf16()
+                .collect()
         }
     }
 }

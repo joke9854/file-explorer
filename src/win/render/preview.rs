@@ -14,6 +14,7 @@ use super::super::{shell, system};
 use super::*;
 use file_explorer::picture;
 use file_explorer::preview::{self, Parts, Shape, clock};
+use file_explorer::words;
 
 /// The size of the larger thumbnails for the pane. Windows has none between 256 and 768, and those of 1280 take too much memory.
 const FACT_GAP: f32 = 5.0;
@@ -22,7 +23,6 @@ const FACT_LINES: usize = 3;
 const STILL_PIXELS: u32 = 768;
 /// Of the corners of pictures and frames of videos.
 const ROUNDING: f32 = 8.0;
-const CUT: &str = "Only the start of this file is shown.";
 
 /// The parts of the preview pane.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -360,14 +360,14 @@ impl Renderer {
         let mut out: Vec<Fact> = Vec::new();
         if let Some(several) = &subject.several {
             if let Some(bytes) = several.bytes {
-                out.push(("Size", format::bytes(bytes)));
+                out.push((words::common::SIZE.now(), format::bytes(bytes)));
             }
             for (ext, n) in &several.types {
                 if let Some(name) = self.type_of(ext.clone()).filter(|n| !n.is_empty()) {
-                    let label = if out.iter().any(|f| f.0 == "Types") {
+                    let label = if out.iter().any(|f| f.0 == words::preview::TYPES.now()) {
                         ""
                     } else {
-                        "Types"
+                        words::preview::TYPES.now()
                     };
                     out.push((label, format!("{} × {name}", format::grouped(*n))));
                 }
@@ -381,21 +381,24 @@ impl Renderer {
             // Its line is there from the start, so that the others do not move when it comes.
             let name = self.type_of(ext);
             if name.as_ref().is_none_or(|n| !n.is_empty()) {
-                out.push(("Type", name.unwrap_or_default()));
+                out.push((words::common::TYPE.now(), name.unwrap_or_default()));
             }
         }
         if let Some(contains) = &subject.contains {
-            out.push(("Contains", contains.clone()));
+            out.push((words::controls::CONTAINS.now(), contains.clone()));
         }
         if !subject.free.is_empty() {
-            out.push(("Free", subject.free.clone()));
+            out.push((words::controls::FREE.now(), subject.free.clone()));
         }
         if facts.kind.is_file() && facts.modified != 0 {
-            out.push(("Size", format::bytes(facts.size)));
+            out.push((words::common::SIZE.now(), format::bytes(facts.size)));
         }
         let mut size = |size: (u32, u32)| {
             if size.0 > 0 {
-                out.push(("Dimensions", format!("{} × {}", size.0, size.1)));
+                out.push((
+                    words::controls::DIMENSIONS.now(),
+                    format!("{} × {}", size.0, size.1),
+                ));
             }
         };
         match contents {
@@ -403,23 +406,29 @@ impl Renderer {
             Contents::Player(player) => {
                 size(player.size);
                 if player.seconds > 0.0 {
-                    out.push(("Duration", clock(player.seconds)));
+                    out.push((words::preview::DURATION.now(), clock(player.seconds)));
                 }
             }
             Contents::Document(doc) => {
                 let pages = match doc.pages.len() {
-                    1 => "1 page".into(),
-                    n => format!("{} pages", format::grouped(n)),
+                    1 => words::preview::ONE_PAGE.now().into(),
+                    n => words::preview::PAGES.with(format::grouped(n)),
                 };
-                out.push(("Length", pages));
+                out.push((words::preview::LENGTH.now(), pages));
             }
             _ => {}
         }
         if facts.modified != 0 {
-            out.push(("Changed", system::long_date(facts.modified)));
+            out.push((
+                words::common::CHANGED.now(),
+                system::long_date(facts.modified),
+            ));
         }
         if let Some(folder) = &subject.folder {
-            out.push(("Folder", String::from_utf16_lossy(folder)));
+            out.push((
+                words::common::FOLDER.now(),
+                String::from_utf16_lossy(folder),
+            ));
         }
         out
     }
@@ -658,7 +667,12 @@ impl Renderer {
                     h: line_height(),
                     ..room
                 };
-                self.text(CUT, &self.fonts.cells, r, self.theme.dim);
+                self.text(
+                    words::preview::START_ONLY.now(),
+                    &self.fonts.cells,
+                    r,
+                    self.theme.dim,
+                );
             }
         }
         Ok(())

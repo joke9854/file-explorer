@@ -23,13 +23,14 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
+use super::clipboard;
 use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
-use super::{clipboard, copying};
 use file_explorer::guard::{self, Protected};
 use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
+use file_explorer::words::{self, Text};
 
 /// Something to act on, and what it was when the person saw it.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,22 +88,21 @@ pub enum Step {
 impl Step {
     /// What the operation did that this undoes, for the person. A new folder is seen anyway.
     pub fn tells(&self, items: usize) -> Option<String> {
-        let count = |one: &str, more: &str| match items {
-            1 => one.to_owned(),
-            n => fill(more, file_explorer::format::grouped(n)),
+        let count = |one: Text, more: Text| match items {
+            1 => one.now().to_owned(),
+            n => more.with(file_explorer::format::grouped(n)),
         };
         match self {
             Step::Move(all) => match &all[..] {
                 [one] if one.now.parent() == one.was.parent() => {
-                    Some(fill(RENAMED, name_of(&one.now)))
+                    Some(words::files::RENAMED.with(name_of(&one.now)))
                 }
-                _ => Some(count("1 item moved.", "{} items moved.")),
+                _ => Some(count(words::files::MOVED_ONE, words::files::MOVED)),
             },
-            Step::Recycle(_, New::Copies) => Some(count("1 item copied.", "{} items copied.")),
-            Step::Restore(_) => Some(count(
-                "1 item moved to the Recycle Bin.",
-                "{} items moved to the Recycle Bin.",
-            )),
+            Step::Recycle(_, New::Copies) => {
+                Some(count(words::files::COPIED_ONE, words::files::COPIED))
+            }
+            Step::Restore(_) => Some(count(words::files::BINNED_ONE, words::files::BINNED)),
             Step::Recycle(..) | Step::Never(_) => None,
         }
     }
@@ -197,66 +197,13 @@ pub struct Desk {
     pub ask: Box<dyn Fn(&str) -> bool>,
 }
 
-const RENAMED: &str = "Renamed to “{}”.";
-const GONE: &str = "“{}” is no longer there. Nothing was done.";
-const CHANGED: &str = "“{}” has changed meanwhile. Nothing was done.";
-const NOT_EXACT: &str =
-    "“{}” has a name that Windows cannot handle exactly. To be safe, nothing was done.";
-const NOT_FOUND: &str = "Windows finds something else at “{}”. To be safe, nothing was done.";
-const PROTECTED: &str =
-    "“{}” belongs to Windows or is one of its usual folders, so it stays as it is.";
-const INTO_ITSELF: &str = "“{}” cannot be put into itself. Nothing was done.";
-const LINK: &str = "“{}” only leads to a folder somewhere else. Such links can be renamed, deleted or moved on \
-the same drive, but not copied. Nothing was done.";
-const LINK_INSIDE: &str = "“{}” is or contains a link to somewhere else, which Windows would lose on the way to another \
-drive. Copying works. Nothing was done.";
-const NO_FOLDER: &str = "The folder to put it in is no longer there. Nothing was done.";
-const NO_FILES: &str = "There are no files on the clipboard.";
-const ALREADY_HERE: &str = "It is already in this folder.";
-const FAILED: &str = "Windows could not do this: {}";
-const NOT_DONE: &str = "Nothing was done.";
-const FOR_GOOD: &str = "Deleted permanently: {} of {} items. The others are in the Recycle Bin.";
-
-const REST_STAYED: &str = "{} of {} items were deleted. The others stay as they are: one of them has changed \
-meanwhile, or Windows could not delete it.";
-
-const DESTROY_ONE: &str =
-    "Delete “{}” permanently?\n\nIt will not go to the Recycle Bin and cannot be brought back.";
-const DESTROY_MANY: &str = "Delete these {} items permanently?\n\nThey will not go to the Recycle Bin and cannot be brought back.";
-const NO_BIN_ONE: &str = "“{}” cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\n\
-Delete it permanently instead? It cannot be brought back.";
-const NO_BIN_MANY: &str = "{} items cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\n\
-Delete them permanently instead? They cannot be brought back.";
-
-const NEVER_DESTROYED: &str = "Deleting permanently cannot be undone.";
-const NEVER_REPLACED: &str =
-    "This cannot be undone here, because files were replaced or folders merged.";
-const NEVER_UNKNOWN: &str = "This cannot be undone here.";
-const UNDO_CHANGED: &str = "“{}” has changed or is no longer there, so nothing was undone.";
-const UNDO_TAKEN: &str = "There is something else at “{}” now, so nothing was undone.";
-const UNDO_NO_FOLDER: &str = "The folder of “{}” is no longer there, so nothing was undone.";
-const UNDO_COPY: &str = "Delete the copy “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this \
-place, or it is too small. The copy cannot be brought back.";
-const UNDO_COPIES: &str = "Delete these {} copies permanently?\n\nThey cannot go to the Recycle Bin: there is none for \
-this place, or it is too small. The copies cannot be brought back.";
-const UNDO_FOLDER: &str = "Delete the new folder “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for \
-this place. The folder cannot be brought back.";
-const UNDO_NO_BIN: &str = "This place has no Recycle Bin, so nothing more was undone.";
-const OTHER_NAME: &str = "Something else had this name, so it is now called “{}”.";
-pub const NEW_FOLDER: &str = "New folder";
-
-/// Puts something in the place of `{}`.
-fn fill(text: &str, with: impl std::fmt::Display) -> String {
-    text.replacen("{}", &with.to_string(), 1)
-}
-
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
     name.to_string_lossy().into_owned()
 }
 
-fn about(text: &str, path: &Path) -> String {
-    fill(text, name_of(path))
+fn about(text: Text, path: &Path) -> String {
+    text.with(name_of(path))
 }
 
 /// A task with everything that it is about, as it was when the person asked for it.
@@ -282,7 +229,7 @@ pub fn ready(task: Task, waits: bool) -> Ready {
     };
     let pasted = match &task {
         Task::Paste(_, seen) => on_clipboard(seen),
-        _ => Err(NO_FILES),
+        _ => Err(words::files::NO_FILES.now()),
     };
     let (items, to) = match &task {
         Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
@@ -316,7 +263,7 @@ impl Ready {
             Task::Move(items, to) => transfer(&items, &to, true, desk),
             Task::Paste(to, _) => paste(self.pasted, &to, desk),
             // `ready` has made one of the others of it.
-            Task::Given(..) => Err(NOT_DONE.into()),
+            Task::Given(..) => Err(words::files::NOT_DONE.now().into()),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             // Every step knows the numbers of its items and compares them itself.
@@ -335,7 +282,7 @@ impl Ready {
         };
         check_same(items, &self.ids)?;
         match to {
-            Some(to) if id_of(to) != self.to => Err(NO_FOLDER.into()),
+            Some(to) if id_of(to) != self.to => Err(words::files::NO_FOLDER.now().into()),
             _ => Ok(()),
         }
     }
@@ -426,12 +373,12 @@ fn real(path: &Path) -> Vec<u16> {
 fn look(item: &Item) -> std::result::Result<Metadata, String> {
     let named = item.path.is_absolute() && item.path.file_name().is_some();
     if !named || !guard::exact(&wide(item.path.as_os_str())) {
-        return Err(about(NOT_EXACT, &item.path));
+        return Err(about(words::files::NOT_EXACT, &item.path));
     }
     match item.path.symlink_metadata() {
         Ok(m) if is_folder(&m) == item.folder => Ok(m),
-        Ok(_) => Err(about(CHANGED, &item.path)),
-        Err(_) => Err(about(GONE, &item.path)),
+        Ok(_) => Err(about(words::files::CHANGED, &item.path)),
+        Err(_) => Err(about(words::files::GONE, &item.path)),
     }
 }
 
@@ -451,7 +398,7 @@ fn check_same(items: &[Item], ids: &[Option<Id>]) -> std::result::Result<(), Str
     look_at_all(items)?;
     let mut all = items.iter().zip(ids);
     match all.find(|(i, id)| id_of(&i.path) != **id) {
-        Some((i, _)) => Err(about(CHANGED, &i.path)),
+        Some((i, _)) => Err(about(words::files::CHANGED, &i.path)),
         None => Ok(()),
     }
 }
@@ -514,7 +461,7 @@ fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
         real.push(b'\\' as u16);
         real.extend(item.path.file_name().map(wide).unwrap_or_default());
         if protected.has(&wide(item.path.as_os_str())) || protected.has(&real) {
-            return Err(about(PROTECTED, &item.path));
+            return Err(about(words::files::PROTECTED, &item.path));
         }
     }
     Ok(())
@@ -564,7 +511,7 @@ fn bind(path: &Path) -> std::result::Result<IShellItem, String> {
         let item = unsafe { SHCreateItemFromRelativeName(&folder, &name, None) };
         item.ok().filter(right)
     });
-    found.ok_or_else(|| about(NOT_FOUND, path))
+    found.ok_or_else(|| about(words::files::NOT_FOUND, path))
 }
 
 // Letting Windows act -------------------------------------------------------
@@ -842,7 +789,7 @@ fn perform(
     given: &[&Path],
     fill: impl FnOnce(&IFileOperation) -> std::result::Result<(), String>,
 ) -> std::result::Result<Report, String> {
-    let failed = |e: Error| self::fill(FAILED, e.message());
+    let failed = |e: Error| words::files::FAILED.with(e.message());
     let mut other = HashMap::new();
     for path in given.iter().filter(|p| p.as_os_str().len() >= search::LONG) {
         if let Some(name) = shell_path(&bind(path)?).filter(|n| n != path) {
@@ -908,15 +855,15 @@ fn perform(
 }
 
 fn said(e: Error) -> String {
-    fill(FAILED, e.message())
+    words::files::FAILED.with(e.message())
 }
 
 // Deleting ------------------------------------------------------------------
 
-fn question(one: &str, many: &str, items: &[&Item]) -> String {
+fn question(one: Text, many: Text, items: &[&Item]) -> String {
     match items {
         [item] => about(one, &item.path),
-        _ => fill(many, items.len()),
+        _ => many.with(items.len()),
     }
 }
 
@@ -944,7 +891,11 @@ fn destroy(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     let items = &outermost(asked)[..];
     check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
-    if !(desk.ask)(&question(DESTROY_ONE, DESTROY_MANY, &all)) {
+    if !(desk.ask)(&question(
+        words::files::DESTROY_ONE,
+        words::files::DESTROY_MANY,
+        &all,
+    )) {
         return Ok(Done::default());
     }
     // The question may have been there for an hour.
@@ -957,7 +908,7 @@ fn destroy(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     };
     done.changes = gone.iter().map(|i| (Some(i.path.clone()), None)).collect();
     if !gone.is_empty() {
-        done.undo_by(Step::Never(NEVER_DESTROYED));
+        done.undo_by(Step::Never(words::files::NEVER_DESTROYED.now()));
     }
     Ok(done)
 }
@@ -1053,7 +1004,7 @@ fn to_bin<'a>(
 fn stopped_by(why: String, gone: usize, wanted: usize) -> String {
     match gone {
         0 => why,
-        _ => fill(&fill(REST_STAYED, gone), wanted),
+        _ => words::files::REST_STAYED.fill(&[&gone, &wanted]),
     }
 }
 
@@ -1070,7 +1021,12 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
         mut trouble,
     } = to_bin(&all, desk, &mut bin)?;
     let asks = trouble.is_none() && !cannot.is_empty();
-    let agreed = asks && (desk.ask)(&question(NO_BIN_ONE, NO_BIN_MANY, &cannot));
+    let agreed = asks
+        && (desk.ask)(&question(
+            words::files::NO_BIN_ONE,
+            words::files::NO_BIN_MANY,
+            &cannot,
+        ));
     if agreed {
         // As in `destroy`, the question may have been there for an hour.
         let known: HashMap<&Path, Option<Id>> = asked
@@ -1107,7 +1063,7 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
         report.message(Verb::Deleted, changes.len(), items.len())
     };
     if bin.lost > 0 && !bin.binned.is_empty() && done.message.is_none() {
-        done.message = Some(fill(&fill(FOR_GOOD, bin.lost), items.len()));
+        done.message = Some(words::files::FOR_GOOD.fill(&[&bin.lost, &items.len()]));
     }
     if let Some(why) = trouble {
         done.message = Some(stopped_by(why, changes.len(), items.len()));
@@ -1115,7 +1071,7 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     done.changes = changes;
     match bin.binned {
         binned if !binned.is_empty() => done.undo_by(Step::Restore(binned)),
-        _ if bin.lost > 0 => done.undo_by(Step::Never(NEVER_DESTROYED)),
+        _ if bin.lost > 0 => done.undo_by(Step::Never(words::files::NEVER_DESTROYED.now())),
         _ => {}
     }
     Ok(done)
@@ -1130,7 +1086,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let real_to = real(to);
     let to_id = id_of(Path::new(&os_string(&real_to)));
     if !to.is_dir() || !guard::exact(&wide(to.as_os_str())) {
-        return Err(NO_FOLDER.into());
+        return Err(words::files::NO_FOLDER.now().into());
     }
     if moving {
         check_protected(items)?;
@@ -1144,18 +1100,18 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         let name = item.path.file_name().unwrap_or_default();
         let link = m.file_type().is_symlink();
         if item.folder && !link && guard::within(&real_to, &real(&item.path)) {
-            return Err(about(INTO_ITSELF, &item.path));
+            return Err(about(words::files::INTO_ITSELF, &item.path));
         }
         let (parent, parent_id) = folders.above(&item.path).clone();
         let here = guard::same(&parent, &real_to) || (to_id.is_some() && parent_id == to_id);
         let elsewhere = to_id.map(|i| i.volume) != parent_id.map(|i| i.volume);
         // Copying a link to a folder would copy all that is in the other folder.
         if item.folder && link && (!moving || elsewhere) {
-            return Err(about(LINK, &item.path));
+            return Err(about(words::files::LINK, &item.path));
         }
         // Windows would put an empty folder or a copy in the place of the link.
         if moving && elsewhere && (link || item.folder && has_link(&item.path)) {
-            return Err(about(LINK_INSIDE, &item.path));
+            return Err(about(words::files::LINK_INSIDE, &item.path));
         }
         if exists(&to.join(name)) {
             taken.insert(folded(&to.join(name)));
@@ -1169,7 +1125,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     if moving {
         // Moving something to where it is changes nothing.
         if others.is_empty() {
-            return Err(ALREADY_HERE.into());
+            return Err(words::files::ALREADY_HERE.now().into());
         }
         twins.clear();
     }
@@ -1235,7 +1191,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     let verb = if moving { Verb::Moved } else { Verb::Copied };
     let mut tally = last.map(|r| r.tally(results.len(), wanted));
     if let (Some(tally), Some(why)) = (&mut tally, failed) {
-        let prefix = FAILED.trim_end_matches("{}");
+        let prefix = words::files::FAILED.now().trim_end_matches("{}");
         tally.why = Some(why.strip_prefix(prefix).unwrap_or(&why).to_owned());
     }
     let mut done = Done {
@@ -1248,7 +1204,7 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     };
     let mixed = results.iter().any(|(_, to)| replaced(to, &mut places));
     let step = match mixed {
-        true => Step::Never(NEVER_REPLACED),
+        true => Step::Never(words::files::NEVER_REPLACED.now()),
         false if moving => moved_back(&results),
         false => made(results.iter().map(|r| r.1.as_path()), New::Copies),
     };
@@ -1276,10 +1232,10 @@ type Pasted = std::result::Result<(Vec<Item>, clipboard::Files), &'static str>;
 
 fn on_clipboard(seen: &clipboard::Seen) -> Pasted {
     let files = clipboard::files(seen).map_err(|why| match why {
-        clipboard::Failed::Newer => copying::PASTE_NEWER,
-        _ => copying::PASTE_BUSY,
+        clipboard::Failed::Newer => words::works::PASTE_NEWER.now(),
+        _ => words::works::PASTE_BUSY.now(),
     })?;
-    let files = files.ok_or(NO_FILES)?;
+    let files = files.ok_or(words::files::NO_FILES.now())?;
     Ok((as_they_are(files.paths.clone()), files))
 }
 
@@ -1311,7 +1267,7 @@ fn moved_back(moves: &[(PathBuf, PathBuf)]) -> Step {
         })
     };
     let all: Option<Vec<_>> = moves.iter().map(one).collect();
-    all.map_or(Step::Never(NEVER_UNKNOWN), Step::Move)
+    all.map_or(Step::Never(words::files::NEVER_UNKNOWN.now()), Step::Move)
 }
 
 /// How to undo making something new.
@@ -1325,7 +1281,9 @@ fn made<'a>(paths: impl Iterator<Item = &'a Path>, new: New) -> Step {
         })
     };
     let all: Option<Vec<_>> = paths.map(one).collect();
-    all.map_or(Step::Never(NEVER_UNKNOWN), |all| Step::Recycle(all, new))
+    all.map_or(Step::Never(words::files::NEVER_UNKNOWN.now()), |all| {
+        Step::Recycle(all, new)
+    })
 }
 
 /// Undoing a copy of more files than this would mean looking at too many of them.
@@ -1387,7 +1345,7 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     }
     // Only capitals may differ, and then this finds the same file.
     if exists(&to) && (id_of(&to).is_none() || id_of(&to) != id_of(&item.path)) {
-        return Err(guard::NAME_TAKEN.into());
+        return Err(words::names::TAKEN.now().into());
     }
     let new = HSTRING::from(os_string(name));
     // Should someone take the name in this very moment, Windows adds a number to ours.
@@ -1398,11 +1356,11 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     let Some(now) = now.filter(|now| exists(now)) else {
         return Err(report
             .message(Verb::Moved, 0, 1)
-            .unwrap_or_else(|| NOT_DONE.into()));
+            .unwrap_or_else(|| words::files::NOT_DONE.now().into()));
     };
     let mut done = Done::default();
     if folded(&now) != folded(&to) {
-        done.message = Some(about(OTHER_NAME, &now));
+        done.message = Some(about(words::files::OTHER_NAME, &now));
     }
     done.undo_by(moved_back(&[(item.path.clone(), now.clone())]));
     done.changes = vec![(Some(item.path.clone()), Some(now))];
@@ -1411,9 +1369,9 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
 
 fn new_folder(at: &Path, desk: &Desk) -> Outcome {
     if !at.is_dir() || !guard::exact(&wide(at.as_os_str())) {
-        return Err(NO_FOLDER.into());
+        return Err(words::files::NO_FOLDER.now().into());
     }
-    let name = guard::free_name(NEW_FOLDER, |n| exists(&at.join(n)));
+    let name = guard::free_name(words::common::NEW_FOLDER.now(), |n| exists(&at.join(n)));
     let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR;
     let report = perform(desk, flags, &[], |op| {
         let (folder, name) = (bind(at)?, HSTRING::from(name));
@@ -1424,7 +1382,7 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
     let Some(new) = new.and_then(|e| e.to.clone()).filter(|n| n.is_dir()) else {
         return Err(report
             .message(Verb::Moved, 0, 1)
-            .unwrap_or_else(|| NOT_DONE.into()));
+            .unwrap_or_else(|| words::files::NOT_DONE.now().into()));
     };
     let mut done = Done::default();
     done.undo_by(made([new.as_path()].into_iter(), New::Folder));
@@ -1437,11 +1395,11 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
 /// Whether something can go back to where it was.
 fn free(was: &Path, id: Id) -> std::result::Result<(), String> {
     if exists(was) && id_of(was) != Some(id) {
-        return Err(about(UNDO_TAKEN, was));
+        return Err(about(words::files::UNDO_TAKEN, was));
     }
     match was.parent().is_some_and(|p| p.is_dir()) {
         true => Ok(()),
-        false => Err(about(UNDO_NO_FOLDER, was)),
+        false => Err(about(words::files::UNDO_NO_FOLDER, was)),
     }
 }
 
@@ -1456,7 +1414,7 @@ fn unchanged<'a>(all: impl Iterator<Item = &'a Made>) -> std::result::Result<(),
     let mut left = MOST_LOOKED_AT;
     for m in all {
         if id_of(&m.path) != Some(m.id) || print_of(&m.path, &mut left) != Some(m.print) {
-            return Err(about(UNDO_CHANGED, &m.path));
+            return Err(about(words::files::UNDO_CHANGED, &m.path));
         }
     }
     Ok(())
@@ -1470,7 +1428,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         Step::Move(moves) => {
             for m in &moves {
                 if id_of(&m.now) != Some(m.id) {
-                    return Err(about(UNDO_CHANGED, &m.now));
+                    return Err(about(words::files::UNDO_CHANGED, &m.now));
                 }
             }
             if let Some(why) = moves.iter().find_map(|m| free(&m.was, m.id).err()) {
@@ -1500,7 +1458,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         Step::Restore(all) => {
             for b in &all {
                 if id_of(&b.bin) != Some(b.id) {
-                    return Err(about(UNDO_CHANGED, &b.was));
+                    return Err(about(words::files::UNDO_CHANGED, &b.was));
                 }
             }
             if let Some(why) = all.iter().find_map(|b| free(&b.was, b.id).err()) {
@@ -1550,8 +1508,8 @@ fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
     let names: HashSet<_> = cannot.iter().map(|i| folded(&i.path)).collect();
     let refused = |m: &&Made| names.contains(&folded(&m.path));
     let words = match new {
-        New::Copies => Some((UNDO_COPY, UNDO_COPIES)),
-        New::Folder => Some((UNDO_FOLDER, UNDO_FOLDER)),
+        New::Copies => Some((words::files::UNDO_COPY, words::files::UNDO_COPIES)),
+        New::Folder => Some((words::files::UNDO_FOLDER, words::files::UNDO_FOLDER)),
         // These may be originals.
         New::Returned => None,
     };
@@ -1584,7 +1542,7 @@ fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
         };
         tally.message(Verb::Deleted)
     } else if words.is_none() && !cannot.is_empty() {
-        Some(UNDO_NO_BIN.into())
+        Some(words::files::UNDO_NO_BIN.now().into())
     } else {
         report.message(Verb::Deleted, changes.len(), items.len())
     };
@@ -1645,7 +1603,7 @@ fn move_to(
         wanted.is_some_and(|w| folded(w) != folded(to))
     });
     let message = report.message(Verb::Moved, results.len(), pairs.len());
-    let message = message.or(other.map(|o| about(OTHER_NAME, &o.1)));
+    let message = message.or(other.map(|o| about(words::files::OTHER_NAME, &o.1)));
     Ok((results, message))
 }
 

@@ -14,18 +14,20 @@ use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Error, Result, w};
+use windows::core::{Error, HSTRING, Result, w};
 
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, held, look, point, title, with_app};
-use file_explorer::choices::{ACCENTS, Accent, LINES, TEXTS, Theme, Wheel};
+use file_explorer::choices::{ACCENTS, Accent, LINES, Speaks, TEXTS, Theme, Wheel};
 use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
 use file_explorer::session;
 use file_explorer::settings::{Ask, Control, Hit, Key, Page, Row, SIZE, What, Window as Places};
 use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
+use file_explorer::words::settings::*;
+use file_explorer::words::{Language, Text, common};
 
 /// How far a click of the wheel moves a page here.
 const WHEEL: f32 = 60.0;
@@ -89,7 +91,7 @@ fn create(main: HWND) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             Default::default(),
             class.lpszClassName,
-            w!("Settings"),
+            &HSTRING::from(common::SETTINGS.now()),
             WS_POPUP | WS_CAPTION | WS_SYSMENU,
             place.x,
             place.y,
@@ -212,6 +214,15 @@ impl App {
         }
     }
 
+    /// Call when the language changed.
+    pub fn settings_words(&mut self) {
+        if let Some(s) = &mut self.settings {
+            s.renderer.new_text_size();
+            let _ = unsafe { SetWindowTextW(s.hwnd, &HSTRING::from(common::SETTINGS.now())) };
+            s.redraw();
+        }
+    }
+
     /// Call when colours or the size of text changed.
     pub fn settings_look(&mut self) {
         let theme = self.theme().plain();
@@ -233,7 +244,8 @@ impl App {
         let (w, h) = size_of_client(s.hwnd);
         s.places.size = (w as f32 * 96.0 / dpi, h as f32 * 96.0 / dpi);
         (s.places.rows, s.places.intro) = (rows, intro.into());
-        s.renderer.arrange_settings(&mut s.places, &NAMES);
+        s.renderer
+            .arrange_settings(&mut s.places, &NAMES.map(Text::now));
     }
 
     fn paint_settings(&mut self) {
@@ -241,8 +253,8 @@ impl App {
         let Some(s) = &mut self.settings else { return };
         let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
         let scene = SettingsScene {
-            title: "Settings",
-            pages: &NAMES,
+            title: common::SETTINGS.now(),
+            pages: &NAMES.map(Text::now),
             window: &s.places,
             hover: s.hover,
             pressed: s.pressed.is_some() && s.pressed == s.hover,
@@ -371,98 +383,109 @@ impl App {
     /// The rows of a page, with what is chosen now.
     fn rows(&self, page: Page) -> Vec<Row> {
         let c = &self.choices;
-        let all = |words: &[&str]| words.iter().map(|&w| w.to_string()).collect();
-        let parts = |words: &[&str], on: usize| Control::Parts {
+        let all = |words: &[Text]| words.iter().map(|w| w.now().to_string()).collect();
+        let parts = |words: &[Text], on: usize| Control::Parts {
             words: all(words),
             on,
             wide: false,
         };
-        let wide = |words: &[&str], on: usize| Control::Parts {
+        let wide = |words: &[Text], on: usize| Control::Parts {
             words: all(words),
             on,
             wide: true,
         };
-        let picker = |words: &[&str], on: usize| Control::Picker {
+        let picker = |words: &[Text], on: usize| Control::Picker {
             words: all(words),
             on,
         };
-        let row = |what, title: &str, text: &str, control| Row {
+        let row = |what, title: Text, text: Option<Text>, control| Row {
             what,
-            title: title.into(),
-            text: text.into(),
+            title: title.now().into(),
+            text: text.map_or(String::new(), |t| t.now().into()),
             control,
         };
         match page {
             Page::Look => vec![
                 row(
                     What::Theme,
-                    "Theme",
-                    "“Same as Windows” changes between dark and light together with Windows.",
+                    THEME,
+                    Some(THEME_WHY),
                     wide(&THEMES.map(|t| t.1), place(&THEMES.map(|t| t.0), c.theme)),
                 ),
                 row(
                     What::Accent,
-                    "Accent colour",
-                    "The first one is the colour set in Windows.",
+                    ACCENT,
+                    Some(ACCENT_WHY),
                     Control::Swatches {
                         colours: ACCENTS.map(|a| self.swatch(a)).to_vec(),
                         on: place(&ACCENTS, c.accent),
                     },
                 ),
-                row(What::Text, "Text size", "", wide(&SIZES, c.text)),
+                row(What::Text, TEXT, None, wide(&SIZES, c.text)),
                 row(
                     What::Movement,
-                    "Movement",
+                    MOVEMENT,
                     if self.controls.look.still {
-                        "Animations are turned off in Windows, so nothing moves here either."
+                        Some(MOVEMENT_OFF)
                     } else {
-                        "When you change tabs, go into a folder or open the preview."
+                        Some(MOVEMENT_WHY)
                     },
                     Control::Switch(c.movement),
                 ),
+                row(
+                    What::Language,
+                    LANGUAGE,
+                    Some(LANGUAGE_WHY),
+                    picker(
+                        &LANGUAGES.map(|l| l.1),
+                        place(&LANGUAGES.map(|l| l.0), c.speaks),
+                    ),
+                ),
             ],
             Page::Files => {
-                let sizes = ICONS.map(|s| s.to_string());
-                let sizes: Vec<&str> = sizes.iter().map(String::as_str).collect();
                 vec![
                     row(
                         What::Lines,
-                        "Lines for a file name in the grid",
-                        "A selected file always shows its whole name.",
-                        parts(&["2", "3", "5"], place(&LINES, c.lines)),
+                        LINES_OF_NAMES,
+                        Some(LINES_WHY),
+                        parts(&["2", "3", "5"].map(Text::same), place(&LINES, c.lines)),
                     ),
                     row(
                         What::Pictures,
-                        "Picture size in the grid",
-                        "Also with Ctrl and the wheel, and at the bottom right of the window.",
-                        wide(&sizes, c.level),
+                        PICTURES,
+                        Some(PICTURES_WHY),
+                        Control::Parts {
+                            words: ICONS.map(|s| s.to_string()).to_vec(),
+                            on: c.level,
+                            wide: true,
+                        },
                     ),
                     row(
                         What::Hidden,
-                        "Hidden files",
-                        "",
+                        common::HIDDEN_FILES,
+                        None,
                         Control::Switch(self.show_hidden),
                     ),
                 ]
             }
             Page::Order => {
                 let own = match self.owns.len() {
-                    0 => "None at the moment.".into(),
-                    1 => "1 place keeps its own.".into(),
-                    n => format!("{n} places keep their own."),
+                    0 => NO_OWN.now().into(),
+                    1 => ONE_OWN.now().into(),
+                    n => OWN.with(n),
                 };
                 let order = c.look.order;
                 vec![
                     row(
                         What::List,
-                        "Show files as",
-                        "",
-                        parts(&["Grid", "List"], c.look.list as usize),
+                        SHOW_AS,
+                        None,
+                        parts(&[common::GRID, common::LIST], c.look.list as usize),
                     ),
                     row(
                         What::OrderBy,
-                        "Order by",
-                        "",
+                        ORDER_BY,
+                        None,
                         picker(
                             &COLUMNS.map(|c| c.1),
                             place(&COLUMNS.map(|c| c.0), order.by),
@@ -470,47 +493,44 @@ impl App {
                     ),
                     row(
                         What::Direction,
-                        "Direction",
-                        "A to Z also means small to large and old to new.",
-                        parts(&["A to Z", "Z to A"], order.descending as usize),
+                        DIRECTION,
+                        Some(DIRECTION_WHY),
+                        parts(&[UPWARDS, DOWNWARDS], order.descending as usize),
                     ),
                     row(
                         What::Dirs,
-                        "Folders and files",
-                        "",
-                        parts(
-                            &["Folders first", "Mixed", "Files first"],
-                            place(&DIRS, order.dirs),
-                        ),
+                        FOLDERS_AND_FILES,
+                        None,
+                        parts(&DIRS.map(|d| d.1), place(&DIRS.map(|d| d.0), order.dirs)),
                     ),
-                    row(
-                        What::Reset,
-                        "Folders with their own order or view",
-                        &own,
-                        Control::Button {
-                            word: "Reset all".into(),
-                            usable: !self.owns.is_empty(),
-                        },
-                    ),
+                    Row {
+                        text: own,
+                        ..row(
+                            What::Reset,
+                            RESET_WHAT,
+                            None,
+                            Control::Button {
+                                word: RESET.now().into(),
+                                usable: !self.owns.is_empty(),
+                            },
+                        )
+                    },
                 ]
             }
             Page::Start => vec![
                 row(
                     What::Start,
-                    "When the program starts",
-                    "",
-                    picker(
-                        &["Open Home", "Open the tabs from last time"],
-                        self.restore as usize,
-                    ),
+                    AT_START,
+                    None,
+                    picker(&[OPEN_HOME, OPEN_TABS], self.restore as usize),
                 ),
                 row(
                     What::Recent,
-                    "Recent files on Home",
+                    RECENT,
                     match self.recent_kept {
-                        Kept::Yes => "The files you opened last, from the list that Windows keeps.",
-                        Kept::Off => RECENT_OFF,
-                        Kept::Forbidden => RECENT_FORBIDDEN,
+                        Kept::Yes => Some(RECENT_WHY),
+                        Kept::Off => Some(RECENT_OFF),
+                        Kept::Forbidden => Some(RECENT_FORBIDDEN),
                     },
                     Control::Switch(c.recent),
                 ),
@@ -518,14 +538,14 @@ impl App {
             Page::Mouse => vec![
                 row(
                     What::Wheel,
-                    "Distance of one wheel click",
-                    "The touchpad is not affected.",
+                    WHEEL_CLICK,
+                    Some(WHEEL_WHY),
                     picker(&WHEELS.map(|w| w.1), place(&WHEELS.map(|w| w.0), c.wheel)),
                 ),
                 row(
                     What::Preview,
-                    "Preview at the side",
-                    "",
+                    PREVIEW_BESIDE,
+                    None,
                     Control::Switch(self.preview.open),
                 ),
             ],
@@ -546,13 +566,14 @@ impl App {
             What::Accent => self.choose(|c| c.accent = ACCENTS[n]),
             What::Text => self.choose(|c| c.text = n),
             What::Movement => self.choose(|c| c.movement = !c.movement),
+            What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures => self.choose(|c| c.level = n),
             What::Hidden => self.switch_hidden(),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
             What::Direction => self.choose(|c| c.look.order.descending = n == 1),
-            What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n]),
+            What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n].0),
             What::Reset => self.reset_owns(),
             What::Start => self.restore = n == 1,
             What::Recent => {
@@ -586,50 +607,41 @@ fn place<T: PartialEq>(all: &[T], one: T) -> usize {
 
 fn intro(page: Page) -> &'static str {
     match page {
-        Page::Order => ORDER,
+        Page::Order => ORDER_INTRO.now(),
         _ => "",
     }
 }
 
 /// Of the pages, in their order.
-const NAMES: [&str; 5] = [
-    "Look",
-    "Files",
-    "Order and view",
-    "Start and Home",
-    "Mouse and preview",
+const NAMES: [Text; 5] = [LOOK, FILES, ORDER, START, MOUSE];
+const LANGUAGES: [(Speaks, Text); 3] = [
+    (Speaks::Windows, common::AS_WINDOWS),
+    // Each in its own language, so that everyone finds their own.
+    (Speaks::Only(Language::Italian), Text::same("Italiano")),
+    (Speaks::Only(Language::English), Text::same("English")),
 ];
-const ORDER: &str =
-    "This applies to every folder. A folder where you change the order or the view keeps its own.";
-const RECENT_OFF: &str = "Windows keeps no list of them on this PC. You can turn that on in the settings of Windows: Personalisation, Start, “Show recommended files in Start, recent files in File Explorer and items in Jump Lists”.";
-const RECENT_FORBIDDEN: &str =
-    "Windows keeps no list of them on this PC, because a policy forbids it.";
-const THEMES: [(Theme, &str); 5] = [
-    (Theme::Windows, "Same as Windows"),
-    (Theme::Dark, "Dark"),
-    (Theme::Light, "Light"),
-    (Theme::FrostedLight, "Frosted light"),
-    (Theme::FrostedDark, "Frosted dark"),
+const THEMES: [(Theme, Text); 5] = [
+    (Theme::Windows, common::AS_WINDOWS),
+    (Theme::Dark, DARK),
+    (Theme::Light, LIGHT),
+    (Theme::FrostedLight, FROSTED_LIGHT),
+    (Theme::FrostedDark, FROSTED_DARK),
 ];
-const SIZES: [&str; TEXTS.len()] = [
-    "Small",
-    "Normal",
-    "Medium",
-    "Large",
-    "Larger",
-    "Very large",
-    "Largest",
+const SIZES: [Text; TEXTS.len()] = [SMALL, NORMAL, MEDIUM, LARGE, LARGER, VERY_LARGE, LARGEST];
+const COLUMNS: [(Column, Text); 4] = [
+    (Column::Name, common::NAME),
+    (Column::Date, common::CHANGED),
+    (Column::Type, common::TYPE),
+    (Column::Size, common::SIZE),
 ];
-const COLUMNS: [(Column, &str); 4] = [
-    (Column::Name, "Name"),
-    (Column::Date, "Changed"),
-    (Column::Type, "Type"),
-    (Column::Size, "Size"),
+const DIRS: [(Dirs, Text); 3] = [
+    (Dirs::First, common::FOLDERS_FIRST),
+    (Dirs::Mixed, common::MIXED),
+    (Dirs::Last, common::FILES_FIRST),
 ];
-const DIRS: [Dirs; 3] = [Dirs::First, Dirs::Mixed, Dirs::Last];
-const WHEELS: [(Wheel, &str); 4] = [
-    (Wheel::Short, "Short"),
-    (Wheel::Normal, "Normal"),
-    (Wheel::Long, "Long"),
-    (Wheel::Windows, "Same as Windows"),
+const WHEELS: [(Wheel, Text); 4] = [
+    (Wheel::Short, SHORT),
+    (Wheel::Normal, NORMAL),
+    (Wheel::Long, LONG),
+    (Wheel::Windows, common::AS_WINDOWS),
 ];

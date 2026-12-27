@@ -16,25 +16,13 @@ use file_explorer::choices;
 use file_explorer::format::grouped;
 use file_explorer::listing::{Location, wide};
 use file_explorer::path;
+use file_explorer::words::{self, Text};
 
 pub const TIMER_COUNT: usize = 24;
 /// After so many milliseconds the question does not wait for the number any longer.
 const COUNT_FOR: u32 = 300;
 
-const AS: [&str; 2] = ["a grid", "a list"];
-const TITLE: &str = "Show the subfolders as {} too?";
-const ONE: &str = "This changes 1 folder inside “{}”, at every level. Its order stays as it is.";
-const MANY: &str =
-    "This changes {n} folders inside “{}”, at every level. Their order stays as it is.";
-const ALL: &str =
-    "This changes all folders inside “{}”, at every level. Their order stays as it is.";
-const YES: &str = "Change subfolders";
-const NO: &str = "Only this folder";
-const NONE: &str = "There are no folders inside “{}”.";
-const ALREADY: &str = "The folders inside “{}” already show as {as}.";
-const DONE_ONE: &str = "1 subfolder now shows as {}.";
-const DONE_MANY: &str = "{n} subfolders now show as {}.";
-const DONE_ALL: &str = "All subfolders now show as {}.";
+const AS: [Text; 2] = [words::view::AS_GRID, words::view::AS_LIST];
 
 /// Which counting something belongs to. Its worker stops when this becomes true.
 pub type Ticket = Arc<AtomicBool>;
@@ -73,7 +61,7 @@ impl Asking {
         self.question.as_ref().map(|q| QuestionScene {
             title: &q.title,
             text: &q.text,
-            buttons: [NO, YES],
+            buttons: [words::view::NO.now(), words::view::YES.now()],
             chosen: q.yes,
         })
     }
@@ -147,27 +135,28 @@ impl App {
         }
         let name = path::label(&about.place);
         match inside {
-            Some(Inside { folders: 0, .. }) => self.notify(NONE.replacen("{}", &name, 1)),
+            Some(Inside { folders: 0, .. }) => self.notify(words::view::NONE.with(name)),
             Some(Inside { concerned: 0, .. }) => {
-                let text = ALREADY.replacen("{as}", AS[about.list as usize], 1);
-                self.notify(text.replacen("{}", &name, 1));
+                let how = AS[about.list as usize].now();
+                self.notify(words::view::ALREADY.fill(&[&name, &how]));
             }
             inside => self.ask_about(about, inside.map(|i| i.concerned)),
         }
     }
 
     fn ask_about(&mut self, about: About, number: Option<usize>) {
+        let name = path::label(&about.place);
         let text = match number {
-            Some(1) => ONE.into(),
-            Some(n) => MANY.replacen("{n}", &grouped(n), 1),
-            None => ALL.into(),
+            Some(1) => words::view::ONE.fill(&[&1, &name]),
+            Some(n) => words::view::MANY.fill(&[&grouped(n), &name]),
+            None => words::view::ALL_INSIDE.with(name),
         };
         self.hide_tip();
         self.close_menu();
         self.notice_ends();
         self.asking.question = Some(Question {
-            title: TITLE.replacen("{}", AS[about.list as usize], 1),
-            text: text.replacen("{}", &path::label(&about.place), 1),
+            title: words::view::TITLE.with(AS[about.list as usize].now()),
+            text,
             about,
             number,
             yes: true,
@@ -201,12 +190,13 @@ impl App {
         }
         self.owns.keep_below(&about.place, about.list);
         self.follow_choices();
+        let how = AS[about.list as usize].now();
         let text = match number {
-            Some(1) => DONE_ONE.into(),
-            Some(n) => DONE_MANY.replacen("{n}", &grouped(n), 1),
-            None => DONE_ALL.into(),
+            Some(1) => words::view::DONE_ONE.fill(&[&1, &how]),
+            Some(n) => words::view::DONE_MANY.fill(&[&grouped(n), &how]),
+            None => words::view::DONE_ALL.with(how),
         };
-        self.notify_owns(&text.replacen("{}", AS[about.list as usize], 1), before);
+        self.notify_owns(&text, before);
     }
 
     /// Takes what is typed and pressed while there is a question. `None` leaves it to the rest of the window.

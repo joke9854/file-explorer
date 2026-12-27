@@ -29,6 +29,7 @@ use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller, Shape};
 use file_explorer::sidebar::DriveKind;
 use file_explorer::text::{self, Page};
 use file_explorer::view::Total;
+use file_explorer::words;
 pub use link::Link;
 
 /// Loading starts when nothing else was selected for this long, so that holding an arrow key loads
@@ -53,24 +54,15 @@ pub const TIMER_ROOM: usize = 12;
 pub const TIMER_REST: usize = 13;
 pub const TIMER_GUARD: usize = 14;
 
-const DAMAGED: &str = "This file can't be shown. It may be damaged.";
-const PASSWORD: &str = "This PDF is protected with a password.";
-const UNKNOWN: &str = "Windows can't show this kind of file.";
-const TOO_LARGE: &str = "This file is too large to be shown here.";
-const ONLINE: &str = "This file is only online. Opening it downloads it.";
-const UNREADABLE: &str = "This file can't be read.";
-const SILENT: &str = "This PC has nothing to play sound with.";
-const EMPTY: &str = "This file is empty.";
-
 fn explain(why: Why) -> &'static str {
     match why {
-        Why::Damaged => DAMAGED,
-        Why::Password => PASSWORD,
-        Why::Unknown => UNKNOWN,
-        Why::TooLarge => TOO_LARGE,
-        Why::Online => ONLINE,
-        Why::Unreadable => UNREADABLE,
-        Why::Silent => SILENT,
+        Why::Damaged => words::preview::DAMAGED.now(),
+        Why::Password => words::preview::PASSWORD.now(),
+        Why::Unknown => words::preview::UNKNOWN.now(),
+        Why::TooLarge => words::preview::TOO_LARGE.now(),
+        Why::Online => words::preview::ONLINE.now(),
+        Why::Unreadable => words::preview::UNREADABLE.now(),
+        Why::Silent => words::preview::SILENT.now(),
     }
 }
 
@@ -208,7 +200,7 @@ enum Found {
 
 impl Several {
     pub fn title(&self) -> String {
-        format!("{} items selected", format::grouped(self.of.2.items))
+        words::common::ITEMS_SELECTED.with(format::grouped(self.of.2.items))
     }
 }
 
@@ -355,7 +347,7 @@ fn look(path: PathBuf, read: bool) -> Look {
         size: 0,
         modified: 0,
         folder: false,
-        found: Found::Nothing((!gone).then_some(UNREADABLE)),
+        found: Found::Nothing((!gone).then_some(words::preview::UNREADABLE.now())),
     };
     let about = match std::fs::metadata(&path) {
         Ok(about) => about,
@@ -371,7 +363,7 @@ fn look(path: PathBuf, read: bool) -> Look {
         return out;
     }
     if listing::only_online(about.file_attributes()) {
-        out.found = Found::Nothing(Some(ONLINE));
+        out.found = Found::Nothing(Some(words::preview::ONLINE.now()));
         return out;
     }
     let mut bytes = Vec::new();
@@ -379,13 +371,13 @@ fn look(path: PathBuf, read: bool) -> Look {
     let read = std::fs::File::open(&path)
         .and_then(|f| f.take(text::MOST_BYTES as u64 + 1).read_to_end(&mut bytes));
     if read.is_err() {
-        out.found = Found::Nothing(Some(UNREADABLE));
+        out.found = Found::Nothing(Some(words::preview::UNREADABLE.now()));
         return out;
     }
     let cut = bytes.len() > text::MOST_BYTES;
     bytes.truncate(text::MOST_BYTES);
     if bytes.is_empty() {
-        out.found = Found::Nothing(Some(EMPTY));
+        out.found = Found::Nothing(Some(words::preview::EMPTY.now()));
     } else if let Some((encoding, mark)) = text::recognise(&bytes) {
         let units = text::decode(&bytes[mark..], encoding, old_letters);
         out.found = Found::Text(Page::new(units, cut));
@@ -535,8 +527,8 @@ impl App {
             facts: Facts::new(kind),
             free: drive.map_or(String::new(), |d| d.free_of()),
             contains: Some(match pane.view.items.len() {
-                1 => "1 item".into(),
-                n => format!("{} items", format::grouped(n)),
+                1 => words::common::ONE_ITEM.now().into(),
+                n => words::common::ITEMS.with(format::grouped(n)),
             }),
             folder: None,
             here: true,
@@ -908,7 +900,7 @@ impl App {
         let since = waiting.since.elapsed();
         if since > ENDS_WITHIN {
             p.link = None;
-            return self.preview_failed(DAMAGED);
+            return self.preview_failed(words::preview::DAMAGED.now());
         }
         if p.ready && !waiting.began && since > BEGINS_WITHIN {
             // Still busy with something older that nobody wants to see any more.
@@ -972,7 +964,7 @@ impl App {
             _ => p.waiting.is_some(),
         };
         if used {
-            self.preview_failed(DAMAGED);
+            self.preview_failed(words::preview::DAMAGED.now());
         }
     }
 
@@ -1026,7 +1018,7 @@ impl App {
             } if ticket == now => {
                 p.waiting = None;
                 if pages == 0 {
-                    return self.preview_failed(EMPTY);
+                    return self.preview_failed(words::preview::EMPTY.now());
                 }
                 let again = matches!(p.contents, Contents::Document(_));
                 p.contents = Contents::Document(Document {

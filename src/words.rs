@@ -1,0 +1,573 @@
+//! Every text that is shown to the person, in each language, side by side, so that none can be forgotten.
+//! Only the box with figures (F12) stays in English: it is for measuring, and its lines are compared between versions.
+//!
+//! `{}` stands for names and numbers, always in the same order in all languages.
+
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Language {
+    English,
+    Italian,
+}
+
+static ITALIAN: AtomicBool = AtomicBool::new(false);
+
+pub fn speak(language: Language) {
+    ITALIAN.store(language == Language::Italian, Relaxed);
+}
+
+pub fn language() -> Language {
+    match ITALIAN.load(Relaxed) {
+        true => Language::Italian,
+        false => Language::English,
+    }
+}
+
+/// One text in every language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Text {
+    en: &'static str,
+    it: &'static str,
+}
+
+impl Text {
+    /// The same in all languages.
+    pub const fn same(text: &'static str) -> Text {
+        Text { en: text, it: text }
+    }
+
+    pub fn within(self, language: Language) -> &'static str {
+        match language {
+            Language::English => self.en,
+            Language::Italian => self.it,
+        }
+    }
+
+    /// In the language of now.
+    pub fn now(self) -> &'static str {
+        self.within(language())
+    }
+
+    /// With something in the place of the first `{}`.
+    pub fn with(self, what: impl std::fmt::Display) -> String {
+        self.fill(&[&what])
+    }
+
+    /// With each part in the place of one `{}`, whatever is in the parts.
+    pub fn fill(self, parts: &[&dyn std::fmt::Display]) -> String {
+        let mut pieces = self.now().split("{}");
+        let mut out = pieces.next().unwrap_or_default().to_owned();
+        for (i, piece) in pieces.enumerate() {
+            match parts.get(i) {
+                Some(part) => out += &part.to_string(),
+                None => out += "{}",
+            }
+            out += piece;
+        }
+        out
+    }
+}
+
+/// The names that were typed or are shown are the same whatever language is on.
+pub fn is(text: Text, typed: &str) -> bool {
+    let typed = typed.to_lowercase();
+    [text.en, text.it].iter().any(|t| t.to_lowercase() == typed)
+}
+
+macro_rules! words {
+    ($($(#[$about:meta])* $name:ident = $en:literal, $it:literal;)*) => {
+        $($(#[$about])* pub const $name: Text = Text { en: $en, it: $it };)*
+        #[cfg(test)]
+        pub const ALL: &[Text] = &[$($name),*];
+    };
+}
+
+/// Used in more than one place.
+pub mod common {
+    use super::Text;
+    words! {
+        HOME = "Home", "Home";
+        THIS_PC = "This PC", "Questo PC";
+        /// Also the name of the folder that is made.
+        NEW_FOLDER = "New folder", "Nuova cartella";
+        OPEN = "Open", "Apri";
+        CUT = "Cut", "Taglia";
+        COPY = "Copy", "Copia";
+        PASTE = "Paste", "Incolla";
+        DELETE = "Delete", "Elimina";
+        RENAME = "Rename", "Rinomina";
+        UNDO = "Undo", "Annulla";
+        REFRESH = "Refresh", "Aggiorna";
+        SETTINGS = "Settings", "Impostazioni";
+        TWO_PANES = "Two panes", "Due riquadri";
+        PREVIEW = "Preview", "Anteprima";
+        HIDDEN_FILES = "Hidden files", "File nascosti";
+        GRID = "Grid", "Griglia";
+        LIST = "List", "Elenco";
+        NAME = "Name", "Nome";
+        CHANGED = "Changed", "Ultima modifica";
+        TYPE = "Type", "Tipo";
+        SIZE = "Size", "Dimensione";
+        FOLDER = "Folder", "Cartella";
+        FOLDERS_FIRST = "Folders first", "Prima le cartelle";
+        MIXED = "Mixed", "Insieme";
+        FILES_FIRST = "Files first", "Prima i file";
+        AS_WINDOWS = "Same as Windows", "Come Windows";
+        ONE_ITEM = "1 item", "1 elemento";
+        ITEMS = "{} items", "{} elementi";
+        MANY_ITEMS = "more than 100,000 items", "più di 100.000 elementi";
+        ITEMS_SELECTED = "{} items selected", "{} elementi selezionati";
+        /// Free space on a drive.
+        FREE = "{} free", "{} liberi";
+        FREE_OF = "{} free of {}", "{} liberi su {}";
+        /// A type without a name of its own, such as "ABC File".
+        SOME_FILE = "{} File", "File {}";
+    }
+}
+
+/// Keys, as they are called on the keyboard.
+pub mod keys {
+    use super::Text;
+    words! {
+        NEW_FOLDER = "Ctrl+Shift+N", "Ctrl+Maiusc+N";
+        DELETE = "Del", "Canc";
+        BACK = "Alt+Left", "Alt+Sinistra";
+        FORWARD = "Alt+Right", "Alt+Destra";
+        UP = "Alt+Up", "Alt+Su";
+        MIDDLE = "Middle click", "Clic centrale";
+    }
+}
+
+/// Buttons, menus and what is said about files under the mouse.
+pub mod controls {
+    use super::Text;
+    words! {
+        NEW = "New", "Nuovo";
+        MORE = "More", "Altro";
+        SORT = "Sort", "Ordina";
+        GROUP = "Group", "Raggruppa";
+        BACK = "Back", "Indietro";
+        FORWARD = "Forward", "Avanti";
+        UP = "Up one folder", "Cartella superiore";
+        SEARCH = "Search", "Cerca";
+        SEARCH_HINT = "Search {}", "Cerca in {}";
+        END_SEARCH = "End the search", "Termina la ricerca";
+        NEW_TAB = "New tab", "Nuova scheda";
+        CLOSE_TAB = "Close this tab", "Chiudi questa scheda";
+        CLOSE_PANE = "Close this pane", "Chiudi questo riquadro";
+        PICTURES = "Size of the pictures", "Dimensione delle immagini";
+        SELECT_ALL = "Select all", "Seleziona tutto";
+        PIN = "Add to favourites", "Aggiungi ai preferiti";
+        UNPIN = "Remove from favourites", "Rimuovi dai preferiti";
+        UPWARDS = "A to Z, small to large", "Dalla A alla Z, dal piccolo al grande";
+        DOWNWARDS = "Z to A, large to small", "Dalla Z alla A, dal grande al piccolo";
+        LIKE_ALL = "Use the order and view from settings", "Usa ordine e vista delle impostazioni";
+        READING = "Reading the folder", "Lettura della cartella";
+        FOLDER_ONE = "1 folder", "1 cartella";
+        FOLDERS = "{} folders", "{} cartelle";
+        FILE_ONE = "1 file", "1 file";
+        FILES = "{} files", "{} file";
+        DIMENSIONS = "Dimensions", "Risoluzione";
+        LENGTH = "Length", "Durata";
+        CONTAINS = "Contains", "Contiene";
+        FREE = "Free", "Spazio libero";
+        OPENS_TAB = "opens it in a new tab", "la apre in una nuova scheda";
+        PLACES = "Places", "Posizioni";
+        FAVOURITES = "Favourites", "Preferiti";
+        RECENT = "Recent files", "File recenti";
+        NO_FAVOURITES = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.",
+            "Ancora nessun preferito. Per aggiungerne uno, ferma il mouse su un file o una cartella e fai clic sulla stella, oppure premi Ctrl+D.";
+        SELECTED = "{} selected", "{} selezionati";
+        /// Behind the number of selected items when folders are among them.
+        SIZE_IN_FILES = ", {} in files", ", {} nei file";
+        /// What is shown while searching, of all there are.
+        SOME_ITEMS = "{} of {} items", "{} elementi su {}";
+        ONE_SELECTED = "1 selected", "1 selezionato";
+        NOT_CONNECTED = "Drive {}: is not connected.", "L’unità {}: non è collegata.";
+    }
+}
+
+/// The pane with the preview.
+pub mod preview {
+    use super::Text;
+    words! {
+        DAMAGED = "This file can't be shown. It may be damaged.", "Impossibile mostrare questo file. Potrebbe essere danneggiato.";
+        PASSWORD = "This PDF is protected with a password.", "Questo PDF è protetto da una password.";
+        UNKNOWN = "Windows can't show this kind of file.", "Windows non può mostrare questo tipo di file.";
+        TOO_LARGE = "This file is too large to be shown here.", "Questo file è troppo grande per essere mostrato qui.";
+        ONLINE = "This file is only online. Opening it downloads it.", "Questo file è solo online. Aprendolo viene scaricato.";
+        UNREADABLE = "This file can't be read.", "Impossibile leggere questo file.";
+        SILENT = "This PC has nothing to play sound with.", "Questo PC non ha niente con cui riprodurre i suoni.";
+        EMPTY = "This file is empty.", "Questo file è vuoto.";
+        START_ONLY = "Only the start of this file is shown.", "È mostrato solo l’inizio di questo file.";
+        TYPES = "Types", "Tipi";
+        /// Of a video or sound.
+        DURATION = "Duration", "Durata";
+        /// Of a document.
+        LENGTH = "Length", "Lunghezza";
+        ONE_PAGE = "1 page", "1 pagina";
+        PAGES = "{} pages", "{} pagine";
+    }
+}
+
+/// What a pane says when it has no files to show, and the search.
+pub mod pane {
+    use super::Text;
+    words! {
+        NO_WINDOW = "The window could not be opened.\n\n{}", "Impossibile aprire la finestra.\n\n{}";
+        EMPTY = "This folder is empty", "Questa cartella è vuota";
+        EMPTY_HOW = "Drag files here, paste them with Ctrl+V, or start with a new folder.",
+            "Trascina qui dei file, incollali con Ctrl+V o inizia con una nuova cartella.";
+        NO_DRIVES = "No drive was found", "Nessuna unità trovata";
+        DENIED = "You are not allowed to open this folder", "Non hai il permesso di aprire questa cartella";
+        DENIED_WHY = "Windows keeps “{}” for itself or for someone else. Nothing is wrong with your files.",
+            "Windows riserva “{}” a sé o a qualcun altro. I tuoi file non hanno alcun problema.";
+        GONE = "This folder is not here anymore", "Questa cartella non è più qui";
+        GONE_WHY = "“{}” was moved, renamed or deleted.", "“{}” è stata spostata, rinominata o eliminata.";
+        NOT_READY = "This drive is empty or not ready", "Questa unità è vuota o non è pronta";
+        NOT_READY_WHY = "Put something in it, then try again.", "Inserisci un supporto, poi riprova.";
+        FAILED = "This folder could not be opened", "Impossibile aprire questa cartella";
+        FAILED_WHY = "Windows says: {}", "Windows dice: {}";
+        /// The folder comes first in both.
+        NOTHING_IN = "Nothing in {} is called “{}”", "In {} niente si chiama “{}”";
+        SPELLING = "Check the spelling, or look for only a part of the name.", "Controlla come è scritto o cerca solo una parte del nome.";
+        WIDER = "Check the spelling, or search the folders in it too.", "Controlla come è scritto o cerca anche nelle sottocartelle.";
+        /// The words, and the folder.
+        RESULTS = "“{}” in {}", "“{}” in {}";
+        GO_UP = "Go up one folder", "Vai alla cartella superiore";
+        GO_HOME = "Go to Home", "Vai a Home";
+        TRY_AGAIN = "Try again", "Riprova";
+        SEARCH_BELOW = "Search the subfolders", "Cerca nelle sottocartelle";
+        ENTER_HINT = "Enter searches the subfolders.", "Invio cerca nelle sottocartelle.";
+        SUBFOLDERS = "Subfolders", "Sottocartelle";
+        ONLY_HERE = "This folder", "Questa cartella";
+        STOP = "Stop", "Interrompi";
+        FOLDER_GONE = "“{}” is no longer there. This is the nearest folder above it.",
+            "“{}” non c’è più. Questa è la cartella superiore più vicina.";
+        TIP_DENIED = "You don't have permission to open this folder.", "Non hai il permesso di aprire questa cartella.";
+        TIP_GONE = "This folder doesn't exist.", "Questa cartella non esiste.";
+        TIP_NOT_READY = "This drive is empty or not ready.", "Questa unità è vuota o non è pronta.";
+        TIP_FAILED = "This folder can't be opened: {}", "Impossibile aprire questa cartella: {}";
+    }
+}
+
+/// Order and view of folders.
+pub mod view {
+    use super::Text;
+    words! {
+        AS_GRID = "a grid", "griglia";
+        AS_LIST = "a list", "elenco";
+        TITLE = "Show the subfolders as {} too?", "Mostrare anche le sottocartelle come {}?";
+        /// The number comes before the name in all of these.
+        ONE = "This changes {} folder inside “{}”, at every level. Its order stays as it is.",
+            "Cambia {} cartella dentro “{}”, a ogni livello. Il suo ordine resta com’è.";
+        MANY = "This changes {} folders inside “{}”, at every level. Their order stays as it is.",
+            "Cambia {} cartelle dentro “{}”, a ogni livello. Il loro ordine resta com’è.";
+        ALL_INSIDE = "This changes all folders inside “{}”, at every level. Their order stays as it is.",
+            "Cambia tutte le cartelle dentro “{}”, a ogni livello. Il loro ordine resta com’è.";
+        YES = "Change subfolders", "Cambia sottocartelle";
+        NO = "Only this folder", "Solo questa cartella";
+        NONE = "There are no folders inside “{}”.", "Dentro “{}” non ci sono cartelle.";
+        /// The folder, and the view.
+        ALREADY = "The folders inside “{}” already show as {}.", "Le cartelle dentro “{}” sono già mostrate come {}.";
+        /// The number, and the view.
+        DONE_ONE = "{} subfolder now shows as {}.", "{} sottocartella ora è mostrata come {}.";
+        DONE_MANY = "{} subfolders now show as {}.", "{} sottocartelle ora sono mostrate come {}.";
+        DONE_ALL = "All subfolders now show as {}.", "Tutte le sottocartelle ora sono mostrate come {}.";
+        ALL_FOLLOW = "All folders follow the settings again.", "Tutte le cartelle seguono di nuovo le impostazioni.";
+        FOLLOWS = "Order and view follow the settings again.", "Ordine e vista seguono di nuovo le impostazioni.";
+    }
+}
+
+/// What is said about changing files. Every one of them must say exactly the same in each language.
+pub mod files {
+    use super::Text;
+    words! {
+        MOVED_ONE = "1 item moved.", "1 elemento spostato.";
+        MOVED = "{} items moved.", "{} elementi spostati.";
+        COPIED_ONE = "1 item copied.", "1 elemento copiato.";
+        COPIED = "{} items copied.", "{} elementi copiati.";
+        BINNED_ONE = "1 item moved to the Recycle Bin.", "1 elemento spostato nel Cestino.";
+        BINNED = "{} items moved to the Recycle Bin.", "{} elementi spostati nel Cestino.";
+        RENAMED = "Renamed to “{}”.", "Rinominato in “{}”.";
+        GONE = "“{}” is no longer there. Nothing was done.", "“{}” non c’è più. Non è stato fatto niente.";
+        CHANGED = "“{}” has changed meanwhile. Nothing was done.", "“{}” nel frattempo è cambiato. Non è stato fatto niente.";
+        NOT_EXACT = "“{}” has a name that Windows cannot handle exactly. To be safe, nothing was done.",
+            "“{}” ha un nome che Windows non può gestire esattamente. Per sicurezza non è stato fatto niente.";
+        NOT_FOUND = "Windows finds something else at “{}”. To be safe, nothing was done.",
+            "Windows trova qualcos’altro al posto di “{}”. Per sicurezza non è stato fatto niente.";
+        PROTECTED = "“{}” belongs to Windows or is one of its usual folders, so it stays as it is.",
+            "“{}” appartiene a Windows o è una delle sue cartelle abituali, quindi resta com’è.";
+        INTO_ITSELF = "“{}” cannot be put into itself. Nothing was done.", "“{}” non può essere messo dentro se stesso. Non è stato fatto niente.";
+        LINK = "“{}” only leads to a folder somewhere else. Such links can be renamed, deleted or moved on the same drive, but not copied. Nothing was done.",
+            "“{}” porta solo a una cartella che si trova altrove. Questi collegamenti si possono rinominare, eliminare o spostare sulla stessa unità, ma non copiare. Non è stato fatto niente.";
+        LINK_INSIDE = "“{}” is or contains a link to somewhere else, which Windows would lose on the way to another drive. Copying works. Nothing was done.",
+            "“{}” è o contiene un collegamento a un altro posto, che Windows perderebbe nel passaggio a un’altra unità. La copia funziona. Non è stato fatto niente.";
+        NO_FOLDER = "The folder to put it in is no longer there. Nothing was done.", "La cartella di destinazione non c’è più. Non è stato fatto niente.";
+        NO_FILES = "There are no files on the clipboard.", "Negli Appunti non ci sono file.";
+        ALREADY_HERE = "It is already in this folder.", "È già in questa cartella.";
+        FAILED = "Windows could not do this: {}", "Windows non ha potuto farlo: {}";
+        NOT_DONE = "Nothing was done.", "Non è stato fatto niente.";
+        FOR_GOOD = "Deleted permanently: {} of {} items. The others are in the Recycle Bin.",
+            "Eliminati definitivamente: {} elementi su {}. Gli altri sono nel Cestino.";
+        REST_STAYED = "{} of {} items were deleted. The others stay as they are: one of them has changed meanwhile, or Windows could not delete it.",
+            "Eliminati {} elementi su {}. Gli altri restano come sono: uno di loro nel frattempo è cambiato, o Windows non ha potuto eliminarlo.";
+        /// The title of the questions below.
+        DESTROY = "Delete permanently", "Elimina definitivamente";
+        DESTROY_ONE = "Delete “{}” permanently?\n\nIt will not go to the Recycle Bin and cannot be brought back.",
+            "Eliminare definitivamente “{}”?\n\nNon andrà nel Cestino e non si potrà recuperare.";
+        DESTROY_MANY = "Delete these {} items permanently?\n\nThey will not go to the Recycle Bin and cannot be brought back.",
+            "Eliminare definitivamente questi {} elementi?\n\nNon andranno nel Cestino e non si potranno recuperare.";
+        NO_BIN_ONE = "“{}” cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\nDelete it permanently instead? It cannot be brought back.",
+            "“{}” non può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo.\n\nEliminarlo invece definitivamente? Non si potrà recuperare.";
+        NO_BIN_MANY = "{} items cannot go to the Recycle Bin: there is none for this place, or it is too small.\n\nDelete them permanently instead? They cannot be brought back.",
+            "{} elementi non possono andare nel Cestino: per questa posizione non c’è, o è troppo piccolo.\n\nEliminarli invece definitivamente? Non si potranno recuperare.";
+        NEVER_DESTROYED = "Deleting permanently cannot be undone.", "L’eliminazione definitiva non si può annullare.";
+        NEVER_REPLACED = "This cannot be undone here, because files were replaced or folders merged.",
+            "Qui non si può annullare, perché dei file sono stati sostituiti o delle cartelle unite.";
+        NEVER_UNKNOWN = "This cannot be undone here.", "Qui non si può annullare.";
+        UNDO_CHANGED = "“{}” has changed or is no longer there, so nothing was undone.", "“{}” è cambiato o non c’è più, quindi non è stato annullato niente.";
+        UNDO_TAKEN = "There is something else at “{}” now, so nothing was undone.", "Al posto di “{}” ora c’è qualcos’altro, quindi non è stato annullato niente.";
+        UNDO_NO_FOLDER = "The folder of “{}” is no longer there, so nothing was undone.", "La cartella di “{}” non c’è più, quindi non è stato annullato niente.";
+        UNDO_COPY = "Delete the copy “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The copy cannot be brought back.",
+            "Eliminare definitivamente la copia “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. La copia non si potrà recuperare.";
+        UNDO_COPIES = "Delete these {} copies permanently?\n\nThey cannot go to the Recycle Bin: there is none for this place, or it is too small. The copies cannot be brought back.",
+            "Eliminare definitivamente queste {} copie?\n\nNon possono andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Le copie non si potranno recuperare.";
+        UNDO_FOLDER = "Delete the new folder “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place. The folder cannot be brought back.",
+            "Eliminare definitivamente la nuova cartella “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è. La cartella non si potrà recuperare.";
+        UNDO_NO_BIN = "This place has no Recycle Bin, so nothing more was undone.", "Questa posizione non ha un Cestino, quindi non è stato annullato altro.";
+        OTHER_NAME = "Something else had this name, so it is now called “{}”.", "Qualcos’altro aveva questo nome, quindi ora si chiama “{}”.";
+    }
+}
+
+/// Steps with files: waiting, undoing, and what does not work.
+pub mod works {
+    use super::Text;
+    words! {
+        UNDONE = "Undone.", "Annullato.";
+        DONE_AGAIN = "Done again.", "Ripetuto.";
+        HOME_ITEMS = "The Home page only shows where things are. Ctrl+D takes off a favourite.",
+            "La pagina Home mostra solo dove si trovano le cose. Ctrl+D toglie un preferito.";
+        DRIVE_ITEMS = "Drives cannot be changed here.", "Qui non si possono modificare le unità.";
+        NOT_HERE = "This only works in a folder.", "Funziona solo in una cartella.";
+        ONE_NAME = "Only one item at a time can be renamed.", "Si può rinominare un solo elemento alla volta.";
+        TOO_MANY = "At most 15 files can be opened at once.", "Si possono aprire al massimo 15 file alla volta.";
+        NOTHING_TO_UNDO = "There is nothing to undo.", "Non c’è niente da annullare.";
+        NOTHING_TO_REDO = "There is nothing to do again.", "Non c’è niente da ripetere.";
+        CHANGED = "What this was for has changed in that moment, so nothing was done. Please try again.",
+            "Gli elementi interessati sono cambiati proprio in quel momento, quindi non è stato fatto niente. Riprova.";
+        WAIT = "Something is still being done. This works when that is finished.", "Un’operazione è ancora in corso. Funzionerà quando sarà finita.";
+        WAITS_ONE = "This starts when the operation before it is finished. Esc cancels it.",
+            "Inizia quando finisce l’operazione precedente. Esc la annulla.";
+        WAITS_MANY = "Several operations wait until those before them are finished. Esc cancels the last one.",
+            "Più operazioni aspettano che finiscano quelle precedenti. Esc annulla l’ultima.";
+        CANCELLED = "The operation that was waiting is cancelled. It has changed nothing.",
+            "L’operazione in attesa è stata annullata. Non ha cambiato niente.";
+        AGAIN_UNDO = "Press Ctrl+Z to try again.", "Premi Ctrl+Z per riprovare.";
+        AGAIN_REDO = "Press Ctrl+Y to try again.", "Premi Ctrl+Y per riprovare.";
+        GIVEN_UP_UNDO = "It did not work three times, so the next Ctrl+Z is for the step before it.",
+            "Non ha funzionato per tre volte, quindi il prossimo Ctrl+Z vale per il passaggio precedente.";
+        GIVEN_UP_REDO = "It did not work three times, so the next Ctrl+Y is for the step after it.",
+            "Non ha funzionato per tre volte, quindi il prossimo Ctrl+Y vale per il passaggio successivo.";
+        CLOSES_LATER = "Files are still being changed. The window closes when that is finished.",
+            "Alcuni file sono ancora in fase di modifica. La finestra si chiuderà alla fine.";
+        SHUTDOWN = "Files are still being copied, moved or deleted.", "Alcuni file sono ancora in fase di copia, spostamento o eliminazione.";
+        MENU_NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so there is no menu for it.",
+            "“{}” ha un nome che Windows non può gestire esattamente, quindi non ha un menu.";
+        COPY_BUSY = "Another program is using the clipboard, so nothing was copied. Please try again.",
+            "Un altro programma sta usando gli Appunti, quindi non è stato copiato niente. Riprova.";
+        PASTE_BUSY = "Another program is using the clipboard, so nothing was pasted. Please try again.",
+            "Un altro programma sta usando gli Appunti, quindi non è stato incollato niente. Riprova.";
+        COPY_NEWER = "Something else was put on the clipboard in the same moment, so nothing was copied.",
+            "Nello stesso momento è stato messo altro negli Appunti, quindi non è stato copiato niente.";
+        PASTE_NEWER = "Something else was put on the clipboard in the same moment, so nothing was pasted.",
+            "Nello stesso momento è stato messo altro negli Appunti, quindi non è stato incollato niente.";
+        REFUSED = "Windows could not put this on the clipboard, so nothing was copied.",
+            "Windows non ha potuto metterlo negli Appunti, quindi non è stato copiato niente.";
+        TOO_LATE = "The clipboard was in use for a moment. You went on typing, so nothing was pasted. Please try again.",
+            "Gli Appunti sono stati occupati per un momento. Hai continuato a scrivere, quindi non è stato incollato niente. Riprova.";
+    }
+}
+
+/// Dragging. `%1` is filled in by Windows with the name of the folder.
+pub mod dragging {
+    use super::Text;
+    words! {
+        MOVE_ONE = "Move to %1", "Sposta in %1";
+        COPY_ONE = "Copy to %1", "Copia in %1";
+        MOVE_MANY = "Move {} items to %1", "Sposta {} elementi in %1";
+        COPY_MANY = "Copy {} items to %1", "Copia {} elementi in %1";
+        SURPRISED = "Something else had just come under the mouse, so nothing was done with the files.",
+            "Sotto il mouse era appena arrivato qualcos’altro, quindi con i file non è stato fatto niente.";
+        NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so it cannot be dragged.",
+            "“{}” ha un nome che Windows non può gestire esattamente, quindi non si può trascinare.";
+        NOT_FOUND = "Windows does not find “{}”, so it cannot be dragged.", "Windows non trova “{}”, quindi non si può trascinare.";
+    }
+}
+
+/// Why a name does not work.
+pub mod names {
+    use super::Text;
+    words! {
+        EMPTY = "A name needs at least one character.", "Un nome deve avere almeno un carattere.";
+        CHARACTER = "A name cannot contain any of these: \\ / : * ? \" < > |", "Un nome non può contenere nessuno di questi: \\ / : * ? \" < > |";
+        END = "A name cannot end with a dot or a space.", "Un nome non può finire con un punto o uno spazio.";
+        START = "A name cannot consist of spaces only.", "Un nome non può essere fatto solo di spazi.";
+        RESERVED = "Windows keeps this name for itself.", "Windows riserva questo nome a sé.";
+        LONG = "This name is too long: 255 characters are allowed.", "Questo nome è troppo lungo: sono ammessi 255 caratteri.";
+        TAKEN = "There is already something with this name here.", "Qui c’è già qualcosa con questo nome.";
+    }
+}
+
+/// What came of copying, moving or deleting, when it was not simply done.
+pub mod outcome {
+    use super::Text;
+    words! {
+        HALF = "One of the folders may be only partly done.", "Una delle cartelle potrebbe essere stata completata solo in parte.";
+        SOME = "Not everything was done: {} of {} items.", "Non è stato fatto tutto: {} elementi su {}.";
+        PART = "Not everything was done: some files were left out, or it was stopped on the way.",
+            "Non è stato fatto tutto: alcuni file sono stati saltati, o l’operazione è stata interrotta.";
+        COPY_SKIPPED = "{} of {} items copied, {} skipped.", "Copiati {} elementi su {}, saltati {}.";
+        COPY_FILES_SKIPPED = "Copied, except for the files that were skipped.", "Copiato, tranne i file saltati.";
+        COPY_STOPPED = "Stopped: {} of {} items were copied.", "Interrotto: copiati {} elementi su {}.";
+        COPY_STOPPED_INSIDE = "Stopped: some files may not have been copied.", "Interrotto: alcuni file potrebbero non essere stati copiati.";
+        COPY_FAILED = "{} of {} items were copied. Windows could not copy everything: {}", "Copiati {} elementi su {}. Windows non ha potuto copiare tutto: {}";
+        COPY_FAILED_INSIDE = "Not all files were copied. Windows could not do it: {}", "Non tutti i file sono stati copiati. Windows non ha potuto farlo: {}";
+        MOVE_SKIPPED = "{} of {} items moved, {} skipped.", "Spostati {} elementi su {}, saltati {}.";
+        MOVE_FILES_SKIPPED = "Moved, except for the files that were skipped.", "Spostato, tranne i file saltati.";
+        MOVE_STOPPED = "Stopped: {} of {} items were moved.", "Interrotto: spostati {} elementi su {}.";
+        MOVE_STOPPED_INSIDE = "Stopped: some files may not have been moved.", "Interrotto: alcuni file potrebbero non essere stati spostati.";
+        MOVE_FAILED = "{} of {} items were moved. Windows could not move everything: {}", "Spostati {} elementi su {}. Windows non ha potuto spostare tutto: {}";
+        MOVE_FAILED_INSIDE = "Not all files were moved. Windows could not do it: {}", "Non tutti i file sono stati spostati. Windows non ha potuto farlo: {}";
+        DELETE_SKIPPED = "{} of {} items deleted, {} skipped.", "Eliminati {} elementi su {}, saltati {}.";
+        DELETE_FILES_SKIPPED = "Deleted, except for the files that were skipped.", "Eliminato, tranne i file saltati.";
+        DELETE_STOPPED = "Stopped: {} of {} items were deleted.", "Interrotto: eliminati {} elementi su {}.";
+        DELETE_STOPPED_INSIDE = "Stopped: some files may not have been deleted.", "Interrotto: alcuni file potrebbero non essere stati eliminati.";
+        DELETE_FAILED = "{} of {} items were deleted. Windows could not delete everything: {}", "Eliminati {} elementi su {}. Windows non ha potuto eliminare tutto: {}";
+        DELETE_FAILED_INSIDE = "Not all files were deleted. Windows could not do it: {}", "Non tutti i file sono stati eliminati. Windows non ha potuto farlo: {}";
+    }
+}
+
+/// The window for the settings.
+pub mod settings {
+    use super::Text;
+    words! {
+        LOOK = "Look", "Aspetto";
+        FILES = "Files", "File";
+        ORDER = "Order and view", "Ordine e vista";
+        START = "Start and Home", "Avvio e Home";
+        MOUSE = "Mouse and preview", "Mouse e anteprima";
+        ORDER_INTRO = "This applies to every folder. A folder where you change the order or the view keeps its own.",
+            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine o la vista mantiene i propri.";
+        THEME = "Theme", "Tema";
+        THEME_WHY = "“Same as Windows” changes between dark and light together with Windows.",
+            "“Come Windows” passa da scuro a chiaro insieme a Windows.";
+        DARK = "Dark", "Scuro";
+        LIGHT = "Light", "Chiaro";
+        FROSTED_LIGHT = "Frosted light", "Satinato chiaro";
+        FROSTED_DARK = "Frosted dark", "Satinato scuro";
+        ACCENT = "Accent colour", "Colore principale";
+        ACCENT_WHY = "The first one is the colour set in Windows.", "Il primo è il colore impostato in Windows.";
+        TEXT = "Text size", "Dimensione del testo";
+        SMALL = "Small", "Piccolo";
+        NORMAL = "Normal", "Normale";
+        MEDIUM = "Medium", "Medio";
+        LARGE = "Large", "Grande";
+        LARGER = "Larger", "Più grande";
+        VERY_LARGE = "Very large", "Molto grande";
+        LARGEST = "Largest", "Massimo";
+        MOVEMENT = "Movement", "Movimento";
+        MOVEMENT_WHY = "When you change tabs, go into a folder or open the preview.", "Quando cambi scheda, entri in una cartella o apri l’anteprima.";
+        MOVEMENT_OFF = "Animations are turned off in Windows, so nothing moves here either.",
+            "In Windows le animazioni sono disattivate, quindi anche qui non si muove niente.";
+        LANGUAGE = "Language", "Lingua";
+        LANGUAGE_WHY = "“Same as Windows” is English where there is no translation.", "“Come Windows” è l’inglese dove manca una traduzione.";
+        LINES_OF_NAMES = "Lines for a file name in the grid", "Righe per il nome di un file nella griglia";
+        LINES_WHY = "A selected file always shows its whole name.", "Un file selezionato mostra sempre il nome intero.";
+        PICTURES = "Picture size in the grid", "Dimensione delle immagini nella griglia";
+        PICTURES_WHY = "Also with Ctrl and the wheel, and at the bottom right of the window.", "Anche con Ctrl e la rotellina, e in basso a destra nella finestra.";
+        NO_OWN = "None at the moment.", "Al momento nessuna.";
+        ONE_OWN = "1 place keeps its own.", "1 posizione mantiene i propri.";
+        OWN = "{} places keep their own.", "{} posizioni mantengono i propri.";
+        SHOW_AS = "Show files as", "Mostra i file come";
+        ORDER_BY = "Order by", "Ordina per";
+        DIRECTION = "Direction", "Direzione";
+        DIRECTION_WHY = "A to Z also means small to large and old to new.", "Dalla A alla Z vale anche dal piccolo al grande e dal vecchio al nuovo.";
+        UPWARDS = "A to Z", "A – Z";
+        DOWNWARDS = "Z to A", "Z – A";
+        FOLDERS_AND_FILES = "Folders and files", "Cartelle e file";
+        RESET_WHAT = "Folders with their own order or view", "Cartelle con ordine o vista propri";
+        RESET = "Reset all", "Reimposta tutte";
+        AT_START = "When the program starts", "All’avvio del programma";
+        OPEN_HOME = "Open Home", "Apri Home";
+        OPEN_TABS = "Open the tabs from last time", "Apri le schede dell’ultima volta";
+        RECENT = "Recent files on Home", "File recenti nella Home";
+        RECENT_WHY = "The files you opened last, from the list that Windows keeps.", "Gli ultimi file aperti, dall’elenco tenuto da Windows.";
+        /// OPEN: the exact name of the switch in an Italian Windows is not known yet. Until then only the page is named.
+        RECENT_OFF = "Windows keeps no list of them on this PC. You can turn that on in the settings of Windows: Personalisation, Start, “Show recommended files in Start, recent files in File Explorer and items in Jump Lists”.",
+            "Su questo PC Windows non tiene un elenco. Puoi attivarlo nelle impostazioni di Windows, in Personalizzazione, Start.";
+        RECENT_FORBIDDEN = "Windows keeps no list of them on this PC, because a policy forbids it.",
+            "Su questo PC Windows non tiene un elenco, perché un criterio lo vieta.";
+        WHEEL_CLICK = "Distance of one wheel click", "Distanza di uno scatto della rotellina";
+        WHEEL_WHY = "The touchpad is not affected.", "Il touchpad non cambia.";
+        SHORT = "Short", "Breve";
+        LONG = "Long", "Lunga";
+        PREVIEW_BESIDE = "Preview at the side", "Anteprima a lato";
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn all() -> Vec<Text> {
+        [
+            common::ALL,
+            keys::ALL,
+            controls::ALL,
+            preview::ALL,
+            pane::ALL,
+            view::ALL,
+            files::ALL,
+            works::ALL,
+            dragging::ALL,
+            names::ALL,
+            outcome::ALL,
+            settings::ALL,
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn translations_have_the_same_gaps() {
+        for text in all() {
+            let gaps = |s: &str| (s.matches("{}").count(), s.matches("%1").count());
+            assert_eq!(gaps(text.en), gaps(text.it), "{text:?}");
+            assert!(!text.it.trim().is_empty());
+            // A name inside curly brackets would be shown as it is.
+            assert!(!text.en.replace("{}", "").contains(['{', '}']), "{text:?}");
+            assert!(
+                !text.it.replace("{}", "").contains(['{', '}', '\'']),
+                "{text:?}"
+            );
+            // A sentence is one in both.
+            let end = |s: &str| s.ends_with(['.', '?']);
+            assert_eq!(end(text.en), end(text.it), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_may_look_like_a_gap() {
+        let text = pane::NOTHING_IN.fill(&[&"{}", &"x"]);
+        assert_eq!(text, "Nothing in {} is called “x”");
+    }
+
+    #[test]
+    fn names_are_understood_in_both_languages() {
+        for typed in ["this pc", "Questo PC"] {
+            assert!(is(common::THIS_PC, typed));
+        }
+        assert!(!is(common::HOME, "casa"));
+    }
+}

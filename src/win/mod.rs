@@ -73,6 +73,7 @@ use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
 use file_explorer::view::Move;
 use file_explorer::walk::End;
 use file_explorer::wheel;
+use file_explorer::words;
 use folder::{Loaded, Results};
 use icons::{Icon, Loader, Picture};
 use pane::{Change, Pane};
@@ -122,7 +123,6 @@ const TIDY_AFTER: u32 = 1000;
 const OLD_EVERY: u32 = 20_000;
 /// The highlight under the mouse comes back this long after the last scrolling, in milliseconds.
 const STILL_AFTER: u32 = 200;
-const FOLDER_GONE: &str = "“{}” is no longer there. This is the nearest folder above it.";
 /// In mouse messages: the Ctrl key is held.
 const MK_CONTROL: usize = 0x8;
 /// Folders that open faster than this never show "Loading", which would only flicker.
@@ -552,7 +552,7 @@ pub fn run() {
     let start = start.and_then(|p| std::path::absolute(p).ok());
     let start = start.map(Location::Folder);
     if let Err(e) = start_window(start, options) {
-        let text = HSTRING::from(format!("The window could not be opened.\n\n{e}"));
+        let text = HSTRING::from(words::pane::NO_WINDOW.with(e));
         unsafe { MessageBoxW(None, &text, w!("File explorer"), MB_ICONERROR) };
     }
 }
@@ -610,6 +610,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             let how = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
             let _ = SetWindowPos(hwnd, None, 0, 0, w, h, how);
         }
+        words::speak(look::language(session.choices.speaks));
         look::set_frame(
             hwnd,
             look::read()
@@ -2048,7 +2049,7 @@ impl App {
             .leave(Visit::new(Location::Folder(above)), went);
         pane.arrived();
         self.load(p);
-        self.notify(FOLDER_GONE.replacen("{}", &name, 1));
+        self.notify(words::pane::FOLDER_GONE.with(name));
     }
 
     /// The Home page shows what the sidebar knows, and This PC the names of the drives.
@@ -2196,7 +2197,7 @@ impl App {
         if kind.pinned()
             && let Some(letter) = place.drive().filter(|d| !shell::drive_exists(*d))
         {
-            let text = format!("Drive {letter}: is not connected.");
+            let text = words::controls::NOT_CONNECTED.with(letter);
             return self.show_near_selection(&text);
         }
         if kind.is_file() {
@@ -4086,11 +4087,9 @@ fn tip_delay() -> u32 {
 fn explain(e: &std::io::Error) -> String {
     const NOT_READY: i32 = 21;
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => {
-            "You don't have permission to open this folder.".into()
-        }
-        std::io::ErrorKind::NotFound => "This folder doesn't exist.".into(),
-        _ if e.raw_os_error() == Some(NOT_READY) => "This drive is empty or not ready.".into(),
-        _ => format!("This folder can't be opened: {e}"),
+        std::io::ErrorKind::PermissionDenied => words::pane::TIP_DENIED.now().into(),
+        std::io::ErrorKind::NotFound => words::pane::TIP_GONE.now().into(),
+        _ if e.raw_os_error() == Some(NOT_READY) => words::pane::TIP_NOT_READY.now().into(),
+        _ => words::pane::TIP_FAILED.with(e),
     }
 }

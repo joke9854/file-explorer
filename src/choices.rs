@@ -1,5 +1,6 @@
 //! What the person chose in the settings, and the folders that have an order or a view of their own.
 
+use crate::words::Language;
 use std::collections::HashMap;
 use std::fmt::Write;
 
@@ -28,6 +29,15 @@ pub enum Accent {
     Green,
     Pink,
     Violet,
+}
+
+/// The language of all texts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Speaks {
+    /// The one of Windows, or English if there is no translation.
+    #[default]
+    Windows,
+    Only(Language),
 }
 
 /// How far one click of the wheel goes.
@@ -82,6 +92,7 @@ pub struct Choices {
     pub wheel: Wheel,
     /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
     pub movement: bool,
+    pub speaks: Speaks,
 }
 
 impl Default for Choices {
@@ -96,6 +107,7 @@ impl Default for Choices {
             recent: false,
             wheel: Wheel::default(),
             movement: true,
+            speaks: Speaks::Windows,
         }
     }
 }
@@ -126,6 +138,11 @@ const WHEELS: [(Wheel, &str); 4] = [
     (Wheel::Normal, "normal"),
     (Wheel::Long, "long"),
     (Wheel::Windows, "windows"),
+];
+const SPEAKS: [(Speaks, &str); 3] = [
+    (Speaks::Windows, "windows"),
+    (Speaks::Only(Language::English), "en"),
+    (Speaks::Only(Language::Italian), "it"),
 ];
 const DIRS: [(Dirs, &str); 3] = [
     (Dirs::First, "first"),
@@ -170,7 +187,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -183,6 +200,7 @@ impl Choices {
             yes(self.recent),
             word(&WHEELS, &self.wheel),
             yes(self.movement),
+            word(&SPEAKS, &self.speaks),
         );
     }
 
@@ -213,6 +231,7 @@ impl Choices {
             }
             "recent" => self.recent = rest == "yes",
             "wheel" => self.wheel = meant(&WHEELS, rest).unwrap_or(self.wheel),
+            "language" => self.speaks = meant(&SPEAKS, rest).unwrap_or(self.speaks),
             "movement" => self.movement = rest != "no",
             _ => {}
         }
@@ -496,6 +515,10 @@ mod tests {
             }
             assert_eq!(&back, c);
         };
+        for (speaks, _) in SPEAKS {
+            c.speaks = speaks;
+            check(&c);
+        }
         check(&c);
         for theme in THEMES {
             c.theme = theme.0;
@@ -543,7 +566,7 @@ mod tests {
     fn nonsense_changes_nothing() {
         let mut c = Choices::default();
         for what in [
-            "theme", "accent", "text", "lines", "pictures", "look", "wheel",
+            "theme", "accent", "text", "lines", "pictures", "look", "wheel", "language",
         ] {
             for rest in ["", " ", "x", "-1", "NaN", "inf", "4", "a b c d"] {
                 if (what, rest) != ("text", "4") && (what, rest) != ("pictures", "4") {

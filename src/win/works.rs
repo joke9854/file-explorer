@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{HSTRING, w};
+use windows::core::HSTRING;
 
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
@@ -19,6 +19,7 @@ use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
 use file_explorer::marks::Marks;
 use file_explorer::turns::{Next, Turns};
+use file_explorer::words;
 use std::sync::mpsc::{Sender, channel};
 
 /// How long a message stays, in milliseconds.
@@ -28,34 +29,8 @@ const EXPECTED: Duration = Duration::from_secs(4);
 /// Enter opens at most this many files at once.
 const MOST_OPENED: usize = 15;
 
-const UNDO: &str = "Undo";
-const UNDONE: &str = "Undone.";
-const DONE_AGAIN: &str = "Done again.";
-const HOME_ITEMS: &str = "The Home page only shows where things are. Ctrl+D takes off a favourite.";
-const DRIVE_ITEMS: &str = "Drives cannot be changed here.";
-const NOT_HERE: &str = "This only works in a folder.";
-const ONE_NAME: &str = "Only one item at a time can be renamed.";
-const TOO_MANY: &str = "At most 15 files can be opened at once.";
-const NOTHING_TO_UNDO: &str = "There is nothing to undo.";
-const NOTHING_TO_REDO: &str = "There is nothing to do again.";
-const CHANGED: &str =
-    "What this was for has changed in that moment, so nothing was done. Please try again.";
-const WAIT: &str = "Something is still being done. This works when that is finished.";
-const WAITS_ONE: &str = "This starts when the operation before it is finished. Esc cancels it.";
-const WAITS_MANY: &str =
-    "Several operations wait until those before them are finished. Esc cancels the last one.";
-const CANCELLED: &str = "The operation that was waiting is cancelled. It has changed nothing.";
-const AGAIN_UNDO: &str = "Press Ctrl+Z to try again.";
-const AGAIN_REDO: &str = "Press Ctrl+Y to try again.";
-const GIVEN_UP_UNDO: &str =
-    "It did not work three times, so the next Ctrl+Z is for the step before it.";
-const GIVEN_UP_REDO: &str =
-    "It did not work three times, so the next Ctrl+Y is for the step after it.";
 /// A step that cannot be undone must not keep the person from undoing older ones.
 const MOST_TRIES: u32 = 3;
-const CLOSES_LATER: &str =
-    "Files are still being changed. The window closes when that is finished.";
-const SHUTDOWN: &str = "Files are still being copied, moved or deleted.";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Way {
@@ -144,8 +119,8 @@ impl Works {
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref().or(match self.turns.waiting() {
             0 => None,
-            1 => Some(WAITS_ONE),
-            _ => Some(WAITS_MANY),
+            1 => Some(words::works::WAITS_ONE.now()),
+            _ => Some(words::works::WAITS_MANY.now()),
         })
     }
 
@@ -176,14 +151,22 @@ impl Works {
             return None;
         }
         if failed >= MOST_TRIES {
-            return Some(if redo { GIVEN_UP_REDO } else { GIVEN_UP_UNDO });
+            return Some(if redo {
+                words::works::GIVEN_UP_REDO.now()
+            } else {
+                words::works::GIVEN_UP_UNDO.now()
+            });
         }
         let steps = if redo { &mut self.redo } else { &mut self.undo };
         let items = step.len();
         // What was done meanwhile comes first.
         let later = |b: &Back| !redo && b.of > of;
         steps.put_back(Back { of, step, failed }, items, later);
-        (!declined).then_some(if redo { AGAIN_REDO } else { AGAIN_UNDO })
+        (!declined).then_some(if redo {
+            words::works::AGAIN_REDO.now()
+        } else {
+            words::works::AGAIN_UNDO.now()
+        })
     }
 
     /// The items of this task will not be selected when it is done.
@@ -211,10 +194,12 @@ impl App {
     /// would be for that one and no other.
     pub fn notice_button(&self) -> Option<(&'static str, u64)> {
         if self.works.owns.is_some() {
-            return Some((UNDO, OWNS));
+            return Some((words::common::UNDO.now(), OWNS));
         }
         let about = self.works.about.filter(|_| self.works.notice.is_some())?;
-        self.next_undo().is(about).then_some((UNDO, about))
+        self.next_undo()
+            .is(about)
+            .then_some((words::common::UNDO.now(), about))
     }
 
     /// Undoes this operation, or nothing.
@@ -234,7 +219,7 @@ impl App {
 
     /// A click was for something that is no longer what the person saw.
     pub fn has_changed(&mut self) {
-        self.notify(CHANGED);
+        self.notify(words::works::CHANGED.now());
     }
 
     pub fn notify(&mut self, text: impl Into<String>) {
@@ -268,7 +253,7 @@ impl App {
             return true;
         }
         self.works.closing = true;
-        self.notify(CLOSES_LATER);
+        self.notify(words::works::CLOSES_LATER.now());
         false
     }
 
@@ -276,7 +261,9 @@ impl App {
     pub fn may_shut_down(&self) -> bool {
         let idle = self.works.running.is_empty();
         if !idle {
-            let _ = unsafe { ShutdownBlockReasonCreate(self.hwnd, &HSTRING::from(SHUTDOWN)) };
+            let _ = unsafe {
+                ShutdownBlockReasonCreate(self.hwnd, &HSTRING::from(words::works::SHUTDOWN.now()))
+            };
         }
         idle
     }
@@ -304,7 +291,7 @@ impl App {
                 Some(folder.clone())
             }
             _ => {
-                self.notify(NOT_HERE);
+                self.notify(words::works::NOT_HERE.now());
                 None
             }
         }
@@ -320,8 +307,8 @@ impl App {
     pub fn may_change(&mut self, here: &Location) -> bool {
         let why = match here {
             Location::Folder(_) => return true,
-            Location::Home => HOME_ITEMS,
-            Location::Drives => DRIVE_ITEMS,
+            Location::Home => words::works::HOME_ITEMS.now(),
+            Location::Drives => words::works::DRIVE_ITEMS.now(),
         };
         self.notify(why);
         false
@@ -389,29 +376,29 @@ impl App {
         let works = &mut self.works;
         if again {
             if !works.running.is_empty() {
-                return self.notify(WAIT);
+                return self.notify(words::works::WAIT.now());
             }
             match works.redo.pop() {
                 Some(back) => {
                     let id = self.start_as(Task::Back(back.step), Way::Redo);
                     self.works.goes_back(id, back.of, back.failed);
                 }
-                None => self.notify(NOTHING_TO_REDO),
+                None => self.notify(words::works::NOTHING_TO_REDO.now()),
             }
             return;
         }
         // Files that still wait to be pasted.
         if self.cancel_pasting() {
-            return self.notify(CANCELLED);
+            return self.notify(words::works::CANCELLED.now());
         }
         let works = &mut self.works;
         // What comes after undoing something is not known before that is done.
         if works.running.iter().any(|r| r.way != Way::New) {
-            return self.notify(WAIT);
+            return self.notify(words::works::WAIT.now());
         }
         let latest = works.running.last().map(|r| r.id);
         let Some(id) = self.next_undo().id() else {
-            return self.notify(NOTHING_TO_UNDO);
+            return self.notify(words::works::NOTHING_TO_UNDO.now());
         };
         let works = &mut self.works;
         if works.turns.waits(id) {
@@ -419,7 +406,7 @@ impl App {
             self.cancel_waiting();
         } else if latest == Some(id) && !works.turns.busy() {
             // A new name or folder, which takes only a moment.
-            self.notify(WAIT);
+            self.notify(words::works::WAIT.now());
         } else {
             let own = self.enter(Way::Undo, false);
             self.add(own, true, Start::Undo(id));
@@ -429,7 +416,7 @@ impl App {
     /// Takes back the last operation that has not begun yet. Returns whether there was one.
     pub fn cancel_waiting(&mut self) -> bool {
         if self.cancel_pasting() {
-            self.notify(CANCELLED);
+            self.notify(words::works::CANCELLED.now());
             return true;
         }
         // Its worker ends when it learns that nobody will tell it to go on.
@@ -437,7 +424,7 @@ impl App {
             return false;
         };
         self.works.running.retain(|r| r.id != id);
-        self.notify(CANCELLED);
+        self.notify(words::works::CANCELLED.now());
         true
     }
 
@@ -519,7 +506,7 @@ impl App {
                     self.begin(id, start);
                 }
                 // It has changed nothing after all.
-                None => self.done(id, Done::nothing(NOTHING_TO_UNDO)),
+                None => self.done(id, Done::nothing(words::works::NOTHING_TO_UNDO.now())),
             },
         }
     }
@@ -572,8 +559,8 @@ impl App {
         if let Some((step, items)) = done.undo {
             told = match running.way {
                 Way::New => step.tells(items),
-                Way::Undo => Some(UNDONE.into()),
-                Way::Redo => Some(DONE_AGAIN.into()),
+                Way::Undo => Some(words::works::UNDONE.now().into()),
+                Way::Redo => Some(words::works::DONE_AGAIN.now().into()),
             };
             let back = Back {
                 of: id,
@@ -774,7 +761,7 @@ impl App {
         let generation = pane.generation;
         let files: Vec<Item> = self.chosen();
         if files.len() > MOST_OPENED {
-            self.notify(TOO_MANY);
+            self.notify(words::works::TOO_MANY.now());
             return true;
         }
         let (folders, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|i| i.folder);
@@ -790,13 +777,14 @@ impl App {
     }
 
     pub fn only_one_name(&mut self) {
-        self.notify(ONE_NAME);
+        self.notify(words::works::ONE_NAME.now());
     }
 }
 
 /// Only a clear yes counts: Enter and Esc mean no. Windows ignores Esc in boxes with "Yes" and "No".
 fn ask(owner: HWND, question: &str) -> bool {
+    let title = HSTRING::from(words::files::DESTROY.now());
     let text = HSTRING::from(question);
     let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
-    unsafe { MessageBoxW(Some(owner), &text, w!("Delete permanently"), look) == IDOK }
+    unsafe { MessageBoxW(Some(owner), &text, &title, look) == IDOK }
 }

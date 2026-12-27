@@ -411,7 +411,7 @@ fn make(
                 0,
                 how,
                 PASTE as usize,
-                &HSTRING::from(super::PASTE),
+                &HSTRING::from(file_explorer::words::common::PASTE.now()),
             );
             let _ = InsertMenuW(menu.popup, 1, MF_BYPOSITION | MF_SEPARATOR, 0, None);
         }

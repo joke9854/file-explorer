@@ -54,6 +54,7 @@ pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
 use file_explorer::moves::{Files, Moves, Pose};
+use file_explorer::words::{self, Text};
 pub use preview::{InPreview, PreviewScene};
 pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
@@ -247,7 +248,7 @@ pub struct PaneScene<'a> {
     /// Whether the keys were used last, so that the item they are at gets a line around it.
     pub keys: bool,
     /// What is said about a search, and what its button does.
-    pub note: Option<(String, Option<&'static str>)>,
+    pub note: Option<(String, Option<Text>)>,
 }
 
 /// What is said in place of files.
@@ -259,7 +260,7 @@ pub enum State {
         icon: u16,
         title: String,
         text: String,
-        button: Option<&'static str>,
+        button: Option<Text>,
     },
 }
 
@@ -2462,9 +2463,9 @@ impl Renderer {
     }
 
     /// The width of the button in what is said about a search.
-    pub fn note_button(&self, text: Option<&str>) -> f32 {
+    pub fn note_button(&self, text: Option<Text>) -> f32 {
         text.map_or(0.0, |s| {
-            (self.text_width_in(s, &self.fonts.cells) + 20.0).ceil()
+            (self.text_width_in(s.now(), &self.fonts.cells) + 20.0).ceil()
         })
     }
 
@@ -2496,7 +2497,7 @@ impl Renderer {
                 ..place
             };
             let rgb = if hot { t.on_hover } else { t.text };
-            self.text(words, &self.fonts.cells, r, rgb);
+            self.text(words.now(), &self.fonts.cells, r, rgb);
         }
     }
 
@@ -2545,7 +2546,7 @@ impl Renderer {
         self.layout(&below, self.snap(middle - w / 2.0), y, t.dim);
         y += m.height + 16.0;
         if let Some(words) = button {
-            let w = (self.text_width(words) + 28.0).ceil();
+            let w = (self.text_width(words.now()) + 28.0).ceil();
             let r = Rect {
                 x: self.snap(middle - w / 2.0),
                 y: self.snap(y),
@@ -2553,7 +2554,7 @@ impl Renderer {
                 h: BUTTON,
             };
             let hot = pane.hover == Some(On::StateButton);
-            self.word_button(words, r, hot, true);
+            self.word_button(words.now(), r, hot, true);
             self.state_buttons[p] = Some(r);
         }
         Ok(())
@@ -2692,9 +2693,17 @@ impl Renderer {
             let groups = view.items.groups();
             let pinned = groups[0] < groups[1];
             for (mut r, words, shown) in [
-                (places, chrome::PLACES, groups[0] > 0),
-                (favourites, chrome::FAVOURITES, pinned || view.grid.hint),
-                (recent, chrome::RECENT, groups[1] < view.items.len()),
+                (places, words::controls::PLACES.now(), groups[0] > 0),
+                (
+                    favourites,
+                    words::controls::FAVOURITES.now(),
+                    pinned || view.grid.hint,
+                ),
+                (
+                    recent,
+                    words::controls::RECENT.now(),
+                    groups[1] < view.items.len(),
+                ),
             ] {
                 r.x += area.x;
                 r.y += area.y;
@@ -2750,7 +2759,12 @@ impl Renderer {
             let mut r = view.grid.hint_place(scroll);
             r.x += area.x;
             r.y += area.y;
-            self.text(NO_FAVOURITES, &self.fonts.hint, r, t.dim);
+            self.text(
+                words::controls::NO_FAVOURITES.now(),
+                &self.fonts.hint,
+                r,
+                t.dim,
+            );
         }
         if !view.grid.list && !view.grid.cards {
             self.missing.0 += self.missing.1 - missing;
@@ -3133,7 +3147,6 @@ fn fonts(write: &IDWriteFactory) -> (PCWSTR, PCWSTR) {
 fn card_line() -> f32 {
     grid::line_height() + 1.0
 }
-const NO_FAVOURITES: &str = "No favourites yet. To add one, rest the mouse on a file or folder and click its star, or press Ctrl+D.";
 
 fn star_points() -> impl Iterator<Item = (f32, f32)> {
     const SIZE: f32 = 6.5;
@@ -3219,11 +3232,11 @@ fn is_shortcut(name: &[u16]) -> bool {
 
 pub fn title(column: Column) -> &'static str {
     match column {
-        Column::Name => "Name",
-        Column::Folder => "Folder",
-        Column::Date => "Changed",
-        Column::Type => "Type",
-        Column::Size => "Size",
+        Column::Name => words::common::NAME.now(),
+        Column::Folder => words::common::FOLDER.now(),
+        Column::Date => words::common::CHANGED.now(),
+        Column::Type => words::common::TYPE.now(),
+        Column::Size => words::common::SIZE.now(),
     }
 }
 

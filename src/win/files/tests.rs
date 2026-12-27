@@ -14,6 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
 
 use super::*;
+use file_explorer::words;
 
 /// Windows' questions are answered from outside, which only works for one test at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -521,7 +522,7 @@ fn nothing_is_replaced_without_an_answer() {
         Task::Rename(item, "B.txt".encode_utf16().collect()),
         &quiet(),
     );
-    assert_eq!(done.message.as_deref(), Some(guard::NAME_TAKEN));
+    assert_eq!(done.message.as_deref(), Some(words::names::TAKEN.now()));
     assert_eq!(fs::read_to_string(room.path("in/b.txt")).unwrap(), "other");
 }
 
@@ -953,7 +954,7 @@ fn undoing_a_new_folder_without_a_bin_asks() {
             .0
     };
     let (done, _) = run_closing(Task::Back(new()), &answering(false, &asked));
-    assert!(done.declined && room.names("in") == [NEW_FOLDER]);
+    assert!(done.declined && room.names("in") == [words::common::NEW_FOLDER.now()]);
     let (done, seen) = run_closing(Task::Back(done.left.unwrap()), &answering(true, &asked));
     good(&done);
     assert!(room.names("in").is_empty() && seen.is_empty());

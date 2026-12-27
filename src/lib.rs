@@ -41,3 +41,4 @@ pub mod typing;
 pub mod view;
 pub mod walk;
 pub mod wheel;
+pub mod words;

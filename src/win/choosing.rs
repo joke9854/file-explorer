@@ -1,13 +1,11 @@
 //! What was chosen in the settings, and what a folder has of its own, applied to what is on screen.
 
-use super::{App, look};
+use super::{App, look, shell};
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
 use file_explorer::grid;
 use file_explorer::listing::{Column, Dirs, Location};
 use file_explorer::theme::Theme;
-
-const ALL_FOLLOW: &str = "All folders follow the settings again.";
-const FOLLOWS: &str = "Order and view follow the settings again.";
+use file_explorer::words;
 
 impl App {
     /// How a folder looks.
@@ -32,9 +30,30 @@ impl App {
         if self.choices == before {
             return;
         }
+        if self.choices.speaks != before.speaks {
+            self.new_language();
+        }
         self.new_text_size();
         self.new_theme();
         self.follow_choices();
+    }
+
+    /// Everything that was made with words in it is made again.
+    fn new_language(&mut self) {
+        let language = look::language(self.choices.speaks);
+        if language == words::language() {
+            return;
+        }
+        words::speak(language);
+        self.stop_asking();
+        self.close_menu();
+        shell::forget_types();
+        if let Some(r) = &mut self.renderer {
+            r.new_text_size();
+        }
+        self.settings_words();
+        // The names of places are in what was read.
+        self.refresh_where(|_| true);
     }
 
     /// The colours for what Windows is set to and what was chosen here.
@@ -96,7 +115,7 @@ impl App {
     pub fn reset_owns(&mut self) {
         let before = std::mem::take(&mut self.owns);
         self.follow_choices();
-        self.notify_owns(ALL_FOLLOW, before);
+        self.notify_owns(words::view::ALL_FOLLOW.now(), before);
     }
 
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.
@@ -148,7 +167,7 @@ impl App {
         let before = self.owns.clone();
         if self.owns.give_up(self.tabs.now.pane().here()) {
             self.follow_choices();
-            self.notify_owns(FOLLOWS, before);
+            self.notify_owns(words::view::FOLLOWS.now(), before);
         }
     }
 }

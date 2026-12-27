@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use super::{News, Post};
+use file_explorer::words;
 use file_explorer::{format, listing};
 
 /// Then it is counted again.
@@ -37,9 +38,9 @@ impl Counts {
             });
         }
         match known?.1? {
-            1 => Some("1 item".into()),
-            n if n >= MOST => Some(MANY.into()),
-            n => Some(format!("{} items", format::grouped(n))),
+            1 => Some(words::common::ONE_ITEM.now().into()),
+            n if n >= MOST => Some(words::common::MANY_ITEMS.now().into()),
+            n => Some(words::common::ITEMS.with(format::grouped(n))),
         }
     }
 
@@ -80,5 +81,3 @@ fn count(path: &Path, hidden: bool, stop: &AtomicBool) -> Option<usize> {
     }
     Some(n)
 }
-
-const MANY: &str = "more than 100,000 items";

@@ -1,6 +1,7 @@
 //! The places at the left: usual folders and drives. The Home page shows most of the folders, and
 //! the favourites below them; folders among those are here too.
 
+use crate::words::common as words;
 use std::path::PathBuf;
 
 use crate::favourites::Favourite;
@@ -38,7 +39,7 @@ impl Drive {
 
     pub fn free(&self) -> String {
         match self.space {
-            Some((free, _)) => format!("{} free", crate::format::bytes(free)),
+            Some((free, _)) => words::FREE.with(crate::format::bytes(free)),
             None => String::new(),
         }
     }
@@ -47,7 +48,7 @@ impl Drive {
     pub fn free_of(&self) -> String {
         use crate::format::bytes;
         match self.space {
-            Some((free, total)) => format!("{} free of {}", bytes(free), bytes(total)),
+            Some((free, total)) => words::FREE_OF.fill(&[&bytes(free), &bytes(total)]),
             None => String::new(),
         }
     }
@@ -193,7 +194,7 @@ impl Sidebar {
             list.push(&wide(place.path.as_os_str()), Facts::new(Kind::Place));
         }
         if alone {
-            let name: Vec<u16> = crate::path::DRIVES.encode_utf16().collect();
+            let name: Vec<u16> = words::THIS_PC.now().encode_utf16().collect();
             list.push(&name, Facts::new(Kind::Computer));
         }
         for f in &self.favourites {

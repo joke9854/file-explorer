@@ -3,15 +3,16 @@
 use std::path::{Path, PathBuf};
 
 use crate::listing::{Location, os_string, wide};
-
-pub const HOME: &str = "Home";
-pub const DRIVES: &str = "This PC";
+use crate::words::{
+    self,
+    common::{HOME, THIS_PC},
+};
 
 /// The short name of a place.
 pub fn label(place: &Location) -> String {
     match place {
-        Location::Home => HOME.into(),
-        Location::Drives => DRIVES.into(),
+        Location::Home => HOME.now().into(),
+        Location::Drives => THIS_PC.now().into(),
         Location::Folder(p) => p
             .file_name()
             .unwrap_or(p.as_os_str())
@@ -25,8 +26,8 @@ pub fn label(place: &Location) -> String {
 /// All of a place's path.
 pub fn full(place: &Location) -> Vec<u16> {
     match place {
-        Location::Home => HOME.encode_utf16().collect(),
-        Location::Drives => DRIVES.encode_utf16().collect(),
+        Location::Home => HOME.now().encode_utf16().collect(),
+        Location::Drives => THIS_PC.now().encode_utf16().collect(),
         Location::Folder(p) => wide(p.as_os_str()),
     }
 }
@@ -59,7 +60,7 @@ pub fn first_part(widths: &[f32], room: f32) -> usize {
 pub fn is_home(text: &[u16]) -> bool {
     String::from_utf16_lossy(text)
         .trim()
-        .eq_ignore_ascii_case(HOME)
+        .eq_ignore_ascii_case(HOME.now())
 }
 
 /// What someone typed or pasted. `None` if there is nothing in it.
@@ -71,10 +72,10 @@ pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
     if text.is_empty() {
         return None;
     }
-    if text.eq_ignore_ascii_case(DRIVES) {
+    if words::is(THIS_PC, text) {
         return Some(Location::Drives);
     }
-    if text.eq_ignore_ascii_case(HOME) && !matches!(here, Location::Folder(_)) {
+    if words::is(HOME, text) && !matches!(here, Location::Folder(_)) {
         return Some(Location::Home);
     }
     let text = match text.get(..8) {

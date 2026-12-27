@@ -5,6 +5,7 @@ use file_explorer::bar::{self, Act, Menu, Row, Tool};
 use file_explorer::frame::rect;
 use file_explorer::lift::{self, Lift};
 use file_explorer::sidebar::{DriveKind, TITLE_ABOVE};
+use file_explorer::words;
 
 /// Pictures from the font for icons that comes with Windows.
 pub mod glyph {
@@ -751,7 +752,12 @@ impl Renderer {
         };
         if let Some(mut r) = scene.sidebar.favourites_title(area.w) {
             r.y += area.y;
-            self.text(FAVOURITES, &self.fonts.cells, heading(r), t.dim);
+            self.text(
+                words::controls::FAVOURITES.now(),
+                &self.fonts.cells,
+                heading(r),
+                t.dim,
+            );
         }
         for (spot, mut r) in scene.sidebar.spots(area.w) {
             r.y += area.y;
@@ -802,7 +808,7 @@ impl Renderer {
             match spot {
                 Spot::Home => {
                     self.glyph(glyph::HOME, Size::Usual, (icon, y), place_rgb);
-                    self.text(file_explorer::path::HOME, &self.fonts.bar, text, rgb);
+                    self.text(words::common::HOME.now(), &self.fonts.bar, text, rgb);
                 }
                 Spot::Place(i) => {
                     let place = &bar.places[i];
@@ -818,7 +824,7 @@ impl Renderer {
                 }
                 Spot::Drives => {
                     let rgb = if here || rgb != t.text { rgb } else { t.dim };
-                    let words = file_explorer::path::DRIVES;
+                    let words = words::common::THIS_PC.now();
                     self.text(words, &self.fonts.cells, heading(r), rgb);
                 }
                 Spot::Drive(i) => {
@@ -1208,15 +1214,10 @@ impl Renderer {
 
 fn tool_word(tool: Tool, sort: &str) -> &str {
     match tool {
-        Tool::New => "New",
+        Tool::New => words::controls::NEW.now(),
         Tool::Sort => sort,
-        Tool::Dual => "Two panes",
-        Tool::Preview => "Preview",
+        Tool::Dual => words::common::TWO_PANES.now(),
+        Tool::Preview => words::common::PREVIEW.now(),
         _ => "",
     }
 }
-
-/// The titles of the two groups on Home, of which the second is in the sidebar too.
-pub(super) const PLACES: &str = "Places";
-pub(super) const FAVOURITES: &str = "Favourites";
-pub(super) const RECENT: &str = "Recent files";

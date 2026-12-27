@@ -1,5 +1,7 @@
 //! Numbers as people read them.
 
+use crate::words::{self, Language};
+
 /// Splits long numbers in groups of three.
 pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
@@ -15,6 +17,10 @@ pub fn grouped(n: usize) -> String {
 
 /// A size with about three digits, counting 1,024 bytes to a KB as Windows does.
 pub fn bytes(n: u64) -> String {
+    bytes_in(n, words::language())
+}
+
+fn bytes_in(n: u64, language: Language) -> String {
     const UNITS: [&str; 6] = ["KB", "MB", "GB", "TB", "PB", "EB"];
     if n < 1000 {
         return format!("{n} B");
@@ -31,7 +37,11 @@ pub fn bytes(n: u64) -> String {
         v if v < 99.95 => 1,
         _ => 0,
     };
-    format!("{value:.digits$} {}", UNITS[unit])
+    let text = format!("{value:.digits$} {}", UNITS[unit]);
+    match language {
+        Language::English => text,
+        Language::Italian => text.replace('.', ","),
+    }
 }
 
 #[cfg(test)]
@@ -55,5 +65,6 @@ mod tests {
         }
         assert_eq!(grouped(1234567), "1\u{202F}234\u{202F}567");
         assert_eq!(grouped(123), "123");
+        assert_eq!(bytes_in(1536, Language::Italian), "1,50 KB");
     }
 }

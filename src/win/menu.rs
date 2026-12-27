@@ -29,21 +29,10 @@ use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location, wide};
 use file_explorer::menu::Own;
 use file_explorer::messages::{MenuAsk, MenuTell, Message};
+use file_explorer::words;
 
 /// The simple menu comes after this time, in milliseconds.
 const PATIENCE: u32 = 2500;
-
-const NOT_EXACT: &str =
-    "“{}” has a name that Windows cannot handle exactly, so there is no menu for it.";
-
-/// The simple menu.
-const OPEN: &str = "Open";
-const CUT: &str = "Cut";
-const COPY: &str = "Copy";
-const PASTE: &str = "Paste";
-const DELETE: &str = "Delete";
-const RENAME: &str = "Rename";
-const NEW_FOLDER: &str = "New folder";
 
 /// An entry of the simple menu, or a line.
 type Entry = Option<(Own, &'static str)>;
@@ -258,7 +247,7 @@ impl App {
         if let Some(path) = paths.iter().find(|p| !guard::exact(p)) {
             let name = path.rsplit(|&c| c == b'\\' as u16).next();
             let name = String::from_utf16_lossy(name.unwrap_or_default());
-            return self.notify(NOT_EXACT.replacen("{}", &name, 1));
+            return self.notify(words::works::MENU_NOT_EXACT.with(name));
         }
         self.tickets += 1;
         self.menus.asked = Some(Asked {
@@ -404,23 +393,23 @@ impl App {
         let mut all = Vec::new();
         if asked.inside.is_some() {
             all.extend([
-                Some((Own::Paste, PASTE)),
+                Some((Own::Paste, words::common::PASTE.now())),
                 None,
-                Some((Own::NewFolder, NEW_FOLDER)),
+                Some((Own::NewFolder, words::common::NEW_FOLDER.now())),
             ]);
         } else {
-            all.extend([Some((Own::Open, OPEN)), None]);
+            all.extend([Some((Own::Open, words::common::OPEN.now())), None]);
             if in_folder {
-                all.push(Some((Own::Cut, CUT)));
+                all.push(Some((Own::Cut, words::common::CUT.now())));
             }
-            all.push(Some((Own::Copy, COPY)));
+            all.push(Some((Own::Copy, words::common::COPY.now())));
             if folder {
-                all.push(Some((Own::Paste, PASTE)));
+                all.push(Some((Own::Paste, words::common::PASTE.now())));
             }
             if in_folder {
-                all.extend([None, Some((Own::Delete, DELETE))]);
+                all.extend([None, Some((Own::Delete, words::common::DELETE.now()))]);
                 if asked.items.len() == 1 {
-                    all.push(Some((Own::Rename, RENAME)));
+                    all.push(Some((Own::Rename, words::common::RENAME.now())));
                 }
             }
         }

@@ -24,6 +24,7 @@ use file_explorer::listing::{self, Kind, Listing, Location, Order, os_string, wi
 use file_explorer::path;
 use file_explorer::sidebar::Spot as Side;
 use file_explorer::tabs::Part;
+use file_explorer::words::{self, Text};
 
 /// While files are held over the window, it looks after itself this often, in milliseconds.
 const LOOKS: u32 = 15;
@@ -32,16 +33,6 @@ const EDGE: f32 = 32.0;
 const PULL: f32 = 14.0;
 /// The picture at the mouse.
 const PICTURE: f32 = 48.0;
-
-const MOVE_ONE: &str = "Move to %1";
-const COPY_ONE: &str = "Copy to %1";
-const MOVE_MANY: &str = "Move {} items to %1";
-const COPY_MANY: &str = "Copy {} items to %1";
-const SURPRISED: &str =
-    "Something else had just come under the mouse, so nothing was done with the files.";
-const NOT_EXACT: &str =
-    "“{}” has a name that Windows cannot handle exactly, so it cannot be dragged.";
-const NOT_FOUND: &str = "Windows does not find “{}”, so it cannot be dragged.";
 
 /// What a click on an item does when it does not become a drag.
 #[derive(Clone, Copy, PartialEq)]
@@ -260,7 +251,7 @@ impl App {
         let items = self.chosen();
         let inexact = |i: &&Item| !guard::exact(&wide(i.path.as_os_str()));
         if let Some(item) = items.iter().find(inexact) {
-            return self.cannot_drag(NOT_EXACT, &item.path);
+            return self.cannot_drag(words::dragging::NOT_EXACT, &item.path);
         }
         let Some(first) = items.first().cloned() else {
             return;
@@ -280,9 +271,9 @@ impl App {
         });
     }
 
-    fn cannot_drag(&mut self, why: &str, path: &Path) {
+    fn cannot_drag(&mut self, why: Text, path: &Path) {
         let name = path.file_name().unwrap_or(path.as_os_str());
-        self.notify(why.replacen("{}", &name.to_string_lossy(), 1));
+        self.notify(why.with(name.to_string_lossy()));
     }
 
     /// The worker is done. If the button was let go meanwhile, nobody waits for it.
@@ -296,7 +287,7 @@ impl App {
                 // Dragging has a loop of its own, which must not begin in the middle of this.
                 let _ = unsafe { PostMessageW(Some(self.hwnd), DRAG, WPARAM(0), LPARAM(0)) };
             }
-            Err(path) => self.cannot_drag(NOT_FOUND, &path),
+            Err(path) => self.cannot_drag(words::dragging::NOT_FOUND, &path),
         }
     }
 
@@ -577,7 +568,7 @@ impl App {
         self.redraw();
         let (goal, does) = (over.goal?, over.does?);
         if over.surprised.is_some_and(|s| s.elapsed() < SURPRISE) {
-            self.notify(SURPRISED);
+            self.notify(words::dragging::SURPRISED.now());
             return None;
         }
         let wait = !over.ours && over.paths.iter().any(|p| temporary(p));
@@ -799,10 +790,10 @@ impl Over {
             return Answer::default();
         };
         let message = match (does, self.paths.len()) {
-            (Does::Move, 1) => MOVE_ONE.into(),
-            (Does::Copy, 1) => COPY_ONE.into(),
-            (Does::Move, n) => MOVE_MANY.replacen("{}", &n.to_string(), 1),
-            (Does::Copy, n) => COPY_MANY.replacen("{}", &n.to_string(), 1),
+            (Does::Move, 1) => words::dragging::MOVE_ONE.now().into(),
+            (Does::Copy, 1) => words::dragging::COPY_ONE.now().into(),
+            (Does::Move, n) => words::dragging::MOVE_MANY.with(n),
+            (Does::Copy, n) => words::dragging::COPY_MANY.with(n),
         };
         Answer {
             does: Some(does),

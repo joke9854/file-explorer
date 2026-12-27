@@ -104,3 +104,69 @@ fn only_one_place_changes_files() {
         "our own entries must not be run by Windows"
     );
 }
+
+/// What looks like a sentence or a label belongs in `src/words.rs`, where it is in every language.
+#[test]
+fn texts_for_the_person_are_in_one_place() {
+    // Measurements, notes about crashes, and names that Windows knows things by.
+    const OTHERS: &[&str] = &[
+        "Segoe ",
+        "Performed DropEffect",
+        "Logical Performed",
+        "Preferred DropEffect",
+        "Software\\",
+        "Thumbnails that failed",
+        "Gliding: ",
+        "Moving: ",
+        "File explorer",
+        "Ctrl+",
+        "Alt+",
+        "Esc",
+        "Italiano",
+        "English",
+        "FileExplorer",
+        "Consolas",
+        "OperationStatusWindow",
+        "Temp",
+        "LOCALAPPDATA",
+        "SystemRoot",
+        "NoRecentDocsHistory",
+        "Start_TrackDocs",
+        "PackagedCom",
+        "AppxManifest",
+        "GetDpiForMonitor",
+        "CreateRandomAccessStream",
+        "DropDescription",
+        "DragSourceHelperFlags",
+        "DragWindow",
+        "System.Photo",
+        "AccentPalette",
+        "AppsUseLightTheme",
+    ];
+    // The box with figures.
+    const FIGURES: [&str; 2] = ["Version {}", "Last folder on screen"];
+    let mut all = Vec::new();
+    sources(Path::new("src/win"), &mut all);
+    let mut found = Vec::new();
+    for path in all.iter().filter(|p| !p.ends_with("tests.rs")) {
+        for line in code(path) {
+            for text in line.split('"').skip(1).step_by(2) {
+                // Names in capitals or with a capital inside are not ours.
+                let mut start = text.chars();
+                let label = match start.next() {
+                    Some('“') => true,
+                    Some(c) => {
+                        c.is_uppercase()
+                            && start.next().is_some_and(|c| c.is_lowercase() || c == ' ')
+                    }
+                    None => false,
+                };
+                let other = OTHERS.iter().chain(&FIGURES).any(|o| text.starts_with(o));
+                if label && !other {
+                    found.push(format!("{}: {text}", path.display()));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}

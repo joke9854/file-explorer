@@ -25,58 +25,42 @@ pub struct Tally {
     pub why: Option<String>,
 }
 
-const NOTHING: &str = "Nothing was done.";
-const FAILED: &str = "Windows could not do this: {}";
-const HALF: &str = "One of the folders may be only partly done.";
-/// For whatever Windows does not explain.
-const SOME: &str = "Not everything was done: {} of {} items.";
-const PART: &str =
-    "Not everything was done: some files were left out, or it was stopped on the way.";
+use crate::words::files::{FAILED, NOT_DONE};
+use crate::words::{Text, outcome as words};
 
 struct Texts {
-    skipped: &'static str,
-    files_skipped: &'static str,
-    stopped: &'static str,
-    stopped_inside: &'static str,
-    failed: &'static str,
-    failed_inside: &'static str,
+    skipped: Text,
+    files_skipped: Text,
+    stopped: Text,
+    stopped_inside: Text,
+    failed: Text,
+    failed_inside: Text,
 }
 
 const COPIED: Texts = Texts {
-    skipped: "{} of {} items copied, {} skipped.",
-    files_skipped: "Copied, except for the files that were skipped.",
-    stopped: "Stopped: {} of {} items were copied.",
-    stopped_inside: "Stopped: some files may not have been copied.",
-    failed: "{} of {} items were copied. Windows could not copy everything: {}",
-    failed_inside: "Not all files were copied. Windows could not do it: {}",
+    skipped: words::COPY_SKIPPED,
+    files_skipped: words::COPY_FILES_SKIPPED,
+    stopped: words::COPY_STOPPED,
+    stopped_inside: words::COPY_STOPPED_INSIDE,
+    failed: words::COPY_FAILED,
+    failed_inside: words::COPY_FAILED_INSIDE,
 };
 const MOVED: Texts = Texts {
-    skipped: "{} of {} items moved, {} skipped.",
-    files_skipped: "Moved, except for the files that were skipped.",
-    stopped: "Stopped: {} of {} items were moved.",
-    stopped_inside: "Stopped: some files may not have been moved.",
-    failed: "{} of {} items were moved. Windows could not move everything: {}",
-    failed_inside: "Not all files were moved. Windows could not do it: {}",
+    skipped: words::MOVE_SKIPPED,
+    files_skipped: words::MOVE_FILES_SKIPPED,
+    stopped: words::MOVE_STOPPED,
+    stopped_inside: words::MOVE_STOPPED_INSIDE,
+    failed: words::MOVE_FAILED,
+    failed_inside: words::MOVE_FAILED_INSIDE,
 };
 const DELETED: Texts = Texts {
-    skipped: "{} of {} items deleted, {} skipped.",
-    files_skipped: "Deleted, except for the files that were skipped.",
-    stopped: "Stopped: {} of {} items were deleted.",
-    stopped_inside: "Stopped: some files may not have been deleted.",
-    failed: "{} of {} items were deleted. Windows could not delete everything: {}",
-    failed_inside: "Not all files were deleted. Windows could not do it: {}",
+    skipped: words::DELETE_SKIPPED,
+    files_skipped: words::DELETE_FILES_SKIPPED,
+    stopped: words::DELETE_STOPPED,
+    stopped_inside: words::DELETE_STOPPED_INSIDE,
+    failed: words::DELETE_FAILED,
+    failed_inside: words::DELETE_FAILED_INSIDE,
 };
-
-/// Puts each part in the place of one `{}`.
-fn fill(text: &str, parts: &[&dyn std::fmt::Display]) -> String {
-    let mut pieces = text.split("{}");
-    let mut out = pieces.next().unwrap_or_default().to_owned();
-    for (piece, part) in pieces.zip(parts) {
-        out += &part.to_string();
-        out += piece;
-    }
-    out
-}
 
 impl Tally {
     /// Nothing when all went as it was asked. A failure is always told, whatever else happened.
@@ -92,46 +76,46 @@ impl Tally {
         let none = done == 0 && self.files_done == 0;
         if let Some(why) = &self.why {
             return Some(match numbers {
-                _ if none => fill(FAILED, &[why]),
-                true => fill(texts.failed, &[&done, &wanted, why]),
-                false => fill(texts.failed_inside, &[why]),
+                _ if none => FAILED.fill(&[why]),
+                true => texts.failed.fill(&[&done, &wanted, why]),
+                false => texts.failed_inside.fill(&[why]),
             });
         }
         if self.stopped {
             return Some(match numbers {
-                _ if none => NOTHING.into(),
+                _ if none => NOT_DONE.now().into(),
                 true => {
-                    let text = fill(texts.stopped, &[&done, &wanted]);
+                    let text = texts.stopped.fill(&[&done, &wanted]);
                     match self.files_done {
                         0 => text,
                         // Windows also calls a folder done that it stopped in the middle of.
-                        _ => format!("{text} {HALF}"),
+                        _ => format!("{text} {}", words::HALF.now()),
                     }
                 }
-                false => texts.stopped_inside.into(),
+                false => texts.stopped_inside.now().into(),
             });
         }
         if self.unsure {
-            return Some(PART.into());
+            return Some(words::PART.now().into());
         }
         if self.skipped > 0 && done + self.skipped >= wanted {
             if none {
-                return Some(NOTHING.into());
+                return Some(NOT_DONE.now().into());
             }
-            return Some(fill(texts.skipped, &[&done, &wanted, &self.skipped]));
+            return Some(texts.skipped.fill(&[&done, &wanted, &self.skipped]));
         }
         // A folder is not moved as a whole when a file in it was skipped.
         if self.files_skipped > 0 && (!numbers || verb == Verb::Moved) {
             return Some(match none {
-                true => NOTHING.into(),
-                false => texts.files_skipped.into(),
+                true => NOT_DONE.now().into(),
+                false => texts.files_skipped.now().into(),
             });
         }
         match done >= wanted {
             true => None,
-            false if none => Some(NOTHING.into()),
-            false if done == 0 => Some(PART.into()),
-            false => Some(fill(SOME, &[&done, &wanted])),
+            false if none => Some(NOT_DONE.now().into()),
+            false if done == 0 => Some(words::PART.now().into()),
+            false => Some(words::SOME.fill(&[&done, &wanted])),
         }
     }
 }
@@ -190,7 +174,7 @@ mod tests {
         (t.done, t.wanted) = (1, 2);
         says(&t, Verb::Moved, text);
         t.unsure = true;
-        says(&t, Verb::Moved, PART);
+        says(&t, Verb::Moved, words::PART.now());
     }
 
     #[test]

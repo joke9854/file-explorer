@@ -20,6 +20,7 @@ use file_explorer::session;
 use file_explorer::sidebar::Sidebar;
 use file_explorer::view::{Place, View};
 use file_explorer::walk::{self, Counts, End};
+use file_explorer::words::{self, Text};
 
 /// Results of a search this large are only kept while they are one step away.
 const LARGE: usize = 4 << 20;
@@ -329,9 +330,7 @@ impl Pane {
         match &self.history.current().search {
             Some(search) => {
                 let text = String::from_utf16_lossy(&search.text);
-                RESULTS
-                    .replacen("{}", text.trim(), 1)
-                    .replacen("{}", &folder, 1)
+                words::pane::RESULTS.fill(&[&text.trim(), &folder])
             }
             None => folder,
         }
@@ -908,13 +907,15 @@ impl Pane {
         match &self.search {
             Some(s) if s.due => walk::describe(&Counts::default(), None),
             Some(s) if s.results => walk::describe(&s.counts, s.end.as_ref()),
-            Some(s) if self.button().is_some() && !s.field.text().is_empty() => ENTER_HINT.into(),
+            Some(s) if self.button().is_some() && !s.field.text().is_empty() => {
+                words::pane::ENTER_HINT.now().into()
+            }
             _ => String::new(),
         }
     }
 
     /// How the search goes, with what its button does. `None` while there is nothing to say.
-    pub fn note(&self) -> Option<(String, Option<&'static str>)> {
+    pub fn note(&self) -> Option<(String, Option<Text>)> {
         let s = self.search.as_ref()?;
         let any = s.results || !s.field.text().is_empty();
         let button = self.button().filter(|_| any)?;
@@ -936,58 +937,82 @@ impl Pane {
                 button,
             })
         };
-        let fill = |text: &str, what: String| text.replacen("{}", &what, 1);
         match self.message.as_ref()? {
             Message::Loading => Some(State::Loading),
             Message::Empty if self.sortable() => says(
                 glyph::FOLDER,
-                EMPTY.into(),
-                EMPTY_HOW.into(),
-                Some(NEW_FOLDER),
+                words::pane::EMPTY.now().into(),
+                words::pane::EMPTY_HOW.now().into(),
+                Some(words::common::NEW_FOLDER),
             ),
-            Message::Empty => says(glyph::PC, NO_DRIVES.into(), String::new(), None),
+            Message::Empty => says(
+                glyph::PC,
+                words::pane::NO_DRIVES.now().into(),
+                String::new(),
+                None,
+            ),
             Message::Denied => {
-                let why = fill(DENIED_WHY, name());
-                says(glyph::LOCK, DENIED.into(), why, Some(GO_UP))
+                let why = words::pane::DENIED_WHY.with(name());
+                says(
+                    glyph::LOCK,
+                    words::pane::DENIED.now().into(),
+                    why,
+                    Some(words::pane::GO_UP),
+                )
             }
             Message::Gone => {
-                let why = fill(GONE_WHY, name());
-                says(glyph::WARNING, GONE.into(), why, Some(GO_HOME))
+                let why = words::pane::GONE_WHY.with(name());
+                says(
+                    glyph::WARNING,
+                    words::pane::GONE.now().into(),
+                    why,
+                    Some(words::pane::GO_HOME),
+                )
             }
             Message::NotReady => says(
                 glyph::DISC,
-                NOT_READY.into(),
-                NOT_READY_WHY.into(),
-                Some(TRY_AGAIN),
+                words::pane::NOT_READY.now().into(),
+                words::pane::NOT_READY_WHY.now().into(),
+                Some(words::pane::TRY_AGAIN),
             ),
             Message::Failed(why) => {
-                let why = fill(FAILED_WHY, why.clone());
-                says(glyph::WARNING, FAILED.into(), why, Some(TRY_AGAIN))
+                let why = words::pane::FAILED_WHY.with(why.clone());
+                says(
+                    glyph::WARNING,
+                    words::pane::FAILED.now().into(),
+                    why,
+                    Some(words::pane::TRY_AGAIN),
+                )
             }
             Message::NothingMatches => {
-                let title = fill(&fill(NOTHING_IN, name()), typed());
-                if self.button() == Some(SUBFOLDERS) {
-                    says(glyph::LENS, title, WIDER.into(), Some(SEARCH_BELOW))
+                let title = words::pane::NOTHING_IN.fill(&[&name(), &typed()]);
+                if self.button() == Some(words::pane::SUBFOLDERS) {
+                    says(
+                        glyph::LENS,
+                        title,
+                        words::pane::WIDER.now().into(),
+                        Some(words::pane::SEARCH_BELOW),
+                    )
                 } else {
-                    says(glyph::LENS, title, SPELLING.into(), None)
+                    says(glyph::LENS, title, words::pane::SPELLING.now().into(), None)
                 }
             }
             Message::NothingFound => {
-                let title = fill(&fill(NOTHING_IN, name()), typed());
-                says(glyph::LENS, title, SPELLING.into(), None)
+                let title = words::pane::NOTHING_IN.fill(&[&name(), &typed()]);
+                says(glyph::LENS, title, words::pane::SPELLING.now().into(), None)
             }
         }
     }
 
     /// What the button beside the box does. Home and This PC have no subfolders to search.
-    pub fn button(&self) -> Option<&'static str> {
+    pub fn button(&self) -> Option<Text> {
         let s = self.search.as_ref()?;
         matches!(self.here(), Location::Folder(_)).then_some(if s.running() {
-            STOP
+            words::pane::STOP
         } else if s.results {
-            ONLY_HERE
+            words::pane::ONLY_HERE
         } else {
-            SUBFOLDERS
+            words::pane::SUBFOLDERS
         })
     }
 
@@ -1162,31 +1187,3 @@ impl Pane {
         })
     }
 }
-
-const EMPTY: &str = "This folder is empty";
-const EMPTY_HOW: &str = "Drag files here, paste them with Ctrl+V, or start with a new folder.";
-const NO_DRIVES: &str = "No drive was found";
-const DENIED: &str = "You are not allowed to open this folder";
-const DENIED_WHY: &str =
-    "Windows keeps “{}” for itself or for someone else. Nothing is wrong with your files.";
-const GONE: &str = "This folder is not here anymore";
-const GONE_WHY: &str = "“{}” was moved, renamed or deleted.";
-const NOT_READY: &str = "This drive is empty or not ready";
-const NOT_READY_WHY: &str = "Put something in it, then try again.";
-const FAILED: &str = "This folder could not be opened";
-const FAILED_WHY: &str = "Windows says: {}";
-const NOTHING_IN: &str = "Nothing in {} is called “{}”";
-const SPELLING: &str = "Check the spelling, or look for only a part of the name.";
-const WIDER: &str = "Check the spelling, or search the folders in it too.";
-/// The buttons of these messages.
-/// The words, and the folder.
-const RESULTS: &str = "“{}” in {}";
-pub const NEW_FOLDER: &str = "New folder";
-pub const GO_UP: &str = "Go up one folder";
-pub const GO_HOME: &str = "Go to Home";
-pub const TRY_AGAIN: &str = "Try again";
-pub const SEARCH_BELOW: &str = "Search the subfolders";
-const ENTER_HINT: &str = "Enter searches the subfolders.";
-const SUBFOLDERS: &str = "Subfolders";
-const ONLY_HERE: &str = "This folder";
-const STOP: &str = "Stop";

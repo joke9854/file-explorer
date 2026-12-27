@@ -12,17 +12,7 @@ use super::files::Task;
 use super::{App, TIMER_CLIPBOARD};
 use file_explorer::field::Field;
 use file_explorer::tries;
-
-const COPY_BUSY: &str =
-    "Another program is using the clipboard, so nothing was copied. Please try again.";
-pub const PASTE_BUSY: &str =
-    "Another program is using the clipboard, so nothing was pasted. Please try again.";
-const COPY_NEWER: &str =
-    "Something else was put on the clipboard in the same moment, so nothing was copied.";
-pub const PASTE_NEWER: &str =
-    "Something else was put on the clipboard in the same moment, so nothing was pasted.";
-const REFUSED: &str = "Windows could not put this on the clipboard, so nothing was copied.";
-const TOO_LATE: &str = "The clipboard was in use for a moment. You went on typing, so nothing was pasted. Please try again.";
+use file_explorer::words;
 
 enum What {
     /// With their paths if they were cut.
@@ -178,11 +168,15 @@ impl App {
                         unsafe { SetTimer(Some(self.hwnd), TIMER_CLIPBOARD, pause, None) };
                         return;
                     }
-                    if copies { COPY_BUSY } else { PASTE_BUSY }
+                    if copies {
+                        words::works::COPY_BUSY.now()
+                    } else {
+                        words::works::PASTE_BUSY.now()
+                    }
                 }
-                Err(Failed::Newer) if copies => COPY_NEWER,
-                Err(Failed::Newer) => PASTE_NEWER,
-                Err(Failed::Refused) => REFUSED,
+                Err(Failed::Newer) if copies => words::works::COPY_NEWER.now(),
+                Err(Failed::Newer) => words::works::PASTE_NEWER.now(),
+                Err(Failed::Refused) => words::works::REFUSED.now(),
             };
             // What came after it relied on it: pasting now would paste something older.
             self.copying.jobs.clear();
@@ -218,7 +212,7 @@ impl App {
                 if same && self.field().is_some() {
                     self.put_in_field(&text);
                 } else {
-                    self.notify(TOO_LATE);
+                    self.notify(words::works::TOO_LATE.now());
                 }
             }
             What::PasteFiles(to) => {

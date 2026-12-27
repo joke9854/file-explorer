@@ -23,6 +23,7 @@ use file_explorer::preview;
 use file_explorer::sidebar::Spot;
 use file_explorer::tabs::{Part, Strip};
 use file_explorer::theme::Look;
+use file_explorer::words::{self, Text};
 
 /// A second look at the colours of Windows, which changes some of them a moment after it said so.
 pub const TIMER_LOOK: usize = 20;
@@ -243,7 +244,7 @@ impl App {
     }
 
     pub fn search_hint(&self) -> String {
-        SEARCH_HINT.replacen("{}", &path::label(self.tabs.now.pane().here()), 1)
+        words::controls::SEARCH_HINT.with(path::label(self.tabs.now.pane().here()))
     }
 
     /// The line at the bottom of the window.
@@ -255,7 +256,8 @@ impl App {
             ..StatusScene::default()
         };
         if pane.loading {
-            out.text = matches!(pane.message, Some(pane::Message::Loading)).then(|| READING.into());
+            out.text = matches!(pane.message, Some(pane::Message::Loading))
+                .then(|| words::controls::READING.now().into());
             return out;
         }
         if home {
@@ -268,17 +270,20 @@ impl App {
         out.counts = (*pane.here() != Location::Drives).then_some((folders, shown - folders));
         let chosen = pane.view.total();
         if chosen.items > 0 {
-            let number = format!("{} selected", format::grouped(chosen.items));
+            let number = match chosen.items {
+                1 => words::controls::ONE_SELECTED.now().to_owned(),
+                n => words::controls::SELECTED.with(format::grouped(n)),
+            };
             let size = format::bytes(chosen.bytes);
             let rest = match chosen.folders {
                 n if n == chosen.items => String::new(),
                 0 => format!(", {size}"),
-                _ => format!(", {size} in files"),
+                _ => words::controls::SIZE_IN_FILES.with(size),
             };
             out.selected = Some((number, rest));
         } else if shown != all {
             let (shown, all) = (format::grouped(shown), format::grouped(all));
-            out.text = Some(format!("{shown} of {all} items"));
+            out.text = Some(words::controls::SOME_ITEMS.fill(&[&shown, &all]));
         }
         out
     }
@@ -495,10 +500,10 @@ impl App {
             return;
         };
         match button {
-            pane::NEW_FOLDER => self.new_folder(),
-            pane::GO_UP => self.up(),
-            pane::GO_HOME => self.go_to(Some(Location::Home)),
-            pane::SEARCH_BELOW => {
+            words::common::NEW_FOLDER => self.new_folder(),
+            words::pane::GO_UP => self.up(),
+            words::pane::GO_HOME => self.go_to(Some(Location::Home)),
+            words::pane::SEARCH_BELOW => {
                 self.start_search(p);
             }
             _ => self.refresh(),
@@ -510,7 +515,11 @@ impl App {
     fn open_menu(&mut self, tool: Tool) {
         self.hide_tip();
         let rows = match tool {
-            Tool::New => vec![Row::new(Act::NewFolder, "New folder", "Ctrl+Shift+N")],
+            Tool::New => vec![Row::new(
+                Act::NewFolder,
+                words::common::NEW_FOLDER.now(),
+                words::keys::NEW_FOLDER.now(),
+            )],
             Tool::Sort => self.sort_rows(),
             _ => self.more_rows(),
         };
@@ -566,39 +575,46 @@ impl App {
             }
         }
         rows.push(Row::Line);
-        for (down, text) in [(false, UPWARDS), (true, DOWNWARDS)] {
+        for (down, text) in [
+            (false, words::controls::UPWARDS.now()),
+            (true, words::controls::DOWNWARDS.now()),
+        ] {
             let on = order.is_some_and(|o| o.descending == down);
             rows.push(Row::new(Act::Descending(down), text, "").checked(on));
         }
         rows.push(Row::Line);
         for (dirs, text) in DIRS {
             let on = pane.order().dirs == dirs;
-            rows.push(Row::new(Act::Folders(dirs), text, "").checked(on));
+            rows.push(Row::new(Act::Folders(dirs), text.now(), "").checked(on));
         }
         rows.push(Row::Line);
-        rows.push(Row::new(Act::LikeAll, LIKE_ALL, "").only_if(self.has_own()));
+        rows.push(
+            Row::new(Act::LikeAll, words::controls::LIKE_ALL.now(), "").only_if(self.has_own()),
+        );
         rows
     }
 
     fn more_rows(&self) -> Vec<Row> {
         let pane = self.tabs.now.pane();
         let text = match self.pinned() {
-            Some((_, _, true)) => UNPIN,
-            _ => PIN,
+            Some((_, _, true)) => words::controls::UNPIN.now(),
+            _ => words::controls::PIN.now(),
         };
         let list = !pane.view.items.is_empty();
         vec![
             Row::new(Act::Favourite, text, "Ctrl+D").only_if(self.pinned().is_some()),
-            Row::new(Act::SelectAll, "Select all", "Ctrl+A").only_if(list),
-            Row::new(Act::Refresh, "Refresh", "F5"),
+            Row::new(Act::SelectAll, words::controls::SELECT_ALL.now(), "Ctrl+A").only_if(list),
+            Row::new(Act::Refresh, words::common::REFRESH.now(), "F5"),
             Row::Line,
-            Row::new(Act::Hidden, "Hidden files", "Ctrl+H").checked(self.show_hidden),
-            Row::new(Act::Dual, "Two panes", "Ctrl+P").checked(self.tabs.now.panes.len() > 1),
-            Row::new(Act::Preview, "Preview", "Alt+P")
+            Row::new(Act::Hidden, words::common::HIDDEN_FILES.now(), "Ctrl+H")
+                .checked(self.show_hidden),
+            Row::new(Act::Dual, words::common::TWO_PANES.now(), "Ctrl+P")
+                .checked(self.tabs.now.panes.len() > 1),
+            Row::new(Act::Preview, words::common::PREVIEW.now(), "Alt+P")
                 .checked(self.preview.open)
                 .only_if(self.can_preview()),
             Row::Line,
-            Row::new(Act::Settings, "Settings", "Ctrl+,"),
+            Row::new(Act::Settings, words::common::SETTINGS.now(), "Ctrl+,"),
         ]
     }
 
@@ -1030,44 +1046,48 @@ impl App {
     /// What a button does, and its key.
     fn button_tip(&self, hit: Hit) -> Option<(String, &'static str)> {
         let (text, key) = match hit {
-            Hit::Back => ("Back", "Alt+Left"),
-            Hit::Forward => ("Forward", "Alt+Right"),
-            Hit::Up => ("Up one folder", "Alt+Up"),
-            Hit::Refresh => ("Refresh", "F5"),
-            Hit::Search => ("Search", "Ctrl+F"),
-            Hit::SearchCross => ("End the search", "Esc"),
-            Hit::Title(Part::New) => ("New tab", "Ctrl+T"),
-            Hit::Title(Part::Cross(_)) => ("Close this tab", "Ctrl+W"),
+            Hit::Back => (words::controls::BACK.now(), words::keys::BACK.now()),
+            Hit::Forward => (words::controls::FORWARD.now(), words::keys::FORWARD.now()),
+            Hit::Up => (words::controls::UP.now(), words::keys::UP.now()),
+            Hit::Refresh => (words::common::REFRESH.now(), "F5"),
+            Hit::Search => (words::controls::SEARCH.now(), "Ctrl+F"),
+            Hit::SearchCross => (words::controls::END_SEARCH.now(), "Esc"),
+            Hit::Title(Part::New) => (words::controls::NEW_TAB.now(), "Ctrl+T"),
+            Hit::Title(Part::Cross(_)) => (words::controls::CLOSE_TAB.now(), "Ctrl+W"),
             Hit::Pane(p, On::Star(_)) => match self.star_of(p)? {
-                true => (UNPIN, "Ctrl+D"),
-                false => (PIN, "Ctrl+D"),
+                true => (words::controls::UNPIN.now(), "Ctrl+D"),
+                false => (words::controls::PIN.now(), "Ctrl+D"),
             },
-            Hit::Pane(_, On::Close) => ("Close this pane", "Ctrl+P"),
-            Hit::View(false) => ("Grid", "Ctrl+G"),
-            Hit::View(true) => ("List", "Ctrl+G"),
-            Hit::Slider => ("Size of the pictures", "Ctrl++"),
+            Hit::Pane(_, On::Close) => (words::controls::CLOSE_PANE.now(), "Ctrl+P"),
+            Hit::View(false) => (words::common::GRID.now(), "Ctrl+G"),
+            Hit::View(true) => (words::common::LIST.now(), "Ctrl+G"),
+            Hit::Slider => (words::controls::PICTURES.now(), "Ctrl++"),
             Hit::Tool(tool) => match tool {
-                Tool::New => ("New folder", "Ctrl+Shift+N"),
-                Tool::Cut => ("Cut", "Ctrl+X"),
-                Tool::Copy => ("Copy", "Ctrl+C"),
-                Tool::Paste => ("Paste", "Ctrl+V"),
-                Tool::Rename => ("Rename", "F2"),
-                Tool::Delete => ("Delete", "Del"),
-                Tool::Undo => ("Undo", "Ctrl+Z"),
-                Tool::More => ("More", ""),
-                Tool::Sort => ("Sort", ""),
-                Tool::Dual => ("Two panes", "Ctrl+P"),
-                Tool::Preview => ("Preview", "Alt+P"),
-                Tool::Settings => ("Settings", "Ctrl+,"),
+                Tool::New => (
+                    words::common::NEW_FOLDER.now(),
+                    words::keys::NEW_FOLDER.now(),
+                ),
+                Tool::Cut => (words::common::CUT.now(), "Ctrl+X"),
+                Tool::Copy => (words::common::COPY.now(), "Ctrl+C"),
+                Tool::Paste => (words::common::PASTE.now(), "Ctrl+V"),
+                Tool::Rename => (words::common::RENAME.now(), "F2"),
+                Tool::Delete => (words::common::DELETE.now(), words::keys::DELETE.now()),
+                Tool::Undo => (words::common::UNDO.now(), "Ctrl+Z"),
+                Tool::More => (words::controls::MORE.now(), ""),
+                Tool::Sort => (words::controls::SORT.now(), ""),
+                Tool::Dual => (words::common::TWO_PANES.now(), "Ctrl+P"),
+                Tool::Preview => (words::common::PREVIEW.now(), "Alt+P"),
+                Tool::Settings => (words::common::SETTINGS.now(), "Ctrl+,"),
             },
             Hit::Counts => {
                 let (folders, files) = self.status_scene().counts?;
-                let one = |n: usize, one: &str, more: &str| match n {
-                    1 => format!("1 {one}"),
-                    n => format!("{} {more}", format::grouped(n)),
+                let count = |n: usize, one: Text, more: Text| match n {
+                    1 => one.now().to_owned(),
+                    n => more.with(format::grouped(n)),
                 };
-                let folders = one(folders, "folder", "folders");
-                return Some((format!("{folders}, {}", one(files, "file", "files")), ""));
+                use words::controls::*;
+                let folders = count(folders, FOLDER_ONE, FOLDERS);
+                return Some((format!("{folders}, {}", count(files, FILE_ONE, FILES)), ""));
             }
             _ => return None,
         };
@@ -1096,41 +1116,48 @@ impl App {
         let name = render::title_of(&view.items, &self.sidebar, i).into_owned();
         let mut out = Vec::new();
         if let Some(kind) = render::known_type(view, i) {
-            out.push(("Type", String::from_utf16_lossy(&kind)));
+            out.push((words::common::TYPE.now(), String::from_utf16_lossy(&kind)));
         }
         if let Some(m) = measured {
             if m.size.0 > 0 {
-                out.push(("Dimensions", format!("{} × {}", m.size.0, m.size.1)));
+                out.push((
+                    words::controls::DIMENSIONS.now(),
+                    format!("{} × {}", m.size.0, m.size.1),
+                ));
             }
             if m.seconds > 0.0 {
-                out.push(("Length", preview::clock(m.seconds)));
+                out.push((words::controls::LENGTH.now(), preview::clock(m.seconds)));
             }
         }
         match facts.kind {
-            Kind::File => out.push(("Size", format::bytes(facts.size))),
+            Kind::File => out.push((words::common::SIZE.now(), format::bytes(facts.size))),
             Kind::Drive => {
                 out.clear();
                 let drive = self.sidebar.drive(view.items.name(i))?;
                 if drive.space.is_some() {
-                    out.push(("Free", drive.free_of()));
+                    out.push((words::controls::FREE.now(), drive.free_of()));
                 }
             }
             _ => {}
         }
         if let Some(contains) = contains {
-            out.push(("Contains", contains));
+            out.push((words::controls::CONTAINS.now(), contains));
         }
         if facts.modified != 0 {
-            out.push(("Changed", system::date(facts.modified)));
+            out.push((words::common::CHANGED.now(), system::date(facts.modified)));
         }
         if pane.shows_results() || facts.kind.pinned() {
             let (_, path) = pane.item(i)?;
             if let Some(folder) = path.parent() {
                 let folder = path::full(&Location::Folder(folder.into()));
-                out.push(("Folder", String::from_utf16_lossy(&folder)));
+                out.push((
+                    words::common::FOLDER.now(),
+                    String::from_utf16_lossy(&folder),
+                ));
             }
         }
-        let how = (!facts.kind.is_file()).then_some((OPENS_TAB, "Middle click"));
+        let how = (!facts.kind.is_file())
+            .then_some((words::controls::OPENS_TAB.now(), words::keys::MIDDLE.now()));
         Some(Card {
             name,
             facts: out,
@@ -1160,16 +1187,8 @@ impl App {
     }
 }
 
-const SEARCH_HINT: &str = "Search {}";
-const READING: &str = "Reading the folder";
-const UPWARDS: &str = "A to Z, small to large";
-const DOWNWARDS: &str = "Z to A, large to small";
-const DIRS: [(Dirs, &str); 3] = [
-    (Dirs::First, "Folders first"),
-    (Dirs::Mixed, "Mixed"),
-    (Dirs::Last, "Files first"),
+const DIRS: [(Dirs, Text); 3] = [
+    (Dirs::First, words::common::FOLDERS_FIRST),
+    (Dirs::Mixed, words::common::MIXED),
+    (Dirs::Last, words::common::FILES_FIRST),
 ];
-const LIKE_ALL: &str = "Use the order and view from settings";
-const PIN: &str = "Add to favourites";
-const UNPIN: &str = "Remove from favourites";
-const OPENS_TAB: &str = "opens it in a new tab";

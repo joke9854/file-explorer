@@ -4,6 +4,7 @@
 use std::mem::size_of;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW,
@@ -14,8 +15,12 @@ use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
 
+use file_explorer::choices::Speaks;
 use file_explorer::theme::{Contrast, Look};
+use file_explorer::words::Language;
 
+/// For tests: what Windows would say its language is, "it" or "en".
+const LANGUAGE: &str = "FILE_EXPLORER_TEST_LANGUAGE";
 /// Tests can choose with this: "dark", "light" or "contrast".
 const CHOICE: &str = "FILE_EXPLORER_LOOK";
 
@@ -92,6 +97,21 @@ fn accent() -> Option<(u32, u32)> {
     };
     // From the lightest to the darkest, with the chosen colour itself in the middle.
     Some((shade(1)?, shade(4)?))
+}
+
+/// The language of all texts, from what was chosen here and what Windows is shown in.
+pub fn language(chosen: Speaks) -> Language {
+    const ITALIAN: u16 = 0x10;
+    match (chosen, std::env::var(LANGUAGE).as_deref()) {
+        (Speaks::Only(language), _) => language,
+        (Speaks::Windows, Ok("it")) => Language::Italian,
+        (Speaks::Windows, Ok("en")) => Language::English,
+        // The lower ten bits are the language, and those above it the country.
+        (Speaks::Windows, _) => match unsafe { GetUserDefaultUILanguage() } & 0x3FF {
+            ITALIAN => Language::Italian,
+            _ => Language::English,
+        },
+    }
 }
 
 pub fn read() -> Look {
