@@ -463,6 +463,9 @@ fn failed(
     let Want::Thumb(thumb, stamp, path) = want else {
         return false;
     };
+    if thumbs::none_inside(path, error) {
+        return false;
+    }
     let mut q = queue.lock().unwrap();
     let before = q.later.get(thumb).filter(|l| l.stamp == *stamp);
     let at_once = before.is_none() && took < stages::AT_ONCE && stages::unexplained(error.0 as u32);
@@ -572,7 +575,7 @@ fn image(item: &IShellItem, px: u32) -> Option<Picture> {
     unsafe {
         let source: IShellItemImageFactory = item.cast().ok()?;
         let bitmap = source.GetImage(size, SIIGBF_ICONONLY).ok()?;
-        let picture = pixels(bitmap);
+        let picture = pixels(bitmap, MOST_ICON).ok();
         let _ = DeleteObject(bitmap.into());
         let mut picture = picture?;
         if picture.pixels.iter().skip(3).step_by(4).all(|&a| a == 0) {
@@ -657,8 +660,8 @@ fn from_icon(icon: HICON) -> Option<Picture> {
         let found = GetIconInfo(icon, &mut info);
         let _ = DestroyIcon(icon);
         found.ok()?;
-        let colour = pixels(info.hbmColor);
-        let mask = pixels(info.hbmMask);
+        let colour = pixels(info.hbmColor, MOST_ICON).ok();
+        let mask = pixels(info.hbmMask, MOST_ICON).ok();
         let _ = DeleteObject(info.hbmColor.into());
         let _ = DeleteObject(info.hbmMask.into());
         let (mut colour, mask) = (colour?, mask?);
@@ -683,16 +686,37 @@ fn from_icon(icon: HICON) -> Option<Picture> {
     }
 }
 
-pub fn pixels(bitmap: HBITMAP) -> Option<Picture> {
+/// No icon is larger.
+const MOST_ICON: i32 = 1024;
+
+/// Why a bitmap of Windows could not be read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    /// Windows does not know it.
+    Unknown,
+    /// Larger than allowed, or empty.
+    Size,
+    /// There is no memory for it.
+    Memory,
+    /// Windows did not give all rows.
+    Rows,
+}
+
+/// Width, height and bits for each point, as far as they are known.
+pub type Shape = (i32, i32, u16);
+
+/// The points of a bitmap with at most so many on each side, whatever way they are kept in it.
+pub fn pixels(bitmap: HBITMAP, most: i32) -> Result<Picture, (Refused, Shape)> {
     unsafe {
         let mut shape = BITMAP::default();
         let size = size_of::<BITMAP>() as i32;
         if GetObjectW(bitmap.into(), size, Some((&raw mut shape).cast())) == 0 {
-            return None;
+            return Err((Refused::Unknown, (0, 0, 0)));
         }
-        let (w, h) = (shape.bmWidth, shape.bmHeight.abs());
-        if !(1..=1024).contains(&w) || !(1..=1024).contains(&h) {
-            return None;
+        let (w, h) = (shape.bmWidth, shape.bmHeight.saturating_abs());
+        let refused = |why| Err((why, (w, h, shape.bmBitsPixel)));
+        if !(1..=most).contains(&w) || !(1..=most).contains(&h) {
+            return refused(Refused::Size);
         }
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -707,7 +731,12 @@ pub fn pixels(bitmap: HBITMAP) -> Option<Picture> {
             },
             ..Default::default()
         };
-        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        let bytes = w as usize * h as usize * 4;
+        let mut pixels = Vec::new();
+        if pixels.try_reserve_exact(bytes).is_err() {
+            return refused(Refused::Memory);
+        }
+        pixels.resize(bytes, 0u8);
         let screen = GetDC(None);
         let rows = GetDIBits(
             screen,
@@ -719,7 +748,10 @@ pub fn pixels(bitmap: HBITMAP) -> Option<Picture> {
             DIB_RGB_COLORS,
         );
         ReleaseDC(None, screen);
-        (rows == h).then_some(Picture {
+        if rows != h {
+            return refused(Refused::Rows);
+        }
+        Ok(Picture {
             width: w as u32,
             height: h as u32,
             pixels,

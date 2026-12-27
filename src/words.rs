@@ -539,7 +539,7 @@ pub mod settings {
         RECENT_WHY = "The files you opened last, from the list that Windows keeps.", "Gli ultimi file aperti, dall’elenco tenuto da Windows.";
         /// OPEN: the exact name of the switch in an Italian Windows is not known yet. Until then only the page is named.
         RECENT_OFF = "Windows keeps no list of them on this PC. You can turn that on in the settings of Windows: Personalisation, Start, “Show recommended files in Start, recent files in File Explorer and items in Jump Lists”.",
-            "Su questo PC Windows non tiene un elenco. Puoi attivarlo nelle impostazioni di Windows, in Personalizzazione, Start.";
+            "Su questo PC Windows non tiene un elenco. Puoi attivarlo nelle impostazioni di Windows: Personalizzazione, Start, “Recenti”, “Visualizza file recenti e suggeriti”.";
         RECENT_FORBIDDEN = "Windows keeps no list of them on this PC, because a policy forbids it.",
             "Su questo PC Windows non tiene un elenco, perché un criterio lo vieta.";
         WHEEL_CLICK = "Distance of one wheel click", "Distanza di uno scatto della rotellina";

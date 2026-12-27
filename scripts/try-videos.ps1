@@ -60,6 +60,42 @@ foreach ($try in @('short', 20, 400), @('long', 6, 4000), @('refused', 8, '100 1
     if ($what -eq 'refused') { Check ($clock.Elapsed.TotalSeconds -lt 4) 'those that Windows refuses at once are asked for again at once' }
     Stop-App "after $what videos"
 }
+# Pictures that are not as they were asked for, as some codecs give them: larger, with 24 bits, upside down, and too large for us.
+function Odd-Files($name) {
+    $folder = (New-Item -ItemType Directory "$root/$name").FullName
+    foreach ($kind in '1920 1080 32', '1920 -1080 24', '1280 720 24', '3840 -2160 32', '320 -180 24', '6000 3000 32') { [IO.File]::WriteAllText("$folder\$($kind -replace ' ', '_').slowthumb", "50 0 x $kind") }
+    $folder
+}
+$told = foreach ($file in Get-ChildItem (Odd-Files 'asked odd')) {
+    $pulse.at = [DateTime]::UtcNow
+    $points = [Thumbnail]::Points($file.FullName, $true)
+    $first = $file.BaseName.Replace('_', ' ')
+    if ($null -eq $points) { "$first`: nothing"; continue }
+    "$first`: Windows gives $([BitConverter]::ToInt32($points, 0)) x $([BitConverter]::ToInt32($points, 4)), and what it stored is $(if ($null -eq ($kept = [Thumbnail]::Points($file.FullName, $false))) { 'nothing' } else { "$([BitConverter]::ToInt32($kept, 0)) x $([BitConverter]::ToInt32($kept, 4))" })"
+}
+$told
+"::notice title=Pictures of other sizes than asked for::$($told -join '%0A')"
+$folder = Odd-Files 'new odd'
+Open-On $folder 48
+Start-Sleep 6
+Shot 'videos-odd'
+Send '{F12}'
+Shot 'videos-odd-figures'
+# Each has pink above green, in all six places of the first row.
+$picture = [Drawing.Bitmap]::new("$PWD/out/videos-odd.png")
+foreach ($n in 0..5) {
+    $x = 282 + 107 * $n
+    $rows = @{ pink = [Collections.Generic.List[int]]::new(); green = [Collections.Generic.List[int]]::new() }
+    foreach ($y in 130..200) {
+        $c = $picture.GetPixel($x, $y)
+        if ([Math]::Abs($c.R - 230) -lt 12 -and $c.G -lt 40 -and [Math]::Abs($c.B - 200) -lt 12) { $rows.pink.Add($y) }
+        if ($c.R -lt 45 -and [Math]::Abs($c.G - 170) -lt 12 -and [Math]::Abs($c.B - 70) -lt 12) { $rows.green.Add($y) }
+    }
+    Check ($rows.pink.Count -gt 5 -and $rows.green.Count -gt 5 -and $rows.pink[-1] -lt $rows.green[0]) "picture $($n + 1) of an odd size is there and upright: $($rows.pink.Count) and $($rows.green.Count) rows"
+}
+$picture.Dispose()
+Stop-App 'after pictures of odd sizes'
+Slow-Log | ForEach-Object { "slow program: $_" }
 # One that never gets ready does not go on for ever, and nobody waits for it after leaving.
 $folder = Slow-Files 'new hopeless' @(60000)
 Open-On $folder 48

@@ -57,8 +57,20 @@ fn pauses(error: u32) -> &'static [u64] {
         0x8007_0020 | 0x8007_0021 => &[2, 4, 8, 15],
         // The file is not there, or may not be read, or nobody makes thumbnails for it.
         0x8007_0002 | 0x8007_0003 | 0x8007_0005 | 0x8004_B206 | 0x8004_B207 | 0x8004_0154 => &[],
+        // Windows gave a picture that we cannot use. It would be the same again.
+        0xA004_0002 | 0xA004_0004..=0xA004_0006 => &[],
         _ => UNEXPLAINED,
     }
+}
+
+/// Documents that only have a thumbnail if the program that wrote them put a picture inside. Without one, Windows says that it could not.
+pub fn none_inside(folded: &[u16], error: u32) -> bool {
+    const KINDS: [&str; 18] = [
+        "doc", "docx", "docm", "dot", "dotx", "xls", "xlsx", "xlsm", "xlsb", "xltx", "ppt", "pptx",
+        "pptm", "ppsx", "potx", "odt", "ods", "odp",
+    ];
+    let is = |kind: &&str| kind.encode_utf16().eq(folded.iter().copied());
+    error == 0x8004_B200 && KINDS.iter().any(is)
 }
 
 #[cfg(test)]
@@ -86,10 +98,21 @@ mod tests {
         assert_eq!(tries(0x8007_06BE), 4);
         assert_eq!(tries(0x8004_B200), 2);
         assert_eq!(tries(0x8007_0002), 0);
+        // What we refuse ourselves would be the same again, but nothing at all may have come by chance.
+        assert_eq!([2, 4, 5, 6].map(|n| tries(0xA004_0000 + n)), [0; 4]);
+        assert!([2, 4, 5, 6].iter().all(|n| !unexplained(0xA004_0000 + n)));
+        assert_eq!(tries(0xA004_0001), 2);
         assert_eq!(again(0x8004_B201, 0), None);
         assert!(unexplained(0x8000_4005) && unexplained(0x8004_B200));
         assert!(!unexplained(0x8004_B201) && !unexplained(0x8007_0002));
         let all: Vec<_> = (1..).map_while(|n| again(0x8004_B201, n)).collect();
         assert!(all.is_sorted());
+    }
+
+    #[test]
+    fn a_document_without_a_picture_is_no_failure() {
+        let none = |ext: &str, error| none_inside(&ext.encode_utf16().collect::<Vec<_>>(), error);
+        assert!(none("xlsx", 0x8004_B200) && none("docx", 0x8004_B200));
+        assert!(!none("xlsx", 0x8004_B201) && !none("mkv", 0x8004_B200) && !none("", 0x8004_B200));
     }
 }

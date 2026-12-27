@@ -529,6 +529,9 @@ How 0.8.4 is built:
   Our own picture of a folder shows only meanwhile. Not in tiles below 72, which includes the usual size of 48. A folder that was never looked into has nothing to show.
 - **The next picture:** `win/preview/next.rs`. It is asked for 80 ms after the present one is there, one at a time, and not while an arrow key is held, over a network, or if it is only online.
   Before files are changed or a drive is removed, reading is ended at once.
+- **Larger thumbnails than asked for:** on the PC of the person 104 mkv and 26 mp4 had failed with A0040002, which was one code for everything that we could not read. Up to 4096 a side are taken now, one large one at a time.
+  Only beyond that Windows is asked to shrink it (`WTS_SCALETOREQUESTEDSIZE`), because its way of shrinking is not as sharp as ours. Each reason has its own code (A0040004 too large, A0040005 no memory, A0040006 rows missing), and none of them is tried again.
+  That the size was the reason is likely, but only the PC of the person can prove it.
 
 How 0.8.3 is built:
 

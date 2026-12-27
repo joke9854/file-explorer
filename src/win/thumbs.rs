@@ -11,12 +11,12 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, PCWSTR, PWSTR, Result, w};
 
-use super::icons::{self, Picture};
+use super::icons::{self, Picture, Refused, Shape};
 use super::photos;
 use super::render::folded_extension;
 use super::shell;
 use super::system::attributes;
-use file_explorer::{listing, picture};
+use file_explorer::{listing, picture, stages};
 
 /// Where a thumbnail is shown. Each has a size of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -148,6 +148,16 @@ pub enum Found {
 const NOTHING_CAME: HRESULT = HRESULT(0xA004_0001_u32 as i32);
 const UNREADABLE: HRESULT = HRESULT(0xA004_0002_u32 as i32);
 const NO_STORE: HRESULT = HRESULT(0xA004_0003_u32 as i32);
+const TOO_LARGE: HRESULT = HRESULT(0xA004_0004_u32 as i32);
+const NO_MEMORY: HRESULT = HRESULT(0xA004_0005_u32 as i32);
+const NO_ROWS: HRESULT = HRESULT(0xA004_0006_u32 as i32);
+
+/// Programs that make thumbnails for Windows may give larger ones than they were asked for, as some codecs for videos do.
+/// They are only shrunk.
+const MOST_GIVEN: i32 = 4096;
+/// Those larger than this take tens of megabytes until they are shrunk, so there is only one at a time.
+const USUAL: i32 = 1024;
+static LARGE: Mutex<()> = Mutex::new(());
 
 /// How often Windows could not make one, by its error and the kind of file, and how long the slowest took. For the box with figures.
 #[derive(Default)]
@@ -157,6 +167,8 @@ struct Failures {
     /// How many came after all.
     came: u32,
     slowest: Duration,
+    /// The last picture that Windows gave and that could not be used.
+    refused: Option<Shape>,
 }
 
 static FAILURES: LazyLock<Mutex<Failures>> = LazyLock::new(Default::default);
@@ -178,6 +190,12 @@ pub fn failed(path: &Path, error: HRESULT, again: bool) {
     failures.again += again as u32;
 }
 
+/// Whether the file just has no picture in it, which is no failure.
+pub fn none_inside(path: &Path, error: HRESULT) -> bool {
+    let name = listing::wide(path.as_os_str());
+    stages::none_inside(&folded_extension(&name), error.0 as u32)
+}
+
 /// One that had failed is there now.
 pub fn came_after_all() {
     FAILURES.lock().unwrap().came += 1;
@@ -194,6 +212,9 @@ pub fn failures() -> String {
         e if e == NOTHING_CAME.0 as u32 => " (nothing came)",
         e if e == UNREADABLE.0 as u32 => " (not readable)",
         e if e == NO_STORE.0 as u32 => " (no store)",
+        e if e == TOO_LARGE.0 as u32 => " (too large)",
+        e if e == NO_MEMORY.0 as u32 => " (no memory)",
+        e if e == NO_ROWS.0 as u32 => " (rows missing)",
         _ => "",
     };
     let lines = failures.counts.iter().map(|(error, kinds)| {
@@ -206,9 +227,12 @@ pub fn failures() -> String {
         format!("\n{all} x {error:X}{}: {some}{more}", name(*error))
     });
     let lines: String = lines.collect();
+    let refused = failures.refused.map_or(String::new(), |(w, h, bits)| {
+        format!("\nThe last one not used: {w} x {h}, {bits} bits")
+    });
     let none = if lines.is_empty() { " none" } else { "" };
     format!(
-        "Thumbnails that failed:{none}{lines}\nTried again: {}, came then: {}, slowest: {:.1} s",
+        "Thumbnails that failed:{none}{lines}{refused}\nTried again: {}, came then: {}, slowest: {:.1} s",
         failures.again,
         failures.came,
         failures.slowest.as_secs_f64()
@@ -314,8 +338,8 @@ impl Source {
         let sizes = if online { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path)?;
         let cache = self.cache().ok_or(NO_STORE)?;
-        let (mut found, see_through) = unsafe {
-            let get = |&size: &u32| {
+        let (mut found, see_through, _large) = unsafe {
+            let get = |&size: &u32, how| {
                 let mut shared: Option<ISharedBitmap> = None;
                 let mut flags = WTS_CACHEFLAGS::default();
                 cache.GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)?;
@@ -323,15 +347,40 @@ impl Source {
                 let poor = flags.contains(WTS_LOWQUALITY) && !make && !online;
                 shared.filter(|_| !poor).ok_or(Error::from(NOTHING_CAME))
             };
-            let mut found = get(&sizes[0]);
+            let mut found = get(&sizes[0], how);
             for size in &sizes[1..] {
-                found = found.or_else(|_| get(size));
+                found = found.or_else(|_| get(size, how));
             }
             let shared = found?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.
-            let found = icons::pixels(shared.GetSharedBitmap()?).ok_or(UNREADABLE)?;
-            (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))
+            let read = |shared: &ISharedBitmap| -> Result<_> {
+                let size = shared.GetSize();
+                let large = size.is_ok_and(|s| s.cx.max(s.cy) > USUAL);
+                let turn = large.then(|| LARGE.lock().unwrap());
+                let found = icons::pixels(shared.GetSharedBitmap()?, MOST_GIVEN);
+                let found = found.map_err(|(why, shape)| {
+                    FAILURES.lock().unwrap().refused = Some(shape);
+                    Error::from(match why {
+                        Refused::Unknown => UNREADABLE,
+                        Refused::Size => TOO_LARGE,
+                        Refused::Memory => NO_MEMORY,
+                        Refused::Rows => NO_ROWS,
+                    })
+                })?;
+                let see_through = shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB);
+                Ok((found, see_through, turn))
+            };
+            match read(&shared) {
+                // Windows can make it smaller. Not as sharp as we do, so only then.
+                Err(e) if e.code() == TOO_LARGE => {
+                    let how = if make { WTS_EXTRACT } else { how };
+                    read(&get(&size, how | WTS_SCALETOREQUESTEDSIZE)?)?
+                }
+                other => other?,
+            }
         };
+        // Some say so of a picture that has no alpha at all, and nothing would be left of it.
+        let see_through = see_through && found.pixels.iter().skip(3).step_by(4).any(|&a| a != 0);
         if see_through {
             picture::multiply_alpha(&mut found.pixels);
         }
