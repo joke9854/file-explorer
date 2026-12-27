@@ -3,7 +3,7 @@ $wrong = [Collections.Generic.List[string]]::new()
 $views = "$root/views"
 New-Item -ItemType Directory "$views/one/deep/deeper", "$views/two" | Out-Null
 foreach ($n in 1..12) { [IO.File]::WriteAllText("$views/one/file $n.txt", 'x') }
-$before = Get-ChildItem $views -Recurse -Force | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+$viewsBefore = Get-ChildItem $views -Recurse -Force | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 Remove-Item $settings
 Start-App "`"$views`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
@@ -57,8 +57,8 @@ Send '{ESC}'
 Stop-App 'after undoing'
 $now = @(Get-Content $settings)
 Check (@($now -match '^below ').Count -eq 0) 'nothing is left after undoing or Esc'
-$after = Get-ChildItem $views -Recurse -Force | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
-Check ("$before" -eq "$after") 'the folders themselves were left alone'
+$viewsAfter = Get-ChildItem $views -Recurse -Force | ForEach-Object { $_.Refresh(); "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+Check ("$viewsBefore" -eq "$viewsAfter") 'the folders themselves were left alone'
 
 # Movement, 20 times slower than usual, so that it can be seen on pictures. This compares two moments of the files.
 function Files {
