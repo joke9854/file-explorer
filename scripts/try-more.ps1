@@ -49,7 +49,8 @@ Check (-not (Seen $red 1)) 'and folded again after it'
 Point 500 143
 Button 2; Button 4
 Check (Seen $red) 'a click on the heading opens it'
-# A picture that comes while its group is folded, and one that goes.
+# A picture that comes while its group is folded. A double click counts once, so the next one must come later.
+Start-Sleep 1
 Button 2; Button 4
 Start-Sleep -Milliseconds 600
 Paint "$grouped/another.png" 900 700 $orange $png
@@ -58,13 +59,14 @@ Check (-not (Seen $orange 1)) 'a new file goes into its folded group'
 Button 2; Button 4
 Check (Seen $orange) 'and is there when it is opened'
 Point 700 640
-Send '%4'
+Send '^g'
 Start-Sleep 1
 Shot 'groups-list'
 Send '^p'
 Start-Sleep 1
 Shot 'groups-two-panes'
 Send '^p'
+Send '^g'
 Stop-App 'after files in groups'
 $now = Get-Content $settings
 Check (@($now -match '^grouped date .*grouped$').Count -eq 1) 'the folder keeps its groups'
@@ -92,11 +94,12 @@ Send '{ESC}'
 Click 335 97
 Shot 'italian-menu'
 Send '{ESC}'
-Send '%4'
+Send '^g'
 Send '%p'
 Start-Sleep 1
 Shot 'italian-list-preview'
 Send '%p'
+Send '^g'
 Send '^,'
 Start-Sleep 1
 $text = [Text.StringBuilder]::new(100)
@@ -108,6 +111,31 @@ Start-Sleep 1
 Send '%{HOME}'
 Start-Sleep 1
 Shot 'italian-home'
+# As on the laptop of the person: Italian and a scaling of 125%.
+$sees = [Native.Screen]::SetThreadDpiAwarenessContext(-4)
+[Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
+Start-Sleep 3
+if ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 120) {
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    GoTo "$names" 'names'
+    Send '^g'
+    Start-Sleep 1
+    Shot 'italian-125-list'
+    Send '^g'
+    Send '^,'
+    Start-Sleep 1
+    foreach ($n in 1..3) { Shot "italian-125-settings-$n"; Send '{DOWN}' }
+    Send '{ESC}'
+    Start-Sleep 1
+    Send '^p'
+    Start-Sleep 1
+    Shot 'italian-125-two-panes'
+    Send '^p'
+}
+else { 'no other scaling here' }
+[Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
+Start-Sleep 3
+[Native.Screen]::SetThreadDpiAwarenessContext($sees) | Out-Null
 Stop-App 'after Italian'
 Remove-Item env:FILE_EXPLORER_TEST_LANGUAGE
 
@@ -121,7 +149,11 @@ Paint "$looks/unknown/1.png" 900 700 $orange $png
 foreach ($n in 1..3) { [Thumbnail]::Make((Get-Item "$looks/known/$n.png").FullName, 256) | Out-Null }
 $last = Get-Item "$looks/unknown/1.png"
 $inside = Get-ChildItem $looks -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
-Open-On $looks 96
+# Without the line about the look it would count as a file of an old version, where every folder had a size of its own.
+$large = "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npictures 96`nlook grid name up first`n"
+$large | Set-Content $settings -NoNewline
+Start-App "`"$looks`""
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 Check (-not (Seen $red 1)) 'nothing looks out before the mouse is there'
 Point 290 190
 Check ((Seen $red 2) -and (Seen $blue 2) -and (Seen $green 2)) 'three pictures look out of the folder under the mouse'
@@ -130,7 +162,7 @@ Point 700 640
 Start-Sleep -Milliseconds 600
 Check (-not (Seen $red 1)) 'they go when it leaves'
 Shot 'folder-pictures-gone'
-Point 430 190
+Point 450 190
 Check (-not (Seen $orange 2)) 'what Windows has no thumbnail of does not look out'
 Check ($null -eq [Thumbnail]::Points($last.FullName, $false)) 'and none is made for it'
 Point 290 190
@@ -141,7 +173,7 @@ Check $free 'a folder with pictures looking out can be renamed'
 [IO.Directory]::Move("$looks/known again", "$looks/known")
 Stop-App 'after pictures that look out'
 Check ((Get-ChildItem $looks -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } | Out-String) -eq ($inside | Out-String)) 'nothing in the folders has changed'
-"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npictures 96`npeek no`n" | Set-Content $settings -NoNewline
+"${large}peek no`n" | Set-Content $settings -NoNewline
 Start-App "`"$looks`""
 Point 290 190
 Check (-not (Seen $red 2)) 'nor do they look out when that is turned off'
@@ -150,7 +182,7 @@ Stop-App 'without pictures that look out'
 # The next picture is there before it is asked for. This one takes long to read.
 $row = New-Folder 'a row'
 Paint "$row/1.png" 900 700 $red $png
-Copy-Item "$photos/huge.jpg" "$row/2.jpg"
+Paint "$row/2.jpg" 12000 9000 $orange $jpeg
 Paint "$row/3.png" 900 700 $blue $png
 Open-On $row 48
 Send '{HOME}'
@@ -161,7 +193,7 @@ $clock = [Diagnostics.Stopwatch]::new()
 Start-Sleep 5
 [Windows.Forms.SendKeys]::SendWait('{RIGHT}')
 $clock.Restart()
-$there = PaneSeen $colours.huge 10
+$there = PaneSeen $orange 10
 "the next picture is there after $($clock.ElapsedMilliseconds) ms"
 Check ($there -and $clock.ElapsedMilliseconds -lt 400) 'the next picture is there at once'
 Start-Sleep 2
