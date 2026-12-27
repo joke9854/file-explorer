@@ -29,6 +29,18 @@ const SOUNDS: &str = "mp3 m4a m4b aac wav wma flac ogg oga opus aif aiff ac3 amr
 const PLAIN: &str = "rtf lnk url website exe dll sys msi cab zip 7z rar gz iso vhd vhdx docx xlsx \
     pptx doc xls ppt odt ods odp epub ttf otf ttc psd";
 
+/// How far it is to the item that probably comes next, from the one before and the present one: one further in the same
+/// direction, or a whole row if that is how far it was.
+pub fn step(from: Option<usize>, to: usize, columns: usize, before: isize) -> isize {
+    let Some(from) = from else { return 1 };
+    let far = to as isize - from as isize;
+    match far.unsigned_abs() {
+        0 => before,
+        n if n == columns => far,
+        _ => far.signum(),
+    }
+}
+
 pub fn kind(name: &[u16]) -> Kind {
     let mut ext = Vec::new();
     sort::fold_into(listing::extension(name), &mut ext);
@@ -454,6 +466,19 @@ mod tests {
             }
         }
         seen.clone().all(|n| pictures.contains(&(n as u32)))
+    }
+
+    #[test]
+    fn the_next_one_follows_in_the_same_direction() {
+        assert_eq!(step(None, 7, 5, -1), 1);
+        assert_eq!(step(Some(6), 7, 5, -1), 1);
+        assert_eq!(step(Some(7), 6, 5, 1), -1);
+        assert_eq!(step(Some(7), 12, 5, 1), 5);
+        assert_eq!(step(Some(12), 7, 5, 1), -5);
+        // Somewhere else, with the mouse.
+        assert_eq!(step(Some(40), 3, 5, 1), -1);
+        assert_eq!(step(Some(3), 3, 5, -5), -5);
+        assert_eq!(step(Some(3), 4, 1, 1), 1);
     }
 
     #[test]

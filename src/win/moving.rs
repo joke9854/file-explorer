@@ -249,8 +249,8 @@ impl App {
     pub fn moving_text(&self) -> String {
         let s = self.moving.pace.summary();
         let opened = format!(
-            "Last folder on screen after: {:.0} ms\nFolders read in advance: {}",
-            self.moving.opened, self.ahead.used
+            "Last folder on screen after: {:.0} ms\nRead in advance: {} folders, {} pictures",
+            self.moving.opened, self.ahead.used, self.preview.way.used
         );
         if s.refreshes == 0 {
             return format!("Moving: none yet\n{opened}");

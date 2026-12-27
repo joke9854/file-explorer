@@ -3,6 +3,7 @@
 
 pub mod bench;
 pub mod link;
+mod next;
 
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
@@ -31,6 +32,7 @@ use file_explorer::text::{self, Page};
 use file_explorer::view::Total;
 use file_explorer::words;
 pub use link::Link;
+use next::{Next, TIMER_NEXT};
 
 /// Loading starts when nothing else was selected for this long, so that holding an arrow key loads
 /// nothing. The first item after a pause is loaded at once.
@@ -155,6 +157,10 @@ pub struct Preview {
     pub subject: Option<Subject>,
     /// Changes with everything that is asked, so that late answers find nobody.
     ticket: u64,
+    tickets: u64,
+    /// The picture that probably comes next, and where the person goes.
+    next: Option<Next>,
+    pub way: next::Way,
     /// Whether loading has begun.
     asked: bool,
     changed: Option<Instant>,
@@ -216,6 +222,9 @@ impl Preview {
             width,
             subject: None,
             ticket: 0,
+            tickets: 0,
+            next: None,
+            way: next::Way::default(),
             asked: false,
             changed: None,
             late: false,
@@ -237,6 +246,11 @@ impl Preview {
             code: 0,
             frames: 0,
         }
+    }
+
+    fn new_ticket(&mut self) {
+        self.tickets += 1;
+        self.ticket = self.tickets;
     }
 
     /// The memory of the helper, in bytes.
@@ -582,17 +596,23 @@ impl App {
     }
 
     fn drop_subject(&mut self) {
+        self.preview.next = None;
+        self.drop_contents(true);
+    }
+
+    /// Everything about the present item. What the helper does goes on if it is still wanted.
+    fn drop_contents(&mut self, stops: bool) {
         let p = &mut self.preview;
         p.subject = None;
         p.contents = Contents::Nothing;
         p.waiting = None;
         p.changed = None;
-        p.ticket += 1;
+        p.new_ticket();
         p.scroll = Scroller::default();
         if p.drag.is_some_and(|d| !matches!(d, Drag::Edge(_))) {
             p.drag = None;
         }
-        if let Some(link) = &p.link {
+        if let Some(link) = p.link.as_ref().filter(|_| stops) {
             link.ask(Ask::Stop);
         }
         if let Some(r) = &mut self.renderer {
@@ -626,7 +646,9 @@ impl App {
         }
         let quick = p.changed.is_none_or(|t| t.elapsed() > PAUSE);
         let plain = new.kind == preview::Kind::Plain;
-        self.drop_subject();
+        let next = self.preview.next.take().filter(|next| next.is(&new));
+        self.drop_contents(next.is_none());
+        self.note_way();
         let p = &mut self.preview;
         p.subject = Some(new);
         p.changed = Some(Instant::now());
@@ -637,11 +659,31 @@ impl App {
         if plain {
             p.contents = Contents::Plain(None);
         }
-        if quick {
+        if let Some(next) = next {
+            self.show_next(next);
+        } else if quick {
             self.load_preview();
         } else {
             self.preview_timer(TIMER_AFTER, AFTER);
         }
+    }
+
+    /// The new item is the one that was read in advance, or that is being read.
+    fn show_next(&mut self, next: Next) {
+        let p = &mut self.preview;
+        (p.asked, p.ticket, p.room) = (true, next.ticket, next.room);
+        p.way.used += 1;
+        let Some((full, pixels)) = next.ready else {
+            p.waiting = Some(Waiting {
+                since: Instant::now(),
+                began: next.began,
+            });
+            self.preview_timer(TIMER_GUARD, GUARD);
+            return self.preview_timer(TIMER_LATE, LATE);
+        };
+        p.contents = Contents::Picture(full);
+        self.show_pixels(0, pixels);
+        self.preview_timer(TIMER_NEXT, next::AFTER);
     }
 
     /// Starts reading the item, now that it stays selected.
@@ -656,7 +698,10 @@ impl App {
             return;
         }
         p.asked = true;
-        p.ticket += 1;
+        // The helper does one thing at a time, and this comes first.
+        p.next.take_if(|next| next.ready.is_none());
+        p.tickets += 1;
+        p.ticket = p.tickets;
         let ticket = p.ticket;
         let path = listing::wide(subject.path.as_os_str());
         let facts = subject.facts;
@@ -885,10 +930,12 @@ impl App {
                 if used {
                     self.preview_timer(TIMER_REST, REST);
                 } else {
+                    p.next.take_if(|next| next.ready.is_none());
                     p.link = None;
                     p.ready = false;
                 }
             }
+            TIMER_NEXT => self.read_next_picture(),
             _ => self.guard_helper(),
         }
     }
@@ -956,6 +1003,7 @@ impl App {
         if p.link.as_ref().is_none_or(|l| l.id != id) {
             return;
         }
+        p.next = None;
         p.link = None;
         p.ready = false;
         let used = match &p.contents {
@@ -974,6 +1022,10 @@ impl App {
             return;
         }
         let now = p.ticket;
+        let Some(tell) = self.next_told(tell) else {
+            return;
+        };
+        let p = &mut self.preview;
         match tell {
             Tell::Ready => {
                 p.ready = true;
@@ -995,6 +1047,7 @@ impl App {
                 p.waiting = None;
                 p.contents = Contents::Picture(full);
                 self.show_pixels(0, pixels);
+                self.preview_timer(TIMER_NEXT, next::AFTER);
             }
             Tell::Facts {
                 ticket,
@@ -1111,6 +1164,7 @@ impl App {
     /// Someone wants to take out this drive.
     pub fn preview_let_go(&mut self, volume: String) {
         self.measure_let_go();
+        self.next_let_go();
         let subject = self.preview.subject.as_ref();
         if subject.is_some_and(|s| listing::volume(&s.path) == volume) {
             // Ending the helper closes its files at once.
@@ -1401,5 +1455,5 @@ impl App {
 }
 
 pub fn is_timer(timer: usize) -> bool {
-    (TIMER_AFTER..=TIMER_GUARD).contains(&timer)
+    (TIMER_AFTER..=TIMER_GUARD).contains(&timer) || timer == TIMER_NEXT
 }

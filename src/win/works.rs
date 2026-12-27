@@ -517,6 +517,7 @@ impl App {
         self.counts.stop();
         self.ahead.stop();
         self.peek.stop();
+        self.next_let_go();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))
