@@ -11,7 +11,7 @@ The code in brackets is the commit it was built from.
 - **One view for all folders inside:** click the view that is on already, grid or list, at the bottom right. After a question that says how many folders it is about, all of them
   show like this one. A button in the message takes it back. Only the settings of this app change, nothing in the folders.
 - A button to refresh beside the one for the folder above, and icons in the menus of the row of buttons.
-- Fixed: thumbnails that take Windows long, such as those of videos, could stay away until you refreshed. They are asked for again now while they are on screen.
+- Thumbnails that Windows could not make the first time, which can happen with videos, are made again by themselves while they are on screen. Before, they stayed away until you refreshed.
 - Fixed: the frosted themes follow a new wallpaper at once, not only after the next start.
 - Fixed: when Windows keeps no list of recent files, the settings say so and where to turn that on, and Home has no empty heading for them.
 

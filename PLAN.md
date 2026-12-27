@@ -550,6 +550,12 @@ How 0.8.2 is built:
   `WTS_FORCEEXTRACTION` it is really made, and stored. So that is what is asked after a failure. Whether this is what happened to the videos on the test PC is not known; its codec was not there to try.
 - **A new wallpaper** is asked for again after 1 and 4 seconds and whenever the window comes to the front. On GitHub it was followed after 0.05 to 0.95 seconds, set in either way.
 
+- **Measured on a GitHub machine without a graphics card** (1f0eee7, 12 times there and 12 times back each, refreshes missed in all of these movements together): going into a folder 78 of 378, about three in each
+  movement, the longest gap 72 ms; a tab 19 of 319; the preview 22 of 322. In the run before, on a slower machine, 92 of 392 and 87 of 387 (the preview not measured). Nobody waits longer: a folder is on the
+  screen after 35 ms with and 63 without movement, a tab after 17 and 16, the preview after 16 and 32. Those without came first in the run, which may have made them slower. Memory for graphics cannot be measured there.
+- **Compared with 0.8.1** (896d499, in turns): start, reading a folder, drawing and missed refreshes are the same within chance; memory 0 to 0.6 MB more. A folder of new photos opened: the first screen after 729 ms
+  against 683 and 712, the row below 740 against 722 and 719, the last screen after End 708 against 676 and 693. One measurement of the new one only, so 2 to 5 % slower or chance.
+
 How 0.8.1 is built:
 
 - `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,
