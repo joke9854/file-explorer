@@ -57,8 +57,8 @@ fn pauses(error: u32) -> &'static [u64] {
         0x8007_0020 | 0x8007_0021 => &[2, 4, 8, 15],
         // The file is not there, or may not be read, or nobody makes thumbnails for it.
         0x8007_0002 | 0x8007_0003 | 0x8007_0005 | 0x8004_B206 | 0x8004_B207 | 0x8004_0154 => &[],
-        // Windows gave a picture that we cannot use. It would be the same again.
-        0xA004_0002 | 0xA004_0004..=0xA004_0006 => &[],
+        // Windows gave a picture that is too large for us. It would be the same again.
+        0xA004_0004 => &[],
         _ => UNEXPLAINED,
     }
 }
@@ -98,10 +98,9 @@ mod tests {
         assert_eq!(tries(0x8007_06BE), 4);
         assert_eq!(tries(0x8004_B200), 2);
         assert_eq!(tries(0x8007_0002), 0);
-        // What we refuse ourselves would be the same again, but nothing at all may have come by chance.
-        assert_eq!([2, 4, 5, 6].map(|n| tries(0xA004_0000 + n)), [0; 4]);
-        assert!([2, 4, 5, 6].iter().all(|n| !unexplained(0xA004_0000 + n)));
-        assert_eq!(tries(0xA004_0001), 2);
+        // One that is too large would be the same again. What else goes wrong here may be better the next time.
+        assert_eq!(tries(0xA004_0004), 0);
+        assert!([1, 2, 5, 6].iter().all(|n| tries(0xA004_0000 + n) == 2));
         assert_eq!(again(0x8004_B201, 0), None);
         assert!(unexplained(0x8000_4005) && unexplained(0x8004_B200));
         assert!(!unexplained(0x8004_B201) && !unexplained(0x8007_0002));

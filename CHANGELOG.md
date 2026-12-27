@@ -10,7 +10,8 @@ The code in brackets is the commit it was built from.
   A folder that you come back to has the same groups folded until you close the program. A search looks into folded groups too.
 - **Pictures look out of a folder** while the mouse rests on it, in tiles of 72 or larger. Only pictures that Windows has a thumbnail of already, and only on the drives of this PC. It can be turned off in the settings, on the page Files.
 - **The next picture is ready in the preview** while you look at one, in the direction you went last.
-- **Thumbnails of videos with a codec of another maker:** some give larger pictures than Windows asks them for, and we refused those. Now they are made smaller. If a picture still cannot be used, the box with figures (F12) says how large it was.
+- **Thumbnails of videos with a codec of another maker:** a picture that cannot be read at once is copied and read again, and larger ones are accepted. Whether this is what was missing, only a PC with such a codec can show.
+  If some still fail, the box with figures (F12) now says exactly why and what the picture was like.
 - Documents of Word, Excel and the like that have no picture inside no longer count as failures there.
 - The hint about recent files names the switch in the settings of Windows as it is called in Italian.
 

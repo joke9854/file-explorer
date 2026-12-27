@@ -571,9 +571,10 @@ How 0.8.4 is built:
   Our own picture of a folder shows only meanwhile. Not in tiles below 72, which includes the usual size of 48. A folder that was never looked into has nothing to show.
 - **The next picture:** `win/preview/next.rs`. It is asked for 80 ms after the present one is there, one at a time, and not while an arrow key is held, over a network, or if it is only online.
   Before files are changed or a drive is removed, reading is ended at once.
-- **Larger thumbnails than asked for:** on the PC of the person 104 mkv and 26 mp4 had failed with A0040002, which was one code for everything that we could not read. Up to 4096 a side are taken now, one large one at a time.
-  Only beyond that Windows is asked to shrink it (`WTS_SCALETOREQUESTEDSIZE`), because its way of shrinking is not as sharp as ours. Each reason has its own code (A0040004 too large, A0040005 no memory, A0040006 rows missing), and none of them is tried again.
-  That the size was the reason is likely, but only the PC of the person can prove it.
+- **Videos that Windows gives and we could not read:** on the PC of the person 104 mkv and 26 mp4 had failed with A0040002, which was one code for everything that can go wrong in `icons::pixels`. We thought of pictures larger than asked for.
+  **The Windows build speaks against that:** a test codec gave up to 6000 x 3000, with 24 bits and upside down, and Windows had shrunk each to 256 before we got it. So the reason is still open. Now each has a code of its own
+  (A0040002 Windows does not know the bitmap, 4 too large, 5 no memory, 6 rows missing, 7 empty), F12 shows the size and bits of the last one, and a bitmap that cannot be read is copied and read once more. All but "too large" are tried again
+  as before, since many had come at a later try. Up to 4096 a side are taken, one large one at a time; only beyond that Windows is asked to shrink it (`WTS_SCALETOREQUESTEDSIZE`).
 - **Measured on GitHub** (1004236 against 4619d5f, 300 new photos in tiles of 72, middle of five): the first screen of a new folder is complete after 683 ms (0.8.3: 712 to 715), with "Movement" off after 557.
   After End 709 ms (725), without movement 567. The same folder again 202 ms (203 to 217), without movement 77. So movement and fading together cost about 130 to 150 ms until everything is quite solid, which is all
   that 0.8.3 had seemed to lose against 0.8.2. Start, drawing, reading and memory are the same as in 0.8.3. The next picture in the preview, a photo of 12000 x 9000, was there 33 ms after the key.

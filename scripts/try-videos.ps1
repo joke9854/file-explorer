@@ -71,6 +71,8 @@ $told = foreach ($file in Get-ChildItem (Odd-Files 'asked odd')) {
     $points = [Thumbnail]::Points($file.FullName, $true)
     $first = $file.BaseName.Replace('_', ' ')
     if ($null -eq $points) { "$first`: nothing"; continue }
+    $forced = [Thumbnail]::Points($file.FullName, $true, $true)
+    "$first`: with force $(if ($null -eq $forced) { 'nothing' } else { "$([BitConverter]::ToInt32($forced, 0)) x $([BitConverter]::ToInt32($forced, 4))" })"
     "$first`: Windows gives $([BitConverter]::ToInt32($points, 0)) x $([BitConverter]::ToInt32($points, 4)), and what it stored is $(if ($null -eq ($kept = [Thumbnail]::Points($file.FullName, $false))) { 'nothing' } else { "$([BitConverter]::ToInt32($kept, 0)) x $([BitConverter]::ToInt32($kept, 4))" })"
 }
 $told

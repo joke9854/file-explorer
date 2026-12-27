@@ -52,13 +52,13 @@ public static class Thumbnail
     static readonly IThumbnailCache cache = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F")));
 
     /// The points of a thumbnail, with its width and height in front. Nothing if Windows has not stored it, unless it may make it now.
-    public static byte[] Points(string path, bool make)
+    public static byte[] Points(string path, bool make, bool force = false)
     {
         IShellItem item;
         Item(path, IntPtr.Zero, typeof(IShellItem).GUID, out item);
         ISharedBitmap shared;
         uint flags;
-        if (cache.GetThumbnail(item, 256, make ? 0u : 1u, out shared, out flags, IntPtr.Zero) < 0 || shared == null) return null;
+        if (cache.GetThumbnail(item, 256, force ? 4u : make ? 0u : 1u, out shared, out flags, IntPtr.Zero) < 0 || shared == null) return null;
         IntPtr bitmap;
         shared.GetSharedBitmap(out bitmap);
         var about = new byte[32];

@@ -6,12 +6,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::SIZE;
+use windows::Win32::Foundation::{HANDLE, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CopyImage, DestroyIcon, GetIconInfo, HICON, ICONINFO, IMAGE_BITMAP, LR_CREATEDIBSECTION,
+};
 use windows::core::{HRESULT, Interface, PCWSTR};
 
 use super::photos;
@@ -694,8 +696,10 @@ const MOST_ICON: i32 = 1024;
 pub enum Refused {
     /// Windows does not know it.
     Unknown,
-    /// Larger than allowed, or empty.
+    /// Larger than allowed.
     Size,
+    /// It has no points at all.
+    Empty,
     /// There is no memory for it.
     Memory,
     /// Windows did not give all rows.
@@ -715,7 +719,10 @@ pub fn pixels(bitmap: HBITMAP, most: i32) -> Result<Picture, (Refused, Shape)> {
         }
         let (w, h) = (shape.bmWidth, shape.bmHeight.saturating_abs());
         let refused = |why| Err((why, (w, h, shape.bmBitsPixel)));
-        if !(1..=most).contains(&w) || !(1..=most).contains(&h) {
+        if w < 1 || h < 1 {
+            return refused(Refused::Empty);
+        }
+        if w.max(h) > most {
             return refused(Refused::Size);
         }
         let mut info = BITMAPINFO {
@@ -737,17 +744,29 @@ pub fn pixels(bitmap: HBITMAP, most: i32) -> Result<Picture, (Refused, Shape)> {
             return refused(Refused::Memory);
         }
         pixels.resize(bytes, 0u8);
-        let screen = GetDC(None);
-        let rows = GetDIBits(
-            screen,
-            bitmap,
-            0,
-            h as u32,
-            Some(pixels.as_mut_ptr().cast()),
-            &mut info,
-            DIB_RGB_COLORS,
-        );
-        ReleaseDC(None, screen);
+        let mut read = |bitmap| {
+            let screen = GetDC(None);
+            let points = Some(pixels.as_mut_ptr().cast());
+            let rows = GetDIBits(
+                screen,
+                bitmap,
+                0,
+                h as u32,
+                points,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(None, screen);
+            rows
+        };
+        let mut rows = read(bitmap);
+        if rows != h {
+            // Someone else may be using it at this moment, which does not keep it from being copied.
+            if let Ok(copy) = CopyImage(HANDLE(bitmap.0), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION) {
+                rows = read(HBITMAP(copy.0));
+                let _ = DeleteObject(HGDIOBJ(copy.0));
+            }
+        }
         if rows != h {
             return refused(Refused::Rows);
         }
@@ -756,5 +775,84 @@ pub fn pixels(bitmap: HBITMAP, most: i32) -> Result<Picture, (Refused, Shape)> {
             height: h as u32,
             pixels,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Red in the first row from above, blue in all others.
+    fn bitmap(w: i32, h: i32, bits: u16) -> HBITMAP {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: h,
+                biPlanes: 1,
+                biBitCount: bits,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (rows, each) = (h.unsigned_abs() as usize, bits as usize / 8);
+        let row = (w as usize * each).next_multiple_of(4);
+        let mut points = std::ptr::null_mut();
+        unsafe {
+            let made = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut points, None, 0).unwrap();
+            let all = std::slice::from_raw_parts_mut(points as *mut u8, row * rows);
+            for (y, line) in all.chunks_exact_mut(row).enumerate() {
+                let first = y == if h < 0 { 0 } else { rows - 1 };
+                line.chunks_exact_mut(each)
+                    .for_each(|p| p[if first { 2 } else { 0 }] = 255);
+            }
+            made
+        }
+    }
+
+    fn is_right(picture: &Picture, w: u32, h: u32) {
+        assert_eq!((picture.width, picture.height), (w, h));
+        let at = |i: usize| &picture.pixels[i * 4..i * 4 + 3];
+        assert_eq!(at(0), [0, 0, 255]);
+        assert_eq!(at(w as usize), [255, 0, 0]);
+        assert_eq!(at((w * h) as usize - 1), [255, 0, 0]);
+    }
+
+    #[test]
+    fn bitmaps_of_all_kinds_are_read() {
+        for (w, h, bits) in [(7, 5, 32), (7, -5, 32), (2001, 1080, 24), (4096, -9, 24)] {
+            let made = bitmap(w, h, bits);
+            is_right(
+                &pixels(made, 4096).ok().unwrap(),
+                w as u32,
+                h.unsigned_abs(),
+            );
+            unsafe {
+                // While someone else is drawing on it.
+                let other = CreateCompatibleDC(None);
+                let before = SelectObject(other, made.into());
+                is_right(
+                    &pixels(made, 4096).ok().unwrap(),
+                    w as u32,
+                    h.unsigned_abs(),
+                );
+                SelectObject(other, before);
+                let _ = DeleteDC(other);
+                let _ = DeleteObject(made.into());
+            }
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_read_says_why() {
+        let made = bitmap(1025, 3, 24);
+        assert_eq!(
+            pixels(made, 1024).err(),
+            Some((Refused::Size, (1025, 3, 24)))
+        );
+        let _ = unsafe { DeleteObject(made.into()) };
+        let none = pixels(HBITMAP::default(), 1024);
+        assert_eq!(none.err(), Some((Refused::Unknown, (0, 0, 0))));
     }
 }

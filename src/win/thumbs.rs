@@ -151,6 +151,7 @@ const NO_STORE: HRESULT = HRESULT(0xA004_0003_u32 as i32);
 const TOO_LARGE: HRESULT = HRESULT(0xA004_0004_u32 as i32);
 const NO_MEMORY: HRESULT = HRESULT(0xA004_0005_u32 as i32);
 const NO_ROWS: HRESULT = HRESULT(0xA004_0006_u32 as i32);
+const EMPTY: HRESULT = HRESULT(0xA004_0007_u32 as i32);
 
 /// Programs that make thumbnails for Windows may give larger ones than they were asked for, as some codecs for videos do.
 /// They are only shrunk.
@@ -215,6 +216,7 @@ pub fn failures() -> String {
         e if e == TOO_LARGE.0 as u32 => " (too large)",
         e if e == NO_MEMORY.0 as u32 => " (no memory)",
         e if e == NO_ROWS.0 as u32 => " (rows missing)",
+        e if e == EMPTY.0 as u32 => " (empty)",
         _ => "",
     };
     let lines = failures.counts.iter().map(|(error, kinds)| {
@@ -363,6 +365,7 @@ impl Source {
                     Error::from(match why {
                         Refused::Unknown => UNREADABLE,
                         Refused::Size => TOO_LARGE,
+                        Refused::Empty => EMPTY,
                         Refused::Memory => NO_MEMORY,
                         Refused::Rows => NO_ROWS,
                     })
