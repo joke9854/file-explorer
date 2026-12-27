@@ -528,6 +528,18 @@ How the first part of 0.8.3 is built:
 - **Reading in advance:** `win/ahead.rs`. The folder is read once more when it is opened, and only what differs changes on screen. Not for links, folders that are only online, or drives that are not of this PC.
   It stops at once when Windows wants to remove a drive or files are about to be changed.
 - **A quick refusal:** within 300 ms and for no known reason. Our own `find` now has codes of its own (A0040001 nothing came, A0040002 unreadable, A0040003 no store), so 80004005 in the box always comes from Windows.
+- **Measured on GitHub** (4619d5f against 1f0eee7, without a graphics card, 300 new photos in tiles of 72, middle of five):
+
+  | | 0.8.2 | now |
+  |---|---|---|
+  | the same folder opened again: first screen complete | 252 ms | 187 ms, about as long as the movement |
+  | memory 3 seconds after leaving it | 17.4 to 18.1 MB | 26.5 MB, for two minutes |
+  | new folder opened: first screen complete | 713 ms | 841 ms |
+  | End pressed: that screen complete | 676 to 693 ms | 822 ms |
+
+  The last two only count pictures that are quite solid, so the 150 ms of fading are in them. That this explains all of the difference is likely but was not measured by itself.
+  In the longer test of photos, memory went from 38.7 to 9.6 MB when the kept thumbnails were dropped. With the movement into a folder 31 of 263 refreshes were missed (0.8.2, in another run: 78 of 378).
+  Start, drawing and memory elsewhere are as before. Reading 50,000 files took about 10 ms longer in both comparisons (126 to 140 ms, 111 to 119 ms); the cause is not known, and chance has made larger differences.
 - **The movement** was made from the numbers in `DESIGN.md`. The code of Glint could not be read from the session that built it.
 
 What 0.8.2 is about, agreed on 27 December 2026:
