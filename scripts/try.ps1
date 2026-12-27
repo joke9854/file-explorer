@@ -615,8 +615,8 @@ foreach ($kind in 'model', 'bright', 'colourful', 'white') {
 Remove-Item env:FILE_EXPLORER_TEST_WALLPAPER
 # A real new wallpaper while the program is open, set in both ways there are. Nobody touches the window meanwhile.
 Add-Type -Path ./scripts/desktop.cs
-$before = [Desktop]::Now()
-"the wallpaper of this machine: $before"
+$usualWall = [Desktop]::Now()
+"the wallpaper of this machine: $usualWall"
 foreach ($name in 'Red', 'Lime', 'Blue') {
     $wall = [Drawing.Bitmap]::new(1920, 1080)
     [Drawing.Graphics]::FromImage($wall).Clear([Drawing.Color]::FromName($name))
@@ -649,7 +649,7 @@ Copy-Item "$root/new-Red.jpg" "$root/new-Blue.jpg"
 [Desktop]::Set((Get-Item "$root/new-Blue.jpg").FullName)
 Turns 'R' 'and a new picture with the old name'
 Stop-App 'after new wallpapers'
-if ($before) { [Desktop]::Set($before) }
+if ($usualWall) { [Desktop]::Set($usualWall) }
 $env:FILE_EXPLORER_LOOK = 'dark'
 
 # Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
