@@ -98,7 +98,7 @@ The person asked for it on 26 December 2026, with Glint's demo as the example. I
 | light | the wallpaper, blurred until only its colours are left, more saturated, at 36 %. Fullest at the top left, gone at about 60 % of the height | from the wallpaper |
 | sheet | the files and the preview, one surface with a line at its top and left and a corner of 10 at the top left | F5F5FF at 4 % |
 | field, its line | path, search, input | F5F5FF at 8 %, 9 % |
-| hover; on; pressed; active tab | veils, so that the light runs on below them | F5F5FF at 6; 11; 14; 11 % |
+| hover; on; pressed; active tab | veils, so that the light runs on below them | F5F5FF at 6; 11; 14; 15 % |
 | menu, its line | everything that floats; nearly solid | 232427, F5F5FF at 13 % |
 | line, line2 | borders; separators | F5F5FF at 8 %, 20 % |
 | text, dim, faint, off | as in dark | F7F7F8, B9B9BE, 94949B, 73737A |
@@ -134,8 +134,8 @@ a question in a window, 18 for the title of a page in Settings. Semibold marks r
 
 | Part | Size |
 |---|---|
-| Title bar with tabs | 36; tab 30 high, 200 wide, shrinking |
-| Path row | 42; back, forward, up, path, search 250 |
+| Title bar with tabs | 36; tab 28 high, 4 above the row below, 4 apart, 200 wide, shrinking |
+| Path row | 42; back, forward, up, refresh, path, search 250 |
 | Toolbar, always visible | 40; buttons 32 |
 | Sidebar | 208; rows 30 |
 | Title of a pane, with two panes only | 32 |
@@ -150,12 +150,25 @@ a question in a window, 18 for the title of a page in Settings. Semibold marks r
 
 ## Elevation & Depth
 
-Depth comes from the surfaces. Only what floats has a shadow: 8 down, 20 soft, black at 45 % (light: 20 %). A question darkens the window behind it by half.
+Depth comes from the surfaces. What floats has a shadow: 8 down, 20 soft, black at 45 % (light: 20 %). The active tab is raised in all themes: a shadow 3 down, 8 soft, black at 53 %
+(light: 12 %), one 1 down, 2 soft (40 %, 14 %), and a light line along its upper edge. A question darkens the window behind it by half.
 Menus and messages appear in 150 to 200 ms, moving 4; with animations turned off in Windows they appear at once.
+
+## Movement
+
+The person added this on 27 December 2026. It shows where something comes from and where it goes. 280 ms, quick at first and slow at the end: cubic-bezier(.2, .8, .2, 1). What goes away takes 170 to 180 ms.
+
+- **Another tab:** the raised shape glides to it, and the content comes in from that side, moving 18.
+- **A closed tab** fades where it was, getting a little smaller, and the others close the gap.
+- **Into a folder:** its content grows (from 90 %) out of the place where the folder was, and what was there before grows past (to 107 %) and fades. Leaving it runs the other way. A jump to somewhere else fades and rises 12.
+- **The preview** slides in and out at the edge. The files have their final width from the beginning, so that they are laid out only once.
+- **A group** that is folded or opened: files and headings go to their new places, the arrow turns.
+- **Nobody ever waits for it.** Clicks, keys and the wheel work at once and for what is there now; the next action ends what is still moving. A folder that is not read yet does not move until it is, and then only if that was quick.
+- Off with the switch "Movement" on the page Look, and always when animations are turned off in Windows.
 
 ## Shapes
 
-5 for buttons, files and fields, 7 for the top corners of tabs, 8 for what floats and for tiles. Pictures and video frames: 6 in the grid, 8 in the preview, 3 and 4 where they are as small as an icon. In a selected tile
+5 for buttons, files and fields, 8 for tabs, for what floats and for tiles. Pictures and video frames: 6 in the grid, 8 in the preview, 3 and 4 where they are as small as an icon. In a selected tile
 the line around the picture is the text colour at 72 %. Icons are Fluent's regular line icons, 20 and 16, one colour.
 In the program they come from the font Segoe Fluent Icons, which is part of Windows 11.
 
@@ -187,12 +200,15 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Order and view:** the page in Settings has what applies to every folder: grid or list, order, direction, groups, and folders first, mixed or last. A folder where the
   person changes one of these keeps its own. "Use the order and view from settings" in the sort menu gives that up for one folder, "Reset all" in Settings for all, with undo.
   A search looks like the folder it searches.
+- **The view for all folders inside:** choosing the view that is on already asks "Show the subfolders as a grid too?", tells how many folders it changes, and does it at every level below.
+  Order and groups of those folders stay. With undo. If there is nothing to change, a message says so.
 - **Groups:** a heading over the files that belong together, by name, date, type, size or tag, with their number. A click folds a group; the menu of the button "Group" folds or opens all.
 - **Hidden files,** while they are shown: picture at 50 %, name in the dim colour, so that they are never taken for ordinary ones.
 - **Sizes of the grid:** 48, 60, 72, 84, 96, 112, 128, 152, 176, 216 and 256.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
-- **Menus:** icon, words, key at the right. Our own entries first, then "From other programs".
+- **Recent files,** when Windows keeps no list of them: the row in Settings says so, and where in Windows that can be turned on. It is never just empty.
+- **Menus:** icon, words, key at the right, also in the menus of the toolbar. Our own entries first, then "From other programs".
 - **Right-click menu:** cut, copy, rename, share and delete as icons at the top. "Compress to" has ZIP, 7z and TAR, and "More options" with name and strength; on an archive it is "Extract",
   here, to a folder of its own, or elsewhere. "Share with" has what Windows offers. The page in Settings says which programs are shown directly and in which order; the others are under "More programs".
 - **Command search (Ctrl+Shift+P):** every command with its key, and folders. What cannot be used now stays in the list and says why.

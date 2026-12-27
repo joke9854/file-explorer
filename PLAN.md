@@ -477,8 +477,9 @@ model that the person approved. Where the two differ, the model counts.
 |---|---|
 | **0.8.0: the new look** | The colours, sizes and shapes of `DESIGN.md` in dark and light, following Windows; the toolbar that is always visible; the status line with the numbers of folders and files; softer corners of pictures; details after 1 second; messages at the bottom right |
 | **0.8.1: settings, frosted themes, faster thumbnails** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme with "Frosted dark" and "Frosted light", bars under "What takes the most space"; "Order and view" for all folders and for each; thumbnails, see below |
-| **0.8.2: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview |
-| **0.8.3: installer** | Installing and removing like other programs |
+| **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
+| **0.8.3: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview |
+| **0.8.4: installer** | Installing and removing like other programs |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -490,16 +491,30 @@ It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 - **Buttons only for what works.** Tags, folder sizes, command search and renaming many files come after milestone 8, so they are not shown before.
 - **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows.
 - **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
-- **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.2.
+- **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.3.
 - **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
 
 0.8.0 was tried on 26 December 2026 and approved: all 19 steps work. On the test PC 0 of 300 refreshes were missed in a long list at 75 Hz, the longest 14 ms, so the slow
 frames below are not looked for any further. Drawing a frame took 4.27 ms (0.7.4: 3.98) and memory 26.4 MB (26.8), graphics 59.9 MB (55.7), with about 1,000 photos kept. The start took 222 ms
 (0.7.4: 184), but each was started only once.
 
+0.8.1 was tried on 27 December 2026 and approved, with four things to fix. On the test PC: start 109 ms, 0 of 300 refreshes missed at 75 Hz, the longest 13 ms, a frame 5.22 ms, memory 20.8 MB,
+graphics 21.2 MB. New photos came "clearly faster" than in 0.8.0, stored ones most of all, so the process for photos stays. Not tried: Frosted light, and a path being typed while a stick is put in.
+
+What 0.8.2 is about, agreed on 27 December 2026:
+
+- **Thumbnails of videos** were not all there when a folder was opened for the first time, until it was refreshed or opened again. The person has a codec of another maker. Probably Windows gave up on slow
+  ones, and we take every failure as final. `WTS_E_EXTRACTIONTIMEDOUT` and `WTS_E_SURROGATEUNAVAILABLE` are not final, and `WTS_E_EXTRACTIONPENDING` neither. Glint tells them apart as well.
+- **The light of the wallpaper** followed a new wallpaper only after a new start. The tests had only used their own way to give one, never a real change.
+- **Recent files** stayed empty without a word, since Windows keeps no list on this PC.
+- **Missing from the design:** the button for refreshing beside the path, and the icons in the menus of the toolbar.
+- **New in the design:** raised tabs; movement, with a switch; the view for all folders inside. `DESIGN.md` has all three.
+- **Movement must cost nothing when nothing moves,** and is measured against 0.8.1: missed refreshes while it runs, the time from a click until the new folder can be used, memory for graphics.
+- **The view for all folders inside** must not fill the list of folders with something of their own, which has a limit: one entry for "everything below" is enough.
+
 What 0.8.1 is about, agreed on 26 December 2026. The person changed the model for it; `DESIGN.md` has it in words:
 
-- **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.2,
+- **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.3,
   the page "Right-click menu", folder sizes and tags later. "Same as Windows" is the first choice for the theme and stays the default.
   The row "File name endings" of the model is not built either and still to come; in which version is open.
 - **Order and view for each folder:** what a folder has of its own is kept in the settings file, with a fixed limit, the ones not opened for longest go first.
@@ -524,7 +539,7 @@ How 0.8.1 is built:
 
 - `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,
   `win/settings.rs` the window with all its words, and `win/render/settings.rs` draws it. A row only names what it changes; `take` does it, and writes the file.
-  Tried with words 40% longer in the usual text size. For Italian in 0.8.2, look at the five themes and the seven text sizes in the largest text: their words just fit in English.
+  Tried with words 40% longer in the usual text size. For Italian in 0.8.3, look at the five themes and the seven text sizes in the largest text: their words just fit in English.
 - Text sizes are read from one place (`grid::text_size`); everything that depends on them is worked out from the height of a line.
 - **Frosted themes:** `win/wallpaper.rs` has the wallpaper read by a helper with few rights in 160 x 160 pixels, and `light.rs` keeps 16 x 10 colours of it, which are written into the settings file, so that the
   next start has them at once. A picture of 96 x 64 is made from them once and only stretched when drawn. How bright it may be is limited so that text keeps a contrast of 4.5 on any wallpaper;
