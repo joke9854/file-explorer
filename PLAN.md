@@ -480,13 +480,13 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
 | **0.8.3: no waiting** | Thumbnails that stay, videos without a pause, the movement into folders; see below |
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
-| **0.8.5: folders, sidebar and our own right-click menu** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
-| **0.8.6: in place of Windows Explorer** | The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
+| **0.8.5: folders and sidebar** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
+| **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
 | **0.8.7: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
-Our own right-click menu in 0.8.5. How it looks and what is in it: `DESIGN.md` and the model; Glint's ways are in `docs/features.md`.
+Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` and the model; Glint's ways are in `docs/features.md`.
 
 - **Nothing gets lost.** The entries of other programs still come from the helper process, under "More programs" and, for those the person chose, directly. Our menu opens at once and never waits
   for them; they are filled in when they come. The complete menu of Windows stays one click away at the end of ours, and is what appears if ours cannot.
@@ -499,7 +499,7 @@ Our own right-click menu in 0.8.5. How it looks and what is in it: `DESIGN.md` a
 - **The page "Right-click menu" in Settings** chooses the programs that are shown directly, and their order.
 - **Tests on real files only on copies made for that,** as in milestone 7. The safety rules of milestone 7 apply.
 
-For 0.8.6, read how Glint does it first (`docs/explorer-integration.md`, `crates/glint-core/src/verbs.rs` and `win_e.rs`; MIT, with credit):
+For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-integration.md`, `crates/glint-core/src/verbs.rs` and `win_e.rs`; MIT, with credit):
 
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
@@ -519,7 +519,7 @@ For 0.8.6, read how Glint does it first (`docs/explorer-integration.md`, `crates
 - **All colours and sizes come from one place**, so that the other theme, another accent and later another text size need no change anywhere else. The accent and dark or light come from
   Windows, also when they change while the program runs. The contrast themes of Windows must stay readable.
 - **Buttons only for what works.** Tags, folder sizes, command search and renaming many files come after milestone 8, so they are not shown before.
-- **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows until 0.8.5.
+- **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows until 0.8.6.
 - **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
 - **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.4.
 - **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
@@ -946,7 +946,7 @@ Never tested, by us or on the test PC as far as reported:
 
 ## After milestone 8
 
-Chosen by the person. "Open" and "Save as" come first, the order of the others is not fixed. Our own right-click menu moved to 0.8.5. "Glint" and "Cajonera" say whose way of doing it is worth a look first.
+Chosen by the person. "Open" and "Save as" come first, the order of the others is not fixed. Our own right-click menu moved to 0.8.6. "Glint" and "Cajonera" say whose way of doing it is worth a look first.
 
 | What | How | Look at |
 |---|---|---|
