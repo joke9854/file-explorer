@@ -271,6 +271,7 @@ impl Renderer {
         if let Some(left) = scene.tab_left {
             raised.x = left;
         }
+        (raised.x, raised.w) = scene.moves.raised((raised.x, raised.w));
         raised.x = self.snap(raised.x);
         self.raised(raised);
         unsafe { self.context.PopAxisAlignedClip() };
@@ -282,18 +283,30 @@ impl Renderer {
         let others = (0..strip.count).filter(|&i| i != scene.tab);
         for i in others.chain([scene.tab]) {
             let mut r = strip.tab(i);
-            if i == scene.tab {
+            r.x = self.snap(r.x + scene.moves.tab(i, r.x));
+            if i == scene.tab && scene.tab_left.is_some() {
                 r = raised;
             }
             if r.x < room.x + room.w && r.x + r.w > room.x {
                 self.tab(scene, i, r);
             }
         }
+        if let (Some((title, icon, x, w)), Some((scale, solid))) =
+            (scene.closed, scene.moves.closed())
+        {
+            let r = Rect {
+                x: *x,
+                w: *w,
+                ..room
+            };
+            self.closed_tab(title, icon, r, scale, solid);
+        }
         unsafe { self.context.PopAxisAlignedClip() };
 
         let t = self.theme;
         let quiet = if scene.focused { t.text } else { t.dim };
-        let plus = strip.plus();
+        let mut plus = strip.plus();
+        plus.x += scene.moves.plus(plus.x);
         let hot = scene.hover == Some(Hit::Title(Part::New));
         if hot {
             self.round(plus, ROUND, t.hover_behind);
@@ -393,11 +406,12 @@ impl Renderer {
         let shown = i == scene.tab;
         let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
         let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
-        let mut rgb = if shown && scene.focused {
-            t.text
+        let lit = if scene.focused {
+            scene.moves.lit(i, scene.tab)
         } else {
-            t.dim
+            0.0
         };
+        let mut rgb = theme::mix(t.text, t.dim, lit);
         if shown && t.contrast {
             rgb = t.on_selected;
         } else if !shown && hot {
@@ -405,6 +419,40 @@ impl Renderer {
             rgb = t.on_hover;
         }
         let (title, icon) = &scene.tabs[i];
+        self.tab_text(title, icon, r, rgb);
+        let cross = Strip::cross(r);
+        if on_cross {
+            self.round(cross, 4.0, t.press);
+        }
+        self.glyph(glyph::CLOSE, Size::Small, middle(cross), rgb);
+    }
+
+    /// A tab that was closed, on its way out.
+    fn closed_tab(&mut self, title: &str, icon: &TabIcon, r: Rect, scale: f32, solid: f32) {
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: d2d(r),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+            maskTransform: Matrix3x2::identity(),
+            opacity: solid,
+            ..Default::default()
+        };
+        let (x, y) = middle(r);
+        unsafe {
+            self.context.SetTransform(&Matrix3x2 {
+                m11: scale,
+                m22: scale,
+                m31: x * (1.0 - scale),
+                m32: y * (1.0 - scale),
+                ..Matrix3x2::identity()
+            });
+            self.context.PushLayer(&layer, None);
+            self.tab_text(title, icon, r, self.theme.dim);
+            self.context.PopLayer();
+            self.context.SetTransform(&Matrix3x2::identity());
+        }
+    }
+
+    fn tab_text(&mut self, title: &str, icon: &TabIcon, r: Rect, rgb: u32) {
         let left = r.x + 11.0;
         let y = r.y + r.h / 2.0;
         match icon {
@@ -419,10 +467,6 @@ impl Renderer {
             ..r
         };
         self.text(title, &self.fonts.bar, text, rgb);
-        if on_cross {
-            self.round(cross, 4.0, t.press);
-        }
-        self.glyph(glyph::CLOSE, Size::Small, middle(cross), rgb);
     }
 
     /// The row with the path and the search.
@@ -485,6 +529,13 @@ impl Renderer {
                 }
                 for &(i, p) in *places {
                     let last = i + 1 == parts.len();
+                    let all = matches!(scene.moves.files(), Some(Files::Tab { .. }));
+                    let solid = if last || all {
+                        scene.moves.fades()
+                    } else {
+                        1.0
+                    };
+                    unsafe { self.brush.SetOpacity(solid) };
                     let mut rgb = if last { t.text } else { t.dim };
                     if scene.hover == Some(Hit::Part(i)) {
                         let r = Rect {
@@ -505,6 +556,7 @@ impl Renderer {
                         let at = (p.x + p.w + PART_GAP / 2.0, p.y + p.h / 2.0);
                         self.glyph(glyph::RIGHT, Size::Small, at, t.faint);
                     }
+                    unsafe { self.brush.SetOpacity(1.0) };
                 }
             }
             PathBar::Edit { field, caret, .. } => {

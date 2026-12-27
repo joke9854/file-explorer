@@ -418,12 +418,20 @@ impl App {
 
     pub fn toggle_preview(&mut self) {
         self.hide_tip();
+        let there = self.frame().preview().is_some();
+        if there {
+            self.take_picture(super::render::Taken::Preview);
+        }
+        let places = self.places_of_files();
         self.preview.open = !self.preview.open;
         self.fit();
         // What is selected stays in sight, although there are other columns now.
         let p = self.tabs.now.active;
         self.selection_changed(p, false);
         self.redraw();
+        if self.frame().preview().is_some() != there {
+            self.preview_moves(!there, places);
+        }
     }
 
     /// Looks whether the pane still shows the right item. Called for every picture of the window,

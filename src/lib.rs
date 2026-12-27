@@ -20,6 +20,7 @@ pub mod marks;
 pub mod menu;
 pub mod messages;
 pub mod motion;
+pub mod moves;
 pub mod names;
 pub mod outcome;
 pub mod path;

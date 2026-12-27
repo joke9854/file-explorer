@@ -1,0 +1,250 @@
+//! Tabs, folders and the preview move when they are opened or closed: when that begins and ends in the window. How it looks is
+//! in `moves.rs`. Everything can be used at once; the next key or click ends what still moves.
+
+pub mod bench;
+
+use std::cell::Cell;
+use std::time::{Duration, Instant};
+
+use super::pane::Pane;
+use super::render::{TabIcon, Taken};
+use super::{App, system};
+use file_explorer::grid::{Grid, Rect};
+use file_explorer::listing::{Location, os_string};
+use file_explorer::motion::{Clock, Pace};
+use file_explorer::moves::{Moves, Row, Way};
+use std::path::PathBuf;
+
+/// A folder that took longer to read just appears.
+const QUICK: Duration = Duration::from_millis(250);
+/// A movement that was ended by the key or click that begins the next one goes on from where it was.
+const JUST_NOW: Duration = Duration::from_millis(50);
+
+/// How one went away from a folder, which it was, and where on screen the next one was in it.
+type Left = (Way, Location, Option<(f32, f32)>);
+
+#[derive(Default)]
+pub struct Moving {
+    pub moves: Moves,
+    /// Something in the window has changed, so that the pictures of what moves are drawn again.
+    pub changed: Cell<bool>,
+    /// The tab that was closed: its words, its icon, and where it was.
+    pub closed: Option<(String, TabIcon, f32, f32)>,
+    /// Where the files were, while they go to new places.
+    pub places: Vec<(Grid, f64, Rect)>,
+    clock: Clock,
+    pub pace: Pace,
+    /// How many times slower than usual everything moves.
+    slowed: f64,
+    /// Where the raised tab was when the last movement was ended.
+    broken_off: Option<(Instant, (f32, f32))>,
+    /// When the panes were told to show something else.
+    pub asked: [Option<Instant>; 2],
+    /// A folder is there but was not on screen yet: when it was asked for.
+    opening: Option<Instant>,
+    /// How long the last one took from there until it could be seen, in milliseconds.
+    pub opened: f64,
+}
+
+impl App {
+    fn may_move(&self) -> bool {
+        self.choices.movement
+            && !self.controls.look.still
+            && self
+                .bench
+                .as_ref()
+                .is_none_or(|b| b.moves.as_ref().is_some_and(|m| m.moves()))
+            && self.renderer.is_some()
+    }
+
+    /// Whether something moves now. It waits while nothing is drawn because a tab is being read.
+    pub fn moving(&self) -> bool {
+        self.moving.moves.going() && !self.hold
+    }
+
+    /// Everything is where it belongs, at once.
+    pub fn moves_end(&mut self) {
+        if !self.moving.moves.going() {
+            return;
+        }
+        let at = self.tab_row().raised;
+        self.moving.broken_off = Some((Instant::now(), at));
+        self.moving.moves.end();
+        self.moves_ended();
+        self.redraw();
+    }
+
+    fn moves_ended(&mut self) {
+        self.moving.closed = None;
+        self.moving.places.clear();
+        if let Some(r) = &mut self.renderer {
+            r.moves_end();
+        }
+    }
+
+    /// Goes on by one refresh of the screen.
+    pub fn moves_step(&mut self) {
+        if !self.moving() {
+            return;
+        }
+        let said = self.screen_period();
+        let period = self.moving.pace.period(said);
+        let (now, rate) = system::ticks();
+        let now = now as f64 / rate;
+        if self.moving.moves.starts() {
+            if self.tabs.now.loading() {
+                self.moving.moves.without_files();
+            }
+            // Tests take pictures of what is on the way.
+            let slowed = std::env::var("FILE_EXPLORER_TEST_SLOW_MOVES").ok();
+            let slowed = slowed.and_then(|v| v.parse().ok());
+            self.moving.slowed = slowed.unwrap_or(1.0);
+            self.moving.clock.start(now, period);
+            let frames = self.renderer.as_ref().map_or(0, |r| r.frames());
+            self.moving.pace.start(frames);
+        }
+        let passed = self.moving.clock.next(now, period);
+        self.moving.moves.tick(passed / self.moving.slowed);
+        if !self.moving.moves.going() {
+            self.moves_ended();
+        }
+    }
+
+    /// A picture was handed to the screen while something moved.
+    pub fn moves_shown(&mut self) {
+        if let Some(r) = &self.renderer {
+            let (now, rate) = system::ticks();
+            let shown = r.shown();
+            self.moving
+                .pace
+                .frame(now as f64 / rate, shown, rate, self.period);
+        }
+    }
+
+    /// Where the tabs are.
+    pub fn tab_row(&self) -> Row {
+        let strip = self.strip();
+        let shown = self.tabs.at();
+        let tab = strip.tab(shown);
+        let raised = self.moving.moves.raised((tab.x, tab.w));
+        let just = self.moving.broken_off.filter(|b| b.0.elapsed() < JUST_NOW);
+        Row {
+            lefts: (0..strip.count).map(|i| strip.tab(i).x).collect(),
+            raised: just.map_or(raised, |b| b.1),
+            shown,
+            plus: strip.plus().x,
+        }
+    }
+
+    /// Another tab is shown, or one was closed.
+    pub fn tabs_moved(&mut self, before: Row, closed: Option<(usize, String, TabIcon)>) {
+        self.moving.broken_off = None;
+        if !self.may_move() {
+            return;
+        }
+        let strip = self.strip();
+        let gone = closed.as_ref().map(|c| c.0);
+        let width = strip.tab(0).w;
+        self.moving.closed = closed.and_then(|(i, title, icon)| {
+            let left = *before.lefts.get(i)?;
+            Some((title, icon, left, width))
+        });
+        self.moving.moves.tabs(before, self.tabs.at(), gone);
+        self.moving.changed.set(true);
+    }
+
+    /// Draws a part of the window as it is now, to show how it goes away.
+    pub fn take_picture(&mut self, what: Taken) -> bool {
+        self.may_move() && self.draw_what(None, Some(what)).is_ok()
+    }
+
+    /// The contents of a pane are about to be replaced. Returns the way from there to what comes, and where that is, if
+    /// it is on screen.
+    pub fn folder_leaves(&mut self, p: usize) -> Option<Left> {
+        let pane = &self.tabs.now.panes[p];
+        let (generation, from) = pane.shown.clone();
+        let quick = self.moving.asked[p].is_some_and(|t| t.elapsed() < QUICK);
+        self.moving.opening = self.moving.asked[p].take();
+        let usual = generation != 0 && !pane.view.grid.below && !pane.shows_results();
+        if !usual || !quick || self.hold || !self.may_move() {
+            return None;
+        }
+        let to = pane.here().clone();
+        let way = Way::between(&from, &to)?;
+        let at = (way == Way::In).then(|| self.place_in(p, &from, &to));
+        self.take_picture(Taken::Files(p))
+            .then_some((way, from, at.flatten()))
+    }
+
+    /// The new contents are there.
+    pub fn folder_comes(&mut self, p: usize, left: Left) {
+        let (way, from, at) = left;
+        let here = self.tabs.now.panes[p].here().clone();
+        let at = match way {
+            Way::Out => self.place_in(p, &here, &from),
+            _ => at,
+        };
+        let area = self.area(p);
+        let room = area.items;
+        let middle = (room.x + room.w / 2.0, room.y + room.h / 2.0);
+        self.moving.moves.folder(p, way, at.unwrap_or(middle));
+        self.moving.changed.set(true);
+    }
+
+    /// The middle of the selected item of a pane, if it is what one comes from or goes to.
+    fn place_in(&self, p: usize, shown: &Location, what: &Location) -> Option<(f32, f32)> {
+        let (pane, area) = (&self.tabs.now.panes[p], self.area(p));
+        let i = pane.view.selected?;
+        let name = PathBuf::from(os_string(&pane.view.items.path(i)));
+        let path = match shown {
+            Location::Folder(folder) => folder.join(name),
+            _ => name,
+        };
+        if *what != Location::Folder(path) {
+            return None;
+        }
+        let r = pane.view.grid.tile(i, pane.view.scroll);
+        let y = (r.y + r.h / 2.0).clamp(0.0, area.items.h);
+        Some((area.items.x + r.x + r.w / 2.0, area.items.y + y))
+    }
+
+    /// Where the files are, before there are other columns.
+    pub fn places_of_files(&self) -> Vec<(Grid, f64, Rect)> {
+        let panes = self.tabs.now.panes.iter().enumerate();
+        let place =
+            |(p, pane): (usize, &Pane)| (pane.view.grid, pane.view.scroll, self.area(p).items);
+        panes.map(place).collect()
+    }
+
+    /// The preview was opened or closed. When it closes, its picture was taken before.
+    pub fn preview_moves(&mut self, opens: bool, places: Vec<(Grid, f64, Rect)>) {
+        if self.may_move() {
+            self.moving.places = places;
+            self.moving.moves.preview(opens);
+            self.moving.changed.set(true);
+        }
+    }
+
+    /// The window was drawn.
+    pub fn opened_shown(&mut self) {
+        if !self.tabs.now.loading()
+            && let Some(asked) = self.moving.opening.take()
+        {
+            self.moving.opened = asked.elapsed().as_secs_f64() * 1000.0;
+        }
+    }
+
+    pub fn moving_text(&self) -> String {
+        let s = self.moving.pace.summary();
+        let opened = format!("Last folder on screen after: {:.0} ms", self.moving.opened);
+        if s.refreshes == 0 {
+            return format!("Moving: none yet\n{opened}");
+        }
+        format!(
+            "Moving: {} of {} missed, longest {:.0} ms\n{opened}",
+            s.missed,
+            s.refreshes,
+            s.longest * 1000.0
+        )
+    }
+}

@@ -16,6 +16,7 @@ mod icons;
 mod look;
 mod measures;
 mod menu;
+mod moving;
 mod pane;
 mod photos;
 mod preview;
@@ -304,6 +305,7 @@ struct App {
     /// What folders have of their own instead.
     owns: Owns,
     asking: asking::Asking,
+    moving: moving::Moving,
     wall: Wall,
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
@@ -407,6 +409,8 @@ struct Bench {
     preview: Option<preview::bench::Bench>,
     /// How many clicks of a mouse wheel are still to come, and when the next one is.
     clicks: Option<(usize, Instant)>,
+    /// Only when movement is what is measured.
+    moves: Option<moving::bench::Bench>,
 }
 
 /// Measures thumbnails: how fast a new screen of them fills, whether slow scrolling is quick
@@ -465,6 +469,8 @@ struct Options {
     photos: bool,
     /// Measure smooth scrolling as well.
     glide: bool,
+    /// Measure how tabs, folders and the preview move as well.
+    moves: bool,
     /// Measure the preview pane, with the files in the folder.
     preview: bool,
     /// Measure searching for this instead of everything else.
@@ -527,6 +533,8 @@ pub fn run() {
             options.preview = true;
         } else if a == "--glide" {
             options.glide = true;
+        } else if a == "--moves" {
+            options.moves = true;
         } else {
             start = Some(PathBuf::from(a));
         }
@@ -628,6 +636,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             choices: session.choices,
             owns: session.owns,
             asking: Default::default(),
+            moving: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
             sidebar: Sidebar {
@@ -697,6 +706,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                     report: String::new(),
                 }),
                 preview: options.preview.then(preview::bench::Bench::new),
+                moves: options.moves.then(Default::default),
                 clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
@@ -759,10 +769,12 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 // leave it out: Windows has others of its own, for menus and for moving windows.
                 if message.message == WM_PAINT
                     && message.hwnd == hwnd
-                    && with_app(|app| app.gliding() || app.bench_scrolls()) == Some(true)
+                    && with_app(|app| app.gliding() || app.moving() || app.bench_scrolls())
+                        == Some(true)
                 {
+                    // It may come again at once, so the step is done first.
                     let _ = ValidateRect(Some(hwnd), None);
-                    continue;
+                    break;
                 }
                 let _ = TranslateMessage(&message);
                 DispatchMessageW(&message);
@@ -878,11 +890,15 @@ impl App {
             || matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16)
         {
             self.works.pressed += 1;
+            self.moves_end();
             self.menu_dropped();
         }
         // Another tab or folder may come with a key, and the files that were pressed are not in it.
         if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16) {
             self.press_ends(false);
+        }
+        if matches!(msg, WM_MOUSEWHEEL | WM_XBUTTONUP | WM_SIZE) {
+            self.moves_end();
         }
         if matches!(msg, WM_KEYDOWN) {
             self.repeated = lp.0 & 1 << 30 != 0;
@@ -1329,9 +1345,11 @@ impl App {
 
     fn show_tab(&mut self, i: usize) {
         if i != self.tabs.at() && i < self.tabs.len() {
+            let before = self.tab_row();
             self.change_tab(|tabs| {
                 tabs.show(i);
             });
+            self.tabs_moved(before, None);
         }
     }
 
@@ -1359,8 +1377,11 @@ impl App {
     fn close_tab(&mut self, i: usize) {
         self.hide_tip();
         if self.tabs.len() == 1 {
-            self.title_button(Part::Close);
-        } else if i == self.tabs.at() {
+            return self.title_button(Part::Close);
+        }
+        let before = self.tab_row();
+        let closed = self.tabs.get(i).map(|t| self.tab_scene(t));
+        if i == self.tabs.at() {
             self.change_tab(|tabs| {
                 tabs.close(i);
             });
@@ -1369,6 +1390,7 @@ impl App {
             self.show_shown_tab();
             self.rehover();
         }
+        self.tabs_moved(before, closed.map(|c| (i, c.0, c.1)));
     }
 
     fn reopen_tab(&mut self) {
@@ -1522,6 +1544,7 @@ impl App {
             self.active_changed();
         }
         self.look_of_next(p);
+        self.moving.asked[p] = Some(Instant::now());
         let pane = &mut self.tabs.now.panes[p];
         if pane.view.grid.below && pane.whole().bytes() > MANY_RESULTS {
             unsafe { SetTimer(Some(self.hwnd), TIMER_TIDY, TIDY_AFTER, None) };
@@ -1656,8 +1679,17 @@ impl App {
         if let Some((above, gone)) = loaded.above.take() {
             return self.leave_gone_folder(p, above, &gone);
         }
+        let left = if loaded.update {
+            None
+        } else {
+            self.folder_leaves(p)
+        };
         let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
+        let opened = matches!(change, Change::Opened { .. });
         self.changed(p, change);
+        if let Some(left) = left.filter(|_| opened) {
+            self.folder_comes(p, left);
+        }
     }
 
     /// Follows up on what happened to the contents of a pane.
@@ -2824,17 +2856,24 @@ impl App {
         if before {
             return;
         }
-        let screen = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
-        if self.screen != screen {
-            self.screen = screen;
-            self.period = system::refresh_period(screen);
-            self.pace.forget_screen();
-        }
+        self.screen_period();
         self.pace
             .start(self.renderer.as_ref().map_or(0, |r| r.frames()));
         let (now, rate) = system::ticks();
         let period = self.pace.period(self.period);
         self.clock.start(now as f64 / rate, period);
+    }
+
+    /// How long the screen that the window is on shows a picture, as far as it says so.
+    fn screen_period(&mut self) -> f64 {
+        let screen = unsafe { MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST) };
+        if self.screen != screen {
+            self.screen = screen;
+            self.period = system::refresh_period(screen);
+            self.pace.forget_screen();
+            self.moving.pace.forget_screen();
+        }
+        self.period
     }
 
     fn key(&mut self, key: VIRTUAL_KEY) -> bool {
@@ -3169,6 +3208,7 @@ impl App {
     }
 
     fn redraw(&self) {
+        self.moving.changed.set(true);
         let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
     }
 
@@ -3182,25 +3222,37 @@ impl App {
     }
 
     fn glide_step(&mut self) -> bool {
-        if !self.gliding() {
+        let gliding = self.gliding();
+        let moving = self.moving();
+        if !gliding && !moving {
             return false;
         }
+        self.moves_step();
         let (now, rate) = system::ticks();
-        let period = self.pace.period(self.period);
-        let passed = self.clock.next(now as f64 / rate, period);
-        let panes = &mut self.tabs.now.panes;
-        panes.iter_mut().for_each(|p| p.view.tick(passed));
-        self.preview.scroll.tick(passed);
+        if gliding {
+            let period = self.pace.period(self.period);
+            let passed = self.clock.next(now as f64 / rate, period);
+            let panes = &mut self.tabs.now.panes;
+            panes.iter_mut().for_each(|p| p.view.tick(passed));
+            self.preview.scroll.tick(passed);
+            self.moving.changed.set(true);
+        }
         if !self.paint() {
             // Nobody can see it, so there is no screen refresh to wait for.
             let panes = &mut self.tabs.now.panes;
             panes.iter_mut().for_each(|p| p.view.finish());
             self.preview.scroll.finish();
-        } else if let Some(r) = &self.renderer {
-            let now = system::ticks().0 as f64 / rate;
-            self.pace.frame(now, r.shown(), rate, self.period);
+            self.moves_end();
+        } else {
+            if let Some(r) = self.renderer.as_ref().filter(|_| gliding) {
+                let now = system::ticks().0 as f64 / rate;
+                self.pace.frame(now, r.shown(), rate, self.period);
+            }
+            if moving {
+                self.moves_shown();
+            }
         }
-        let more = self.gliding();
+        let more = self.gliding() || self.moving();
         if !more && let Some(loader) = &self.loader {
             loader.stands_still();
         }
@@ -3236,7 +3288,7 @@ impl App {
             self.light_up();
             self.preview_pictures_lost();
         }
-        let result = self.draw(size, dpi);
+        let result = self.draw_what(Some((size, dpi)), None);
         self.preview_drawn();
         if self.stats.startup.is_none() && !self.tabs.now.loading() {
             self.stats.startup = Some(system::since_launch());
@@ -3249,7 +3301,12 @@ impl App {
         })
     }
 
-    fn draw(&mut self, size: (u32, u32), dpi: f32) -> Result<bool> {
+    /// Draws the window when it has this size and scaling, or keeps a picture of a part of it.
+    fn draw_what(
+        &mut self,
+        to: Option<((u32, u32), f32)>,
+        take: Option<render::Taken>,
+    ) -> Result<bool> {
         let started = Instant::now();
         self.fit_path();
         let mut counts: Vec<Vec<String>> = Vec::new();
@@ -3284,7 +3341,7 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -3296,12 +3353,16 @@ impl App {
                 graphics.1.1 as f64 / 1_048_576.0,
                 thumbs::failures(),
                 1.0 / self.pace.period(self.period),
+                self.moving_text(),
             )
         });
         let frame = self.frame();
         let (renaming, cut) = (self.renaming.as_ref(), self.cut.as_ref());
         let panes = self.tabs.now.panes.iter().enumerate();
+        let new_places = self.moving.moves.previews().is_some();
+        let places = &self.moving.places;
         let panes = panes.map(|(p, pane)| PaneScene {
+            was: places.get(p).filter(|_| new_places),
             title: pane.label(),
             icon: self.tab_icon(pane),
             active: p == self.tabs.now.active,
@@ -3364,14 +3425,29 @@ impl App {
             notice: self.works.notice().map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
             question: self.asking.scene(),
+            moves: &self.moving.moves,
+            closed: self.moving.closed.as_ref(),
             measures: &self.measures,
         };
         let gliding = self.gliding() || self.bench_scrolls();
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);
         };
+        let Some((size, dpi)) = to else {
+            return match take {
+                Some(what) => renderer.take(&scene, what).map(|_| true),
+                None => Ok(false),
+            };
+        };
         renderer.resize(size, dpi)?;
-        renderer.draw(&scene)?;
+        let changed = self.moving.changed.replace(false);
+        if !renderer.draw(&scene, changed)? {
+            // Only something moved, and what the files need is known from the time before.
+            self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
+            let shown = renderer.present();
+            self.opened_shown();
+            return shown;
+        }
         // Also what the preview asked for while its lines were laid out, before the drawing began.
         let wants = std::mem::take(&mut renderer.wants);
         let unmeasured = std::mem::take(&mut renderer.unmeasured);
@@ -3385,6 +3461,7 @@ impl App {
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();
+        self.opened_shown();
         self.measure(unmeasured, covers);
         shown
     }
@@ -3692,7 +3769,7 @@ impl App {
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
         {
-            if self.bench_photos() || self.bench_glides() {
+            if self.bench_photos() || self.bench_glides() || self.bench_moves() {
                 return true;
             }
             return self.bench_end();
@@ -3805,7 +3882,7 @@ impl App {
             return true;
         }
         b.report = report;
-        if b.photos.is_some() || b.clicks.is_some() {
+        if b.photos.is_some() || b.clicks.is_some() || b.moves.is_some() {
             for p in 0..self.tabs.now.panes.len() {
                 self.activate(p);
                 self.switch_view();

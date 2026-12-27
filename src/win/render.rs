@@ -53,6 +53,7 @@ use chrome::Size;
 pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
+use file_explorer::moves::{Files, Moves, Pose};
 pub use preview::{InPreview, PreviewScene, STILL};
 pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
@@ -197,6 +198,9 @@ pub struct Scene<'a> {
     /// A message to the person, with a button.
     pub notice: Option<(&'a str, Option<(&'static str, u64)>)>,
     /// How far the menu and the message have appeared, from 0 to 1.
+    pub moves: &'a Moves,
+    /// The tab that was just closed, with its left edge and its width.
+    pub closed: Option<&'a (String, TabIcon, f32, f32)>,
     pub appeared: [f32; 3],
     pub question: Option<QuestionScene<'a>>,
     /// While files are held over the window.
@@ -205,6 +209,8 @@ pub struct Scene<'a> {
 }
 
 pub struct PaneScene<'a> {
+    /// Where its files come from, while they go to new places.
+    pub was: Option<&'a (Grid, f64, Rect)>,
     /// The name of its folder.
     pub title: String,
     pub icon: TabIcon,
@@ -312,6 +318,20 @@ struct Ready {
 }
 
 /// The kinds of text, in the size that was chosen.
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+/// A part of the window that a picture is taken of before it changes.
+#[derive(Clone, Copy, Debug)]
+pub enum Taken {
+    Files(usize),
+    Preview,
+}
+
+/// A picture of a part of the window, and which part.
+type Cutout = (ID2D1Bitmap1, Rect);
+
 struct Fonts {
     names: IDWriteTextFormat,
     bar: IDWriteTextFormat,
@@ -450,6 +470,10 @@ pub struct Renderer {
     light: Option<(ID2D1Bitmap1, f32)>,
     /// The shadow and the light edge of the active tab, for which scaling and theme, and how long its ends are.
     lift: Option<((f32, bool), ID2D1Bitmap1, f32)>,
+    /// While something moves: the files and the preview as they are now, and what goes away.
+    files_now: Option<Cutout>,
+    preview_now: Option<Cutout>,
+    leaves: Option<Cutout>,
     pub theme: Theme,
     write: IDWriteFactory,
     fonts: Fonts,
@@ -610,6 +634,9 @@ impl Renderer {
                 paint,
                 light: None,
                 lift: None,
+                files_now: None,
+                preview_now: None,
+                leaves: None,
                 theme,
                 write,
                 fonts,
@@ -1326,7 +1353,242 @@ impl Renderer {
         }
     }
 
-    pub fn draw(&mut self, scene: &Scene) -> Result<()> {
+    // Moving ----------------------------------------------------------------
+
+    /// Everything of a pane below its title.
+    fn files_of(pane: &PaneScene) -> Rect {
+        let a = &pane.area;
+        Rect {
+            y: a.title.y + a.title.h,
+            h: a.note.h + a.header.h + a.items.h,
+            ..a.title
+        }
+    }
+
+    /// Draws a part of the window on a picture of its own. It has the ground below it, so that text looks the same as in the
+    /// window itself, unless it is to be `bare`.
+    fn cut_out(
+        &mut self,
+        scene: &Scene,
+        part: Rect,
+        spare: Option<Cutout>,
+        bare: bool,
+        draw: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<Cutout> {
+        let scale = self.dpi / 96.0;
+        // Whole pixels, or everything would be blurred.
+        let (x, y) = ((part.x * scale).floor(), (part.y * scale).floor());
+        let across = ((part.x + part.w) * scale).ceil() - x;
+        let down = ((part.y + part.h) * scale).ceil() - y;
+        let place = rect(x / scale, y / scale, across / scale, down / scale);
+        let bitmap = match spare.filter(|s| s.1 == place) {
+            Some((bitmap, _)) => bitmap,
+            None => unsafe {
+                self.context.CreateBitmap(
+                    D2D_SIZE_U {
+                        width: across.max(1.0) as u32,
+                        height: down.max(1.0) as u32,
+                    },
+                    None,
+                    0,
+                    &D2D1_BITMAP_PROPERTIES1 {
+                        pixelFormat: D2D1_PIXEL_FORMAT {
+                            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                            alphaMode: match bare {
+                                true => D2D1_ALPHA_MODE_PREMULTIPLIED,
+                                false => D2D1_ALPHA_MODE_IGNORE,
+                            },
+                        },
+                        dpiX: self.dpi,
+                        dpiY: self.dpi,
+                        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                        ..Default::default()
+                    },
+                )?
+            },
+        };
+        unsafe {
+            let window = self.context.GetTarget()?;
+            self.context.SetTarget(&bitmap);
+            self.context
+                .SetTransform(&Matrix3x2::translation(-place.x, -place.y));
+            let text = self.context.GetTextAntialiasMode();
+            if bare {
+                self.context.Clear(None);
+                // The other way needs to know what is behind the text.
+                self.context
+                    .SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            } else {
+                self.ground(scene);
+            }
+            let drawn = draw(self);
+            self.context.SetTextAntialiasMode(text);
+            self.context.SetTransform(&Matrix3x2::identity());
+            self.context.SetTarget(&window);
+            drawn?;
+        }
+        Ok((bitmap, place))
+    }
+
+    fn put(&self, cutout: &Cutout, pose: &Pose, room: Rect) {
+        let to = pose.place(cutout.1);
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(room), D2D1_ANTIALIAS_MODE_ALIASED);
+            let to = match pose.scale == 1.0 {
+                true => Rect {
+                    x: self.snap(to.x),
+                    y: self.snap(to.y),
+                    ..to
+                },
+                false => to,
+            };
+            self.context.DrawBitmap(
+                &cutout.0,
+                Some(&d2d(to)),
+                pose.solid,
+                D2D1_INTERPOLATION_MODE_LINEAR,
+                None,
+                None,
+            );
+            self.context.PopAxisAlignedClip();
+        }
+    }
+
+    /// Keeps a picture of a part of the window as it is before it changes.
+    pub fn take(&mut self, scene: &Scene, what: Taken) -> Result<()> {
+        self.leaves = None;
+        let wants = self.wants.len();
+        unsafe { self.context.BeginDraw() };
+        let part = match what {
+            Taken::Files(p) => Some(Self::files_of(&scene.panes[p])),
+            Taken::Preview => scene.preview.as_ref().map(|p| p.area),
+        };
+        let cutout = part.map(|part| {
+            self.cut_out(
+                scene,
+                part,
+                None,
+                matches!(what, Taken::Files(_)),
+                |r| match what {
+                    Taken::Files(p) => r.pane(scene, p),
+                    Taken::Preview => r.preview(scene),
+                },
+            )
+        });
+        unsafe { self.context.EndDraw(None, None)? };
+        // What it asked for is for something that goes away.
+        self.wants.truncate(wants);
+        self.leaves = cutout.transpose()?;
+        Ok(())
+    }
+
+    /// Gives back the pictures.
+    pub fn moves_end(&mut self) {
+        (self.files_now, self.preview_now, self.leaves) = (None, None, None);
+    }
+
+    /// The files, or their picture while they move.
+    fn files(&mut self, scene: &Scene, changed: bool) -> Result<()> {
+        let mut out = Ok(());
+        let which = match scene.moves.files() {
+            None => 0..0,
+            Some(Files::Tab { .. }) => 0..scene.panes.len(),
+            Some(Files::Folder { pane, .. }) => pane..(pane + 1).min(scene.panes.len()),
+        };
+        for p in 0..scene.panes.len() {
+            if !which.contains(&p) {
+                out = out.and(self.pane(scene, p));
+            }
+        }
+        let divider = |r: &mut Self| {
+            if let Some(space) = scene.frame.divider() {
+                r.edge(space, scene.hover == Some(Hit::Divider));
+            }
+        };
+        let Some(pose) = scene.moves.comes().filter(|_| !which.is_empty()) else {
+            divider(self);
+            return out;
+        };
+        let all = matches!(scene.moves.files(), Some(Files::Tab { .. }));
+        let room = if all {
+            let (first, last) = (&scene.panes[0].area, &scene.panes[which.len() - 1].area);
+            let end = (first.title.x + first.title.w).max(last.title.x + last.title.w);
+            let x = first.title.x.min(last.title.x);
+            let h = first.title.h + first.note.h + first.header.h + first.items.h;
+            rect(x, first.title.y, end - x, h)
+        } else {
+            self.pane_title(&scene.panes[which.start]);
+            Self::files_of(&scene.panes[which.start])
+        };
+        if changed || self.files_now.is_none() {
+            let spare = self.files_now.take();
+            let mut drawn = Ok(());
+            let cutout = self.cut_out(scene, room, spare, false, |r| {
+                for p in which {
+                    drawn = std::mem::replace(&mut drawn, Ok(())).and(r.pane(scene, p));
+                }
+                if all {
+                    divider(r);
+                }
+                Ok(())
+            })?;
+            out = out.and(drawn);
+            self.files_now = Some(cutout);
+        }
+        if let Some(now) = &self.files_now {
+            self.put(now, &pose, room);
+        }
+        if let (Some(before), Some(pose)) = (&self.leaves, scene.moves.leaves()) {
+            self.put(before, &pose, room);
+        }
+        if !all {
+            divider(self);
+        }
+        out
+    }
+
+    /// The preview, or its picture while it slides or other contents fade in.
+    fn preview_moving(&mut self, scene: &Scene, changed: bool) -> Result<()> {
+        let (slides, fades) = (scene.moves.previews(), scene.moves.fades());
+        if slides == Some(false)
+            && let Some((bitmap, place)) = self.leaves.clone()
+            && let Some(pose) = scene.moves.slides(place.w)
+        {
+            self.put(&(bitmap, place), &pose, place);
+            return Ok(());
+        }
+        let Some(area) = scene.preview.as_ref().map(|p| p.area) else {
+            return Ok(());
+        };
+        if slides != Some(true) && fades >= 1.0 {
+            return self.preview(scene);
+        }
+        if changed || self.preview_now.is_none() {
+            let spare = self.preview_now.take();
+            self.preview_now = Some(self.cut_out(scene, area, spare, false, |r| r.preview(scene))?);
+        }
+        let pose = scene.moves.slides(area.w).unwrap_or_else(|| {
+            // Its ground is there already.
+            self.fill(area, self.theme.pane);
+            Pose {
+                scale: 1.0,
+                around: (0.0, 0.0),
+                beside: (0.0, 0.0),
+                solid: fades,
+            }
+        });
+        if let Some(now) = &self.preview_now {
+            self.put(now, &pose, area);
+        }
+        Ok(())
+    }
+
+    /// Draws the window. While something moves and nothing else has `changed`, the files are not drawn again; then it returns
+    /// false.
+    pub fn draw(&mut self, scene: &Scene, changed: bool) -> Result<bool> {
+        let moves = scene.moves.files().is_some() || scene.moves.previews().is_some();
+        let changed = changed || !moves;
         let started = Instant::now();
         let ms = || started.elapsed().as_secs_f64() * 1000.0;
         unsafe {
@@ -1335,18 +1597,14 @@ impl Renderer {
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.missing = (0, 0);
-            self.unmeasured.clear();
-            self.covers.clear();
+            if changed {
+                self.unmeasured.clear();
+                self.covers.clear();
+            }
             self.named = None;
-            let mut items = Ok(());
-            for p in 0..scene.panes.len() {
-                items = items.and(self.pane(scene, p));
-            }
-            if let Some(space) = scene.frame.divider() {
-                self.edge(space, scene.hover == Some(Hit::Divider));
-            }
+            let mut items = self.files(scene, changed);
             self.notice_places = None;
-            items = items.and(self.preview(scene));
+            items = items.and(self.preview_moving(scene, changed));
             let files = ms();
             self.sidebar(scene);
             self.status(scene);
@@ -1394,7 +1652,8 @@ impl Renderer {
             let bars = ms();
             self.context.EndDraw(None, None)?;
             self.took = [files, bars - files, ms() - bars];
-            items.and(tip).and(said)
+            items.and(tip).and(said)?;
+            Ok(changed)
         }
     }
 
@@ -2012,6 +2271,8 @@ impl Renderer {
         }
         let whole = Rect {
             h: area.title.h + area.note.h + area.header.h + area.items.h,
+            // Files on their way are still seen where the preview comes in.
+            w: pane.was.map_or(area.title.w, |w| w.2.w.max(area.title.w)),
             ..area.title
         };
         unsafe {
@@ -2274,10 +2535,19 @@ impl Renderer {
         let keep = visible.start.saturating_sub(visible.len())..visible.end + visible.len();
         self.texts[p].items.retain(|i, _| keep.contains(i));
 
+        let whole = |v: f32| ((v as f64 * scale).round() / scale) as f32;
         let place = |i| {
             let mut r = view.grid.tile(i, scroll);
             r.x += area.x;
             r.y += area.y;
+            if let Some((grid, scroll, area)) = pane.was
+                && i < grid.count
+            {
+                let from = grid.tile(i, *scroll);
+                let left = 1.0 - scene.moves.part();
+                r.x = whole(r.x + (from.x + area.x - r.x) * left);
+                r.y = whole(r.y + (from.y + area.y - r.y) * left);
+            }
             r
         };
         let t = self.theme;
