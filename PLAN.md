@@ -486,6 +486,9 @@ model that the person approved. Where the two differ, the model counts.
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
+**Name and icon.** Working name: Lesto, with a folder that leans forward (27 December 2026). The person is still looking at others, so nothing in the program is renamed yet.
+It has to be settled before 0.8.6, because the entries in Windows and the installer carry the name. When it is: settings, pinned folders and other kept things move along.
+
 Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` and the model; Glint's ways are in `docs/features.md`.
 
 - **Nothing gets lost.** The entries of other programs still come from the helper process, under "More programs" and, for those the person chose, directly. Our menu opens at once and never waits
