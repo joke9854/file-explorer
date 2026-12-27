@@ -544,7 +544,11 @@ How 0.8.2 is built:
 - **One view for all folders inside:** `below.rs` counts in a worker and `win/asking.rs` asks. One line `below` in the settings file stands for everything inside a folder, at most 100 of them. Folders that had a view of
   their own keep their order. Links and folders that are only online are not entered while counting. After 0.3 seconds the question says "all folders inside" instead of a number.
 - **The raised tab** (`lift.rs`) is a small picture of its shadow, made once for each scaling and theme and stretched in the middle.
-- **Thumbnails that failed for now** (`stages.rs`): asked again after growing pauses, only while on screen. The box with figures counts them by the code of the error.
+- **Thumbnails that failed** (`stages.rs`) are asked for again after growing pauses, only while on screen: up to five times when Windows says that it was too slow, twice for an unknown reason. The box with figures
+  counts them by the code of the error. Tried on GitHub with a slow maker of thumbnails of our own (`scripts/slow-thumbs.rs`): Windows makes them one after the other and waited 12 seconds for one without an
+  error, so slowness alone does not make them stay away. But **Windows remembers a failure:** asked in the usual way (`WTS_EXTRACT`) it says "could not" again within 3 ms without calling the maker. With
+  `WTS_FORCEEXTRACTION` it is really made, and stored. So that is what is asked after a failure. Whether this is what happened to the videos on the test PC is not known; its codec was not there to try.
+- **A new wallpaper** is asked for again after 1 and 4 seconds and whenever the window comes to the front. On GitHub it was followed after 0.05 to 0.95 seconds, set in either way.
 
 How 0.8.1 is built:
 

@@ -102,6 +102,9 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` in `maker.rs` sets that right.
 - On GitHub the console that runs the job lies beside our window. A click there stops the whole job without a word, so tests click through `Button` in `files-shared.ps1`, which looks first.
 - Wine cannot drag files out of our window (`BindToHandler` and `SHDoDragDrop` are missing there). Dragging is tested by `scripts/files-drag.ps1`.
+- Windows remembers that a thumbnail failed and then answers "could not" without trying. Only `WTS_FORCEEXTRACTION` has it made again.
+- `try-*.ps1` run inside `try.ps1` and share its variables: `$before` there is what the safety check at the end of a part compares with.
+- `SystemParametersInfo` in tests needs 3 as its last number, or nobody is told of the change.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
 ## Checking your work
