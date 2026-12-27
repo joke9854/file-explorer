@@ -126,7 +126,7 @@ foreach ($on in $true, $false) {
 }
 # Without the animations of Windows nothing moves either.
 Remove-Item $settings
-[Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]0, 2) | Out-Null
+[Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]0, 3) | Out-Null
 Start-App "`"$views`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Point 600 640
@@ -135,12 +135,13 @@ Send '{ENTER}'
 Send '%{UP}'
 Start-Sleep 2
 Moves 'into a folder without animations' '{ENTER}' 'one' $false
-[Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 2) | Out-Null
+# As the settings of Windows do it: kept for good (1), and everybody is told (2).
+"animations on again: $([Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 3))"
 Start-Sleep 1
 Send '%{UP}'
 Start-Sleep 6
 Moves 'into a folder with animations again' '{ENTER}' 'one' $true
 Stop-App 'after turning animations off and on'
 Remove-Item env:FILE_EXPLORER_TEST_SLOW_MOVES
-if ($wrong) { throw "Wrong with views and movement: $($wrong -join '; ')" }
+$wrongMoves = $wrong
 $wrong = $null

@@ -1758,6 +1758,7 @@ foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 
     Check ("$report" -match $line) "the pane shows $line"
 }
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
+if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
 if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
