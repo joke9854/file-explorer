@@ -1,5 +1,6 @@
 //! A program that makes thumbnails, as slow as it is told to be. For `try-videos.ps1` only, which registers it on the machine for
-//! tests for files ending in .slowthumb. Such a file has the milliseconds it takes in it, and Windows loads this the way it loads
+//! tests for files ending in .slowthumb. Such a file has the milliseconds it takes in it; after that may come how often it fails
+//! before it works, and a word of its own by which that is counted. Windows loads this the way it loads
 //! the one of a codec for videos. Every call writes a line with its process and when it began and ended into the file named in the
 //! environment of the machine, or beside this one.
 
@@ -49,6 +50,8 @@ struct Whole {
     faces: [Face; 3],
     uses: AtomicU32,
     pause: u64,
+    /// How often it fails, and the name for counting.
+    fails: (u64, String),
 }
 
 static FACTORIES: Table = Table {
@@ -83,6 +86,7 @@ fn new() -> *mut Whole {
         faces,
         uses: AtomicU32::new(1),
         pause: 0,
+        fails: (0, String::new()),
     }));
     unsafe { (*whole).faces.iter_mut().for_each(|f| f.whole = whole) };
     whole
@@ -135,10 +139,14 @@ unsafe extern "system" fn initialise(this: *mut Face, stream: Ptr, _how: Ptr, _:
     unsafe {
         type Read = unsafe extern "system" fn(Ptr, *mut u8, u32, *mut u32) -> i32;
         let table = *(stream as *const *const Read);
-        let (mut bytes, mut count) = ([0u8; 16], 0);
-        (*table.add(3))(stream, bytes.as_mut_ptr(), 16, &mut count);
+        let (mut bytes, mut count) = ([0u8; 32], 0);
+        (*table.add(3))(stream, bytes.as_mut_ptr(), 32, &mut count);
         let text = String::from_utf8_lossy(&bytes[..count as usize]);
-        (*(*this).whole).pause = text.trim().parse().unwrap_or(0);
+        let mut words = text.split_whitespace();
+        let mut number = || words.next().and_then(|w| w.parse().ok()).unwrap_or(0);
+        let (pause, fails) = (number(), number());
+        let word = words.next().unwrap_or_default().to_string();
+        ((*(*this).whole).pause, (*(*this).whole).fails) = (pause, (fails, word));
         0
     }
 }
@@ -153,6 +161,15 @@ unsafe extern "system" fn thumbnail(this: *mut Face, size: Ptr, bitmap: Ptr, alp
         let pause = (*(*this).whole).pause;
         let began = now();
         std::thread::sleep(std::time::Duration::from_millis(pause));
+        let (fails, word) = &(*(*this).whole).fails;
+        if *fails > 0 {
+            let count = format!(r"C:\slow-thumbs\count-{word}");
+            let before = std::fs::read(&count).map_or(0, |b| b.len() as u64);
+            if before < *fails {
+                let _ = std::fs::write(&count, vec![b'x'; before as usize + 1]);
+                return 0x80004005u32 as i32;
+            }
+        }
         let side = (size as usize as u32).clamp(1, 256) as i32;
         let points = vec![0xFF_E6_14_C8u32; (side * side) as usize];
         *(bitmap as *mut Ptr) = CreateBitmap(side, side, 1, 32, points.as_ptr().cast());

@@ -38,7 +38,7 @@ pub fn again(error: u32, failed: u32) -> Option<Duration> {
         // The file is not there, or may not be read, or nobody makes thumbnails for it.
         0x8007_0002 | 0x8007_0003 | 0x8007_0005 | 0x8004_B206 | 0x8004_B207 | 0x8004_0154 => &[],
         // Whoever makes it could not. Some cannot only while they have much to do.
-        _ => &[3],
+        _ => &[2, 5],
     };
     let pause = seconds.get((failed as usize).checked_sub(1)?)?;
     Some(Duration::from_secs(*pause))
@@ -63,11 +63,11 @@ mod tests {
     }
 
     #[test]
-    fn slow_ones_are_tried_again_and_damaged_ones_only_once() {
+    fn slow_ones_are_tried_longer_than_damaged_ones() {
         let tries = |error| (1..).map_while(|n| again(error, n)).count();
         assert_eq!(tries(0x8004_B201), 5);
         assert_eq!(tries(0x8007_06BE), 4);
-        assert_eq!(tries(0x8004_B200), 1);
+        assert_eq!(tries(0x8004_B200), 2);
         assert_eq!(tries(0x8007_0002), 0);
         assert_eq!(again(0x8004_B201, 0), None);
         let all: Vec<_> = (1..).map_while(|n| again(0x8004_B201, n)).collect();

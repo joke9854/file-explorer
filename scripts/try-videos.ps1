@@ -16,7 +16,7 @@ New-Item "$classes\.slowthumb\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" -F
 function Slow-Files($name, $times) {
     $folder = (New-Item -ItemType Directory "$root/$name").FullName
     $n = 0
-    foreach ($time in $times) { $n++; [IO.File]::WriteAllText("$folder\video $($n.ToString('00')).slowthumb", "$time") }
+    foreach ($time in $times) { $n++; [IO.File]::WriteAllText("$folder\video $($n.ToString('00')).slowthumb", "$time $($folder.GetHashCode())-$n") }
     $folder
 }
 function Slow-Log { if (Test-Path "$slow\log.txt") { Get-Content "$slow\log.txt"; Remove-Item "$slow\log.txt" } }
@@ -34,10 +34,10 @@ foreach ($try in @(1, 300, 6), @(4, 300, 12), @(1, 3000, 3), @(4, 3000, 8), @(1,
 }
 $told
 "::notice title=Slow thumbnails::$($told -join '%0A')"
-# A whole screen of them in our program, opened once and then left alone. Each has 900 points of its colour or more.
+# A whole screen of them in our program, opened once and then left alone. Without its line and round corners each counts for 231.
 Add-Type -Path ./scripts/screen.cs -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.Core, System.Private.Windows.GdiPlus -IgnoreWarnings -WarningAction Ignore
-function Slow-Seen { [Math]::Round([Screen]::Count(214, 104, 780, 550, 230, 20, 200) / 256) }
-foreach ($try in @('short', 20, 400), @('long', 6, 4000)) {
+function Slow-Seen { [Math]::Round([Screen]::Count(214, 104, 780, 550, 230, 20, 200) / 231) }
+foreach ($try in @('short', 20, 400), @('long', 6, 4000), @('failing', 8, '100 2')) {
     $what, $count, $time = $try
     $folder = Slow-Files "new $what" (@($time) * $count)
     Open-On $folder 48

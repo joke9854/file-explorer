@@ -68,7 +68,8 @@ Paint "$bad/whole.jpg" 1200 900 $good $jpeg
 $badBefore = Get-ChildItem $bad | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }
 Open-On $bad 48
 Check (Seen $good) 'a good picture among damaged ones has a thumbnail'
-Start-Sleep 24
+# Two more tries within 7 seconds, and 20 seconds without work.
+Start-Sleep 32
 Check (@(Others 'photo-helper').Count -eq 0) 'damaged ones are not tried again and again'
 Shot 'photos-damaged'
 Check (-not (Compare-Object $badBefore (Get-ChildItem $bad | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }))) 'and nothing about them was changed'
