@@ -516,6 +516,7 @@ impl App {
         let mut waits: Vec<LetGo> = Vec::new();
         self.counts.stop();
         self.ahead.stop();
+        self.peek.stop();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))

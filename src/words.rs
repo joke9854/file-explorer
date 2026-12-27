@@ -518,6 +518,8 @@ pub mod settings {
         LINES_WHY = "A selected file always shows its whole name.", "Un file selezionato mostra sempre il nome intero.";
         PICTURES = "Picture size in the grid", "Dimensione delle immagini nella griglia";
         PICTURES_WHY = "Also with Ctrl and the wheel, and at the bottom right of the window.", "Anche con Ctrl e la rotellina, e in basso a destra nella finestra.";
+        PEEK = "Pictures look out of folders", "Le immagini spuntano dalle cartelle";
+        PEEK_WHY = "When the mouse rests on one in the grid, from size 72 on.", "Quando il mouse si ferma su una di esse nella griglia, dalla dimensione 72 in su.";
         NO_OWN = "None at the moment.", "Al momento nessuna.";
         ONE_OWN = "1 place keeps its own.", "1 posizione mantiene i propri.";
         OWN = "{} places keep their own.", "{} posizioni mantengono i propri.";

@@ -20,6 +20,7 @@ mod measures;
 mod menu;
 mod moving;
 mod pane;
+mod peek;
 mod photos;
 mod preview;
 mod progress;
@@ -175,6 +176,8 @@ enum News {
     Counted(PathBuf, Option<usize>),
     /// The list of the folder that the mouse rests on.
     Ahead(Option<ahead::Read>),
+    /// What looks out of a folder.
+    Peek(peek::Which, Vec<icons::Picture>),
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
@@ -361,6 +364,7 @@ struct App {
     controls: controls::Controls,
     counts: counts::Counts,
     ahead: ahead::Ahead,
+    peek: peek::Peek,
     measures: measures::Measures,
     mouse: (f32, f32),
     tracking: bool,
@@ -687,6 +691,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             controls: controls::Controls::new(),
             counts: Default::default(),
             ahead: Default::default(),
+            peek: Default::default(),
             measures: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
@@ -1093,6 +1098,7 @@ impl App {
             }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
             WM_TIMER if wp.0 == ahead::TIMER_REST => self.mouse_rests(),
+            WM_TIMER if wp.0 == peek::TIMER_PEEK => self.peek_now(),
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
@@ -1675,6 +1681,7 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
+            News::Peek(which, pictures) => self.peek_is(which, pictures),
             News::Ahead(read) => self.read_ahead(read),
             News::Recent(paths) => self.recent_are(paths),
             News::RecentKept(kept) => self.recent_kept(kept),
@@ -2085,6 +2092,7 @@ impl App {
         match event {
             DBT_DEVICEQUERYREMOVE if kind == DBT_DEVTYP_HANDLE => {
                 self.ahead.stop();
+                self.peek.stop();
                 // Someone wants to take out the drive we are showing: do not hold on to it.
                 let handle = unsafe { (*(lp.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
                 for p in 0..self.tabs.now.panes.len() {

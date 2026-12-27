@@ -67,6 +67,8 @@ pub enum What {
     Lines,
     Pictures,
     Hidden,
+    /// Pictures look out of folders.
+    Peek,
     List,
     OrderBy,
     Direction,

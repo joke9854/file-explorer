@@ -461,6 +461,7 @@ impl App {
                             wide: true,
                         },
                     ),
+                    row(What::Peek, PEEK, Some(PEEK_WHY), Control::Switch(c.peek)),
                     row(
                         What::Hidden,
                         common::HIDDEN_FILES,
@@ -579,6 +580,7 @@ impl App {
             What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures => self.choose(|c| c.level = n),
+            What::Peek => self.choose(|c| c.peek = !c.peek),
             What::Hidden => self.switch_hidden(),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),

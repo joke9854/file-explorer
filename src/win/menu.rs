@@ -280,7 +280,7 @@ impl App {
     }
 
     /// Something is being dragged or drawn with another button.
-    fn mouse_is_down(&self) -> bool {
+    pub fn mouse_is_down(&self) -> bool {
         self.framing.is_some()
             || self.grab.is_some()
             || self.drag.is_some()

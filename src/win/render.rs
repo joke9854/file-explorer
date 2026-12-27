@@ -1,6 +1,7 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
 mod chrome;
+mod peek;
 mod preview;
 mod settings;
 mod works;
@@ -503,6 +504,8 @@ pub struct Renderer {
     files_now: Option<Cutout>,
     preview_now: Option<Cutout>,
     leaves: Option<Cutout>,
+    /// What looks out of a folder.
+    peek: Option<peek::Peeking>,
     pub theme: Theme,
     write: IDWriteFactory,
     fonts: Fonts,
@@ -671,6 +674,7 @@ impl Renderer {
                 files_now: None,
                 preview_now: None,
                 leaves: None,
+                peek: None,
                 theme,
                 write,
                 fonts,
@@ -867,6 +871,7 @@ impl Renderer {
     /// not make, so that they are asked for again, and not the large ones of the preview. Returns whether anything was dropped, so
     /// that `give_back` is worth calling, and whether anything waits for `forget_old`.
     pub fn forget_icons(&mut self, shown: &[u64]) -> (bool, bool) {
+        self.peek.take_if(|peek| !shown.contains(&peek.of.shown));
         self.icons.retain(|icon, picture| match &icon.what {
             What::Own(folder, _) => shown.contains(folder),
             // Windows had none, which can be a passing problem, so it is asked again.
@@ -2242,6 +2247,9 @@ impl Renderer {
                 self.picture_edge(at, 6.0, marked);
                 self.length(scene, pane, i, at);
             }
+            None if !list
+                && self.peek.is_some()
+                && self.peeking(pane, i, &what, (x, y, size), seen) => {}
             None => self.icon_seen(Some(&pane.shown.1), &what, (x, y), size, seen),
         }
         if is_shortcut(pane.view.items.name(i)) {

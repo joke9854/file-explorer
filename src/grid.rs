@@ -11,6 +11,8 @@ use crate::groups::Parts;
 pub const ICONS: [f32; 11] = [
     48.0, 60.0, 72.0, 84.0, 96.0, 112.0, 128.0, 152.0, 176.0, 216.0, 256.0,
 ];
+/// Pictures look out of folders from this size on.
+pub const PEEKS_FROM: f32 = 72.0;
 /// Tiles are never narrower than this, for the names. They get wider to fill the rows.
 const TILE_WIDTH: f32 = 104.0;
 /// Between the edge of a tile and what is in it, and between its picture and the name.

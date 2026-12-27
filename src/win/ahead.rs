@@ -63,7 +63,7 @@ impl Ahead {
 
 /// Only what Windows can tell without asking anybody else: a folder that is only online would be fetched, and a link can lead
 /// anywhere.
-fn may_be_read(path: &Path) -> bool {
+pub fn may_be_read(path: &Path) -> bool {
     const LINK: u32 = 0x400;
     let letter = Location::Folder(path.into()).drive();
     letter.is_some_and(shell::on_this_pc)
@@ -73,6 +73,7 @@ fn may_be_read(path: &Path) -> bool {
 impl App {
     /// Something else is under the mouse now.
     pub fn hover_changed(&mut self) {
+        self.peek_hover();
         unsafe {
             if self.folder_below_mouse().is_some() {
                 SetTimer(Some(self.hwnd), TIMER_REST, RESTS, None);

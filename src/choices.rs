@@ -93,6 +93,8 @@ pub struct Choices {
     /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
     pub movement: bool,
     pub speaks: Speaks,
+    /// Pictures look out of a folder while the mouse rests on it.
+    pub peek: bool,
 }
 
 impl Default for Choices {
@@ -108,6 +110,7 @@ impl Default for Choices {
             wheel: Wheel::default(),
             movement: true,
             speaks: Speaks::Windows,
+            peek: true,
         }
     }
 }
@@ -196,7 +199,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\npeek {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -211,6 +214,7 @@ impl Choices {
             yes(self.movement),
             word(&SPEAKS, &self.speaks),
             word(&GROUPS, &group),
+            yes(self.peek),
         );
     }
 
@@ -245,6 +249,7 @@ impl Choices {
                 self.look.order.group = meant(&GROUPS, rest).unwrap_or(self.look.order.group)
             }
             "language" => self.speaks = meant(&SPEAKS, rest).unwrap_or(self.speaks),
+            "peek" => self.peek = rest != "no",
             "movement" => self.movement = rest != "no",
             _ => {}
         }
@@ -589,6 +594,8 @@ mod tests {
             check(&c);
         }
         c.recent = true;
+        c.peek = false;
+        check(&c);
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {
                 for (on, (group, _)) in [true, false].into_iter().zip(GROUPS) {
@@ -616,6 +623,7 @@ mod tests {
         let mut c = Choices::default();
         for what in [
             "theme", "accent", "text", "lines", "pictures", "look", "wheel", "language", "groups",
+            "peek",
         ] {
             for rest in ["", " ", "x", "-1", "NaN", "inf", "4", "a b c d"] {
                 if (what, rest) != ("text", "4") && (what, rest) != ("pictures", "4") {
