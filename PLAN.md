@@ -480,14 +480,20 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
 | **0.8.3: no waiting** | Thumbnails that stay, videos without a pause, the movement into folders; see below |
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
-| **0.8.5: folders and sidebar** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
+| **0.8.5: folders, sidebar, name and icon** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
 | **0.8.7: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
-**Name and icon.** Working name: Lesto, with a folder that leans forward (27 December 2026). The person is still looking at others, so nothing in the program is renamed yet.
-It has to be settled before 0.8.6, because the entries in Windows and the installer carry the name. When it is: settings, pinned folders and other kept things move along.
+**Name and icon, in 0.8.5.** The program is called **Comet**, with the icon of a folder that leans forward (chosen by the person on 27 December 2026; that other programs have the name does not matter to them).
+The icon is in `design/icon/`: `comet.ico` with ten sizes, and the drawings, of which `comet-small.svg` is the one for 16 and 20 pixels.
+
+- **The icon** shows on the program file, the taskbar, Alt+Tab, and in the title bar of the Settings window, in the size that fits each screen. The main window has tabs where the title would be; leave that as it is.
+- **The name** is "Comet" in the title of the windows, in messages, in the properties of the file and in the texts of both languages. The program is `comet.exe` and the zip `comet-<version>.zip`.
+  Where a text means the explorer of Windows, it stays "File Explorer". The repository keeps its name.
+- **Nothing kept gets lost.** Settings, pinned folders and tabs are now in `%LOCALAPPDATA%\Comet`. When there are none yet, those of `file-explorer` are read, and the old folder is left alone, so that
+  an older version still works. With a test, also for a damaged old file.
 
 Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` and the model; Glint's ways are in `docs/features.md`.
 

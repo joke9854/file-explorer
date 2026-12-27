@@ -27,7 +27,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Every program given to the person gets a new number. Never give the same number twice.
 - `CHANGELOG.md` says in plain words what is new, newest first, with the commit of each version. A
   commit cannot contain its own code, so add that with the next change.
-- Zips are named `file-explorer-<version>.zip`.
+- Zips are named `file-explorer-<version>.zip`, from 0.8.5 on `comet-<version>.zip`.
 
 ## Rules for the code
 

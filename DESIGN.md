@@ -238,6 +238,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Recent files,** when Windows keeps no list of them: the row in Settings says so, and where in Windows that can be turned on. It is never just empty.
+- **Name and icon:** the program is called Comet. Its icon is a folder in orange to red that leans forward, with two lines of speed cut into its left side (`design/icon/`). It is only the icon of the program: folders in it keep their own looks.
 - **Menus:** icon, words, key at the right, also in the menus of the toolbar. Our own entries first, then "From other programs".
 - **Right-click menu:** cut, copy, rename, share and delete as icons at the top. "Compress to" has ZIP, 7z and TAR, and "More options" with name and strength; on an archive it is "Extract",
   here, to a folder of its own, or elsewhere. "Share with" has what Windows offers. The page in Settings says which programs are shown directly and in which order; the others are under "More programs".
