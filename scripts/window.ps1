@@ -27,6 +27,9 @@ Add-Type -Namespace Native -Name Screen -MemberDefinition '
 [DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint what, int number, IntPtr nothing, uint how);
 [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);'
 
+# Some of these machines have the animations of Windows turned off, which people usually have on.
+[Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]1, 2) | Out-Null
+
 # Should a step hang, this tells whether the program or this script is to blame, and ends it.
 $pulse = [hashtable]::Synchronized(@{ at = [DateTime]::UtcNow; step = 'start'; out = "$PWD/out" })
 Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {

@@ -133,7 +133,7 @@ Send '^l'
 Send '{%}SystemRoot{%}/win.ini'
 Send '{ENTER}'
 Expect 'Windows' 'path to a file, with a variable'
-Click 150 57
+Click 184 57
 Expect 'This PC' 'click on a part of the path'
 Send '^g'
 Start-Sleep 1
@@ -510,6 +510,9 @@ $now = Get-Content $settings
 Check (@($now -match '^favourite file .*sorted.three').Count -eq 1) 'after a new start the folder still has its own order, the largest first'
 Check (@($now -match '^favourite file .*sorted.one').Count -eq 1) 'without an order of its own it follows the settings'
 Check (@($now -match '^own ').Count -eq 0) 'and nothing is kept'
+
+# The view for all folders inside, and movement.
+. ./scripts/try-moves.ps1
 
 # Recent files on Home come from the list that Windows keeps, and only when asked for.
 $recent = [Environment]::GetFolderPath('Recent')
@@ -1731,6 +1734,11 @@ Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
 foreach ($folder in 'big', 'many') {
     Bench "bench-glide-$folder" "$root/$folder" '--glide'
 }
+# Going into a folder with photos and out of one with many folders, the preview, and tabs, without and with movement.
+New-Item -ItemType Directory "$root/moves/a folder" | Out-Null
+foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | Out-Null; [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/moves/a folder/IMG_$n.jpg") }
+Bench 'bench-moves' "$root/moves" '--moves' | Tee-Object -Variable report
+Check ("$report" -match 'moves: a folder: \d+ of [1-9]\d* refreshes') 'what moves was measured'
 # Typing in the box with 50,000 files, and then a few or all of 100,000 files in 2,211 folders.
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'

@@ -535,6 +535,17 @@ Thumbnails in 0.8.1, after a comparison with Glint. The person chose all three. 
 For all three: sharpness stays that of 0.5.1, the limit of 24 MB stays, nothing that is only online is opened, sticks can still be removed, the queues stay apart for each drive,
 and the memory of a helper is counted and goes when there is nothing to do.
 
+How 0.8.2 is built:
+
+- **Movement:** `moves.rs` has the times and places, without Windows, and `win/moving.rs` says when it begins and ends. A folder that is left is kept as one picture of its part of the window, with
+  nothing behind it; what comes is drawn once on a second picture and again only when something in it changes; both are given back at the end. Files that go to new places beside the preview are drawn as usual.
+  `App::moves_end` puts everything in its place at once; every key, click and turn of the wheel calls it. Clicks always count for where things will be. A folder that took more than 250 ms to read, search results and
+  the first folder of a tab appear without moving. `FILE_EXPLORER_TEST_SLOW_MOVES=20` makes it 20 times slower for pictures, and `--bench <file> --moves` measures it with and without.
+- **One view for all folders inside:** `below.rs` counts in a worker and `win/asking.rs` asks. One line `below` in the settings file stands for everything inside a folder, at most 100 of them. Folders that had a view of
+  their own keep their order. Links and folders that are only online are not entered while counting. After 0.3 seconds the question says "all folders inside" instead of a number.
+- **The raised tab** (`lift.rs`) is a small picture of its shadow, made once for each scaling and theme and stretched in the middle.
+- **Thumbnails that failed for now** (`stages.rs`): asked again after growing pauses, only while on screen. The box with figures counts them by the code of the error.
+
 How 0.8.1 is built:
 
 - `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,

@@ -3,7 +3,21 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.1: settings, frosted themes, faster thumbnails
+## 0.8.2: tabs, movement, fixes
+
+- **The tab you are on is raised** above the row, in every theme.
+- **Things move** when you change tabs, go into or out of a folder and open or close the preview, so that you see where something comes from. You never have to wait for it: the next key or click counts at once.
+  It can be turned off in the settings, on the page Look, and is off when the animations of Windows are.
+- **One view for all folders inside:** click the view that is on already, grid or list, at the bottom right. After a question that says how many folders it is about, all of them
+  show like this one. A button in the message takes it back. Only the settings of this app change, nothing in the folders.
+- A button to refresh beside the one for the folder above, and icons in the menus of the row of buttons.
+- Fixed: thumbnails that take Windows long, such as those of videos, could stay away until you refreshed. They are asked for again now while they are on screen.
+- Fixed: the frosted themes follow a new wallpaper at once, not only after the next start.
+- Fixed: when Windows keeps no list of recent files, the settings say so and where to turn that on, and Home has no empty heading for them.
+
+## 0.8.1 (896d499): settings, frosted themes, faster thumbnails
+
+Tried on the test PC and approved on 27 December 2026.
 
 - **Settings,** in a window of their own: the gear at the right end of the row of buttons, or Ctrl+, (comma). Everything works at once, without a button to confirm. Esc closes it.
   - Look: the theme, which stays "Same as Windows" unless you change it, the accent colour, and seven sizes of text.

@@ -51,6 +51,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, bottom line |
 | F10 | To the row of buttons; arrows move along it, Enter presses, Esc goes back to the files |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
+| Click on the view that is on already, at the bottom right | Show all folders inside like this one, after a question |
 | Ctrl+, (comma), or the gear | Settings: arrows choose a page, Tab goes to the next row, Esc closes them |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
@@ -74,6 +75,7 @@ The window, view, sorting, size of the tiles, favourites, tabs and panes are rem
   `--find <words>` measures searching for those words instead, in the folder and below it.
   `--preview` measures the preview pane instead, with every file of the folder in turn.
   `--no-icons` leaves out Windows' icons, to see what they cost; `--list` starts in the list.
+  `--moves` measures as well how tabs, a folder inside this one and the preview move when they are opened and closed.
   With `--settings <file>` it measures the tabs and panes in that file (if it says `start tabs`), which also works without `--bench`, to keep the usual file out of it.
 - `src/` holds the logic, which does not depend on Windows. `src/win/` is everything that does.
 - Every push is built and tried on real Windows (`scripts/try.ps1`). `scripts/files.ps1` tests everything that changes files there, in new temporary folders.
