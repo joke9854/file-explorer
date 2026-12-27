@@ -16,6 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Error, Result, w};
 
+use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, held, look, point, title, with_app};
 use file_explorer::choices::{ACCENTS, Accent, LINES, TEXTS, Theme, Wheel};
@@ -197,6 +198,7 @@ impl App {
             focused: true,
             tracking: false,
         });
+        self.ask_recent_kept();
         self.paint_settings();
         Ok(())
     }
@@ -273,6 +275,10 @@ impl App {
                 s.focused = wp.0 & 0xFFFF != 0;
                 s.places.open = None;
                 s.redraw();
+                if s.focused {
+                    // Maybe back from the settings of Windows.
+                    self.ask_recent_kept();
+                }
                 return None;
             }
             WM_MOUSEMOVE => {
@@ -404,6 +410,16 @@ impl App {
                     },
                 ),
                 row(What::Text, "Text size", "", wide(&SIZES, c.text)),
+                row(
+                    What::Movement,
+                    "Movement",
+                    if self.controls.look.still {
+                        "Animations are turned off in Windows, so nothing moves here either."
+                    } else {
+                        "When you change tabs, go into a folder or open the preview."
+                    },
+                    Control::Switch(c.movement),
+                ),
             ],
             Page::Files => {
                 let sizes = ICONS.map(|s| s.to_string());
@@ -491,7 +507,11 @@ impl App {
                 row(
                     What::Recent,
                     "Recent files on Home",
-                    "The files you opened last, from the list that Windows keeps.",
+                    match self.recent_kept {
+                        Kept::Yes => "The files you opened last, from the list that Windows keeps.",
+                        Kept::Off => RECENT_OFF,
+                        Kept::Forbidden => RECENT_FORBIDDEN,
+                    },
                     Control::Switch(c.recent),
                 ),
             ],
@@ -525,6 +545,7 @@ impl App {
             What::Theme => self.choose(|c| c.theme = THEMES[n].0),
             What::Accent => self.choose(|c| c.accent = ACCENTS[n]),
             What::Text => self.choose(|c| c.text = n),
+            What::Movement => self.choose(|c| c.movement = !c.movement),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures => self.choose(|c| c.level = n),
             What::Hidden => self.switch_hidden(),
@@ -580,6 +601,9 @@ const NAMES: [&str; 5] = [
 ];
 const ORDER: &str =
     "This applies to every folder. A folder where you change the order or the view keeps its own.";
+const RECENT_OFF: &str = "Windows keeps no list of them on this PC. You can turn that on in the settings of Windows: Personalisation, Start, “Show recommended files in Start, recent files in File Explorer and items in Jump Lists”.";
+const RECENT_FORBIDDEN: &str =
+    "Windows keeps no list of them on this PC, because a policy forbids it.";
 const THEMES: [(Theme, &str); 5] = [
     (Theme::Windows, "Same as Windows"),
     (Theme::Dark, "Dark"),

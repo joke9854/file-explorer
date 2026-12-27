@@ -1,0 +1,64 @@
+# Part of `try.ps1`: thumbnails that take long, as those of videos can with a codec of another maker. A small program that is as slow
+# as its files say stands for that codec. Windows loads it in the same way.
+$slow = 'C:\slow-thumbs'
+$id = '{6F0F9B1E-5C2D-4B7A-9E1B-5B8F3C0A7D11}'
+Remove-Item $slow -Recurse -Force -ErrorAction Ignore
+New-Item -ItemType Directory $slow | Out-Null
+$pulse.at = [DateTime]::UtcNow; $pulse.step = 'making the slow program'
+rustc --edition 2024 --crate-type cdylib -O scripts/slow-thumbs.rs -o "$slow\slow_thumbs.dll"
+if ($LASTEXITCODE) { throw 'the slow program could not be built' }
+# Loaded by another process with other rights, which must be able to write there too.
+icacls $slow /grant '*S-1-1-0:(OI)(CI)F' /grant '*S-1-15-2-1:(OI)(CI)F' /setintegritylevel '(OI)(CI)low' | Out-Null
+$classes = 'HKLM:\Software\Classes'
+New-Item "$classes\CLSID\$id\InprocServer32" -Force -Value "$slow\slow_thumbs.dll" | Out-Null
+New-ItemProperty "$classes\CLSID\$id\InprocServer32" ThreadingModel -Value Both | Out-Null
+New-Item "$classes\.slowthumb\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" -Force -Value $id | Out-Null
+function Slow-Files($name, $times) {
+    $folder = (New-Item -ItemType Directory "$root/$name").FullName
+    $n = 0
+    foreach ($time in $times) { $n++; [IO.File]::WriteAllText("$folder\video $($n.ToString('00')).slowthumb", "$time") }
+    $folder
+}
+function Slow-Log { if (Test-Path "$slow\log.txt") { Get-Content "$slow\log.txt"; Remove-Item "$slow\log.txt" } }
+# What Windows does with them, without our program: one at a time and four at a time, short and long ones.
+$told = [Collections.Generic.List[string]]::new()
+foreach ($try in @(1, 300, 6), @(4, 300, 12), @(1, 3000, 3), @(4, 3000, 8), @(1, 12000, 2)) {
+    $threads, $time, $count = $try
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = "$count thumbnails of $time ms"
+    $folder = Slow-Files "asked $threads $time" (@($time) * $count)
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $answers = [Thumbnail]::AskAll([string[]](Get-ChildItem $folder).FullName, $threads)
+    $told.Add("$count of $time ms, $threads at a time: $($clock.ElapsedMilliseconds) ms, $($answers -join ', ')")
+    Start-Sleep 2
+    Slow-Log | ForEach-Object { "slow program: $_" }
+}
+$told
+"::notice title=Slow thumbnails::$($told -join '%0A')"
+# A whole screen of them in our program, opened once and then left alone. Each has 900 points of its colour or more.
+Add-Type -Path ./scripts/screen.cs -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Private.Windows.Core, System.Private.Windows.GdiPlus -IgnoreWarnings -WarningAction Ignore
+function Slow-Seen { [Math]::Round([Screen]::Count(214, 104, 780, 550, 230, 20, 200) / 256) }
+foreach ($try in @('short', 20, 400), @('long', 6, 4000)) {
+    $what, $count, $time = $try
+    $folder = Slow-Files "new $what" (@($time) * $count)
+    Open-On $folder 48
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $limit = if ($what -eq 'short') { 45 } else { 80 }
+    do { Start-Sleep -Milliseconds 300; $pulse.at = [DateTime]::UtcNow; $seen = Slow-Seen } while ($seen -lt $count -and $clock.Elapsed.TotalSeconds -lt $limit)
+    Send '{F12}'
+    Shot "videos-$what"
+    Slow-Log | ForEach-Object { "slow program: $_" }
+    Check ($seen -ge $count) "all $count thumbnails of $time ms come by themselves after opening a folder once: $seen after $([int]$clock.Elapsed.TotalSeconds) s"
+    Stop-App "after $what videos"
+}
+# One that never gets ready does not go on for ever, and nobody waits for it after leaving.
+$folder = Slow-Files 'new hopeless' @(60000)
+Open-On $folder 48
+Start-Sleep 2
+Send '%{HOME}'
+Start-Sleep 1
+$free = $true
+try { [IO.Directory]::Move($folder, "$root/hopeless and left") } catch { $free = $false }
+"a folder with a video that never gets ready can be renamed after leaving: $free"
+Stop-App 'after leaving a slow one'
+Remove-Item "$classes\CLSID\$id", "$classes\.slowthumb" -Recurse -Force
+$settingsBefore | Set-Content $settings -NoNewline

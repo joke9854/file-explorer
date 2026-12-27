@@ -20,11 +20,25 @@ use file_explorer::theme::{Contrast, Look};
 const CHOICE: &str = "FILE_EXPLORER_LOOK";
 
 fn setting<const N: usize>(key: PCWSTR, name: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<[u8; N]> {
+    setting_in(HKEY_CURRENT_USER, key, name, kind)
+}
+
+/// A number in the registry.
+pub fn number(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<u32> {
+    setting_in(root, key, name, RRF_RT_REG_DWORD).map(u32::from_le_bytes)
+}
+
+fn setting_in<const N: usize>(
+    root: HKEY,
+    key: PCWSTR,
+    name: PCWSTR,
+    kind: REG_ROUTINE_FLAGS,
+) -> Option<[u8; N]> {
     let mut out = [0u8; N];
     let mut size = N as u32;
     let asked = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             key,
             name,
             kind,

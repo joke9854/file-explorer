@@ -531,6 +531,17 @@ Stop-App 'after recent files'
 $now = @(Get-Content $settings)
 Check (@($now -match '^favourite .*short\.txt').Count -eq 1) 'a recent file is there only when asked for'
 Remove-Item "$recent\file-explorer-try.lnk"
+# When Windows keeps no such list, the settings say so.
+$tracks = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
+$trackedBefore = (Get-ItemProperty $tracks).Start_TrackDocs
+Set-ItemProperty $tracks Start_TrackDocs 0 -Type DWord
+Start-App ''
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Set-Row 'Start' 2 @('{ENTER}') 'settings-start-no-list'
+Start-Sleep 1
+Shot 'recent-files-none'
+Stop-App 'without a list of recent files'
+if ($null -eq $trackedBefore) { Remove-ItemProperty $tracks Start_TrackDocs } else { Set-ItemProperty $tracks Start_TrackDocs $trackedBefore }
 
 # The frosted themes, with a wallpaper that is hard to read on. The colours are those of the design at any place.
 $env:FILE_EXPLORER_LOOK = $null
@@ -597,6 +608,43 @@ foreach ($kind in 'model', 'bright', 'colourful', 'white') {
     }
 }
 Remove-Item env:FILE_EXPLORER_TEST_WALLPAPER
+# A real new wallpaper while the program is open, set in both ways there are. Nobody touches the window meanwhile.
+Add-Type -Path ./scripts/desktop.cs
+$before = [Desktop]::Now()
+"the wallpaper of this machine: $before"
+foreach ($name in 'Red', 'Lime', 'Blue') {
+    $wall = [Drawing.Bitmap]::new(1920, 1080)
+    [Drawing.Graphics]::FromImage($wall).Clear([Drawing.Color]::FromName($name))
+    $wall.Save("$root/new-$name.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+    $wall.Dispose()
+}
+[Desktop]::Set((Get-Item "$root/new-Red.jpg").FullName)
+Start-Sleep 5
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`ntheme frosted-dark`n" | Set-Content $settings -NoNewline
+Start-App "`"$names`""
+function Light { $picture = [Drawing.Bitmap]::new(1, 1); [Drawing.Graphics]::FromImage($picture).CopyFromScreen(334, 14, 0, 0, $picture.Size); $c = $picture.GetPixel(0, 0); $picture.Dispose(); $c }
+function Turns($to, $what) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $c = Light
+        $rest = (@('R', 'G', 'B') | Where-Object { $_ -ne $to } | ForEach-Object { $c.$_ } | Measure-Object -Maximum).Maximum
+        if ($c.$to -gt $rest + 6) { Check $true "$what after $($clock.ElapsedMilliseconds) ms"; return }
+        Start-Sleep -Milliseconds 50
+    } while ($clock.Elapsed.TotalSeconds -lt 12)
+    "Windows says $([Desktop]::Now()), the light is $c"
+    Check $false $what
+}
+Turns 'R' 'the light is that of the wallpaper that Windows shows'
+[Desktop]::Set((Get-Item "$root/new-Lime.jpg").FullName)
+Turns 'G' 'it follows a new wallpaper'
+[Desktop]::SetNew((Get-Item "$root/new-Blue.jpg").FullName)
+Turns 'B' 'and one that is set in the newer way'
+# The same file with something else in it, as Windows itself does with the one it keeps.
+Copy-Item "$root/new-Red.jpg" "$root/new-Blue.jpg"
+[Desktop]::Set((Get-Item "$root/new-Blue.jpg").FullName)
+Turns 'R' 'and a new picture with the old name'
+Stop-App 'after new wallpapers'
+if ($before) { [Desktop]::Set($before) }
 $env:FILE_EXPLORER_LOOK = 'dark'
 
 # Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
@@ -1125,6 +1173,7 @@ Paint "$new/portrait.jpg" 2400 1600 $colours.portrait $jpeg
 Check (Seen $colours.portrait) 'and another one is started for the next'
 Stop-App 'after resting'
 . ./scripts/try-photos.ps1
+. ./scripts/try-videos.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.

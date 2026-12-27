@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use windows::Win32::Graphics::Gdi::{COLOR_DESKTOP, GetSysColor};
 use windows::Win32::UI::WindowsAndMessaging::{
-    SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    KillTimer, SPI_GETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetTimer,
+    SystemParametersInfoW,
 };
 
 use super::preview::Link;
@@ -16,6 +17,7 @@ use file_explorer::light::Wallpaper;
 use file_explorer::listing::{self, wide};
 use file_explorer::messages::{Ask, Tell};
 
+pub const TIMER_WALLPAPER: usize = 23;
 /// Helpers for the preview are counted from 1, so no number is used twice.
 const FIRST_LINK: u64 = 1 << 63;
 /// The picture is made this small by the helper.
@@ -32,7 +34,12 @@ pub struct Wall {
     /// The helper that looks at one, its number, and the key of the wallpaper.
     link: Option<(Link, u64)>,
     links: u64,
+    /// How many more times to ask, because Windows may still be changing it.
+    again: usize,
 }
+
+/// Windows tells of a new wallpaper before its file is written. So it is asked again after so many milliseconds.
+const AGAIN: [u32; 2] = [1000, 3000];
 
 impl Wall {
     pub fn new(now: Option<Wallpaper>) -> Self {
@@ -48,6 +55,8 @@ pub enum Which {
     /// Its key, and where it is.
     File(u64, PathBuf),
     Colour(u32),
+    /// There is a file, but it cannot be read, with the colour behind it.
+    Unreadable(u32),
 }
 
 impl App {
@@ -60,9 +69,30 @@ impl App {
         std::thread::spawn(move || post.send(News::Wallpaper(which())));
     }
 
+    /// Something about the look of Windows was changed, which may be the wallpaper.
+    pub fn wallpaper_changes(&mut self) {
+        if self.theme().frosted {
+            self.wall.again = AGAIN.len();
+            self.ask_wallpaper();
+            unsafe { SetTimer(Some(self.hwnd), TIMER_WALLPAPER, AGAIN[0], None) };
+        }
+    }
+
+    pub fn wallpaper_timer(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_WALLPAPER) };
+        self.wall.again = self.wall.again.saturating_sub(1);
+        self.ask_wallpaper();
+        if self.wall.again > 0 {
+            let next = AGAIN[AGAIN.len() - self.wall.again];
+            unsafe { SetTimer(Some(self.hwnd), TIMER_WALLPAPER, next, None) };
+        }
+    }
+
     pub fn wallpaper_is(&mut self, which: Which) {
         match which {
-            Which::Colour(rgb) => {
+            // Probably it is being written, and the light would change twice.
+            Which::Unreadable(_) if self.wall.again > 0 => {}
+            Which::Colour(rgb) | Which::Unreadable(rgb) => {
                 self.wall.link = None;
                 self.take_wallpaper(Wallpaper::plain(rgb));
             }
@@ -121,6 +151,9 @@ impl App {
 
     /// One that cannot be read gives the colour behind it. It is tried again when the program starts.
     fn no_wallpaper(&mut self) {
+        if self.wall.again > 0 {
+            return;
+        }
         self.take_wallpaper(Wallpaper::plain(ground()));
     }
 
@@ -151,11 +184,13 @@ impl App {
 
 fn which() -> Which {
     let path = std::env::var_os(CHOICE).map(PathBuf::from).or_else(set);
-    let file = path.and_then(|p| Some((key(&p)?, p)));
-    file.map_or_else(
-        || Which::Colour(ground()),
-        |(key, path)| Which::File(key, path),
-    )
+    match path {
+        None => Which::Colour(ground()),
+        Some(path) => match key(&path) {
+            Some(key) => Which::File(key, path),
+            None => Which::Unreadable(ground()),
+        },
+    }
 }
 
 fn set() -> Option<PathBuf> {

@@ -1,13 +1,15 @@
 //! Thumbnails from Windows' own cache, which is shared with File Explorer. What is not in there yet
 //! is made in another process, so a damaged file cannot harm this one. Only workers may ask.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::{E_FAIL, ERROR_FILE_NOT_FOUND};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::UI::Shell::*;
-use windows::core::{PCWSTR, PWSTR, w};
+use windows::core::{Error, HRESULT, PCWSTR, PWSTR, Result, w};
 
 use super::icons::{self, Picture};
 use super::photos;
@@ -114,8 +116,51 @@ pub enum Found {
     Picture(Picture),
     /// Windows has none yet, and it can be made.
     Missing,
-    /// There is none.
-    Never,
+    /// There is none, or Windows failed with this error.
+    Never(HRESULT),
+}
+
+/// How often Windows could not make one, by its error, and how long the slowest took. For the box with figures.
+#[derive(Default)]
+struct Failures {
+    counts: BTreeMap<u32, u32>,
+    again: u32,
+    slowest: Duration,
+}
+
+static FAILURES: LazyLock<Mutex<Failures>> = LazyLock::new(Default::default);
+
+/// Notes a failure, and whether it is going to be tried again.
+pub fn failed(error: HRESULT, again: bool) {
+    let mut failures = FAILURES.lock().unwrap();
+    *failures.counts.entry(error.0 as u32).or_default() += 1;
+    failures.again += again as u32;
+}
+
+/// What the box with figures says about it.
+pub fn failures() -> String {
+    let failures = FAILURES.lock().unwrap();
+    let name = |error| match error {
+        0x8004_B200 => " (could not)".into(),
+        0x8004_B201 => " (too slow)".into(),
+        0x8004_B202 => " (no process)".into(),
+        0x8004_B205 => " (still at it)".into(),
+        _ => String::new(),
+    };
+    let counts = failures.counts.iter();
+    let counts: Vec<_> = counts
+        .map(|(error, n)| format!("{n} x {error:X}{}", name(*error)))
+        .collect();
+    let counts = if counts.is_empty() {
+        "none".into()
+    } else {
+        counts.join(", ")
+    };
+    format!(
+        "Thumbnails that failed: {counts}\nTried again: {}, slowest: {:.1} s",
+        failures.again,
+        failures.slowest.as_secs_f64()
+    )
 }
 
 /// Windows' cache, opened when it is needed first. Every worker has its own.
@@ -162,41 +207,51 @@ impl Source {
     /// Asks for the thumbnail of a file. Without `make` it only looks for what Windows has.
     pub fn load(&mut self, path: &Path, room: (u32, u32), make: bool) -> Found {
         let Some(attributes) = attributes(path) else {
-            return Found::Never;
+            return Found::Never(ERROR_FILE_NOT_FOUND.into());
         };
         // Asked now, since a file may have moved online after the folder was read. Making a
         // thumbnail reads the file, which would download it.
         let online = listing::only_online(attributes);
-        match self.find(path, room, online, make && !online) {
-            Some(picture) => Found::Picture(picture),
-            None if make || online => Found::Never,
-            None => Found::Missing,
+        let started = Instant::now();
+        let found = self.find(path, room, online, make && !online);
+        if make {
+            let mut failures = FAILURES.lock().unwrap();
+            failures.slowest = failures.slowest.max(started.elapsed());
+        }
+        match found {
+            Ok(picture) => Found::Picture(picture),
+            // Nothing more can be done for it.
+            Err(_) if online => Found::Never(ERROR_FILE_NOT_FOUND.into()),
+            Err(error) if make => Found::Never(error.code()),
+            Err(_) => Found::Missing,
         }
     }
 
-    fn find(&mut self, path: &Path, room: (u32, u32), online: bool, make: bool) -> Option<Picture> {
+    fn find(&mut self, path: &Path, room: (u32, u32), online: bool, make: bool) -> Result<Picture> {
         let how = if make { WTS_EXTRACT } else { WTS_INCACHEONLY };
         // Of a file that is only online, Windows may have nothing but a smaller one, which is
         // still better than an icon.
         let size = size_for(room);
         let sizes = [size, LEAST, SMALL];
         let sizes = if online { &sizes[..] } else { &sizes[..1] };
-        let item = shell::item(path).ok()?;
-        let cache = self.cache()?;
+        let item = shell::item(path)?;
+        let cache = self.cache().ok_or(E_FAIL)?;
         let (mut found, see_through) = unsafe {
             let get = |&size: &u32| {
                 let mut shared: Option<ISharedBitmap> = None;
                 let mut flags = WTS_CACHEFLAGS::default();
-                cache
-                    .GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)
-                    .ok()?;
+                cache.GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)?;
                 // A smaller one than asked for would be blurred, and a better one can be made.
                 let poor = flags.contains(WTS_LOWQUALITY) && !make && !online;
-                shared.filter(|_| !poor)
+                shared.filter(|_| !poor).ok_or(Error::from(E_FAIL))
             };
-            let shared = sizes.iter().find_map(get)?;
+            let mut found = get(&sizes[0]);
+            for size in &sizes[1..] {
+                found = found.or_else(|_| get(size));
+            }
+            let shared = found?;
             // The bitmap still belongs to `shared`, so it must not be deleted here.
-            let found = icons::pixels(shared.GetSharedBitmap().ok()?)?;
+            let found = icons::pixels(shared.GetSharedBitmap()?).ok_or(E_FAIL)?;
             (found, shared.GetFormat().is_ok_and(|f| f == WTSAT_ARGB))
         };
         if see_through {
@@ -219,7 +274,7 @@ impl Source {
             let pixels = small.pixels.as_chunks_mut::<4>().0;
             pixels.iter_mut().for_each(|p| p[3] = 255);
         }
-        Some(small)
+        Ok(small)
     }
 }
 

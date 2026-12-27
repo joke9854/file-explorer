@@ -79,6 +79,8 @@ pub struct Choices {
     /// Recent files on Home.
     pub recent: bool,
     pub wheel: Wheel,
+    /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
+    pub movement: bool,
 }
 
 impl Default for Choices {
@@ -92,6 +94,7 @@ impl Default for Choices {
             look: Look::default(),
             recent: false,
             wheel: Wheel::default(),
+            movement: true,
         }
     }
 }
@@ -162,7 +165,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -174,6 +177,7 @@ impl Choices {
             word(&DIRS, &dirs),
             yes(self.recent),
             word(&WHEELS, &self.wheel),
+            yes(self.movement),
         );
     }
 
@@ -204,6 +208,7 @@ impl Choices {
             }
             "recent" => self.recent = rest == "yes",
             "wheel" => self.wheel = meant(&WHEELS, rest).unwrap_or(self.wheel),
+            "movement" => self.movement = rest != "no",
             _ => {}
         }
     }

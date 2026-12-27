@@ -62,6 +62,7 @@ pub enum What {
     Theme,
     Accent,
     Text,
+    Movement,
     Lines,
     Pictures,
     Hidden,

@@ -74,6 +74,40 @@ public static class Thumbnail
         return all;
     }
 
+    /// What Windows answers when it is asked to make a thumbnail in the usual way, and after how many milliseconds.
+    public static string Ask(string path)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        IShellItem item;
+        Item(path, IntPtr.Zero, typeof(IShellItem).GUID, out item);
+        // One for each thread, as in the program.
+        var own = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F")));
+        ISharedBitmap shared;
+        uint flags;
+        int answer = own.GetThumbnail(item, 256, 0u, out shared, out flags, IntPtr.Zero);
+        return answer.ToString("X8") + " after " + clock.ElapsedMilliseconds + " ms";
+    }
+
+    /// The same for many files, with so many threads.
+    public static string[] AskAll(string[] paths, int threads)
+    {
+        var answers = new string[paths.Length];
+        int next = -1;
+        var all = new System.Threading.Thread[threads];
+        for (int t = 0; t < threads; t++)
+        {
+            all[t] = new System.Threading.Thread(() =>
+            {
+                int i;
+                while ((i = System.Threading.Interlocked.Increment(ref next)) < paths.Length)
+                    try { answers[i] = Ask(paths[i]); } catch (Exception e) { answers[i] = e.GetType().Name + " " + e.HResult.ToString("X8"); }
+            });
+            all[t].Start();
+        }
+        foreach (var t in all) t.Join();
+        return answers;
+    }
+
     /// How far apart two thumbnails are at most, from 0 to 255, or 1000 if they are not of the same size. The fourth number of each point is not a colour.
     public static int Apart(byte[] a, byte[] b)
     {

@@ -7,10 +7,23 @@ use std::time::SystemTime;
 use windows::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
 };
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 use windows::Win32::UI::Shell::{FOLDERID_Recent, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::core::w;
 
-use super::{App, News, shell};
+use super::{App, News, look, shell};
 use file_explorer::listing::{Location, wide};
+
+/// Whether Windows keeps the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Kept {
+    #[default]
+    Yes,
+    /// The person or a program turned it off in the settings of Windows.
+    Off,
+    /// A policy of this PC forbids it.
+    Forbidden,
+}
 
 /// How many are shown.
 const SHOWN: usize = 8;
@@ -33,11 +46,37 @@ impl App {
         }
     }
 
+    /// Finds out whether Windows keeps the list, for the row in the settings.
+    pub fn ask_recent_kept(&self) {
+        let post = self.post.clone();
+        std::thread::spawn(move || post.send(News::RecentKept(kept())));
+    }
+
+    pub fn recent_kept(&mut self, kept: Kept) {
+        self.recent_kept = kept;
+        self.settings_changed();
+    }
+
     pub fn recent_are(&mut self, new: Vec<Vec<u16>>) {
         if self.sidebar.recent != new {
             self.sidebar.recent = new;
             self.sidebar_changed();
         }
+    }
+}
+
+fn kept() -> Kept {
+    let policies = w!(r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer");
+    let roots = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE];
+    if roots.iter().any(|root| {
+        look::number(*root, policies, w!("NoRecentDocsHistory")).is_some_and(|n| n != 0)
+    }) {
+        return Kept::Forbidden;
+    }
+    let chosen = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+    match look::number(HKEY_CURRENT_USER, chosen, w!("Start_TrackDocs")) {
+        Some(0) => Kept::Off,
+        _ => Kept::Yes,
     }
 }
 

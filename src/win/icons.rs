@@ -12,7 +12,7 @@ use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
-use windows::core::{Interface, PCWSTR};
+use windows::core::{HRESULT, Interface, PCWSTR};
 
 use super::photos;
 use super::shell::{self, Com};
@@ -21,7 +21,7 @@ use super::thumbs::{self, Found, Source, Stamp, Thumb};
 use super::{News, Post};
 use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
-use file_explorer::stages;
+use file_explorer::stages::{self, Stage};
 
 /// What an icon belongs to.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -82,25 +82,74 @@ struct Queue {
     workers: usize,
     /// How many of them make a thumbnail that Windows did not have.
     making: usize,
+    /// How many of those are made by Windows, and not by our own process for photos.
+    slow: usize,
     /// Whether the page moves. Then only one of them does, because all processors are needed to draw.
     moving: bool,
     /// The thumbnails that Windows does not have yet.
     missing: HashMap<Thumb, Stamp>,
+    /// Those that Windows failed to make, and that are tried again after a while.
+    later: HashMap<Thumb, Later>,
+}
+
+struct Later {
+    stamp: Stamp,
+    failed: u32,
+    after: Instant,
+}
+
+/// Who makes a thumbnail that is not there yet.
+#[derive(Clone, Copy, PartialEq)]
+enum Maker {
+    /// Our own process for photos.
+    Ours,
+    Windows,
 }
 
 impl Queue {
-    /// The next one, and whether it is a thumbnail that has to be made.
-    fn next(&mut self) -> Option<(Want, bool)> {
-        let known =
-            |w: &Want| matches!(w, Want::Thumb(t, stamp, _) if self.missing.get(t) == Some(stamp));
+    fn stage(&self, want: &Want) -> Stage {
+        let Want::Thumb(thumb, stamp, path) = want else {
+            return Stage::Look;
+        };
+        let later = self.later.get(thumb).filter(|l| l.stamp == *stamp);
+        if later.is_some_and(|l| l.after > Instant::now()) {
+            return Stage::Wait;
+        }
+        if self.missing.get(thumb) != Some(stamp) {
+            return Stage::Look;
+        }
         let most = if self.moving { 1 } else { thumb_makers() };
-        let i = stages::next(&self.wants, known, self.making < most)?;
-        let make = known(&self.wants[i]);
+        let room = self.making < most && (thumbs::is_photo(path) || self.slow < SLOW_MAKERS);
+        if room { Stage::Make } else { Stage::Wait }
+    }
+
+    /// The next one, and who makes it if it is a thumbnail that has to be made.
+    fn next(&mut self) -> Option<(Want, Option<Maker>)> {
+        let (i, stage) = stages::next(&self.wants, |w| self.stage(w))?;
         let want = self.wants.remove(i);
-        self.making += make as usize;
+        let maker = (stage == Stage::Make).then(|| want.maker());
+        self.making += maker.is_some() as usize;
+        self.slow += (maker == Some(Maker::Windows)) as usize;
         self.busy.push(want.clone());
         self.still.push(want.clone());
-        Some((want, make))
+        Some((want, maker))
+    }
+
+    /// How long until one of them may be tried again.
+    fn pause(&self) -> Duration {
+        let now = Instant::now();
+        let times = self.wants.iter().filter_map(|want| match want {
+            Want::Thumb(thumb, ..) => self.later.get(thumb),
+            _ => None,
+        });
+        let next = times.map(|l| l.after).filter(|t| *t > now).min();
+        next.map_or(REST, |t| REST.min(t - now + Duration::from_millis(1)))
+    }
+
+    /// One less is being made.
+    fn made(&mut self, maker: Option<Maker>) {
+        self.making -= maker.is_some() as usize;
+        self.slow -= (maker == Some(Maker::Windows)) as usize;
     }
 
     /// A worker is done with it. Returns whether it is still wanted.
@@ -150,6 +199,9 @@ const HOLD: Duration = Duration::from_secs(10);
 fn thumb_makers() -> usize {
     photos::threads().max(2)
 }
+/// Windows makes thumbnails of videos and other files one after the other, and only waits a few seconds for each. More at once
+/// would only wait for each other, until the time is up for all of them.
+const SLOW_MAKERS: usize = 1;
 /// How many thumbnails are remembered as missing. After that they are looked up again.
 const MOST_MISSING: usize = 2000;
 
@@ -249,6 +301,14 @@ impl Loader {
 }
 
 impl Want {
+    /// Whoever would make it.
+    fn maker(&self) -> Maker {
+        match self {
+            Want::Thumb(_, _, path) if thumbs::is_photo(path) => Maker::Ours,
+            _ => Maker::Windows,
+        }
+    }
+
     fn lane(&self) -> Name {
         match self {
             Want::Icon(_, Some(path)) => (listing::volume(path), false),
@@ -286,13 +346,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
     let _com = Com::start();
     let mut thumbs = Source::default();
     loop {
-        let (want, make) = {
+        let (want, maker) = {
             let mut q = queue.lock().unwrap();
             loop {
                 if let Some(next) = q.next() {
                     break next;
                 }
-                let (back, rest) = more.wait_timeout(q, REST).unwrap();
+                let pause = q.pause();
+                let (back, rest) = more.wait_timeout(q, pause).unwrap();
                 q = back;
                 if rest.timed_out() && q.wants.is_empty() {
                     q.workers -= 1;
@@ -321,22 +382,28 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::TypeName);
             }
             Want::Thumb(thumb, stamp, path) => {
-                let photo = make && thumbs::is_photo(path);
+                let photo = maker == Some(Maker::Ours);
                 let mut found = Found::Missing;
                 if photo && photos::make(path, thumbs::size_for(stamp.room)) {
                     found = thumbs.load(path, stamp.room, false);
                 }
                 // Its drive may have to be let go since then, so it must not be read once more.
                 if photo && !queue.lock().unwrap().still.contains(&want) {
-                    finish(queue, more, &want, make);
+                    finish(queue, more, &want, maker);
                     continue;
                 }
                 if matches!(found, Found::Missing) {
-                    found = thumbs.load(path, stamp.room, make);
+                    found = thumbs.load(path, stamp.room, maker.is_some());
                 }
                 let picture = match found {
                     Found::Picture(picture) => Some(picture),
-                    Found::Never => None,
+                    Found::Never(error) => {
+                        if failed(queue, &want, maker, error) {
+                            more.notify_all();
+                            continue;
+                        }
+                        None
+                    }
                     Found::Missing => {
                         missing(queue, want);
                         more.notify_all();
@@ -346,17 +413,50 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 post.send(News::Thumb(thumb.clone(), *stamp, picture));
             }
         }
-        finish(queue, more, &want, make);
+        finish(queue, more, &want, maker);
     }
 }
 
-fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, made: bool) {
+fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Maker>) {
     let mut q = queue.lock().unwrap();
     q.done(want);
-    if made {
-        q.making -= 1;
+    q.made(maker);
+    if maker.is_some() {
         more.notify_all();
     }
+}
+
+/// Windows could not make a thumbnail. Returns whether it is to be tried again. It then waits for that as long as it is wanted,
+/// which it is no longer as soon as it cannot be seen.
+fn failed(queue: &Mutex<Queue>, want: &Want, maker: Option<Maker>, error: HRESULT) -> bool {
+    let Want::Thumb(thumb, stamp, _) = want else {
+        return false;
+    };
+    let mut q = queue.lock().unwrap();
+    let before = q.later.get(thumb).filter(|l| l.stamp == *stamp);
+    let failed = before.map_or(0, |l| l.failed) + 1;
+    let pause = stages::again(error.0 as u32, failed);
+    thumbs::failed(error, pause.is_some());
+    let Some(pause) = pause else {
+        q.later.remove(thumb);
+        return false;
+    };
+    if q.later.len() >= MOST_MISSING {
+        q.later.clear();
+    }
+    let later = Later {
+        stamp: *stamp,
+        failed,
+        after: Instant::now() + pause,
+    };
+    q.later.insert(thumb.clone(), later);
+    // Windows may finish it in the meantime, so it is looked up once more before.
+    q.missing.remove(thumb);
+    q.made(maker);
+    if q.done(want) {
+        q.wants.insert(0, want.clone());
+    }
+    true
 }
 
 /// Puts a thumbnail back, to be made as soon as there is a worker for it, unless nobody wants it

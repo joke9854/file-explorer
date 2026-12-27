@@ -168,6 +168,8 @@ enum News {
     HelperEnded(u64),
     /// The paths of files opened lately.
     Recent(Vec<Vec<u16>>),
+    /// Whether Windows keeps a list of them.
+    RecentKept(recent::Kept),
     /// Which wallpaper Windows shows.
     Wallpaper(wallpaper::Which),
     /// A task that changes files is finished.
@@ -273,6 +275,7 @@ struct App {
     tabs: Tabs<Tab>,
     /// How far each pane was scrolled when it was drawn last.
     scrolled: Vec<f64>,
+    recent_kept: recent::Kept,
     tabs_scroll: f32,
     /// Whether the window has no room for the sidebar. Home then shows the way to This PC.
     narrow: bool,
@@ -605,6 +608,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             tabs: restore(&session, start),
             tabs_scroll: 0.0,
             scrolled: Vec::new(),
+            recent_kept: recent::Kept::default(),
             narrow: false,
             scrolling: false,
             tab_drag: None,
@@ -913,10 +917,11 @@ impl App {
             | WM_THEMECHANGED
             | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 self.look_again(true);
-                self.ask_wallpaper();
+                self.wallpaper_changes();
                 return None;
             }
             WM_TIMER if wp.0 == measures::TIMER_MEASURE => self.measure_timer(),
+            WM_TIMER if wp.0 == wallpaper::TIMER_WALLPAPER => self.wallpaper_timer(),
             WM_TIMER if wp.0 == controls::TIMER_LOOK => self.look_again(false),
             WM_ENDSESSION => {
                 // Windows is shutting down and will not wait for the window to be destroyed.
@@ -966,6 +971,8 @@ impl App {
             WM_ACTIVATE => {
                 if wp.0 & 0xFFFF != 0 {
                     self.ask_drives();
+                    // Not every program that changes it tells the others.
+                    self.ask_wallpaper();
                 }
                 return None;
             }
@@ -1581,6 +1588,7 @@ impl App {
                 self.redraw();
             }
             News::Recent(paths) => self.recent_are(paths),
+            News::RecentKept(kept) => self.recent_kept(kept),
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
                 if !self.wallpaper_told(id, &tell)
@@ -3245,7 +3253,7 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -3255,6 +3263,7 @@ impl App {
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
+                thumbs::failures(),
                 1.0 / self.pace.period(self.period),
             )
         });
