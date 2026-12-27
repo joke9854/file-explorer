@@ -409,7 +409,9 @@ impl App {
         let Some(at) = self.dragging.over.as_ref().map(|o| o.at) else {
             return Answer::default();
         };
-        let goal = self.goal_at(at.0, at.1);
+        // While the window asks something, nothing can be dropped on it.
+        let free = !self.asking.is_open();
+        let goal = self.goal_at(at.0, at.1).filter(|_| free);
         let Some(over) = &mut self.dragging.over else {
             return Answer::default();
         };

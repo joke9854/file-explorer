@@ -55,7 +55,7 @@ pub use chrome::{
 };
 pub use preview::{InPreview, PreviewScene, STILL};
 pub use settings::SettingsScene;
-pub use works::RenameScene;
+pub use works::{QuestionScene, RenameScene};
 
 /// Icons that are drawn here when Windows has none to give.
 const FOLDER: u32 = 0xD9A441;
@@ -76,6 +76,9 @@ pub enum Hit {
     Forward,
     Up,
     Refresh,
+    /// A button of the question on screen, and everything around these.
+    Answer(bool),
+    Question,
     /// A part of the path.
     Part(usize),
     /// The rest of the path bar.
@@ -194,7 +197,8 @@ pub struct Scene<'a> {
     /// A message to the person, with a button.
     pub notice: Option<(&'a str, Option<(&'static str, u64)>)>,
     /// How far the menu and the message have appeared, from 0 to 1.
-    pub appeared: [f32; 2],
+    pub appeared: [f32; 3],
+    pub question: Option<QuestionScene<'a>>,
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
     pub measures: &'a Measures,
@@ -474,6 +478,8 @@ pub struct Renderer {
     /// Where the button of a pane without files was drawn.
     pub state_buttons: [Option<Rect>; 2],
     /// Where the message in the corner was drawn, and its button.
+    /// The buttons of the question.
+    pub answers: Option<[Rect; 2]>,
     pub notice_places: Option<(Rect, Option<(Rect, u64)>)>,
     preview: preview::Kept,
     /// The field for a new name, if there is one.
@@ -621,6 +627,7 @@ impl Renderer {
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 2],
                 state_buttons: [None; 2],
+                answers: None,
                 notice_places: None,
                 preview: Default::default(),
                 named: None,
@@ -1350,7 +1357,7 @@ impl Renderer {
                 self.ring(r);
             }
             self.path_problem(scene);
-            let [menu_seen, notice_seen] = scene.appeared;
+            let [menu_seen, notice_seen, question_seen] = scene.appeared;
             let said = self.name_problem(scene);
             // A message rises to its place, and a menu comes down to it.
             let said = said.and(self.appearing(notice_seen, 4.0, |r| r.notice(scene)));
@@ -1359,6 +1366,7 @@ impl Renderer {
             }
             let tip = self.card(scene).and(self.tip(scene));
             let said = said.and(self.held(scene));
+            let said = said.and(self.appearing(question_seen, 0.0, |r| r.question(scene)));
             if let Some(stats) = scene.stats {
                 let h = 22.0 * stats.lines().count() as f32 + 12.0;
                 let r = Rect {

@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// A line of the title of a question.
+const HEADING_LINE: f32 = 24.0;
+
+/// A question with two buttons: the one that changes nothing first.
+pub struct QuestionScene<'a> {
+    pub title: &'a str,
+    pub text: &'a str,
+    pub buttons: [&'a str; 2],
+    /// Whether Enter is for the second one.
+    pub chosen: bool,
+}
+
 /// A new name being typed for an item.
 pub struct RenameScene<'a> {
     pub i: usize,
@@ -196,6 +208,82 @@ impl Renderer {
             (place, id)
         });
         self.notice_places = Some((r, place));
+        Ok(())
+    }
+
+    /// A question in the middle, over the rest of the window, which is dark meanwhile.
+    pub fn question(&mut self, scene: &Scene) -> Result<()> {
+        const WIDEST: f32 = 460.0;
+        const PAD: (f32, f32) = (22.0, 20.0);
+        const BUTTON: f32 = 32.0;
+        self.answers = None;
+        let Some(question) = &scene.question else {
+            return Ok(());
+        };
+        let t = self.theme;
+        let all = Rect {
+            w: scene.frame.width,
+            h: scene.frame.height,
+            ..Rect::default()
+        };
+        self.fill(all, theme::veil(0, if t.light { 27 } else { 53 }));
+        let w = (all.w - 28.0).min(WIDEST);
+        let most = w - 2.0 * PAD.0;
+        let (heading, notice) = (self.fonts.heading.clone(), self.fonts.notice.clone());
+        let (title, _, title_lines) = self.wrapped(question.title, &heading, most)?;
+        let (text, _, text_lines) = self.wrapped(question.text, &notice, most)?;
+        // The font for titles puts them in the middle of their room otherwise.
+        unsafe { title.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR)? };
+        let title_h = title_lines as f32 * HEADING_LINE;
+        let text_h = text_lines as f32 * frame::notice_line();
+        let foot = BUTTON + 26.0;
+        let h = PAD.1 + title_h + 14.0 + text_h + PAD.1 + foot;
+        let r = Rect {
+            x: self.snap((all.w - w) / 2.0),
+            y: self.snap(((all.h - h) / 2.0).max(0.0)),
+            w,
+            h,
+        };
+        self.sheet(r, 8.0);
+        let below = Rect {
+            y: self.snap(r.y + h - foot),
+            h: foot,
+            ..r
+        };
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(below), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.round(r, 8.0, t.side);
+        self.fill(Rect { h: 1.0, ..below }, t.line);
+        unsafe { self.context.PopAxisAlignedClip() };
+        self.outline_round(r, 8.0, t.menu_line);
+        let (x, y) = (r.x + PAD.0, r.y + PAD.1);
+        self.layout(&title, x, y, t.text);
+        self.layout(&text, x, y + title_h + 14.0, t.dim);
+        // The main one is at the left of the other, as in the model.
+        let mut right = r.x + r.w - PAD.0;
+        let places = question.buttons.map(|words| {
+            let w = (self.text_width(words) + 28.0).ceil();
+            right -= w;
+            let place = Rect {
+                x: right,
+                y: below.y + 13.0,
+                w,
+                h: BUTTON,
+            };
+            right -= 8.0;
+            place
+        });
+        for (n, words) in question.buttons.into_iter().enumerate() {
+            let yes = n == 1;
+            let hot = scene.hover == Some(Hit::Answer(yes));
+            self.word_button(words, places[n], hot, yes);
+            if question.chosen == yes {
+                self.ring(places[n]);
+            }
+        }
+        self.answers = Some(places);
         Ok(())
     }
 

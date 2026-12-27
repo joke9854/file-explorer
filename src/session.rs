@@ -192,6 +192,7 @@ impl Session {
                     }
                 }
                 "own" => out.owns.read(rest),
+                "below" => out.owns.read_below(rest),
                 "wallpaper" => out.wallpaper = Wallpaper::read(rest),
                 "shown" => out.shown = rest.parse().unwrap_or(0),
                 "tab" if out.tabs.len() < MOST_TABS => {
@@ -250,7 +251,7 @@ impl Session {
                     *own = Own {
                         list: (look.list != all.list).then_some(look.list),
                         order: (look.order != all.order).then_some(order),
-                        dirs: None,
+                        ..Own::default()
                     }
                 });
             }
@@ -434,6 +435,7 @@ mod tests {
                 let place = Location::Folder(r"D:\Foto  è".into());
                 owns.keep(&place, |o| o.list = Some(true));
                 owns.keep(&Location::Drives, |o| o.order = Some((Column::Size, true)));
+                owns.keep_below(&place, false);
                 owns
             },
             favourites: vec![

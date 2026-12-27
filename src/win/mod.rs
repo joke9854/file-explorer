@@ -1,5 +1,6 @@
 //! The window: input, loading folders, and deciding when to draw.
 
+mod asking;
 mod choose;
 mod choosing;
 mod clipboard;
@@ -132,6 +133,8 @@ const DRIVES_AGAIN: Duration = Duration::from_secs(10);
 
 /// What workers tell the window.
 enum News {
+    /// How many folders are inside another one, for the question that waits for this.
+    Inside(asking::Ticket, Option<file_explorer::below::Inside>),
     Loaded(Loaded),
     /// The items of a pane, sorted differently, with the version they were made from.
     Sorted {
@@ -300,6 +303,7 @@ struct App {
     choices: Choices,
     /// What folders have of their own instead.
     owns: Owns,
+    asking: asking::Asking,
     wall: Wall,
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
@@ -623,6 +627,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             show_hidden: session.show_hidden,
             choices: session.choices,
             owns: session.owns,
+            asking: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
             sidebar: Sidebar {
@@ -879,6 +884,12 @@ impl App {
         if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16) {
             self.press_ends(false);
         }
+        if matches!(msg, WM_KEYDOWN) {
+            self.repeated = lp.0 & 1 << 30 != 0;
+        }
+        if let Some(done) = self.question_input(msg, wp) {
+            return Some(done);
+        }
         match msg {
             WM_PAINT => {
                 if !self.hold {
@@ -1047,6 +1058,7 @@ impl App {
                 }
             }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
+            WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
             WM_TIMER if wp.0 == TIMER_MENU => self.menu_late(),
@@ -1070,7 +1082,10 @@ impl App {
                 self.set_hover(None);
                 // The button may be let go of outside, which nobody tells us. A later one must not count for this.
                 if self.pressed.is_some_and(|h| self.click_for(h).is_some())
-                    || matches!(self.pressed, Some(Hit::Entry(_) | Hit::NoticeButton(_)))
+                    || matches!(
+                        self.pressed,
+                        Some(Hit::Entry(_) | Hit::NoticeButton(_) | Hit::Answer(_))
+                    )
                 {
                     self.pressed = None;
                 }
@@ -1092,7 +1107,12 @@ impl App {
                 // What was clicked first has gone away. The second click was not meant for what lies below it.
                 let gone = matches!(
                     self.last_down,
-                    Some(Hit::Entry(_) | Hit::NoticeButton(_) | Hit::Pane(_, On::StateButton))
+                    Some(
+                        Hit::Entry(_)
+                            | Hit::NoticeButton(_)
+                            | Hit::Answer(_)
+                            | Hit::Pane(_, On::StateButton)
+                    )
                 ) && self.hit(x, y) != self.last_down;
                 match self.hit(x, y) {
                     _ if gone => self.pressed = None,
@@ -1102,9 +1122,13 @@ impl App {
                         self.search_key(VK_A, true);
                     }
                     // Twice in a row, a button for files counts once: nothing may be deleted or pasted twice.
-                    Some(Hit::Tool(_) | Hit::Entry(_) | Hit::NoticeButton(_)) => {
-                        self.pressed = None
-                    }
+                    Some(
+                        Hit::Tool(_)
+                        | Hit::Entry(_)
+                        | Hit::NoticeButton(_)
+                        | Hit::Answer(_)
+                        | Hit::Question,
+                    ) => self.pressed = None,
                     Some(Hit::Pane(
                         _,
                         On::Star(_) | On::Close | On::StateButton | On::NoteButton,
@@ -1166,7 +1190,6 @@ impl App {
             }
             WM_MOUSEWHEEL => self.wheel((wp.0 >> 16) as i16, point(lp)),
             WM_KEYDOWN => {
-                self.repeated = lp.0 & 1 << 30 != 0;
                 if !self.key(VIRTUAL_KEY(wp.0 as u16)) {
                     return None;
                 }
@@ -1582,6 +1605,7 @@ impl App {
             }
             News::Found(ticket, target) => self.found(ticket, target),
             News::Looked(ticket, look) => self.looked(ticket, look),
+            News::Inside(of, inside) => self.inside_counted(of, inside),
             News::Counted(path, number) => {
                 self.counts.counted(path, number);
                 self.fill_card();
@@ -2285,7 +2309,14 @@ impl App {
         self.controls.focus = None;
         if matches!(
             hit,
-            Some(Hit::Entry(_) | Hit::Menu | Hit::Notice | Hit::NoticeButton(_))
+            Some(
+                Hit::Entry(_)
+                    | Hit::Menu
+                    | Hit::Notice
+                    | Hit::NoticeButton(_)
+                    | Hit::Question
+                    | Hit::Answer(_)
+            )
         ) {
             self.pressed = hit;
             self.redraw();
@@ -3332,6 +3363,7 @@ impl App {
             appeared: self.controls.appeared(),
             notice: self.works.notice().map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
+            question: self.asking.scene(),
             measures: &self.measures,
         };
         let gliding = self.gliding() || self.bench_scrolls();

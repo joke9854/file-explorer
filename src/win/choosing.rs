@@ -12,15 +12,16 @@ const FOLLOWS: &str = "Order and view follow the settings again.";
 impl App {
     /// How a folder looks.
     fn look_of(&self, place: &Location) -> Look {
-        let own = self.owns.of(place).unwrap_or_default();
-        own.over(self.choices.look)
+        self.owns.look(place, self.choices.look)
     }
 
     /// The same for the one that a pane is about to load.
     pub fn look_of_next(&mut self, p: usize) {
+        let here = self.tabs.now.panes[p].here();
+        self.owns.open(here);
+        let look = self.look_of(here);
         let pane = &mut self.tabs.now.panes[p];
-        let own = self.owns.open(pane.here()).unwrap_or_default();
-        pane.will_look(own.over(self.choices.look));
+        pane.will_look(look);
         pane.view.set_level(self.choices.level);
     }
 
@@ -139,13 +140,13 @@ impl App {
 
     /// Whether the folder in the active pane has something of its own.
     pub fn has_own(&self) -> bool {
-        self.owns.of(self.tabs.now.pane().here()).is_some()
+        !self.owns.follows(self.tabs.now.pane().here())
     }
 
     /// Lets it follow the settings again.
     pub fn follow_settings(&mut self) {
         let before = self.owns.clone();
-        if self.owns.give_up(self.tabs.now.pane().here()).is_some() {
+        if self.owns.give_up(self.tabs.now.pane().here()) {
             self.follow_choices();
             self.notify_owns(FOLLOWS, before);
         }

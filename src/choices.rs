@@ -1,5 +1,6 @@
 //! What the person chose in the settings, and the folders that have an order or a view of their own.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::grid::{self, ICONS};
@@ -146,6 +147,10 @@ pub fn meant<T: Copy>(all: &[(T, &str)], word: &str) -> Option<T> {
     all.iter().find(|a| a.1 == word).map(|a| a.0)
 }
 
+const VIEWS: [(bool, &str); 2] = [(true, "list"), (false, "grid")];
+/// Stands for the view in what a folder has of its own.
+const PLAIN: &str = "settings";
+
 fn view(list: bool) -> &'static str {
     if list { "list" } else { "grid" }
 }
@@ -218,6 +223,8 @@ impl Choices {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Own {
     pub list: Option<bool>,
+    /// The view follows the settings, whatever was chosen for all folders inside one above.
+    pub plain: bool,
     /// Changing one of them settles both, since a direction means something else for every column.
     pub order: Option<(Column, bool)>,
     pub dirs: Option<Dirs>,
@@ -241,7 +248,7 @@ impl Own {
             Some((by, down)) => (word(&COLUMNS, &by), way(down)),
             None => ("-", "-"),
         };
-        let list = self.list.map_or("-", view);
+        let list = self.list.map_or(if self.plain { PLAIN } else { "-" }, view);
         let dirs = self.dirs.map_or("-", |d| word(&DIRS, &d));
         format!("{list} {by} {down} {dirs}")
     }
@@ -249,11 +256,13 @@ impl Own {
     fn read(text: &str) -> Own {
         let mut words = text.split(' ');
         let mut next = || words.next().unwrap_or_default();
-        let list = meant(&[(true, "list"), (false, "grid")], next());
+        let first = next();
+        let list = meant(&VIEWS, first);
         let by = meant(&COLUMNS, next());
         let down = meant(&[(true, "down"), (false, "up")], next());
         Own {
             list,
+            plain: first == PLAIN,
             order: by.zip(down),
             dirs: meant(&DIRS, next()),
         }
@@ -263,9 +272,58 @@ impl Own {
 /// So many folders keep something of their own. Of more, those that were not opened for longest go.
 const MOST: usize = 500;
 
-/// The folders that have something of their own, the one opened last at the end.
+/// So many times a view for all folders inside is kept.
+const MOST_BELOW: usize = 100;
+
+/// The folders that have something of their own.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Owns(Vec<(Vec<u16>, Own)>);
+pub struct Owns {
+    /// The one opened last is at the end.
+    own: Vec<(Vec<u16>, Own)>,
+    /// The view for everything inside a folder, at every level, but not for that folder itself. One entry is enough for
+    /// all of them. The nearest one above counts, and what a folder has of its own comes before.
+    below: Vec<(Vec<u16>, bool)>,
+}
+
+/// The view of every folder, for looking up many of them.
+pub struct Views {
+    own: HashMap<Vec<u16>, Own>,
+    below: HashMap<Vec<u16>, bool>,
+}
+
+impl Views {
+    /// What was chosen for all folders inside one above this.
+    fn above(&self, key: &[u16]) -> Option<bool> {
+        if self.below.is_empty() {
+            return None;
+        }
+        const BACKSLASH: u16 = b'\\' as u16;
+        let mut path = guard::folded(key);
+        while !path.is_empty() {
+            let end = path.iter().rposition(|&c| c == BACKSLASH).unwrap_or(0);
+            path.truncate(end);
+            while path.last() == Some(&BACKSLASH) {
+                path.pop();
+            }
+            if let Some(&list) = self.below.get(&path) {
+                return Some(list);
+            }
+        }
+        None
+    }
+
+    fn own(&self, key: &[u16]) -> Own {
+        let own = self.own.get(&guard::folded(key));
+        own.copied().unwrap_or_default()
+    }
+
+    /// Whether this folder shows as a list, when that is what the settings say.
+    pub fn list(&self, key: &[u16], settings: bool) -> bool {
+        let own = self.own(key);
+        let above = || self.above(key).filter(|_| !own.plain);
+        own.list.or_else(above).unwrap_or(settings)
+    }
+}
 
 /// What stands for a place here. Home has no order; the list of drives is the empty path.
 pub fn key(place: &Location) -> Option<Vec<u16>> {
@@ -278,27 +336,84 @@ pub fn key(place: &Location) -> Option<Vec<u16>> {
 
 impl Owns {
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.own.len() + self.below.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.len() == 0
+    }
+
+    pub fn views(&self) -> Views {
+        Views {
+            own: self
+                .own
+                .iter()
+                .map(|o| (guard::folded(&o.0), o.1))
+                .collect(),
+            below: self
+                .below
+                .iter()
+                .map(|b| (guard::folded(&b.0), b.1))
+                .collect(),
+        }
+    }
+
+    /// How a folder looks, when this is what the settings say.
+    pub fn look(&self, place: &Location, settings: Look) -> Look {
+        let Some(key) = key(place) else {
+            return settings;
+        };
+        let views = self.views();
+        Look {
+            list: views.list(&key, settings.list),
+            ..views.own(&key).over(settings)
+        }
+    }
+
+    /// Whether the settings are all that counts for this folder.
+    pub fn follows(&self, place: &Location) -> bool {
+        let Some(key) = key(place) else { return true };
+        let views = self.views();
+        let own = views.own(&key);
+        let bare = Own {
+            plain: own.plain,
+            ..Own::default()
+        };
+        own == bare && (own.plain || views.above(&key).is_none())
+    }
+
+    /// Shows everything inside this folder in one way, and the folder itself too. What was chosen for the view of a folder in
+    /// it no longer counts; its order stays.
+    pub fn keep_below(&mut self, place: &Location, list: bool) {
+        let Some(key) = key(place) else { return };
+        let inside = |path: &[u16]| key.is_empty() || guard::within(path, &key);
+        for (path, own) in &mut self.own {
+            if inside(path) {
+                (own.list, own.plain) = (None, false);
+            }
+        }
+        self.own.retain(|o| o.1 != Own::default());
+        self.below.retain(|b| !inside(&b.0));
+        self.below.push((key, list));
+        let over = self.below.len().saturating_sub(MOST_BELOW);
+        self.below.drain(..over);
+        self.keep(place, |own| own.list = Some(list));
     }
 
     fn at(&self, key: &[u16]) -> Option<usize> {
         // Nearly all differ in length already, which spares making a copy of each.
-        self.0.iter().position(|o| guard::same(&o.0, key))
+        self.own.iter().position(|o| guard::same(&o.0, key))
     }
 
     pub fn of(&self, place: &Location) -> Option<Own> {
-        Some(self.0[self.at(&key(place)?)?].1)
+        Some(self.own[self.at(&key(place)?)?].1)
     }
 
     /// The same, when the folder is being opened.
     pub fn open(&mut self, place: &Location) -> Option<Own> {
         let at = self.at(&key(place)?)?;
-        self.0[at..].rotate_left(1);
-        self.0.last().map(|o| o.1)
+        self.own[at..].rotate_left(1);
+        self.own.last().map(|o| o.1)
     }
 
     /// Lets a folder keep something of its own, besides what it has.
@@ -306,23 +421,44 @@ impl Owns {
         let Some(key) = key(place) else { return };
         let mut own = self.open(place).unwrap_or_default();
         change(&mut own);
-        match self.0.last_mut().filter(|o| guard::same(&o.0, &key)) {
+        match self.own.last_mut().filter(|o| guard::same(&o.0, &key)) {
             Some(last) => last.1 = own,
-            None => self.0.push((key, own)),
+            None => self.own.push((key, own)),
         }
-        let over = self.0.len().saturating_sub(MOST);
-        self.0.drain(..over);
+        let over = self.own.len().saturating_sub(MOST);
+        self.own.drain(..over);
     }
 
-    /// The folder follows the settings again. Returns what it had.
-    pub fn give_up(&mut self, place: &Location) -> Option<Own> {
-        let at = self.at(&key(place)?)?;
-        Some(self.0.remove(at).1)
+    /// The folder follows the settings again. Returns whether it did not before.
+    pub fn give_up(&mut self, place: &Location) -> bool {
+        let Some(key) = key(place).filter(|_| !self.follows(place)) else {
+            return false;
+        };
+        if let Some(at) = self.at(&key) {
+            self.own.remove(at);
+        }
+        if self.views().above(&key).is_some() {
+            self.keep(place, |own| own.plain = true);
+        }
+        true
     }
 
     pub fn write(&self, out: &mut String) {
-        for (path, own) in &self.0 {
+        for (path, own) in &self.own {
             let _ = writeln!(out, "own {} {}", own.write(), escape(path));
+        }
+        for (path, list) in &self.below {
+            let _ = writeln!(out, "below {} {}", view(*list), escape(path));
+        }
+    }
+
+    /// Takes one line about a view for all folders inside.
+    pub fn read_below(&mut self, rest: &str) {
+        if let Some((list, path)) = rest.split_once(' ')
+            && let Some(list) = meant(&VIEWS, list)
+            && self.below.len() < MOST_BELOW
+        {
+            self.below.push((unescape(path), list));
         }
     }
 
@@ -333,8 +469,8 @@ impl Owns {
             return;
         };
         let own = Own::read(&rest[..at]);
-        if own != Own::default() && self.0.len() < MOST {
-            self.0.push((unescape(&rest[at + 1..]), own));
+        if own != Own::default() && self.own.len() < MOST {
+            self.own.push((unescape(&rest[at + 1..]), own));
         }
     }
 }
@@ -461,8 +597,65 @@ mod tests {
         }
         assert_eq!(back, owns);
 
-        assert!(owns.give_up(&photos).is_some() && owns.give_up(&photos).is_none());
+        assert!(owns.give_up(&photos) && !owns.give_up(&photos));
         assert_eq!(owns.len(), 1);
+    }
+
+    #[test]
+    fn one_view_for_all_folders_inside() {
+        let grid = Look::default();
+        let list = |owns: &Owns, path: &str| owns.look(&folder(path), grid).list;
+        let mut owns = Owns::default();
+        owns.keep(&folder(r"C:\a\b"), |o| {
+            o.list = Some(false);
+            o.order = Some((Column::Size, true));
+        });
+        owns.keep(&folder(r"C:\a\c"), |o| o.list = Some(false));
+        owns.keep_below(&folder(r"C:\a"), true);
+        // The order stays, and one that had only a view of its own needs no entry any more.
+        assert_eq!(owns.len(), 3);
+        assert_eq!(owns.look(&folder(r"C:\a\b"), grid).order.by, Column::Size);
+        for path in [r"C:\a", r"c:\A\b\", r"C:\a\c", r"C:\a\new\deep\down"] {
+            assert!(list(&owns, path), "{path}");
+        }
+        for path in [r"C:\", r"C:\ab", r"C:\b\a", r"\\server\share\a"] {
+            assert!(!list(&owns, path), "{path}");
+        }
+
+        // One folder can be different, and then only that one.
+        owns.keep(&folder(r"C:\a\c"), |o| o.list = Some(false));
+        assert!(!list(&owns, r"C:\a\c") && list(&owns, r"C:\a\c\d"));
+        // Further down, the nearest counts, until one above is chosen again.
+        owns.keep_below(&folder(r"C:\a\c"), false);
+        assert!(!list(&owns, r"C:\a\c\d") && list(&owns, r"C:\a\d"));
+        owns.keep_below(&folder(r"C:\a"), true);
+        assert!(list(&owns, r"C:\a\c\d") && list(&owns, r"C:\a\c"));
+
+        // A folder inside can follow the settings again, all by itself.
+        assert!(!owns.follows(&folder(r"C:\a\d")) && owns.follows(&folder(r"C:\d")));
+        assert!(owns.give_up(&folder(r"C:\a\d")) && !owns.give_up(&folder(r"C:\a\d")));
+        assert!(!list(&owns, r"C:\a\d") && list(&owns, r"C:\a\d\e"));
+        owns.keep(&folder(r"C:\a\d"), |o| o.dirs = Some(Dirs::Last));
+        assert!(!owns.follows(&folder(r"C:\a\d")) && !list(&owns, r"C:\a\d"));
+
+        let mut text = String::new();
+        owns.write(&mut text);
+        let mut back = Owns::default();
+        for line in text.lines() {
+            match line.split_once(' ').unwrap() {
+                ("own", rest) => back.read(rest),
+                (_, rest) => back.read_below(rest),
+            }
+        }
+        assert_eq!(back, owns);
+
+        // For the list of drives it is everything there is.
+        owns.keep_below(&Location::Drives, true);
+        assert!(list(&owns, r"D:\x") && list(&owns, r"\\server\share") && list(&owns, r"C:\"));
+        for n in 0..200 {
+            owns.keep_below(&folder(&format!(r"D:\{n}")), false);
+        }
+        assert_eq!(owns.below.len(), MOST_BELOW);
     }
 
     #[test]

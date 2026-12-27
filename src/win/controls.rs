@@ -52,8 +52,8 @@ pub struct Controls {
     pub sliding: bool,
     pub tip: Option<Tip>,
     pub card: Option<Card>,
-    /// When the menu and the message appeared, for as long as they do.
-    appeared: [Option<Instant>; 2],
+    /// When the menu, the message and the question appeared, for as long as they do.
+    appeared: [Option<Instant>; 3],
 }
 
 /// The place in the active pane, and what the entry about favourites is for.
@@ -69,6 +69,7 @@ struct About {
 pub enum Fresh {
     Menu,
     Notice,
+    Question,
 }
 
 pub struct Tip {
@@ -106,7 +107,7 @@ impl Controls {
     }
 
     /// How far the menu and the message have appeared, from 0 to 1.
-    pub fn appeared(&self) -> [f32; 2] {
+    pub fn appeared(&self) -> [f32; 3] {
         self.appeared.map(|since| {
             let part = since.map_or(1.0, |t| t.elapsed().as_secs_f32() / APPEARS_IN);
             // Fast at first, then slower.
@@ -322,6 +323,9 @@ impl App {
 
     /// What of the menu or the message in the corner is at a place. They lie above everything else.
     pub fn hit_above(&self, x: f32, y: f32) -> Option<Hit> {
+        if let Some(hit) = self.hit_question(x, y) {
+            return Some(hit);
+        }
         if let Some(menu) = &self.controls.menu
             && menu.place.contains(x, y)
         {
@@ -436,6 +440,8 @@ impl App {
             Hit::View(list) => {
                 if self.tabs.now.pane().view.grid.list != list {
                     self.switch_view();
+                } else {
+                    self.view_again();
                 }
             }
             Hit::Preview(on) => self.preview_click(on),
@@ -454,6 +460,7 @@ impl App {
             }
             Hit::Title(Part::Tab(i)) => self.show_tab(i),
             Hit::Title(Part::Cross(i)) => self.close_tab(i),
+            Hit::Answer(yes) => self.answer(yes),
             Hit::NoticeButton(id) => self.undo_only(id),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}
@@ -535,7 +542,7 @@ impl App {
         for since in &mut self.controls.appeared {
             *since = since.filter(|t| t.elapsed().as_secs_f32() < APPEARS_IN);
         }
-        if self.controls.appeared == [None; 2] {
+        if self.controls.appeared == [None; 3] {
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_APPEAR) };
         }
         self.redraw();
