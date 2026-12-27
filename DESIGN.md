@@ -116,7 +116,11 @@ The wallpaper lies evenly blurred behind the whole window and only tints it. Whi
 - **The colour stays gentle:** bars and sidebar are never more colourful than with the wallpaper of the model, the files about half as much. A weaker wallpaper is not made stronger.
 - **Edges are dark lines,** 1B3A4A at 13 %, beside the sidebar, beside the preview and below the toolbar, so that there is an edge even where the colours are alike.
 
-### Both
+### Mica: only to look at
+
+"Mica light" and "Mica dark" are in the model since 27 December 2026, because the person wanted to see them, with the numbers Microsoft uses for it. **They are not to be built** unless the person says so.
+
+### Both frosted themes
 
 - **At most two neighbouring colours.** A wallpaper with more is blurred further, and a very strong one is made paler, so that the window has one soft light and not several patches. Dark with the wallpaper of the model needs neither.
 - Menus and the settings window are solid: the light is only in the main window.
@@ -156,11 +160,15 @@ Menus and messages appear in 150 to 200 ms, moving 4; with animations turned off
 
 ## Movement
 
-The person added this on 27 December 2026. It shows where something comes from and where it goes. 280 ms, quick at first and slow at the end: cubic-bezier(.2, .8, .2, 1). What goes away takes 170 to 180 ms.
+The person added this on 27 December 2026. It shows where something comes from and where it goes. 280 ms, quick at first and slow at the end: cubic-bezier(.2, .8, .2, 1). What goes away takes 170 to 180 ms. Folders have times of their own since the person tried it in 0.8.2 and found them good but not as good as Glint's.
 
 - **Another tab:** the raised shape glides to it, and the content comes in from that side, moving 18.
 - **A closed tab** fades where it was, getting a little smaller, and the others close the gap.
-- **Into a folder:** its content grows (from 90 %) out of the place where the folder was, and what was there before grows past (to 107 %) and fades. Leaving it runs the other way. A jump to somewhere else fades and rises 12.
+- **Into a folder:** one small step towards it, 190 ms, cubic-bezier(.2, 0, 0, 1). Both views get larger by the same 6 % around the place where the folder was, as if they were one picture: what was there before from 100 to 106 %,
+  what comes from 94.34 (100 / 1.06) to 100 %. The old one is gone by half way, and the new one is as solid as the old one is not: with t from 0 to 1 over the first 95 ms, the old one is (1 - t)² solid. So two texts are never both there to be read.
+  Leaving a folder is the same step back. A jump to somewhere else fades in the same way and rises 12, without getting larger. The path and what is in the preview fade in with it.
+- **The first picture is already on its way:** it shows the folder 16 ms into the movement, not as it was before.
+- **A thumbnail that comes** fades in over the icon in 150 ms. One that is there already when a folder opens, and one that takes the place of another size, is simply there.
 - **The preview** slides in and out at the edge. The files have their final width from the beginning, so that they are laid out only once.
 - **A group** that is folded or opened: files and headings go to their new places, the arrow turns.
 - **Nobody ever waits for it.** Clicks, keys and the wheel work at once and for what is there now; the next action ends what is still moving. A folder that is not read yet does not move until it is, and then only if that was quick.

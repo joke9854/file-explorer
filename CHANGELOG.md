@@ -3,7 +3,9 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.2: tabs, movement, fixes
+## 0.8.2 (1f0eee7): tabs, movement, fixes
+
+Tried on the test PC and approved on 27 December 2026.
 
 - **The tab you are on is raised** above the row, in every theme.
 - **Things move** when you change tabs, go into or out of a folder and open or close the preview, so that you see where something comes from. You never have to wait for it: the next key or click counts at once.

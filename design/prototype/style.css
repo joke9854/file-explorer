@@ -58,6 +58,29 @@ h1,h2,h3,p,dl,dd,ul{margin:0;padding:0}
 .setwin.dark.glass{--side:#0000002e;background:#1b1d1df2;border-color:#f5f5ff21;box-shadow:0 18px 48px #000b}
 .dark.glass .names .nh{background:#232427}.dark.glass .pick option{background:#232427}.dark.glass .stack .art{outline-color:#1d1e1f}
 
+/* Mica, the material of Windows 11: used together with .dark or .light. The numbers are Microsoft's own (microsoft-ui-xaml, MicaController.h and Common_themeresources_any.xaml).
+   The wallpaper gives only its colour, never its brightness: every place is as bright as --mica, and --tint of the plain colour lies over it. Tabs, bars and sidebar lie on it directly.
+   The files and the preview lie on one sheet, which is lighter than the window. Menus, questions and the settings window are solid. */
+.mica{--behind:transparent;--shell:transparent;--side:transparent;--ground:transparent;--pane:transparent;--r:5px}
+.dark.mica{--mica:#202020;--seen:.2;--sheet:#3a3a3a4c;--field:#ffffff0f;--field-line:#ffffff17;--menu:#2c2c2c;--menu-line:#ffffff1f;--card:#ffffff0d;
+ --line:#ffffff14;--line2:#ffffff2e;--text:#fff;--dim:#c9c9c9;--faint:#9a9a9a;--off:#757575;
+ --hover:#ffffff0f;--press:#ffffff1c;--on:#ffffff17;
+ --sel:color-mix(in srgb,var(--accent) 24%,transparent);--sel-line:color-mix(in srgb,var(--accent) 55%,transparent);--sel-off:#ffffff14;--tab:#ffffff17}
+.light.mica{--mica:#f3f3f3;--seen:.5;--sheet:#ffffff80;--field:#ffffffb3;--field-line:#0000001f;--menu:#f9f9f9;--menu-line:#0000001f;--card:#ffffffb3;
+ --line:#00000014;--line2:#0000002e;--text:#1a1a1a;--dim:#545454;--faint:#686868;--off:#999;
+ --hover:#0000000a;--press:#00000014;--on:#0000000f;
+ --sel:color-mix(in srgb,var(--accent) 15%,transparent);--sel-line:color-mix(in srgb,var(--accent) 50%,transparent);--sel-off:#0000000f;--tab:#ffffffb3}
+.win.mica{isolation:isolate;background:var(--mica)}
+.win.mica:before{content:"";position:absolute;inset:-160px;z-index:-1;background:linear-gradient(var(--mica),var(--mica)),url(wallpaper.webp) center/cover;background-blend-mode:luminosity;filter:blur(80px);opacity:var(--seen);pointer-events:none}
+.mica .tools{border-bottom:0}.mica .side{border-right:0}
+.mica :is(.panes,.prev){background:var(--sheet);border-top:1px solid var(--line)}
+.mica .panes{border-left:1px solid var(--line);border-top-left-radius:8px;overflow:hidden}
+.mica .prev{border-left-color:var(--line)}
+.mica .ptitle{background:none}.mica .cols{-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px)}
+.mica :is(.tabs:not(.gliding) .tab.on,.glide){background:var(--tab)}.mica .tab:not(.on):hover{background:var(--hover)}
+.setwin.mica{background:var(--mica)}
+.mica .names .nh{background:var(--menu)}.mica .pick option{background:var(--menu)}.mica .stack .art{outline-color:var(--mica)}
+
 .win{--t:calc(var(--fs,12px) + 1px);position:relative;flex:1;min-height:0;display:grid;grid-template-rows:36px 42px 40px minmax(0,1fr) auto;background:var(--shell);color:var(--text);overflow:hidden;user-select:none;outline:0}
 .i{width:20px;height:20px;flex:none;fill:currentColor;display:block}.i.s{width:16px;height:16px}
 .grow{flex:1}
@@ -183,7 +206,9 @@ select.pick{appearance:none;padding-right:30px;background:var(--field) url("data
 .setwin nav{min-width:190px;padding:8px 6px;background:var(--side);border-right:1px solid var(--line)}.spage{padding:18px 24px 28px;overflow:hidden auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}.spage h2{font-size:18px;font-weight:600;line-height:1.2;margin-bottom:12px}
 .opt{display:flex;align-items:center;gap:20px;padding:11px 0;font-size:var(--t);border-top:1px solid var(--line);min-height:54px}.opt>div:first-child{flex:1}.opt small{display:block;color:var(--dim);font-size:var(--fs);line-height:1.4;margin-top:1px;max-width:56ch}
 .seg{display:flex;border:1px solid var(--line2);border-radius:var(--r);overflow:hidden;flex:none}.seg button{height:30px;padding:0 12px;white-space:nowrap}.seg button+button{border-left:1px solid var(--line2)}.seg button:hover{background:var(--hover)}.seg button.on{background:var(--accent);color:var(--on-accent)}
-.opt.wide{flex-wrap:wrap;gap:8px 20px}.opt.wide>div:first-child{flex:1 1 100%}.opt.wide .seg{flex:1 1 100%}.opt.wide .seg button{flex:1 1 auto;min-width:38px;padding:0 4px;text-align:center}
+.opt.wide{flex-wrap:wrap;gap:8px 20px}.opt.wide>div:first-child{flex:1 1 100%}.opt.wide .seg{flex:1 1 100%}/* Seven themes: the plain ones above, frosted and Mica below. */
+.opt.wide .seg:has([data-set=theme]){flex-wrap:wrap}.opt.wide .seg button[data-set=theme]{flex-basis:21%;box-shadow:0 1px var(--line2)}.opt.wide .seg button[data-set=theme]:nth-child(-n+3){flex-basis:30%}.opt.wide .seg button[data-set=theme]:nth-child(4){border-left:0}
+.opt.wide .seg button{flex:1 1 auto;min-width:38px;padding:0 4px;text-align:center}
 .sw{width:40px;height:20px;border-radius:10px;border:1px solid var(--faint);position:relative;flex:none}.sw:after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--dim);transition:transform .15s}.sw[aria-checked=true]{background:var(--accent);border-color:transparent}.sw[aria-checked=true]:after{transform:translateX(20px);background:var(--on-accent)}
 .sw:focus-visible{outline-offset:2px!important}
 .spage>.sub{font-size:var(--t);line-height:1.45;max-width:62ch;margin-bottom:14px}.prog{display:flex;align-items:center;gap:11px}.prog .i{color:var(--dim)}.mv{display:flex;align-items:center;gap:2px;flex:none}.mv .sw{margin-left:12px}.flip .i{transform:rotate(180deg)}

@@ -478,7 +478,7 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.0: the new look** | The colours, sizes and shapes of `DESIGN.md` in dark and light, following Windows; the toolbar that is always visible; the status line with the numbers of folders and files; softer corners of pictures; details after 1 second; messages at the bottom right |
 | **0.8.1: settings, frosted themes, faster thumbnails** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme with "Frosted dark" and "Frosted light", bars under "What takes the most space"; "Order and view" for all folders and for each; thumbnails, see below |
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
-| **0.8.3: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview |
+| **0.8.3: no waiting, language and extras** | First: thumbnails that stay, videos without a pause, the movement into folders; then Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview; see below |
 | **0.8.4: installer** | Installing and removing like other programs |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
@@ -500,6 +500,24 @@ frames below are not looked for any further. Drawing a frame took 4.27 ms (0.7.4
 
 0.8.1 was tried on 27 December 2026 and approved, with four things to fix. On the test PC: start 109 ms, 0 of 300 refreshes missed at 75 Hz, the longest 13 ms, a frame 5.22 ms, memory 20.8 MB,
 graphics 21.2 MB. New photos came "clearly faster" than in 0.8.0, stored ones most of all, so the process for photos stays. Not tried: Frosted light, and a path being typed while a stick is put in.
+
+0.8.2 was tried on 27 December 2026 and approved: everything that was tried works, nothing is worse than in 0.8.1, and the person prefers it with movement. On the test PC at 75 Hz: start 169 ms, a frame 2.24 and 2.47 ms, memory 13.1 and
+16.2 MB, graphics 21.7 and 25.7 MB; 2 of 306 and 23 of 325 refreshes missed while moving, the longest 27 and 40 ms. **Thumbnails that failed: 123 x 80004005 and 4 to 10 of a code that was cut off, all of them tried again, the slowest after 0.2 s.**
+How many videos were missing in each version was not written down, only that 0.8.2 is faster.
+
+What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:
+
+1. **Thumbnails stay when a folder is left.** Now `forget_icons` throws them away at once, so a folder just visited fills in again. They stay within the 24 MB there are already, those not seen for longest go first, and they go when nobody has looked at
+   them for two minutes. They have to be found again when the folder is opened once more, and a file that changed meanwhile must not show its old picture for longer than now. This gives up some of what was won in 0.4.0, when memory
+   went down one second after leaving a photo folder: measure how much, and say so.
+2. **A thumbnail fades in** over its icon (`DESIGN.md`), and costs nothing when nothing fades. With "Movement" off it is simply there.
+3. **One screen ahead** in the direction of scrolling instead of one row, and only when nothing on the screen waits.
+4. **The list of a folder is read when the mouse has rested on it for 60 ms** (Glint does the same), one at a time and only on drives of this PC, thrown away after 2 seconds and never entered in what was visited. Nothing in it is opened.
+5. **A quick refusal is asked again at once.** Now every failure waits for 2 seconds. When Windows says "could not" within a fraction of a second, it has probably not tried at all, so it is forced to at once, a single time; the growing pauses only come after
+   that. Also find out whether 80004005 really comes from Windows, or from `find` itself, which uses the same code when a picture is too poor or cannot be read. The box with figures needs the kinds of files beside the codes.
+   Whether one video at a time (`SLOW_MAKERS`) is right with that codec is still open.
+6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
+7. **The box with figures** breaks long lines instead of cutting them off.
 
 What 0.8.2 is about, agreed on 27 December 2026:
 
