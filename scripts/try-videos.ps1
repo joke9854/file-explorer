@@ -2,6 +2,7 @@
 # as its files say stands for that codec. Windows loads it in the same way.
 $slow = 'C:\slow-thumbs'
 $id = '{6F0F9B1E-5C2D-4B7A-9E1B-5B8F3C0A7D11}'
+$wrong = [Collections.Generic.List[string]]::new()
 Remove-Item $slow -Recurse -Force -ErrorAction Ignore
 New-Item -ItemType Directory $slow | Out-Null
 $pulse.at = [DateTime]::UtcNow; $pulse.step = 'making the slow program'
@@ -30,6 +31,14 @@ foreach ($try in @(1, 300, 6), @(4, 300, 12), @(1, 3000, 3), @(4, 3000, 8), @(1,
     $answers = [Thumbnail]::AskAll([string[]](Get-ChildItem $folder).FullName, $threads)
     $told.Add("$count of $time ms, $threads at a time: $($clock.ElapsedMilliseconds) ms, $($answers -join ', ')")
     Start-Sleep 2
+    Slow-Log | ForEach-Object { "slow program: $_" }
+}
+# One that works from the third time on. Does Windows ask again at all?
+$folder = Slow-Files 'asked again' @('100 2', '100 2')
+foreach ($how in 0, 4) {
+    $file = (Get-ChildItem $folder)[$how / 4].FullName
+    $answers = foreach ($i in 1..4) { $h = if ($i -eq 1) { 0 } else { $how }; [Thumbnail]::Ask($file, $h); Start-Sleep 1 }
+    $told.Add("fails twice, asked again $(if ($how) { 'with force' } else { 'as usual' }): $($answers -join ', '); stored: $([Thumbnail]::Ask($file, 1))")
     Slow-Log | ForEach-Object { "slow program: $_" }
 }
 $told
@@ -62,3 +71,5 @@ try { [IO.Directory]::Move($folder, "$root/hopeless and left") } catch { $free =
 Stop-App 'after leaving a slow one'
 Remove-Item "$classes\CLSID\$id", "$classes\.slowthumb" -Recurse -Force
 $settingsBefore | Set-Content $settings -NoNewline
+$wrongVideos = $wrong
+$wrong = $null

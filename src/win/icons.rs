@@ -17,7 +17,7 @@ use windows::core::{HRESULT, Interface, PCWSTR};
 use super::photos;
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
-use super::thumbs::{self, Found, Source, Stamp, Thumb};
+use super::thumbs::{self, Effort, Found, Source, Stamp, Thumb};
 use super::{News, Post};
 use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
@@ -133,6 +133,10 @@ impl Queue {
         self.busy.push(want.clone());
         self.still.push(want.clone());
         Some((want, maker))
+    }
+
+    fn failed_before(&self, thumb: &Thumb, stamp: &Stamp) -> bool {
+        self.later.get(thumb).is_some_and(|l| l.stamp == *stamp)
     }
 
     /// How long until one of them may be tried again.
@@ -385,7 +389,7 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 let photo = maker == Some(Maker::Ours);
                 let mut found = Found::Missing;
                 if photo && photos::make(path, thumbs::size_for(stamp.room)) {
-                    found = thumbs.load(path, stamp.room, false);
+                    found = thumbs.load(path, stamp.room, Effort::Look);
                 }
                 // Its drive may have to be let go since then, so it must not be read once more.
                 if photo && !queue.lock().unwrap().still.contains(&want) {
@@ -393,7 +397,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                     continue;
                 }
                 if matches!(found, Found::Missing) {
-                    found = thumbs.load(path, stamp.room, maker.is_some());
+                    let effort = match maker {
+                        None => Effort::Look,
+                        Some(_) if queue.lock().unwrap().failed_before(thumb, stamp) => {
+                            Effort::MakeAgain
+                        }
+                        Some(_) => Effort::Make,
+                    };
+                    found = thumbs.load(path, stamp.room, effort);
                 }
                 let picture = match found {
                     Found::Picture(picture) => Some(picture),

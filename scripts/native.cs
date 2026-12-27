@@ -74,8 +74,8 @@ public static class Thumbnail
         return all;
     }
 
-    /// What Windows answers when it is asked to make a thumbnail in the usual way, and after how many milliseconds.
-    public static string Ask(string path)
+    /// What Windows answers when it is asked to make a thumbnail in the usual way, or with 4 without looking at what it knows, and after how many milliseconds.
+    public static string Ask(string path, uint how = 0)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         IShellItem item;
@@ -84,7 +84,7 @@ public static class Thumbnail
         var own = (IThumbnailCache)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("50EF4544-AC9F-4A8E-B21B-8A26180DB13F")));
         ISharedBitmap shared;
         uint flags;
-        int answer = own.GetThumbnail(item, 256, 0u, out shared, out flags, IntPtr.Zero);
+        int answer = own.GetThumbnail(item, 256, how, out shared, out flags, IntPtr.Zero);
         return answer.ToString("X8") + " after " + clock.ElapsedMilliseconds + " ms";
     }
 

@@ -163,6 +163,16 @@ pub fn failures() -> String {
     )
 }
 
+/// How much Windows is asked to do for a thumbnail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Effort {
+    /// Only look for what it has.
+    Look,
+    Make,
+    /// Make it although it failed before. Windows remembers that, and would not even try.
+    MakeAgain,
+}
+
 /// Windows' cache, opened when it is needed first. Every worker has its own.
 #[derive(Default)]
 pub struct Source(Option<IThumbnailCache>);
@@ -204,8 +214,9 @@ impl Source {
         self.0.as_ref()
     }
 
-    /// Asks for the thumbnail of a file. Without `make` it only looks for what Windows has.
-    pub fn load(&mut self, path: &Path, room: (u32, u32), make: bool) -> Found {
+    /// Asks for the thumbnail of a file.
+    pub fn load(&mut self, path: &Path, room: (u32, u32), effort: Effort) -> Found {
+        let make = effort != Effort::Look;
         let Some(attributes) = attributes(path) else {
             return Found::Never(ERROR_FILE_NOT_FOUND.into());
         };
@@ -213,7 +224,12 @@ impl Source {
         // thumbnail reads the file, which would download it.
         let online = listing::only_online(attributes);
         let started = Instant::now();
-        let found = self.find(path, room, online, make && !online);
+        let found = self.find(
+            path,
+            room,
+            online,
+            if online { Effort::Look } else { effort },
+        );
         if make {
             let mut failures = FAILURES.lock().unwrap();
             failures.slowest = failures.slowest.max(started.elapsed());
@@ -227,8 +243,18 @@ impl Source {
         }
     }
 
-    fn find(&mut self, path: &Path, room: (u32, u32), online: bool, make: bool) -> Result<Picture> {
-        let how = if make { WTS_EXTRACT } else { WTS_INCACHEONLY };
+    fn find(
+        &mut self,
+        path: &Path,
+        room: (u32, u32),
+        online: bool,
+        effort: Effort,
+    ) -> Result<Picture> {
+        let (how, make) = match effort {
+            Effort::Look => (WTS_INCACHEONLY, false),
+            Effort::Make => (WTS_EXTRACT, true),
+            Effort::MakeAgain => (WTS_FORCEEXTRACTION, true),
+        };
         // Of a file that is only online, Windows may have nothing but a smaller one, which is
         // still better than an icon.
         let size = size_for(room);

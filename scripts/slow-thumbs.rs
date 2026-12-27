@@ -1,8 +1,8 @@
 //! A program that makes thumbnails, as slow as it is told to be. For `try-videos.ps1` only, which registers it on the machine for
 //! tests for files ending in .slowthumb. Such a file has the milliseconds it takes in it; after that may come how often it fails
 //! before it works, and a word of its own by which that is counted. Windows loads this the way it loads
-//! the one of a codec for videos. Every call writes a line with its process and when it began and ended into the file named in the
-//! environment of the machine, or beside this one.
+//! the one of a codec for videos. Every call writes a line with its process and when it began and ended into a file
+//! beside this one.
 
 #![allow(non_snake_case)]
 use std::ffi::c_void;
@@ -150,6 +150,16 @@ unsafe extern "system" fn initialise(this: *mut Face, stream: Ptr, _how: Ptr, _:
         0
     }
 }
+fn note(what: &str) {
+    let log = r"C:\slow-thumbs\log.txt";
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(log);
+    if let Ok(mut file) = file {
+        let _ = writeln!(file, "{} {what}", std::process::id());
+    }
+}
 unsafe extern "system" fn thumbnail(this: *mut Face, size: Ptr, bitmap: Ptr, alpha: Ptr) -> i32 {
     unsafe {
         let now = || {
@@ -167,6 +177,7 @@ unsafe extern "system" fn thumbnail(this: *mut Face, size: Ptr, bitmap: Ptr, alp
             let before = std::fs::read(&count).map_or(0, |b| b.len() as u64);
             if before < *fails {
                 let _ = std::fs::write(&count, vec![b'x'; before as usize + 1]);
+                note(&format!("{pause} fails {word}"));
                 return 0x80004005u32 as i32;
             }
         }
@@ -174,14 +185,7 @@ unsafe extern "system" fn thumbnail(this: *mut Face, size: Ptr, bitmap: Ptr, alp
         let points = vec![0xFF_E6_14_C8u32; (side * side) as usize];
         *(bitmap as *mut Ptr) = CreateBitmap(side, side, 1, 32, points.as_ptr().cast());
         *(alpha as *mut i32) = 1;
-        let log = std::env::var("SLOW_THUMBS_LOG").unwrap_or(r"C:\slow-thumbs\log.txt".into());
-        if let Ok(mut file) = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(log)
-        {
-            let _ = writeln!(file, "{} {pause} {began} {}", std::process::id(), now());
-        }
+        note(&format!("{pause} {began} {}", now()));
         0
     }
 }
