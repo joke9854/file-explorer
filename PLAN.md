@@ -478,8 +478,9 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.0: the new look** | The colours, sizes and shapes of `DESIGN.md` in dark and light, following Windows; the toolbar that is always visible; the status line with the numbers of folders and files; softer corners of pictures; details after 1 second; messages at the bottom right |
 | **0.8.1: settings, frosted themes, faster thumbnails** | The settings window; size of icons and text, distance of the wheel, recent files on Home, hidden files, restoring tabs, the theme with "Frosted dark" and "Frosted light", bars under "What takes the most space"; "Order and view" for all folders and for each; thumbnails, see below |
 | **0.8.2: tabs, movement, fixes** | What the person found in 0.8.1; raised tabs; movement; one view for all folders inside; see below |
-| **0.8.3: no waiting, language and extras** | First: thumbnails that stay, videos without a pause, the movement into folders; then Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview; see below |
-| **0.8.4: installer** | Installing and removing like other programs |
+| **0.8.3: no waiting** | Thumbnails that stay, videos without a pause, the movement into folders; see below |
+| **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
+| **0.8.5: installer** | Installing and removing like other programs |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -491,7 +492,7 @@ It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 - **Buttons only for what works.** Tags, folder sizes, command search and renaming many files come after milestone 8, so they are not shown before.
 - **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows.
 - **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
-- **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.3.
+- **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.4.
 - **Screen readers:** whether and when is decided after milestone 8, when the controls exist.
 
 0.8.0 was tried on 26 December 2026 and approved: all 19 steps work. On the test PC 0 of 300 refreshes were missed in a long list at 75 Hz, the longest 14 ms, so the slow
@@ -519,7 +520,7 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
-How the first part of 0.8.3 is built:
+How 0.8.3 is built:
 
 - **Thumbnails that stay** are found by the path of the file, no longer by the number of the opened folder. Each knows when its folder was left. `forget_old` drops them after two minutes, looking every 20 seconds and only while
   there are any. They count in the 24 MB. If the time or size of the file is another one, the icon is shown until the new picture is there. The large ones of the preview and failures do not stay.
@@ -555,7 +556,7 @@ What 0.8.2 is about, agreed on 27 December 2026:
 
 What 0.8.1 is about, agreed on 26 December 2026. The person changed the model for it; `DESIGN.md` has it in words:
 
-- **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.3,
+- **The settings window** with the pages Look, Files, Order and view, Start and Home, Mouse and preview. No row for what does not work yet: language and groups come with 0.8.4,
   the page "Right-click menu", folder sizes and tags later. "Same as Windows" is the first choice for the theme and stays the default.
   The row "File name endings" of the model is not built either and still to come; in which version is open.
 - **Order and view for each folder:** what a folder has of its own is kept in the settings file, with a fixed limit, the ones not opened for longest go first.
@@ -601,7 +602,7 @@ How 0.8.1 is built:
 
 - `choices.rs` has what can be chosen, and what single folders have of their own (`Owns`, at most 500); `settings.rs` has the rows, places and keys of the settings window without Windows,
   `win/settings.rs` the window with all its words, and `win/render/settings.rs` draws it. A row only names what it changes; `take` does it, and writes the file.
-  Tried with words 40% longer in the usual text size. For Italian in 0.8.3, look at the five themes and the seven text sizes in the largest text: their words just fit in English.
+  Tried with words 40% longer in the usual text size. For Italian in 0.8.4, look at the five themes and the seven text sizes in the largest text: their words just fit in English.
 - Text sizes are read from one place (`grid::text_size`); everything that depends on them is worked out from the height of a line.
 - **Frosted themes:** `win/wallpaper.rs` has the wallpaper read by a helper with few rights in 160 x 160 pixels, and `light.rs` keeps 16 x 10 colours of it, which are written into the settings file, so that the
   next start has them at once. A picture of 96 x 64 is made from them once and only stretched when drawn. How bright it may be is limited so that text keeps a contrast of 4.5 on any wallpaper;

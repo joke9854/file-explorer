@@ -3,9 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.3: folders with pictures without hesitation
-
-Not finished yet: this is the first part.
+## 0.8.3 (4619d5f): folders with pictures without hesitation
 
 - **Thumbnails stay for two minutes** after you leave a folder, so they are there at once when you come back. A picture that changed meanwhile is made again.
 - **They appear softly** over the icon instead of jumping in, and those of the next screen are made before you scroll there.
