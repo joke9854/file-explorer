@@ -46,6 +46,48 @@ impl Clock {
     }
 }
 
+/// The clock of a movement that must be seen from its beginning. Drawing its first picture takes longest, because everything in it
+/// is new, and a clock that goes on meanwhile would leave out the beginning, where most of the movement is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Patient {
+    clock: Clock,
+    /// Whether its first picture has been handed to the screen.
+    seen: bool,
+    /// So much later than planned it may still get.
+    spare: f64,
+}
+
+/// After slow pictures a movement goes on where it was, until it is late by this much. Then it catches up, so that it always ends soon.
+const SPARE: f64 = 0.1;
+
+impl Patient {
+    pub fn start(&mut self) {
+        *self = Patient {
+            spare: SPARE,
+            ..Patient::default()
+        };
+    }
+
+    /// How far the next picture is after the one before. No more than one refresh is left out.
+    pub fn next(&mut self, now: f64, period: f64) -> f64 {
+        if !self.seen {
+            return period;
+        }
+        let passed = self.clock.next(now, period);
+        let waits = (passed - 2.0 * period).clamp(0.0, self.spare);
+        self.spare -= waits;
+        passed - waits
+    }
+
+    /// A picture was handed to the screen.
+    pub fn shown(&mut self, now: f64) {
+        if !self.seen {
+            self.seen = true;
+            self.clock.at = now;
+        }
+    }
+}
+
 /// What Windows says about the last frame that was really shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
@@ -66,6 +108,9 @@ pub struct Pace {
     last: Option<Shown>,
     /// When the last frame was handed over, for when Windows does not tell.
     handed: Option<f64>,
+    /// When each frame of a short movement was handed over. Windows tells about a frame only two or three later, which would leave
+    /// out most of such a movement.
+    short: Option<Vec<f64>>,
     /// As measured from the screen itself.
     measured: Option<f64>,
     frames: VecDeque<Frame>,
@@ -97,7 +142,62 @@ impl Pace {
     /// A movement starts. `before` is the number of the last frame before it.
     pub fn start(&mut self, before: u32) {
         self.before = before;
+        self.short = None;
         (self.first, self.last, self.handed) = (None, None, None);
+    }
+
+    /// The same for a movement of a few frames, of which each counts. `ends` belongs to it.
+    pub fn start_short(&mut self, before: u32) {
+        self.start(before);
+        self.short = Some(Vec::new());
+    }
+
+    /// Whether the end of a short movement has not been counted yet.
+    pub fn waits(&self) -> bool {
+        self.short.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
+    /// The last frames of a short movement can be seen by now.
+    pub fn ends(&mut self, shown: Option<Shown>, rate: f64, said: f64) {
+        let handed = self.short.take().unwrap_or_default();
+        let (Some(shown), Some(last)) = (shown, self.last) else {
+            return;
+        };
+        let count = handed.len() as u32;
+        let left = (self.before.wrapping_add(count)).wrapping_sub(last.frame) as i32;
+        if left <= 0 {
+            return;
+        }
+        let since = shown.frame.wrapping_sub(self.before);
+        if since == 0 || since > PAUSE {
+            return;
+        }
+        // Others came after it, so when the last one was seen follows from when it was handed over.
+        let refresh = if since <= count {
+            shown.refresh
+        } else {
+            let period = self.period(said);
+            let after = refresh_after(&last, handed[self.at(&last)], rate, period);
+            let delay = last.refresh.wrapping_sub(after);
+            refresh_after(&last, handed[count as usize - 1], rate, period).wrapping_add(delay)
+        };
+        let frame = shown.frame.min(self.before.wrapping_add(count));
+        self.count(&last, frame, refresh, said);
+    }
+
+    /// Which frame of the movement it is.
+    fn at(&self, shown: &Shown) -> usize {
+        (shown.frame.wrapping_sub(self.before) as usize).max(1) - 1
+    }
+
+    fn count(&mut self, last: &Shown, frame: u32, refresh: u32, said: f64) {
+        let frames = frame.wrapping_sub(last.frame);
+        // Never less than one for each.
+        let refreshes = refresh.wrapping_sub(last.refresh);
+        if frames > 0 && frames < PAUSE && refreshes < PAUSE {
+            let missed = refreshes.saturating_sub(frames);
+            self.keep(refreshes, missed, (missed + 1) as f64 * self.period(said));
+        }
     }
 
     /// The window is on another screen. What was missed on the last one says nothing about this one.
@@ -105,6 +205,7 @@ impl Pace {
         self.measured = None;
         self.frames.clear();
         (self.first, self.last, self.handed) = (None, None, None);
+        self.short = None;
     }
 
     /// The time between two refreshes, if it is known better than `said`.
@@ -114,6 +215,9 @@ impl Pace {
 
     /// A frame of the movement was handed to the screen at `now`. `rate` is the ticks a second.
     pub fn frame(&mut self, now: f64, shown: Option<Shown>, rate: f64, said: f64) {
+        if let Some(short) = &mut self.short {
+            short.push(now);
+        }
         let Some(shown) = shown else {
             // The best guess: handing over a frame waits for the screen.
             if let Some(before) = self.handed.replace(now)
@@ -140,15 +244,30 @@ impl Pace {
                 self.measured = Some(period);
             }
         }
-        let Some(last) = self.last.replace(shown) else {
-            return;
+        let last = match self.last.replace(shown) {
+            Some(last) => last,
+            None => match self.first_of_short(&shown, rate, said) {
+                Some(first) => first,
+                None => return,
+            },
         };
-        let frames = shown.frame.wrapping_sub(last.frame);
-        let refreshes = shown.refresh.wrapping_sub(last.refresh);
-        if frames > 0 && frames < PAUSE && refreshes < PAUSE {
-            let missed = refreshes.saturating_sub(frames);
-            self.keep(refreshes, missed, (missed + 1) as f64 * self.period(said));
-        }
+        self.count(&last, shown.frame, shown.refresh, said);
+    }
+
+    /// The first frame of a short movement, if the first one that Windows told about is a later one. When it was seen follows from
+    /// when it was handed over, as long as the way to the screen took both the same time.
+    fn first_of_short(&self, shown: &Shown, rate: f64, said: f64) -> Option<Shown> {
+        let handed = self.short.as_ref()?;
+        let at = self.at(shown);
+        let (one, other) = (*handed.first()?, *handed.get(at)?);
+        let period = self.period(said);
+        let between = refresh_after(shown, other, rate, period)
+            .wrapping_sub(refresh_after(shown, one, rate, period));
+        (at > 0).then_some(Shown {
+            frame: self.before.wrapping_add(1),
+            refresh: shown.refresh.wrapping_sub(between.max(at as u32)),
+            ..*shown
+        })
     }
 
     fn keep(&mut self, refreshes: u32, missed: u32, gap: f64) {
@@ -169,6 +288,12 @@ impl Pace {
             longest: s.longest.max(f.gap),
         })
     }
+}
+
+/// The number of the first refresh after a moment.
+fn refresh_after(shown: &Shown, moment: f64, rate: f64, period: f64) -> u32 {
+    let back = (shown.ticks as f64 / rate - moment) / period;
+    shown.sync.wrapping_add_signed(-(back.floor() as i32))
 }
 
 #[cfg(test)]
@@ -238,6 +363,68 @@ mod tests {
             sum += c.next(now, FRAME);
         }
         assert!((sum - 100.0 * FRAME).abs() < 3.0 * FRAME, "{sum}");
+    }
+
+    #[test]
+    fn a_slow_first_picture_does_not_cost_the_beginning() {
+        let mut c = Patient::default();
+        c.start();
+        assert_eq!(c.next(5.0, FRAME), FRAME);
+        // It took 90 ms to draw.
+        c.shown(5.09);
+        let mut now = 5.0905;
+        assert!((c.next(now, FRAME) - FRAME).abs() < 1e-9);
+        c.shown(now);
+        now += FRAME;
+        assert!((c.next(now, FRAME) - FRAME).abs() < 1e-9);
+        // The one that is drawn is always one ahead. Of the four that passed, only one is left out.
+        now += 5.0 * FRAME;
+        assert!((c.next(now, FRAME) - 2.0 * FRAME).abs() < 1e-9);
+        // But when every picture is slow, it catches up in the end.
+        let mut sum = 0.0;
+        for _ in 0..10 {
+            now += 5.0 * FRAME;
+            sum += c.next(now, FRAME);
+        }
+        assert!(
+            (sum - (50.0 * FRAME - (SPARE - 2.0 * FRAME))).abs() < 1e-6,
+            "{sum}"
+        );
+    }
+
+    #[test]
+    fn counts_all_of_a_short_movement() {
+        // Frame 6 is seen at refresh 100, 7 at 103, and then one at each. Windows tells two frames later.
+        let seen = |frame: u32| if frame == 6 { 100 } else { 96 + frame };
+        let tells = |frame: u32| {
+            shown(frame, seen(frame)).map(|s| Shown {
+                ticks: s.refresh as i64 * 1000,
+                ..s
+            })
+        };
+        let handed = |frame: u32| (seen(frame) as f64 - 1.5) * FRAME;
+        let mut p = Pace::default();
+        p.start_short(5);
+        for frame in 6..=12 {
+            p.frame(handed(frame), tells((frame - 2).max(5)), 60_000.0, FRAME);
+        }
+        let mut other = p;
+        assert!(other.waits());
+        // Nothing was drawn since then.
+        other.ends(tells(12), 60_000.0, FRAME);
+        let s = other.summary();
+        assert_eq!((s.refreshes, s.missed), (8, 2));
+        assert!((s.longest - 3.0 * FRAME).abs() < 1e-9 && !other.waits());
+
+        // Much was drawn since then.
+        let mut p = Pace::default();
+        p.start_short(5);
+        for frame in 6..=12 {
+            p.frame(handed(frame), tells((frame - 2).max(5)), 60_000.0, FRAME);
+        }
+        p.ends(tells(40), 60_000.0, FRAME);
+        let s = p.summary();
+        assert_eq!((s.refreshes, s.missed), (8, 2));
     }
 
     fn shown(frame: u32, refresh: u32) -> Option<Shown> {

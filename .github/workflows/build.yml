@@ -20,7 +20,7 @@ jobs:
   look:
     if: contains(github.event.head_commit.message, '[look ')
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - if: contains(github.event.head_commit.message, 'menu]')
@@ -35,6 +35,9 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look close') }}
         shell: pwsh
         run: ./scripts/closing.ps1
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look pictures') }}
+        shell: pwsh
+        run: ./scripts/pictures.ps1
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[look close]') }}

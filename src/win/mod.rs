@@ -33,6 +33,7 @@ mod progress;
 mod recent;
 mod renaming;
 mod render;
+mod rolling;
 mod search;
 mod settings;
 mod seven;
@@ -461,6 +462,8 @@ struct Bench {
     preview: Option<preview::bench::Bench>,
     /// How many clicks of a mouse wheel are still to come, and when the next one is.
     clicks: Option<(usize, Instant)>,
+    /// Only when scrolling through new photos is what is measured.
+    rolling: Option<rolling::Rolling>,
     /// Only when movement is what is measured.
     moves: Option<moving::bench::Bench>,
 }
@@ -534,6 +537,7 @@ struct Options {
     photos: bool,
     /// Measure smooth scrolling as well.
     glide: bool,
+    scroll: bool,
     /// Measure how tabs, folders and the preview move as well.
     moves: bool,
     /// Measure the preview pane, with the files in the folder.
@@ -619,6 +623,8 @@ pub fn run() {
             options.preview = true;
         } else if a == "--glide" {
             options.glide = true;
+        } else if a == "--scroll" {
+            options.scroll = true;
         } else if a == "--moves" {
             options.moves = true;
         } else {
@@ -799,7 +805,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             stats: Stats::default(),
             bench: options.bench.map(|output| Bench {
                 output,
-                frames: vec![],
+                // What is scrolled through below must be new until then.
+                frames: vec![0.0; if options.scroll { BENCH_FRAMES } else { 0 }],
                 intervals: vec![],
                 slowest: Default::default(),
                 report: String::new(),
@@ -817,6 +824,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 }),
                 preview: options.preview.then(preview::bench::Bench::new),
                 moves: options.moves.then(Default::default),
+                rolling: options.scroll.then(Default::default),
                 clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
@@ -1218,6 +1226,7 @@ impl App {
                 self.redraw();
             }
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
+            WM_TIMER if wp.0 == moving::TIMER_SEEN => self.moves_seen(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == archives::TIMER_ARCHIVE => self.archive_late(),
@@ -1868,7 +1877,7 @@ impl App {
     }
 
     fn inside_is(&mut self, inside: insides::Inside, found: insides::Contents, more: bool) {
-        let fades = self.may_move() && !self.moving();
+        let fades = self.may_move() && (!self.moving() || !old("fades"));
         if let Some(r) = &mut self.renderer
             && r.add_inside(inside, found, more, fades)
                 .is_ok_and(|seen| seen)
@@ -1881,8 +1890,7 @@ impl App {
         if thumb.shown_as == thumbs::Use::Still && self.preview.subject.is_none() {
             return;
         }
-        // While something moves, its picture has one more thing in it, and that is all.
-        let fades = self.may_move() && !self.moving();
+        let fades = self.may_move() && (!self.moving() || !old("fades"));
         self.picture_came = Instant::now();
         if thumb.shown_as == thumbs::Use::Inside {
             if let Some(r) = &mut self.renderer
@@ -3642,7 +3650,7 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nProcessors: {}, new thumbnails at a time: {}, while scrolling: {}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -3652,6 +3660,9 @@ impl App {
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
+                photos::processors(),
+                photos::threads()[0],
+                photos::threads()[1],
                 thumbs::failures(),
                 1.0 / self.pace.period(self.period),
                 self.moving_text(),
@@ -4101,7 +4112,11 @@ impl App {
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
         {
-            if self.bench_photos() || self.bench_glides() || self.bench_moves() {
+            if self.bench_rolls()
+                || self.bench_photos()
+                || self.bench_glides()
+                || self.bench_moves()
+            {
                 return true;
             }
             return self.bench_end();
@@ -4282,6 +4297,13 @@ fn field_key(field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
         _ => return false,
     }
     true
+}
+
+/// TRIAL ONLY: how it was in 0.8.6, to compare.
+fn old(what: &str) -> bool {
+    static OLD: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| std::env::var("FILE_EXPLORER_TEST_OLD").unwrap_or_default());
+    OLD.contains(what)
 }
 
 /// How many items are selected and how large the files among them are.

@@ -22,6 +22,16 @@ pub fn next<T>(wants: &[T], stage: impl Fn(&T) -> Stage) -> Option<(usize, Stage
     find(Stage::Look).or_else(|| find(Stage::Make))
 }
 
+/// How many thumbnails are made at the same time on a PC with so many processors: while the page stands still, and while it moves.
+/// One processor stays free for the window, and more than one when there are many.
+pub fn makers(processors: usize) -> [usize; 2] {
+    let still = match processors {
+        ..=5 => processors.saturating_sub(1).clamp(1, 4),
+        _ => (processors * 3 / 4).min(8),
+    };
+    [still, (processors / 2).clamp(1, 4)]
+}
+
 /// Whether an error says nothing at all, except that whoever makes the thumbnail could not.
 ///
 /// Windows remembers such a failure and then says so again without trying. So when this comes at once, it probably did not try, and it
@@ -89,6 +99,13 @@ mod tests {
         assert_eq!(next(&[-1, 0], stage), Some((0, Stage::Make)));
         assert_eq!(next(&[0, 0], stage), None);
         assert_eq!(next(&[], stage), None);
+    }
+
+    #[test]
+    fn more_processors_make_more() {
+        let all: Vec<_> = [1, 2, 4, 6, 8, 12, 20].map(makers).into();
+        let right = [[1, 1], [1, 1], [3, 2], [4, 3], [6, 4], [8, 4], [8, 4]];
+        assert_eq!(all, right);
     }
 
     #[test]

@@ -89,7 +89,7 @@ struct Queue {
     making: usize,
     /// How many of those are made by Windows, and not by our own process for photos.
     slow: usize,
-    /// Whether the page moves. Then only one of them does, because all processors are needed to draw.
+    /// Whether the page moves. Then fewer of them do, because processors are needed to draw.
     moving: bool,
     /// The thumbnails that Windows does not have yet.
     missing: HashMap<Thumb, Stamp>,
@@ -133,7 +133,7 @@ impl Queue {
         if self.missing.get(thumb) != Some(stamp) {
             return Stage::Look;
         }
-        let most = if self.moving { 1 } else { thumb_makers() };
+        let most = thumb_makers()[self.moving as usize];
         let room = self.making < most && (thumbs::is_photo(path) || self.slow < SLOW_MAKERS);
         if room { Stage::Make } else { Stage::Wait }
     }
@@ -223,9 +223,12 @@ type Name = (String, About);
 /// How long at most a drive is left alone when it turns out to stay.
 const HOLD: Duration = Duration::from_secs(10);
 /// Several at a time, so that a huge or damaged picture does not hold up the others, and as many as `photos` can use.
-fn thumb_makers() -> usize {
-    photos::threads().max(2)
+fn thumb_makers() -> [usize; 2] {
+    let [still, moving] = photos::threads();
+    [still.max(2), moving]
 }
+/// So many more only look up thumbnails that Windows has already, so that those never wait for new ones.
+const LOOKERS: usize = 2;
 /// Windows makes thumbnails of videos and other files one after the other, and only waits a few seconds for each. More at once
 /// would only wait for each other, until the time is up for all of them.
 const SLOW_MAKERS: usize = 1;
@@ -298,7 +301,7 @@ impl Loader {
     }
 
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
-    /// While the page moves, only one new thumbnail is made at a time.
+    /// While the page moves, fewer new thumbnails are made at a time.
     pub fn want(&mut self, wants: Vec<Want>, moving: bool) {
         self.held.take_if(|held| held.1.elapsed() > HOLD);
         let mut sorted: HashMap<Name, Vec<Want>> = HashMap::new();
@@ -312,10 +315,9 @@ impl Loader {
             lane.want(sorted.remove(name).unwrap_or_default(), moving, &self.post);
         }
         for (name, wants) in sorted {
-            // One more, so that thumbnails Windows has already never wait for new ones.
             // Folders are looked into one at a time.
             let most = match name.1 {
-                About::Thumbs => thumb_makers() + 1,
+                About::Thumbs => thumb_makers()[0] + LOOKERS,
                 About::Icons | About::Insides => 1,
             };
             let new = Lane {

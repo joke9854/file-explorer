@@ -11,14 +11,19 @@ use super::render::{TabIcon, Taken};
 use super::{App, system};
 use file_explorer::grid::{Grid, Rect};
 use file_explorer::listing::{Location, os_string};
-use file_explorer::motion::{Clock, Pace};
+use file_explorer::motion::{Pace, Patient};
 use file_explorer::moves::{Moves, Row, Way};
 use std::path::PathBuf;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 /// A folder that took longer to read just appears.
 const QUICK: Duration = Duration::from_millis(250);
 /// A movement that was ended by the key or click that begins the next one goes on from where it was.
 const JUST_NOW: Duration = Duration::from_millis(50);
+
+/// Until then everything handed to the screen can be seen, and Windows tells about it.
+pub const SEEN_BY_THEN: u32 = 80;
+pub const TIMER_SEEN: usize = 32;
 
 /// How one went away from a folder, which it was, and where on screen the next one was in it.
 type Left = (Way, Location, Option<(f32, f32)>);
@@ -32,7 +37,8 @@ pub struct Moving {
     pub closed: Option<(String, TabIcon, f32, f32)>,
     /// Where the files were, while they go to new places.
     pub places: Vec<(Grid, f64, Rect)>,
-    clock: Clock,
+    clock: Patient,
+    trial: file_explorer::motion::Clock,
     pub pace: Pace,
     /// How many times slower than usual everything moves.
     slowed: f64,
@@ -87,6 +93,8 @@ impl App {
         if !self.moving() {
             return;
         }
+        let test = |name| std::env::var(name).ok().and_then(|v| v.parse().ok());
+        let mut waits = 0.0;
         let said = self.screen_period();
         let period = self.moving.pace.period(said);
         let (now, rate) = system::ticks();
@@ -96,15 +104,21 @@ impl App {
                 self.moving.moves.without_files();
             }
             // Tests take pictures of what is on the way.
-            let slowed = std::env::var("FILE_EXPLORER_TEST_SLOW_MOVES").ok();
-            let slowed = slowed.and_then(|v| v.parse().ok());
-            self.moving.slowed = slowed.unwrap_or(1.0);
-            self.moving.clock.start(now, period);
+            self.moving.slowed = test("FILE_EXPLORER_TEST_SLOW_MOVES").unwrap_or(1.0);
+            // And try a first picture that takes long to draw.
+            waits = test("FILE_EXPLORER_TEST_SLOW_FIRST").unwrap_or(0.0);
+            self.moving.clock.start();
+            self.moving.trial.start(now, period);
+            self.moves_seen();
             let frames = self.renderer.as_ref().map_or(0, |r| r.frames());
-            self.moving.pace.start(frames);
+            self.moving.pace.start_short(frames);
         }
-        let passed = self.moving.clock.next(now, period);
+        let passed = match super::old("clock") {
+            true => self.moving.trial.next(now, period),
+            false => self.moving.clock.next(now, period),
+        };
         self.moving.moves.tick(passed / self.moving.slowed);
+        std::thread::sleep(Duration::from_secs_f64(waits / 1000.0));
         if !self.moving.moves.going() {
             self.moves_ended();
         }
@@ -115,9 +129,21 @@ impl App {
         if let Some(r) = &self.renderer {
             let (now, rate) = system::ticks();
             let shown = r.shown();
-            self.moving
-                .pace
-                .frame(now as f64 / rate, shown, rate, self.period);
+            let now = now as f64 / rate;
+            self.moving.clock.shown(now);
+            self.moving.pace.frame(now, shown, rate, self.period);
+        }
+        if !self.moving.moves.going() {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_SEEN, SEEN_BY_THEN, None) };
+        }
+    }
+
+    /// The last pictures of a movement can be seen by now, so Windows can tell about them too.
+    pub fn moves_seen(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_SEEN) };
+        if let Some(r) = self.renderer.as_ref().filter(|_| self.moving.pace.waits()) {
+            let rate = system::ticks().1;
+            self.moving.pace.ends(r.shown(), rate, self.period);
         }
     }
 

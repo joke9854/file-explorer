@@ -1,14 +1,15 @@
 //! `--bench <file> --moves <folder>`: opens and closes a folder in it, the preview and tabs, first without movement and then
 //! with it, and says how soon everything was on screen and how evenly it moved.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::super::{App, system};
+use super::SEEN_BY_THEN;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location};
 use file_explorer::motion::{Pace, Summary};
 
-const KINDS: [&str; 3] = ["a folder", "the preview", "a tab"];
+const KINDS: [&str; 4] = ["a folder", "the preview", "a tab", "new pictures"];
 /// How often each is opened and closed again.
 const TIMES: usize = 12;
 
@@ -21,9 +22,12 @@ pub struct Bench {
     folders: Option<(Location, Location)>,
     /// For each kind: how long until it was on screen, without and with movement, and how long drawing took while it moved,
     /// all in milliseconds.
-    shown: [[Vec<f64>; 2]; 3],
-    frames: [Vec<f64>; 3],
-    pace: [Summary; 3],
+    shown: [[Vec<f64>; 2]; KINDS.len()],
+    frames: [Vec<f64>; KINDS.len()],
+    pace: [Summary; KINDS.len()],
+    /// The way that was still left when the new files could be seen well, for each step into the folder, in percent of their size.
+    ways: [Vec<f64>; KINDS.len()],
+    way: f64,
     /// Before, and the most while something moved, in bytes.
     graphics: (u64, u64),
 }
@@ -52,6 +56,9 @@ impl App {
         let moving = self.moving();
         if moving {
             self.glide_step();
+            if let Some(pose) = self.moving.moves.comes().filter(|p| p.solid > 0.6) {
+                b.way = b.way.max((1.0 - pose.scale as f64) * 100.0);
+            }
             b.frames[kind].push(self.stats.frame);
             let graphics = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
             b.graphics.1 = b.graphics.1.max(graphics);
@@ -66,7 +73,12 @@ impl App {
             self.bench.as_mut().unwrap().moves = Some(b);
             return true;
         }
+        let way = std::mem::take(&mut b.way);
+        if way > 0.0 {
+            b.ways[kind].push(way);
+        }
         if how == 1 {
+            self.wait_until_seen();
             b.pace[kind] = self.moving.pace.summary();
         }
         if b.done == KINDS.len() * TIMES * 4 {
@@ -95,11 +107,16 @@ impl App {
         self.bench.as_mut().unwrap().moves = Some(b);
         let opens = n % 2 == 0;
         match (kind, folders) {
-            (0, Some((inside, around))) => {
+            (0 | 3, Some((inside, around))) => {
+                if kind == 3
+                    && let Some(r) = self.renderer.as_mut().filter(|_| opens)
+                {
+                    r.forget_old(true);
+                }
                 let to = if opens { inside } else { around };
                 self.go_in(0, Visit::new(to));
             }
-            (0, None) => {}
+            (0 | 3, None) => {}
             (1, _) => self.toggle_preview(),
             _ if opens => {
                 let last = self.tabs.len();
@@ -110,6 +127,12 @@ impl App {
         }
         self.redraw();
         true
+    }
+
+    /// So that all of the movement is counted before the next one.
+    fn wait_until_seen(&mut self) {
+        std::thread::sleep(Duration::from_millis(SEEN_BY_THEN as u64));
+        self.moves_seen();
     }
 
     fn moves_report(&self, mut b: Bench) -> String {
@@ -138,6 +161,14 @@ impl App {
                 pace.refreshes,
                 pace.longest * 1000.0,
             );
+            let ways = middle(&mut b.ways[k]);
+            if !b.ways[k].is_empty() {
+                let least = b.ways[k][0];
+                out += &format!(
+                    "moves: {what}: {:.1} % of the size were still to come when the new files could be seen, typical, and {least:.1} % at least\n",
+                    ways.0
+                );
+            }
         }
         let mb = |bytes: u64| bytes as f64 / 1_048_576.0;
         let now = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());

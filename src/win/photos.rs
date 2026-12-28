@@ -27,23 +27,34 @@ use super::thumbs::Source;
 use super::{store, system};
 use file_explorer::listing::{self, Location};
 use file_explorer::messages::{Message, PhotoAsk, PhotoTell};
+use file_explorer::stages;
 
 /// The first word on the command line of this process.
 pub const HELPER: &str = "--photo-helper";
 
-/// So many at a time at most. With 8 it was not faster, on 4 processors.
-const MOST_THREADS: usize = 4;
+pub fn processors() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
 
-/// So many at a time here. One processor stays free for the window.
-pub fn threads() -> usize {
-    static THREADS: LazyLock<usize> = LazyLock::new(|| {
-        let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
-        processors.saturating_sub(1).clamp(1, MOST_THREADS)
+/// So many at a time here, while the page stands still and while it moves.
+pub fn threads() -> [usize; 2] {
+    static THREADS: LazyLock<[usize; 2]> = LazyLock::new(|| {
+        // Tests try other numbers.
+        let text = std::env::var("FILE_EXPLORER_TEST_MAKERS").unwrap_or_default();
+        let asked: Vec<usize> = text.split(' ').filter_map(|n| n.parse().ok()).collect();
+        match asked[..] {
+            [still, moving] => [still, moving],
+            _ => stages::makers(processors()),
+        }
     });
     *THREADS
 }
-/// The most memory for all of them. A photo that needs more is made by Windows in the usual way.
-const MOST_MEMORY: usize = 256 << 20;
+/// The most memory for each of them, on average. A photo that needs more is made by Windows in the usual way.
+const MEMORY_EACH: usize = 64 << 20;
+
+fn most_memory() -> usize {
+    MEMORY_EACH * threads()[0].max(4)
+}
 /// A photo that takes longer is left to Windows, and the process is ended.
 const PATIENCE: Duration = Duration::from_secs(5);
 /// It ends by itself when there was nothing to do for so long.
@@ -197,7 +208,7 @@ fn start(number: u64) -> Option<Running> {
     let to = child.stdin.take()?;
     let mut from = BufReader::new(child.stdout.take()?);
     // It may not start others either.
-    let Some(job) = tie(&child, MOST_MEMORY, JOB_OBJECT_LIMIT_ACTIVE_PROCESS) else {
+    let Some(job) = tie(&child, most_memory(), JOB_OBJECT_LIMIT_ACTIVE_PROCESS) else {
         let _ = child.kill();
         return None;
     };
@@ -249,7 +260,8 @@ pub fn run() {
     let (sender, asks) = channel::<PhotoAsk>();
     let (tell, tells) = channel();
     let asks = std::sync::Arc::new(Mutex::new(asks));
-    for _ in 0..threads() {
+    system::at_full_speed();
+    for _ in 0..threads()[0] {
         let (asks, tell) = (asks.clone(), tell.clone());
         std::thread::spawn(move || work(&asks, &tell));
     }
@@ -277,7 +289,7 @@ pub fn run() {
             "photos" => std::process::exit(0xC0000005_u32 as i32),
             "photos-hang" => continue,
             // Takes more than it may.
-            "photos-full" => drop(std::hint::black_box(vec![1u8; MOST_MEMORY + (1 << 20)])),
+            "photos-full" => drop(std::hint::black_box(vec![1u8; most_memory() + (1 << 20)])),
             _ => {}
         }
         BUSY.fetch_add(1, Ordering::SeqCst);
