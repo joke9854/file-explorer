@@ -178,13 +178,7 @@ fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
     }
 }
 
-#[track_caller]
 fn no<T>() -> Result<T> {
-    #[cfg(test)]
-    println!(
-        "not answered, line {}",
-        std::panic::Location::caller().line()
-    );
     Err(E_NOTIMPL.into())
 }
 
@@ -236,8 +230,6 @@ macro_rules! nothing {
 
 impl IWebBrowser_Impl for Seen_Impl {
     fn Document(&self) -> Result<IDispatch> {
-        #[cfg(test)]
-        println!("document");
         let (post, here) = (self.post.clone(), self.here.clone());
         Ok(Page { post, here }.into())
     }
@@ -271,13 +263,9 @@ impl IWebBrowser_Impl for Seen_Impl {
 
 impl IWebBrowserApp_Impl for Seen_Impl {
     fn HWND(&self) -> Result<SHANDLE_PTR> {
-        #[cfg(test)]
-        println!("HWND");
         Ok(SHANDLE_PTR(self.post.window().0 as isize))
     }
     fn Visible(&self) -> Result<VARIANT_BOOL> {
-        #[cfg(test)]
-        println!("visible");
         Ok(VARIANT_TRUE)
     }
     nothing! {
@@ -343,8 +331,6 @@ impl IDispatch_Impl for Page_Impl {
 
 impl IServiceProvider_Impl for Page_Impl {
     fn QueryService(&self, _: *const GUID, face: *const GUID, to: *mut *mut c_void) -> Result<()> {
-        #[cfg(test)]
-        println!("query service {:?}", unsafe { *face });
         let (post, here) = (self.post.clone(), self.here.clone());
         let view: IShellView = View { post, here }.into();
         let view: IUnknown = view.cast()?;
@@ -370,11 +356,6 @@ impl IOleWindow_Impl for View_Impl {
 
 impl IShellView_Impl for View_Impl {
     fn SelectItem(&self, item: *const ITEMIDLIST, how: u32) -> Result<()> {
-        #[cfg(test)]
-        println!(
-            "select item {how:x} {:?}",
-            self.here.lock().unwrap().clone().map(|h| file_in(&h, item))
-        );
         // Something may be deselected first, without a file.
         if !item.is_null() && how & SVSI_SELECT.0 as u32 != 0 {
             let here = self.here.lock().unwrap().clone();

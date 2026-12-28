@@ -33,12 +33,8 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look windows') }}
         shell: pwsh
         run: |
-          $shell = New-Object -ComObject Shell.Application
-          foreach ($i in 1..3) {
-              "=== $i"
-              cargo test --bin comet windows_finds -- --ignored --nocapture
-              "windows of Explorer: $(@($shell.Windows() | ForEach-Object { $_.LocationName }) -join ', ')"
-          }
+          cargo build
+          ./scripts/show-in-folder.ps1
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') }}
