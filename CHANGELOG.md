@@ -17,6 +17,7 @@ The code in brackets is the commit it was built from.
 - **Share** opens the window of Windows for sharing. Until now nothing happened.
 - **Compressing is quicker:** photos, videos and archives are already as small as they get, so they are only stored. "Smallest" still tries with everything. 7-Zip is no longer slowed down by Windows to save power.
 - **Details of a folder** say how many folders and how many files are in it, and the type is always there. **Ctrl with a double click** opens a folder in a new tab, like the middle button.
+- **Mended:** in the first moment after the start, an open menu of a button could suddenly show the entries of the right-click menu.
 
 ## 0.8.6 (fa17f2e): a right-click menu of our own, and in place of Windows Explorer
 

@@ -498,6 +498,10 @@ How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For
   Read in the code of 0.8.6, not measured: thumbnails are made as small as their room before they are kept, so memory follows the area of the window, not the size chosen. Icons of files and programs
   are asked for with at most 256 pixels (`find_icon`), so at 512 and 125 % they are enlarged 2.5 times and look soft. The first look at a folder above 256 can be slow, because Windows has to make the larger thumbnails.
 
+How it was measured (GitHub machine, 28 December 2026): while the slider is pulled from end to end, a picture of the window takes 1.8 ms typically and 5.1 ms at most with 50,000 files, and 2.0 ms and 32 ms (once) with 4,000 photos.
+At 512, all photos on the screen were there within 0.4 s; the window took 41 MB, 16 of them for thumbnails. At 125 %, where that is 640 pixels, 46 and 17 MB. So the upper end can stay at 512. The windows there are small, and thumbnails follow the
+area of the window, so on a large monitor it will be more, up to the limit there has always been. Icons of files and programs were made for 256 pixels at most and look softer above that.
+
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
 - **Where:** the card, the preview of a selected folder and of the open one, and below it the five largest things in it. The bars there stay an option, off by default. The list shows none yet.

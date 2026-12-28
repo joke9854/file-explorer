@@ -1,6 +1,6 @@
 # Part of `try.ps1`: the process that makes thumbnails of photos, with files that are huge, damaged or gone, and when it is ended in its work.
 function Open-On($folder, $size, $atOnce) {
-    "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`npictures $size`n" | Set-Content $settings -NoNewline
+    "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`nspace wide`npictures $size`n" | Set-Content $settings -NoNewline
     # Usually that waits a second, in which many thumbnails are made.
     if ($atOnce) { $script:app = Start-Process $exe "--settings `"$settings`" `"$folder`"" -PassThru; return }
     Start-App "`"$folder`""

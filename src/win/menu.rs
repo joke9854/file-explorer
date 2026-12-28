@@ -71,7 +71,7 @@ pub struct Asked {
     /// The menu of Windows is wanted, or the simple one.
     whole: bool,
     /// The other process shows its menu or runs an entry, so ours is done with.
-    shown: bool,
+    pub shown: bool,
     /// What it was told to run and has not begun yet.
     pick: Option<Pick>,
     /// The process ended before it answered, and this is the second one.

@@ -1509,7 +1509,7 @@ Check ($text -notmatch 'someone|secret') 'without names of files'
 
 # Sharpness, to look at. Then the same at 125%, as on the laptop: SPI_SETLOGICALDPIOVERRIDE is what
 # older settings of Windows used, in steps from the usual scaling. Not every machine has it.
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 Start-App "`"$root/sharp`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
@@ -1826,6 +1826,12 @@ foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | 
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
+# The compact space shows more pictures at once than the wide one of 0.8.6. In turns, to see what that costs.
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`n" | Set-Content "$root/moves-wide.txt"
+foreach ($turn in 1..2) {
+    Bench "bench-moves-wide-$turn" "$root/moves" "--moves --settings `"$root/moves-wide.txt`""
+    Bench "bench-moves-compact-$turn" "$root/moves" "--moves --settings `"$root/moves.txt`""
+}
 # With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.
 $env:FILE_EXPLORER_TEST_SLOW_FIRST = 60
 Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report

@@ -583,6 +583,10 @@ impl App {
 
     /// Something has come for the open menu.
     pub fn renew_menu(&mut self) {
+        // The menus of buttons, and the one for the size, wait for nothing.
+        if self.menus.asked.as_ref().is_none_or(|a| a.shown) {
+            return;
+        }
         let window = self.whole_window();
         // The keys may have chosen something since the mouse moved. Then a mouse that rests must not choose.
         let by_mouse = match self.hover {
