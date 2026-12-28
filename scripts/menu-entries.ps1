@@ -25,13 +25,13 @@ public interface IShellFolder {
 public interface IContextMenu {
     [PreserveSig] int QueryContextMenu(IntPtr m, uint i, uint a, uint z, uint f);
     [PreserveSig] int InvokeCommand(IntPtr i);
-    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out] byte[] n, uint m);
+    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out, MarshalAs(UnmanagedType.LPArray)] byte[] n, uint m);
 }
 [ComImport, Guid("bcfce0a0-ec17-11d0-8d10-00a0c90f2719"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IContextMenu3 {
     [PreserveSig] int QueryContextMenu(IntPtr m, uint i, uint a, uint z, uint f);
     [PreserveSig] int InvokeCommand(IntPtr i);
-    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out] byte[] n, uint m);
+    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out, MarshalAs(UnmanagedType.LPArray)] byte[] n, uint m);
     [PreserveSig] int HandleMenuMsg(uint m, IntPtr w, IntPtr l);
     [PreserveSig] int HandleMenuMsg2(uint m, IntPtr w, IntPtr l, out IntPtr r);
 }
@@ -44,7 +44,6 @@ public static class Look {
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMenuItemInfoW(IntPtr m, uint i, bool by, ref INFO info);
     [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
-    // An entry that is a menu itself has no name: asked for it, the menu of Windows crashes.
     static string Verb(IContextMenu m, uint id) {
         var b = new byte[600]; if (m.GetCommandString((UIntPtr)id, 4, IntPtr.Zero, b, 299) != 0) return "";
         var s = Encoding.Unicode.GetString(b); return s.Substring(0, Math.Max(0, s.IndexOf('\0')));
