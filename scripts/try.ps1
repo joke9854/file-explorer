@@ -666,8 +666,9 @@ if ($usualWall) { [Desktop]::Set($usualWall) }
 $env:FILE_EXPLORER_LOOK = 'dark'
 
 # Favourites, pinned with the key, with the star and from the menu, and shown on the Home page.
+# The star is clicked where it is with much space between the items.
 function Favourites { @((Get-Content $settings) -match '^favourite ') }
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 Start-App "`"$names`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Send 'quart'
@@ -792,7 +793,7 @@ function Found($words) { "$([char]0x201C)$words$([char]0x201D) in $($script:in)"
 function Find($words) { Send '^f'; Send $words }
 function FindBelow($words) { Find $words; Send '{ENTER}'; Expect (Found $words) "search for $words"; Start-Sleep -Milliseconds 600 }
 $in = 'search'
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 Start-App "`"$tree`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
@@ -1067,7 +1068,7 @@ function Follows($what) {
     Check ($b[0] -le $x -and $b[2] -ge $x -and $b[1] -le $y -and $b[3] -ge $y -and $b[2] - $b[0] -lt 135 -and $b[3] - $b[1] -lt 135) "$what`: the highlight is at $b and the mouse at $x $y"
 }
 function Wheel($by) { [Native.Mouse]::mouse_event(0x800, 0, 0, $by, [UIntPtr]::Zero) }
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 Start-App "`"$root/big`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Point 500 380
@@ -1096,7 +1097,7 @@ Stop-App 'after scrolling'
 
 # The processes that the program started for one purpose.
 function Others($which) { Get-CimInstance Win32_Process -Filter "Name='comet.exe' AND ParentProcessId=$($app.Id)" | Where-Object CommandLine -Match $which }
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 $photosBefore = Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 Start-App "`"$photos`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
@@ -1690,7 +1691,7 @@ Check (Select-String -Path $settings -Pattern '^space compact$') 'the space is w
 
 # The length of a video on its thumbnail, and what the details tell about videos and pictures.
 $wrong = [Collections.Generic.List[string]]::new()
-Remove-Item $settings
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
 Start-App "`"$pane`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 [Native.Mouse]::SetCursorPos(640, 680) | Out-Null
