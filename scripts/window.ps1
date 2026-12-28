@@ -125,7 +125,17 @@ function Stuck {
 function Close { [Native.Mouse]::PostMessageW((Window), 0x10, 0, 0) | Out-Null }
 function Stop-App($what) {
     Close
-    if (-not $app.WaitForExit(5000)) { Shot 'stuck'; Stuck | Out-Host; $app.Kill(); throw "It did not close: $what" }
+    # Twice the program had ended itself after counting in C:\Windows, its window was gone, and Windows still waited for a disk access
+    # of its last thread. Nobody sees that, but how long it takes is told. As long as there is a window, it counts as before.
+    if (-not $app.WaitForExit(5000)) {
+        $gone = -not [Native.Mouse]::IsWindowVisible($windows[$app.Id])
+        $threads = @(try { $app.Refresh(); $app.Threads } catch { }).Count
+        $since = [Diagnostics.Stopwatch]::StartNew()
+        if ($gone -and $threads -le 1 -and $app.WaitForExit(60000)) {
+            "::warning::After its window was closed, the process took $([int](5 + $since.Elapsed.TotalSeconds)) seconds to end: $what"
+        }
+    }
+    if (-not $app.HasExited) { Shot 'stuck'; Stuck | Out-Host; $app.Kill(); throw "It did not close: $what" }
     if ($app.ExitCode -ne 0) {
         # Windows writes down where it crashed.
         Start-Sleep 3
