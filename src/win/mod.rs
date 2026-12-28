@@ -23,6 +23,7 @@ mod menu;
 mod moving;
 mod pane;
 mod photos;
+mod popup;
 mod preview;
 mod progress;
 mod recent;
@@ -322,6 +323,8 @@ struct App {
     focused: bool,
     show_hidden: bool,
     choices: Choices,
+    /// The page that the window for the settings opens with.
+    first_page: Option<file_explorer::settings::Page>,
     /// What folders have of their own instead.
     owns: Owns,
     asking: asking::Asking,
@@ -661,6 +664,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             focused: true,
             show_hidden: session.show_hidden,
             choices: session.choices,
+            first_page: None,
             owns: session.owns,
             asking: Default::default(),
             moving: Default::default(),
@@ -1113,6 +1117,7 @@ impl App {
                 }
             }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
+            WM_TIMER if wp.0 == popup::TIMER_BESIDE => self.menu_rests(),
             WM_TIMER if wp.0 == ahead::TIMER_REST => self.mouse_rests(),
             WM_TIMER if wp.0 == TIMER_INSIDES => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_INSIDES) };
@@ -1145,7 +1150,7 @@ impl App {
                 if self.pressed.is_some_and(|h| self.click_for(h).is_some())
                     || matches!(
                         self.pressed,
-                        Some(Hit::Entry(_) | Hit::NoticeButton(_) | Hit::Answer(_))
+                        Some(Hit::Entry(..) | Hit::NoticeButton(_) | Hit::Answer(_))
                     )
                 {
                     self.pressed = None;
@@ -1169,7 +1174,7 @@ impl App {
                 let gone = matches!(
                     self.last_down,
                     Some(
-                        Hit::Entry(_)
+                        Hit::Entry(..)
                             | Hit::NoticeButton(_)
                             | Hit::Answer(_)
                             | Hit::Pane(_, On::StateButton)
@@ -1185,7 +1190,7 @@ impl App {
                     // Twice in a row, a button for files counts once: nothing may be deleted or pasted twice.
                     Some(
                         Hit::Tool(_)
-                        | Hit::Entry(_)
+                        | Hit::Entry(..)
                         | Hit::NoticeButton(_)
                         | Hit::Answer(_)
                         | Hit::Question,
@@ -2351,6 +2356,7 @@ impl App {
         if self.hover != hit {
             self.hide_tip();
             self.hover = hit;
+            self.menu_hovered();
             self.hover_changed();
             self.redraw();
         }
@@ -2461,7 +2467,7 @@ impl App {
         if matches!(
             hit,
             Some(
-                Hit::Entry(_)
+                Hit::Entry(..)
                     | Hit::Menu
                     | Hit::Notice
                     | Hit::NoticeButton(_)
@@ -2469,7 +2475,8 @@ impl App {
                     | Hit::Answer(_)
             )
         ) {
-            self.pressed = hit;
+            self.pressed = hit.filter(|h| !matches!(h, Hit::Entry(..)) || self.entry_holds());
+            self.pressed_for = hit.and_then(|h| self.click_for(h));
             self.redraw();
             return;
         }
@@ -2874,7 +2881,6 @@ impl App {
 
     fn wheel(&mut self, delta: i16, screen: POINT) {
         self.hide_tip();
-        self.close_menu();
         let mut lines = 3u32;
         unsafe {
             let _ = SystemParametersInfoW(
@@ -2906,6 +2912,10 @@ impl App {
         let mut p = screen;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
+        if self.menu_wheel(x, y, distance as f32) {
+            return;
+        }
+        self.close_menu();
         if self.frame().sidebar().contains(x, y) {
             self.scroll_sidebar(distance as f32);
             self.hover = self.hit(x, y);
@@ -3124,6 +3134,10 @@ impl App {
             VK_N => self.new_folder(),
             VK_C if self.copy_preview() => {}
             VK_INSERT if ctrl => self.copy_selected(false),
+            VK_C if shift && ctrl => {
+                let paths = self.chosen().into_iter().map(|i| i.path);
+                self.copy_paths(paths.collect());
+            }
             VK_C => self.copy_selected(false),
             VK_X => self.copy_selected(true),
             VK_V | VK_INSERT => self.paste(),

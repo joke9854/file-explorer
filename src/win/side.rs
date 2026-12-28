@@ -5,12 +5,12 @@ use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 use super::App;
-use super::controls::Fresh;
+use super::files::Item;
 use super::render::{Hit, SideMoves};
 use super::works::Kept;
-use file_explorer::bar::{Act, Menu, Row};
+use file_explorer::bar::{Act, Row};
 use file_explorer::frame::SIDE_LEAST;
-use file_explorer::grid::Rect;
+use file_explorer::listing;
 use file_explorer::moves::ease;
 use file_explorer::sidebar::{Mark, Part, Section, Sidebar, Spot};
 use file_explorer::words::controls as words;
@@ -286,7 +286,7 @@ impl App {
     /// The right button went up again.
     pub fn side_menu_at(&mut self, x: f32, y: f32) {
         if self.frame().sidebar().contains(x, y) {
-            self.side_menu(self.side_part(x, y), x, y);
+            self.side_menu(self.side_part(x, y), x, y, false);
         }
     }
 
@@ -300,17 +300,17 @@ impl App {
             _ => None,
         };
         if let Some(r) = self.place_of_hit(hit) {
-            self.side_menu(part, r.x + r.w.min(40.0), r.y + r.h.min(40.0));
-            if let Some(menu) = &mut self.controls.menu {
-                menu.step(false);
-            }
+            self.side_menu(part, r.x + r.w.min(40.0), r.y + r.h.min(40.0), true);
         }
         true
     }
 
-    fn side_menu(&mut self, part: Option<Part>, x: f32, y: f32) {
-        self.hide_tip();
-        let mut rows = Vec::new();
+    fn side_menu(&mut self, part: Option<Part>, x: f32, y: f32, by_key: bool) {
+        let mut rows = match part {
+            Some(Part::Entry(spot)) => self.spot_rows(spot),
+            Some(Part::Section(Section::Drives)) => self.spot_rows(Spot::Drives),
+            _ => Vec::new(),
+        };
         let mut steps =
             |part: Part, up: &'static str, down: &'static str, keys: [&'static str; 2]| {
                 for (text, up, key) in [(up, true, keys[0]), (down, false, keys[1])] {
@@ -333,18 +333,29 @@ impl App {
         rows.push(width.only_if(self.side.width.is_some()));
         let order = Row::new(Act::SideOrder, words::RESET_ORDER.now(), "");
         rows.push(order.only_if(self.sidebar.arranged()));
-        let Some(r) = &self.renderer else { return };
-        let (text, key) = r.menu_widths(&rows);
-        let frame = self.frame();
-        let window = Rect {
-            w: frame.width,
-            h: frame.height,
-            ..Rect::default()
-        };
         self.side.was = self.side_marks();
-        self.controls.menu = Some(Menu::at(x, y, rows, text, key, window));
-        self.appears(Fresh::Menu);
-        self.redraw();
+        self.open_menu_at(x, y, rows, by_key);
+    }
+
+    /// The rows for the place that something in the sidebar leads to.
+    fn spot_rows(&mut self, spot: Spot) -> Vec<Row> {
+        let favourite = match spot {
+            Spot::Favourite(i) => self.sidebar.favourites.get(i),
+            _ => None,
+        };
+        let item = favourite.map(|f| Item {
+            path: listing::os_string(&f.path).into(),
+            folder: f.folder,
+        });
+        let file = item.as_ref().is_some_and(|i| !i.folder);
+        let place = self.place_of(Hit::Side(spot)).filter(|_| !file);
+        let pinned = item.is_some();
+        let mut rows = self.place_only(place, item);
+        if pinned {
+            rows.push(Row::new(Act::Pin, words::UNPIN.now(), ""));
+        }
+        rows.push(Row::Line);
+        rows
     }
 
     // Drawing ---------------------------------------------------------------

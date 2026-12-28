@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
-use windows::Win32::System::Com::IBindCtx;
+use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
 use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::LibraryLoader::*;
@@ -28,16 +28,17 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{
-    BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, Result, implement, s, w,
+    BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, PWSTR, Result, implement, s, w,
 };
 
 use super::super::dropping::{ids_of, items_of};
 use super::super::system::terminated;
-use super::super::{helper, store};
+use super::super::{helper, icons, store};
 use super::store_apps::{self, Added};
 use file_explorer::listing::os_string;
 use file_explorer::menu::Own;
-use file_explorer::messages::{MenuAsk, MenuTell, Message};
+use file_explorer::messages::{MenuAsk, MenuTell, Message, Pick, Pixels};
+use file_explorer::programs::{self, Known, LARGEST, NEW, OPEN_WITH, Offer, plain};
 
 /// The first word on the command line of this process.
 pub const MAKER: &str = "--menu-helper";
@@ -48,6 +49,10 @@ const LAST: u32 = 0x7FFF;
 const ADDED: u32 = LAST + 1;
 /// Our own entry, which Windows leaves out of the menu for an empty place: there its window adds it.
 const PASTE: u32 = 0xF000;
+/// The numbers of its menus.
+const MENUS: u32 = 0x2_0000;
+/// No menu is that long.
+const MOST: i32 = 200;
 
 /// The window has asked for something.
 const ASKED: u32 = WM_APP + 1;
@@ -92,6 +97,19 @@ struct Menu {
     folder: bool,
     /// Where what an entry starts begins.
     place: Vec<u16>,
+    /// How the shell calls the items.
+    ids: Vec<Vec<u8>>,
+    /// The extension of the only file, with its dot.
+    end: Option<Vec<u16>>,
+    size: u32,
+    /// The menus in it that were told of. Their places here are part of their numbers.
+    menus: Vec<HMENU>,
+    /// Those that have been asked to fill themselves.
+    filled: Vec<isize>,
+    /// The one for new files.
+    new: Option<HMENU>,
+    /// The programs for the file.
+    with: Vec<IAssocHandler>,
 }
 
 impl Drop for Menu {
@@ -309,9 +327,40 @@ fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
             let paths = paths.iter().map(|p| os_string(p).into()).collect();
             *menu = make(owner, ticket, paths, inside, more, POINT { x, y });
             out.tell(match menu {
-                Some(_) => MenuTell::Made(ticket),
+                Some(menu) => {
+                    if inside {
+                        menu.find_new(owner);
+                    }
+                    let (known, offers) = menu.list(menu.popup);
+                    MenuTell::Made(ticket, known, offers)
+                }
                 None => MenuTell::Failed(ticket),
             });
+        }
+        MenuAsk::Inner { ticket, menu: of } => {
+            let menu = menu.as_mut().filter(|m| m.ticket == ticket);
+            let offers = menu.map(|m| m.inner(owner, of));
+            out.tell(MenuTell::Inner(ticket, of, offers.unwrap_or_default()));
+        }
+        MenuAsk::Run {
+            ticket,
+            entry,
+            x,
+            y,
+            shift,
+            control,
+        } => {
+            let menu = menu.take_if(|m| m.ticket == ticket);
+            let number = menu.as_ref().and_then(|menu| match entry {
+                Pick::Number(number) => Some(number),
+                Pick::Known(known) => menu.number_of(known),
+            });
+            let (Some(menu), Some(number)) = (menu, number) else {
+                return out.tell(MenuTell::Failed(ticket));
+            };
+            let at = POINT { x, y };
+            let _back = in_front(owner, at);
+            run_entry(owner, &menu, number, at, (shift, control), out);
         }
         MenuAsk::Show { ticket, x, y } => {
             if let Some(menu) = menu.take_if(|m| m.ticket == ticket) {
@@ -360,6 +409,14 @@ fn make(
     };
     let place = terminated(place.unwrap_or(first).as_os_str());
     let ids = ids_of(&paths).ok()?;
+    let end = first
+        .extension()
+        .filter(|_| !inside && !folder && paths.len() == 1);
+    let end = end.map(|end| {
+        let mut dot = std::ffi::OsString::from(".");
+        dot.push(end);
+        terminated(&dot)
+    });
     unsafe {
         let size = 16 * scaling(at) / 96;
         // Both at once, since each waits for programs to start.
@@ -386,6 +443,13 @@ fn make(
             added: Added::default(),
             folder,
             place,
+            ids,
+            end,
+            size,
+            menus: Vec::new(),
+            filled: Vec::new(),
+            new: None,
+            with: Vec::new(),
         };
         let mut how = CMF_NORMAL | CMF_CANRENAME;
         if !inside {
@@ -423,16 +487,22 @@ fn make(
     }
 }
 
-fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
-    let ticket = menu.ticket;
-    let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) < 0 };
+/// Windows of entries open near this window, which has the size of the screen it is on, and need it in front.
+fn in_front(owner: HWND, at: POINT) -> Back {
     unsafe {
-        // Windows of entries open near it, and it has the size of this screen.
         let how = SWP_NOACTIVATE | SWP_SHOWWINDOW;
         let _ = SetWindowPos(owner, Some(HWND_TOP), at.x, at.y, 0, 0, how);
-        // Otherwise the menu gets no keys, and a click elsewhere does not close it.
         let before = GetForegroundWindow();
         let _ = SetForegroundWindow(owner);
+        Back { owner, before }
+    }
+}
+
+fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
+    let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) < 0 };
+    // Otherwise the menu gets no keys, and a click elsewhere does not close it.
+    let _back = in_front(owner, at);
+    let chosen = unsafe {
         forget_released_keys();
         FILLER.set(Some(menu.from.clone()));
         UP.set(true);
@@ -442,55 +512,300 @@ fn show(owner: HWND, menu: Menu, at: POINT, out: &Out) {
         FILLER.set(None);
         // Without this the next menu would close at once, as Microsoft says about `TrackPopupMenu`.
         let _ = PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0));
-        let _back = Back { owner, before };
-        let (shift, control) = (held(VK_SHIFT), held(VK_CONTROL));
-        let done = out.clone();
-        let done = move || {
-            BUSY.fetch_sub(1, Ordering::Relaxed);
-            done.tell(MenuTell::Closed(ticket));
-        };
-        if chosen == PASTE {
-            out.tell(MenuTell::Own(ticket, Own::Paste, shift));
-        } else if chosen >= ADDED {
-            BUSY.fetch_add(1, Ordering::Relaxed);
-            out.tell(MenuTell::Runs(ticket));
-            let again = done.clone();
-            if !menu.added.run((chosen - ADDED) as usize, done) {
-                again();
+        chosen
+    };
+    let keys = (held(VK_SHIFT), held(VK_CONTROL));
+    run_entry(owner, &menu, chosen, at, keys, out);
+}
+
+/// Does what was chosen, in the menu of Windows or in ours, or tells the window that it has to.
+fn run_entry(
+    owner: HWND,
+    menu: &Menu,
+    chosen: u32,
+    at: POINT,
+    (shift, control): (bool, bool),
+    out: &Out,
+) {
+    let ticket = menu.ticket;
+    let done = out.clone();
+    let done = move || {
+        BUSY.fetch_sub(1, Ordering::Relaxed);
+        done.tell(MenuTell::Closed(ticket));
+    };
+    if chosen == PASTE {
+        out.tell(MenuTell::Own(ticket, Own::Paste, shift));
+    } else if chosen > OPEN_WITH {
+        BUSY.fetch_add(1, Ordering::Relaxed);
+        out.tell(MenuTell::Runs(ticket));
+        // Starts the program with the file, as a double click does with the usual one.
+        if let Some(with) = menu.with.get((chosen - OPEN_WITH - 1) as usize)
+            && let Ok(items) = items_of(&menu.ids)
+        {
+            let what = unsafe { items.BindToHandler(None::<&IBindCtx>, &BHID_DataObject) };
+            if let Ok(what) = what {
+                let what: IDataObject = what;
+                let _ = unsafe { with.Invoke(&what) };
             }
-        } else if chosen >= FIRST {
-            let offset = (chosen - FIRST) as usize;
-            // This decides who does it, so it comes before anything is run.
-            if let Some(own) = Own::of(&verb(&menu.from, offset), menu.folder) {
-                return out.tell(MenuTell::Own(ticket, own, shift));
-            }
-            BUSY.fetch_add(1, Ordering::Relaxed);
-            out.tell(MenuTell::Runs(ticket));
-            let mut mask = SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE;
-            if shift {
-                mask |= CMIC_MASK_SHIFT_DOWN;
-            }
-            if control {
-                mask |= CMIC_MASK_CONTROL_DOWN;
-            }
-            let info = CMINVOKECOMMANDINFOEX {
-                cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
-                fMask: mask,
-                hwnd: owner,
-                // A small number in the place of a name.
-                lpVerb: PCSTR(offset as *const u8),
-                lpVerbW: PCWSTR(offset as *const u16),
-                lpDirectoryW: PCWSTR(menu.place.as_ptr()),
-                nShow: SW_SHOWNORMAL.0,
-                ptInvoke: at,
-                ..Default::default()
-            };
-            // The person chose this entry, and it is none of ours.
-            let _ = menu.from.InvokeCommand((&raw const info).cast());
-            done();
-        } else {
-            out.tell(MenuTell::Closed(ticket));
         }
+        done();
+    } else if chosen >= ADDED {
+        BUSY.fetch_add(1, Ordering::Relaxed);
+        out.tell(MenuTell::Runs(ticket));
+        let again = done.clone();
+        if !menu.added.run((chosen - ADDED) as usize, done) {
+            again();
+        }
+    } else if chosen >= FIRST {
+        let offset = (chosen - FIRST) as usize;
+        // This decides who does it, so it comes before anything is run.
+        if let Some(own) = Own::of(&verb(&menu.from, offset), menu.folder) {
+            return out.tell(MenuTell::Own(ticket, own, shift));
+        }
+        BUSY.fetch_add(1, Ordering::Relaxed);
+        out.tell(MenuTell::Runs(ticket));
+        let mut mask = SEE_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+        if shift {
+            mask |= CMIC_MASK_SHIFT_DOWN;
+        }
+        if control {
+            mask |= CMIC_MASK_CONTROL_DOWN;
+        }
+        let info = CMINVOKECOMMANDINFOEX {
+            cbSize: size_of::<CMINVOKECOMMANDINFOEX>() as u32,
+            fMask: mask,
+            hwnd: owner,
+            // A small number in the place of a name.
+            lpVerb: PCSTR(offset as *const u8),
+            lpVerbW: PCWSTR(offset as *const u16),
+            lpDirectoryW: PCWSTR(menu.place.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ptInvoke: at,
+            ..Default::default()
+        };
+        // The person chose this entry, and it is none of ours.
+        unsafe {
+            let _ = menu.from.InvokeCommand((&raw const info).cast());
+        }
+        done();
+    } else {
+        out.tell(MenuTell::Closed(ticket));
+    }
+}
+
+/// What a menu says about one of its entries.
+struct Line {
+    number: u32,
+    inner: Option<HMENU>,
+    title: String,
+    picture: Option<Pixels>,
+    grey: bool,
+    ticked: bool,
+}
+
+fn line(menu: HMENU, i: i32) -> Option<Line> {
+    let mut info = MENUITEMINFOW {
+        cbSize: size_of::<MENUITEMINFOW>() as u32,
+        fMask: MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU | MIIM_STATE | MIIM_BITMAP,
+        ..Default::default()
+    };
+    let mut text = [0u16; 512];
+    let length = unsafe {
+        GetMenuItemInfoW(menu, i as u32, true, &mut info).ok()?;
+        GetMenuStringW(menu, i as u32, Some(&mut text), MF_BYPOSITION)
+    };
+    let is_line = info.fType.0 & MFT_SEPARATOR.0 != 0;
+    let title = String::from_utf16_lossy(&text[..length.max(0) as usize]);
+    let title = if is_line {
+        String::new()
+    } else {
+        plain(&title)
+    };
+    // One that is drawn by its program has no title. It is still in the menu of Windows.
+    if title.is_empty() && !is_line {
+        return None;
+    }
+    // Small numbers stand for something else than a picture, as does -1.
+    let picture = info.hbmpItem;
+    let real = picture.0 as isize > 16;
+    let found = real.then(|| icons::pixels(picture, LARGEST as i32).ok());
+    Some(Line {
+        number: info.wID,
+        inner: (!info.hSubMenu.is_invalid()).then_some(info.hSubMenu),
+        title,
+        picture: found.flatten().map(|p| Pixels {
+            width: p.width,
+            height: p.height,
+            bytes: p.pixels,
+        }),
+        grey: info.fState.0 & MFS_GRAYED.0 != 0,
+        ticked: info.fState.0 & MFS_CHECKED.0 != 0,
+    })
+}
+
+fn lines(menu: HMENU) -> Vec<Line> {
+    let count = unsafe { GetMenuItemCount(Some(menu)) };
+    (0..count.min(MOST)).filter_map(|i| line(menu, i)).collect()
+}
+
+impl Menu {
+    fn verb(&self, number: u32) -> String {
+        match number {
+            FIRST..=LAST => verb(&self.from, (number - FIRST) as usize),
+            _ => String::new(),
+        }
+    }
+
+    /// Lets a menu in it fill itself, as when it is opened.
+    fn fill(&mut self, owner: HWND, inner: HMENU) {
+        let handle = inner.0 as isize;
+        if self.filled.contains(&handle) || OTHERS.with_borrow(|o| o.contains(&handle)) {
+            return;
+        }
+        self.filled.push(handle);
+        FILLER.set(Some(self.from.clone()));
+        let _ = unsafe {
+            SendMessageW(
+                owner,
+                WM_INITMENUPOPUP,
+                Some(WPARAM(handle as usize)),
+                Some(LPARAM(0)),
+            )
+        };
+        FILLER.set(None);
+    }
+
+    /// Finds the menu for new files. Only what is in it tells.
+    fn find_new(&mut self, owner: HWND) {
+        for inner in lines(self.popup).into_iter().filter_map(|l| l.inner) {
+            if !self.first_verb(inner).is_empty() {
+                continue;
+            }
+            self.fill(owner, inner);
+            let is_new = |l: &Line| Own::of(&self.verb(l.number), false) == Some(Own::NewFolder);
+            if lines(inner).iter().any(is_new) {
+                self.new = Some(inner);
+                return;
+            }
+        }
+    }
+
+    fn first_verb(&self, inner: HMENU) -> String {
+        let all = lines(inner).into_iter();
+        let mut verbs = all.map(|l| self.verb(l.number));
+        verbs.find(|v| !v.is_empty()).unwrap_or_default()
+    }
+
+    /// What is in a menu, without what the window has itself, and which of the known entries were there.
+    fn list(&mut self, of: HMENU) -> (Vec<Known>, Vec<Offer>) {
+        let mut known = Vec::new();
+        let mut offers = Vec::new();
+        for line in lines(of) {
+            if line.title.is_empty() {
+                offers.push(Offer::default());
+                continue;
+            }
+            let (number, verb) = match line.inner {
+                Some(inner) if self.new == Some(inner) => {
+                    continue;
+                }
+                Some(inner) => {
+                    let at = self.menus.iter().position(|m| *m == inner);
+                    let at = at.unwrap_or_else(|| {
+                        self.menus.push(inner);
+                        self.menus.len() - 1
+                    });
+                    (MENUS + at as u32, self.first_verb(inner))
+                }
+                None => (line.number, self.verb(line.number)),
+            };
+            if line.inner.is_none() {
+                // "Open" is ours for files too: it is what Enter does.
+                if Own::of(&verb, true).is_some() || number == PASTE || programs::copies_path(&verb)
+                {
+                    continue;
+                }
+                if let Some(one) = Known::of(&verb) {
+                    if !line.grey {
+                        known.push(one);
+                    }
+                    continue;
+                }
+            }
+            offers.push(Offer {
+                number,
+                title: line.title,
+                verb,
+                picture: line.picture,
+                grey: line.grey,
+                ticked: line.ticked,
+                menu: line.inner.is_some(),
+            });
+        }
+        (known, offers)
+    }
+
+    fn inner(&mut self, owner: HWND, of: u32) -> Vec<Offer> {
+        let menu = match of {
+            OPEN_WITH => return self.programs(),
+            NEW => self.new,
+            _ => {
+                let at = of.checked_sub(MENUS);
+                at.and_then(|at| self.menus.get(at as usize).copied())
+            }
+        };
+        let Some(menu) = menu else {
+            return Vec::new();
+        };
+        self.fill(owner, menu);
+        self.list(menu).1
+    }
+
+    /// The programs that Windows has for this kind of file.
+    fn programs(&mut self) -> Vec<Offer> {
+        self.with.clear();
+        let mut offers = Vec::new();
+        let Some(end) = &self.end else {
+            return offers;
+        };
+        let own = |t: Result<PWSTR>| unsafe {
+            let t = t.ok().filter(|t| !t.is_null())?;
+            let text = String::from_utf16_lossy(t.as_wide());
+            CoTaskMemFree(Some(t.0 as *const _));
+            Some(text)
+        };
+        unsafe {
+            let end = PCWSTR(end.as_ptr());
+            let Ok(all) = SHAssocEnumHandlers(end, ASSOC_FILTER_RECOMMENDED) else {
+                return offers;
+            };
+            for _ in 0..MOST {
+                let mut one = [None];
+                let _ = all.Next(&mut one, None);
+                let [Some(one)] = one else { break };
+                let Some(title) = own(one.GetUIName()).filter(|t| !t.is_empty()) else {
+                    continue;
+                };
+                let (mut place, mut index) = (PWSTR::null(), 0);
+                let found = one.GetIconLocation(&mut place, &mut index);
+                let place = found.is_ok().then(|| own(Ok(place))).flatten();
+                let picture = place.and_then(|p| store_apps::picture_at(&p, index, self.size));
+                self.with.push(one);
+                offers.push(Offer {
+                    number: OPEN_WITH + self.with.len() as u32,
+                    title,
+                    picture,
+                    ..Offer::default()
+                });
+            }
+        }
+        offers
+    }
+
+    fn number_of(&self, known: Known) -> Option<u32> {
+        let all = lines(self.popup).into_iter().filter(|l| l.inner.is_none());
+        let mut numbers = all.map(|l| l.number);
+        numbers.find(|n| Known::of(&self.verb(*n)) == Some(known))
     }
 }
 

@@ -23,6 +23,7 @@ use file_explorer::choices::{ACCENTS, Accent, GROUPS, Icons, LINES, Speaks, TEXT
 use file_explorer::folders::Looks;
 use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
+use file_explorer::programs;
 use file_explorer::session;
 use file_explorer::settings::{
     Ask, Control, Hit, Key, Page, Row, SIZE, Samples, What, Window as Places,
@@ -182,6 +183,19 @@ extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
 
 impl App {
     /// The window for the settings is made when the app is no longer in use.
+    /// The same with the page about programs in the right-click menu.
+    pub fn open_programs(&mut self) {
+        self.first_page = None;
+        match &mut self.settings {
+            Some(s) => {
+                s.places.go(Page::Menu);
+                s.redraw();
+            }
+            None => self.first_page = Some(Page::Menu),
+        }
+        self.open_settings();
+    }
+
     pub fn open_settings(&mut self) {
         self.hide_tip();
         let _ = unsafe { PostMessageW(Some(self.hwnd), SETTINGS, WPARAM(0), LPARAM(0)) };
@@ -195,10 +209,12 @@ impl App {
             return Err(Error::empty());
         };
         let renderer = main.beside(hwnd, size_of_client(hwnd), dpi, theme)?;
+        let mut places = Places::default();
+        places.go(self.first_page.take().unwrap_or_default());
         self.settings = Some(Settings {
             hwnd,
             renderer,
-            places: Places::default(),
+            places,
             hover: None,
             pressed: None,
             keys: false,
@@ -576,6 +592,32 @@ impl App {
                     Control::Switch(c.recent),
                 ),
             ],
+            Page::Menu => {
+                let direct = c.programs.iter().filter(|p| p.direct).count();
+                let most = c.programs.len().min(MOST_DIRECT);
+                let mut rows = vec![row(
+                    What::Directly,
+                    DIRECTLY,
+                    Some(DIRECTLY_WHY),
+                    Control::Parts {
+                        words: (0..=most).map(|n| n.to_string()).collect(),
+                        on: direct.min(most),
+                        wide: false,
+                    },
+                )];
+                let last = c.programs.len().saturating_sub(1);
+                rows.extend(c.programs.iter().enumerate().map(|(i, p)| Row {
+                    what: What::Program(i),
+                    title: p.title.clone(),
+                    text: String::new(),
+                    control: Control::Ordered {
+                        on: p.direct,
+                        up: i > 0,
+                        down: i < last,
+                    },
+                }));
+                rows
+            }
             Page::Mouse => vec![
                 row(
                     What::Wheel,
@@ -624,6 +666,23 @@ impl App {
                 self.choose(|c| c.recent = !c.recent);
                 self.ask_recent();
             }
+            What::Directly => self.choose(|c| programs::show_directly(&mut c.programs, n)),
+            What::Program(i) => {
+                let to = match n {
+                    0 => i.checked_sub(1),
+                    1 => Some(i + 1).filter(|&to| to < self.choices.programs.len()),
+                    _ => None,
+                };
+                self.choose(|c| match (to, c.programs.get_mut(i)) {
+                    (Some(to), _) => c.programs.swap(i, to),
+                    (None, Some(p)) if n == 2 => p.direct = !p.direct,
+                    _ => {}
+                });
+                // The keys stay with what they moved.
+                if let (Some(to), Some(s)) = (to, &mut self.settings) {
+                    s.places.moved(i, to);
+                }
+            }
             What::Wheel => self.choose(|c| c.wheel = WHEELS[n].0),
             What::Preview => self.toggle_preview(),
         }
@@ -652,12 +711,15 @@ fn place<T: PartialEq>(all: &[T], one: T) -> usize {
 fn intro(page: Page) -> &'static str {
     match page {
         Page::Order => ORDER_INTRO.now(),
+        Page::Menu => MENU_INTRO.now(),
         _ => "",
     }
 }
 
 /// Of the pages, in their order.
-const NAMES: [Text; 5] = [LOOK, FILES, ORDER, START, MOUSE];
+const NAMES: [Text; 6] = [LOOK, FILES, ORDER, START, MENU, MOUSE];
+/// So many programs shown directly can be chosen as a number.
+const MOST_DIRECT: usize = 6;
 const LANGUAGES: [(Speaks, Text); 3] = [
     (Speaks::Windows, common::AS_WINDOWS),
     // Each in its own language, so that everyone finds their own.

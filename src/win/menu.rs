@@ -1,7 +1,9 @@
 //! The right-click menu, as the window sees it. Another process makes and shows it (`menu/maker.rs`), because
 //! entries of other programs run in it. The entries that we do ourselves come back here and take the same way
-//! as the keys, with the same checks, questions and undo. If the other process fails or takes long, there is a
-//! simple menu of our own.
+//! as the keys, with the same checks, questions and undo.
+//!
+//! What the person sees is a menu of ours (`popup.rs`), which opens at once. The other process sends what programs have for it,
+//! and can still show the menu of Windows. If that takes long, there is a simple one.
 
 pub mod maker;
 mod store_apps;
@@ -17,7 +19,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
@@ -28,7 +30,9 @@ use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location, wide};
 use file_explorer::menu::Own;
-use file_explorer::messages::{MenuAsk, MenuTell, Message};
+use file_explorer::messages::{MenuAsk, MenuTell, Message, Pick};
+use file_explorer::popup::Act;
+use file_explorer::programs::{self, Known, Offer};
 use file_explorer::words;
 
 /// The simple menu comes after this time, in milliseconds.
@@ -49,25 +53,88 @@ struct Link {
 }
 
 /// What a menu is about. That is fixed when it is asked for.
-struct Asked {
-    ticket: u64,
-    items: Vec<Item>,
+pub struct Asked {
+    pub ticket: u64,
+    pub items: Vec<Item>,
     /// The folder, when it is for the empty place in it.
-    inside: Option<PathBuf>,
+    pub inside: Option<PathBuf>,
+    /// The place, when it is for one in the sidebar or the path. No program is asked then.
+    only: Option<Location>,
     /// Where the pane was, and which one.
-    here: Location,
+    pub here: Location,
+    /// The items are results of a search or in folders further down.
+    pub below: bool,
     pane: u64,
     at: POINT,
     more: bool,
+    /// The menu of Windows is wanted, or the simple one.
+    whole: bool,
+    /// The other process shows its menu or runs an entry, so ours is done with.
     shown: bool,
+    /// What it was told to run and has not begun yet.
+    pick: Option<Pick>,
     /// The process ended before it answered, and this is the second one.
     again: bool,
+    /// The list has come, with what of it has a row of its own.
+    pub made: bool,
+    pub known: Vec<Known>,
+    pub offers: Vec<Offer>,
+    /// What is in the menus of it that were opened. One that is asked for and has not come is in `asks`.
+    pub inner: Vec<(u32, Vec<Offer>)>,
+    asks: Vec<u32>,
+}
+
+impl Asked {
+    /// For a place that is not among the files.
+    pub fn about(place: Option<Location>, item: Option<Item>) -> Asked {
+        Asked {
+            ticket: 0,
+            items: item.into_iter().collect(),
+            inside: None,
+            only: place,
+            here: Location::Home,
+            below: false,
+            pane: 0,
+            at: POINT::default(),
+            more: false,
+            whole: false,
+            shown: false,
+            pick: None,
+            again: false,
+            made: false,
+            known: Vec::new(),
+            offers: Vec::new(),
+            inner: Vec::new(),
+            asks: Vec::new(),
+        }
+    }
+
+    /// The folder it is about, to show it somewhere.
+    pub fn place(&self) -> Option<Location> {
+        let folder = |i: &Item| Location::Folder(i.path.clone());
+        let item = self.items.first().filter(|i| i.folder).map(folder);
+        self.only.clone().or(item)
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        if let (true, Some(Location::Folder(path))) = (self.items.is_empty(), &self.only) {
+            return vec![path.clone()];
+        }
+        let items = self.items.iter().map(|i| &i.path);
+        items.chain(&self.inside).cloned().collect()
+    }
+
+    /// The name of the first file, which some programs put into their entries.
+    pub fn file(&self) -> String {
+        let name = self.items.first().and_then(|i| i.path.file_name());
+        name.unwrap_or_default().to_string_lossy().into_owned()
+    }
 }
 
 #[derive(Default)]
 pub struct Menus {
     link: Option<Link>,
-    asked: Option<Asked>,
+    pub asked: Option<Asked>,
     /// What the right button went down on.
     pressed: Option<Hit>,
 }
@@ -128,8 +195,8 @@ fn run(id: u64, post: &Post, place: &Mutex<Option<Child>>, asks: Receiver<MenuAs
         news.send(News::MenuEnded(id));
     });
     while let Ok(ask) = asks.recv() {
-        if matches!(ask, MenuAsk::Show { .. }) {
-            // The menu needs the keyboard, and only the program in front can hand it over.
+        if matches!(ask, MenuAsk::Show { .. } | MenuAsk::Run { .. }) {
+            // The menu, or what an entry opens, needs the keyboard, and only the program in front can hand it over.
             let _ = unsafe { AllowSetForegroundWindow(process) };
         }
         if ask.send(&mut to).is_err() {
@@ -149,10 +216,18 @@ impl App {
         if self.mouse_is_down() || self.over_renaming(x, y) {
             return;
         }
+        // Beside an open menu this closes it, and may open the next one.
+        if matches!(self.hit_above(x, y), Some(Hit::Entry(..) | Hit::Menu)) {
+            return;
+        }
+        self.close_menu();
         let hit = self.hit(x, y);
+        self.menus.pressed = hit.filter(|h| matches!(h, Hit::Title(_) | Hit::Part(_) | Hit::Path));
+        if self.menus.pressed.is_some() {
+            return;
+        }
         self.side.pressed = self.frame().sidebar().contains(x, y) && self.hit_above(x, y).is_none();
         if self.side.pressed {
-            self.close_menu();
             self.stop_editing();
         }
         let Some(Hit::Pane(p, on)) = hit else { return };
@@ -193,8 +268,13 @@ impl App {
         if std::mem::take(&mut self.side.pressed) {
             return self.side_menu_at(x, y);
         }
-        let Some(Hit::Pane(pressed, on)) = self.menus.pressed.take() else {
-            return;
+        let (pressed, on) = match self.menus.pressed.take() {
+            Some(Hit::Pane(pressed, on)) => (pressed, on),
+            Some(hit) if self.hit(x, y) == Some(hit) && self.edit.is_none() => {
+                self.bar_menu(hit, x, y);
+                return;
+            }
+            _ => return,
         };
         let same = matches!(self.hit(x, y), Some(Hit::Pane(p, _)) if p == pressed);
         if !same || pressed != self.tabs.now.active {
@@ -205,6 +285,7 @@ impl App {
         self.ask_menu(
             matches!(on, On::Empty | On::Heading(_) | On::StateButton),
             at,
+            false,
         );
     }
 
@@ -231,22 +312,25 @@ impl App {
             y: ((area.y + y) * scale) as i32,
         };
         let _ = unsafe { ClientToScreen(self.hwnd, &mut at) };
-        self.ask_menu(place.is_none(), at);
+        self.ask_menu(place.is_none(), at, true);
     }
 
-    fn ask_menu(&mut self, inside: bool, at: POINT) {
+    fn ask_menu(&mut self, inside: bool, at: POINT, by_key: bool) {
+        self.close_menu();
+        self.menus.asked = None;
         let pane = self.tabs.now.pane();
         if pane.loading {
             return;
         }
         let here = pane.here().clone();
         let generation = pane.generation;
+        let below = pane.shows_results() || pane.view.grid.below;
         let (items, folder) = if inside {
             let Location::Folder(folder) = &here else {
                 return;
             };
             if pane.shows_results() {
-                return;
+                return self.open_right_click(at, by_key);
             }
             (Vec::new(), Some(folder.clone()))
         } else {
@@ -271,15 +355,17 @@ impl App {
         self.tickets += 1;
         self.menus.asked = Some(Asked {
             ticket: self.tickets,
-            items,
             inside: folder,
             here,
+            below,
             pane: generation,
             at,
             more: super::held(VK_SHIFT),
-            shown: false,
-            again: false,
+            ..Asked::about(None, None)
         });
+        if let Some(asked) = &mut self.menus.asked {
+            asked.items = items;
+        }
         // One that is stuck in another program does not get better by waiting.
         let late = Duration::from_millis(PATIENCE.into());
         let is_stuck = |l: &mut Link| l.makes.is_some_and(|since| since.elapsed() > late);
@@ -287,7 +373,71 @@ impl App {
             stuck.give_up();
         }
         self.make_menu();
+        self.open_right_click(at, by_key);
+    }
+
+    /// Asks what is in a menu of another program, once.
+    pub fn menu_asks(&mut self, number: u32) {
+        let Some(asked) = &mut self.menus.asked else {
+            return;
+        };
+        if asked.asks.contains(&number) {
+            return;
+        }
+        asked.asks.push(number);
+        if let Some(link) = &self.menus.link {
+            let _ = link.asks.send(MenuAsk::Inner {
+                ticket: asked.ticket,
+                menu: number,
+            });
+        }
+    }
+
+    /// Lets the other process run an entry or show the menu of Windows. The menu it made is still there.
+    pub fn menu_runs(&mut self, act: Act, mut asked: Asked, shift: bool) {
+        let (ticket, POINT { x, y }) = (asked.ticket, asked.at);
+        let pick = match act {
+            Act::Theirs(number) => Pick::Number(number),
+            Act::Known(known) => Pick::Known(known),
+            _ => {
+                asked.whole = true;
+                let made = asked.made;
+                self.menus.asked = Some(asked);
+                if made {
+                    self.show_whole();
+                } else {
+                    unsafe { SetTimer(Some(self.hwnd), TIMER_MENU, PATIENCE, None) };
+                }
+                return;
+            }
+        };
+        asked.shown = true;
+        asked.pick = Some(pick);
+        self.menus.asked = Some(asked);
         unsafe { SetTimer(Some(self.hwnd), TIMER_MENU, PATIENCE, None) };
+        let _ = self.menu_link().asks.send(MenuAsk::Run {
+            ticket,
+            entry: pick,
+            x,
+            y,
+            shift,
+            control: super::held(VK_CONTROL),
+        });
+    }
+
+    fn show_whole(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MENU) };
+        if let (Some(asked), Some(link)) = (&mut self.menus.asked, &self.menus.link) {
+            asked.shown = true;
+            let POINT { x, y } = asked.at;
+            let ticket = asked.ticket;
+            let _ = link.asks.send(MenuAsk::Show { ticket, x, y });
+        }
+    }
+
+    /// Our menu was closed. Nothing is kept for it, unless something of it goes on.
+    pub fn menu_not_used(&mut self) {
+        self.menus.asked.take_if(|a| !a.shown && !a.whole);
     }
 
     /// Something is being dragged or drawn with another button.
@@ -330,7 +480,7 @@ impl App {
 
     /// Something else was done before the menu came, so it is no longer wanted.
     pub fn menu_dropped(&mut self) {
-        if self.menus.asked.take_if(|a| !a.shown).is_some() {
+        if self.menus.asked.take_if(|a| a.whole && !a.shown).is_some() {
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MENU) };
         }
     }
@@ -342,28 +492,58 @@ impl App {
             asked.is_some_and(|a| a.ticket == ticket && !a.shown)
         };
         match tell {
-            MenuTell::Made(ticket) => {
+            MenuTell::Made(ticket, known, offers) => {
                 let Some(link) = ours else { return };
                 link.makes = None;
-                if waits(&self.menus, ticket)
-                    && let (Some(asked), Some(link)) = (&mut self.menus.asked, &self.menus.link)
-                {
-                    asked.shown = true;
-                    let POINT { x, y } = asked.at;
-                    let _ = link.asks.send(MenuAsk::Show { ticket, x, y });
-                    let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MENU) };
+                if !waits(&self.menus, ticket) {
+                    return;
                 }
+                let Some(asked) = &mut self.menus.asked else {
+                    return;
+                };
+                (asked.made, asked.again) = (true, false);
+                (asked.known, asked.offers) = (known, offers);
+                if asked.whole {
+                    return self.show_whole();
+                }
+                if let Some(r) = &mut self.renderer {
+                    r.keep_menu_pictures(&asked.offers);
+                }
+                let file = asked.file();
+                if programs::learn(&mut self.choices.programs, &asked.offers, &file) {
+                    self.save_soon();
+                    self.settings_changed();
+                }
+                self.renew_menu();
+            }
+            MenuTell::Inner(ticket, number, offers) => {
+                if !waits(&self.menus, ticket) {
+                    return;
+                }
+                if let Some(r) = &mut self.renderer {
+                    r.keep_menu_pictures(&offers);
+                }
+                if let Some(asked) = &mut self.menus.asked {
+                    asked.inner.push((number, offers));
+                }
+                self.renew_menu();
             }
             MenuTell::Failed(ticket) => {
                 if let Some(link) = ours {
                     link.makes = None;
                 }
                 if waits(&self.menus, ticket) {
-                    self.menu_late();
+                    return self.menu_without();
+                }
+                if self.menus.asked.take_if(|a| a.ticket == ticket).is_some() {
+                    self.notify(words::menus::NOT_THERE.now());
                 }
             }
             MenuTell::Own(ticket, own, shift) => self.menu_does(ticket, own, shift),
             MenuTell::Runs(_) => {
+                if let Some(asked) = self.menus.asked.as_mut().filter(|a| a.shown) {
+                    asked.pick = None;
+                }
                 if let Some(link) = ours {
                     link.runs += 1;
                 }
@@ -385,20 +565,53 @@ impl App {
             return;
         }
         match &mut self.menus.asked {
+            Some(asked) if asked.ticket == 0 => {}
             // It may just have ended because it was not needed for long.
             Some(asked) if !asked.shown && !asked.again => {
                 asked.again = true;
+                asked.made = false;
+                asked.inner.clear();
+                let asks = std::mem::take(&mut asked.asks);
                 self.make_menu();
+                asks.into_iter().for_each(|n| self.menu_asks(n));
             }
-            Some(asked) if !asked.shown => self.menu_late(),
-            _ => self.menus.asked = None,
+            Some(asked) if !asked.shown => self.menu_without(),
+            Some(asked) => {
+                // Another number would not surely mean the same in a new process, so nothing is tried again.
+                let lost = asked.pick.is_some();
+                self.menus.asked = None;
+                if lost {
+                    self.notify(words::menus::NO_ANSWER.now());
+                }
+            }
+            None => {}
         }
+    }
+
+    /// The other process has nothing for this. Ours goes on without it.
+    fn menu_without(&mut self) {
+        let Some(asked) = &mut self.menus.asked else {
+            return;
+        };
+        if asked.whole {
+            return self.menu_late();
+        }
+        asked.made = true;
+        for number in std::mem::take(&mut asked.asks) {
+            if !asked.inner.iter().any(|i| i.0 == number) {
+                asked.inner.push((number, Vec::new()));
+            }
+        }
+        self.renew_menu();
     }
 
     /// The menu of Windows does not come, or not in time.
     pub fn menu_late(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_MENU) };
-        if let Some(asked) = self.menus.asked.as_mut().filter(|a| !a.shown) {
+        if self.menus.asked.as_ref().is_some_and(|a| a.pick.is_some()) {
+            return self.notify(words::menus::SLOW.now());
+        }
+        if let Some(asked) = self.menus.asked.as_mut().filter(|a| a.whole && !a.shown) {
             asked.shown = true;
             // It has a loop of its own, which must not begin in the middle of this.
             let _ = unsafe { PostMessageW(Some(self.hwnd), BASIC_MENU, WPARAM(0), LPARAM(0)) };
@@ -437,7 +650,7 @@ impl App {
     }
 
     /// Does what was chosen, with the items for which the menu was made and no others.
-    fn menu_does(&mut self, ticket: u64, own: Own, shift: bool) {
+    pub fn menu_does(&mut self, ticket: u64, own: Own, shift: bool) {
         let Some(asked) = self.menus.asked.take_if(|a| a.ticket == ticket) else {
             return;
         };
@@ -457,14 +670,7 @@ impl App {
         let same = still_here && self.chosen() == items;
         let mut paths = items.iter().map(|i| i.path.clone());
         match own {
-            Own::Open if items.len() == 1 && items[0].folder => {
-                if let Some(path) = paths.next().filter(|_| still_here) {
-                    let p = self.tabs.now.active;
-                    self.go_in(p, Visit::new(Location::Folder(path)));
-                }
-            }
-            Own::Open if same => self.enter_items(),
-            Own::Open => {}
+            Own::Open => self.open_items(items, still_here, pane),
             Own::OpenTab => {
                 if let Some(path) = paths.next() {
                     let end = self.tabs.len();

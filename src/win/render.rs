@@ -44,6 +44,7 @@ use file_explorer::listing::{self, Column, Kind, Listing, Location, Order};
 use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
 use file_explorer::preview as previews;
+use file_explorer::programs::Offer;
 use file_explorer::query::Query;
 use file_explorer::sidebar::{Drive, Mark, Section, Sidebar, Spot};
 use file_explorer::sort;
@@ -98,7 +99,8 @@ pub enum Hit {
     /// A button for files.
     Tool(Tool),
     /// An entry of the menu that is open, or something else in it.
-    Entry(usize),
+    /// An entry of a menu: how many menus it is away from the first one, and which one it is.
+    Entry(usize, usize),
     Menu,
     Side(Spot),
     /// The title of a part of the sidebar, unless it is one of its places.
@@ -513,6 +515,8 @@ impl Fonts {
 }
 
 pub struct Renderer {
+    /// Those of the entries of other programs in an open menu.
+    pub menu_pictures: HashMap<u32, ID2D1Bitmap1>,
     context: ID2D1DeviceContext,
     device: ID2D1Device,
     dxgi: IDXGIDevice1,
@@ -686,6 +690,7 @@ impl Renderer {
             let fonts = Fonts::new(&write)?;
 
             let renderer = Renderer {
+                menu_pictures: HashMap::new(),
                 context,
                 device,
                 adapter: adapter.cast().ok(),
@@ -1024,6 +1029,20 @@ impl Renderer {
             )
         });
         bitmap.transpose()
+    }
+
+    /// Gets the pictures of entries ready, for as long as the menu is open.
+    pub fn keep_menu_pictures(&mut self, offers: &[Offer]) {
+        for offer in offers {
+            let picture = offer.picture.as_ref().map(|p| Picture {
+                width: p.width,
+                height: p.height,
+                pixels: p.bytes.clone(),
+            });
+            if let Ok(Some(bitmap)) = self.bitmap(picture.as_ref()) {
+                self.menu_pictures.insert(offer.number, bitmap);
+            }
+        }
     }
 
     /// The characters of a text and how wide they are.

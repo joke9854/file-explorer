@@ -5,6 +5,7 @@
 use std::io::{self, Read, Write};
 
 use crate::menu::Own;
+use crate::programs::{Known, Offer};
 
 /// Pixels of four bytes: blue, green, red and alpha, already multiplied by alpha.
 #[derive(Clone, Debug, PartialEq)]
@@ -168,8 +169,26 @@ pub enum MenuAsk {
         x: i32,
         y: i32,
     },
-    /// Show it here on the screen.
+    /// Show it here on the screen, as Windows does.
     Show { ticket: u64, x: i32, y: i32 },
+    /// Tell what is in one of its menus, by its number.
+    Inner { ticket: u64, menu: u32 },
+    /// Run an entry. What it opens may appear near this place.
+    Run {
+        ticket: u64,
+        entry: Pick,
+        x: i32,
+        y: i32,
+        shift: bool,
+        control: bool,
+    },
+}
+
+/// An entry that was chosen in our own menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Number(u32),
+    Known(Known),
 }
 
 /// To the process that makes thumbnails of photos: make this one, and have Windows keep it.
@@ -190,8 +209,11 @@ pub struct PhotoTell {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuTell {
-    Made(u64),
-    /// Windows cannot make a menu for this.
+    /// With what is in it, and what of that we know. That is left out of the list.
+    Made(u64, Vec<Known>, Vec<Offer>),
+    /// What is in one of its menus.
+    Inner(u64, u32, Vec<Offer>),
+    /// Windows cannot make a menu for this, or has no such entry.
     Failed(u64),
     /// An entry that the window does itself was chosen, and whether Shift was held.
     Own(u64, Own, bool),
@@ -245,6 +267,19 @@ impl Out {
         self.0.extend(&v.bytes);
         self
     }
+    fn words(self, v: &str) -> Self {
+        self.path(&v.encode_utf16().collect::<Vec<_>>())
+    }
+    fn offers(self, all: &[Offer]) -> Self {
+        all.iter().fold(self.u32(all.len() as u32), |out, o| {
+            let out = out.u32(o.number).words(&o.title).words(&o.verb);
+            let out = out.u8(o.grey as u8).u8(o.ticked as u8).u8(o.menu as u8);
+            match &o.picture {
+                Some(p) => out.u8(1).pixels(p),
+                None => out.u8(0),
+            }
+        })
+    }
 }
 
 struct In<'a>(&'a [u8]);
@@ -291,6 +326,41 @@ impl In<'_> {
             return None;
         }
         (0..count).map(|_| self.u32()).collect()
+    }
+    fn words(&mut self) -> Option<String> {
+        Some(String::from_utf16_lossy(&self.path()?))
+    }
+    fn offers(&mut self) -> Option<Vec<Offer>> {
+        (0..self.u32()?).map(|_| self.offer()).collect()
+    }
+    fn offer(&mut self) -> Option<Offer> {
+        Some(Offer {
+            number: self.u32()?,
+            title: self.words()?,
+            verb: self.words()?,
+            grey: self.flag()?,
+            ticked: self.flag()?,
+            menu: self.flag()?,
+            picture: match self.flag()? {
+                true => Some(self.small()?),
+                false => None,
+            },
+        })
+    }
+    /// A picture for a menu, with more after it.
+    fn small(&mut self) -> Option<Pixels> {
+        let (width, height) = self.pair()?;
+        let sides = 1..=crate::programs::LARGEST;
+        if !sides.contains(&width) || !sides.contains(&height) {
+            return None;
+        }
+        let (bytes, rest) = self.0.split_at_checked((width * height * 4) as usize)?;
+        self.0 = rest;
+        Some(Pixels {
+            width,
+            height,
+            bytes: bytes.to_vec(),
+        })
     }
     /// Always the last part of a message.
     fn pixels(&mut self) -> Option<Pixels> {
@@ -352,6 +422,22 @@ impl Message for MenuAsk {
                 paths.iter().fold(out, |out, path| out.path(path))
             }
             MenuAsk::Show { ticket, x, y } => out.u8(1).u64(*ticket).pair((*x as u32, *y as u32)),
+            MenuAsk::Inner { ticket, menu } => out.u8(2).u64(*ticket).u32(*menu),
+            MenuAsk::Run {
+                ticket,
+                entry,
+                x,
+                y,
+                shift,
+                control,
+            } => {
+                let out = out.u8(3).u64(*ticket).pair((*x as u32, *y as u32));
+                let out = out.u8(*shift as u8).u8(*control as u8);
+                match entry {
+                    Pick::Number(number) => out.u8(0).u32(*number),
+                    Pick::Known(known) => out.u8(1).u8(known.number()),
+                }
+            }
         }
         .0
     }
@@ -374,6 +460,22 @@ impl Message for MenuAsk {
                 ticket: b.u64()?,
                 x: b.u32()? as i32,
                 y: b.u32()? as i32,
+            },
+            2 => MenuAsk::Inner {
+                ticket: b.u64()?,
+                menu: b.u32()?,
+            },
+            3 => MenuAsk::Run {
+                ticket: b.u64()?,
+                x: b.u32()? as i32,
+                y: b.u32()? as i32,
+                shift: b.flag()?,
+                control: b.flag()?,
+                entry: match b.u8()? {
+                    0 => Pick::Number(b.u32()?),
+                    1 => Pick::Known(Known::numbered(b.u8()?)?),
+                    _ => return None,
+                },
             },
             _ => return None,
         })
@@ -414,7 +516,14 @@ impl Message for MenuTell {
     fn encode(&self) -> Vec<u8> {
         let out = Out(Vec::new());
         match self {
-            MenuTell::Made(ticket) => out.u8(0).u64(*ticket),
+            MenuTell::Made(ticket, known, offers) => {
+                let out = out.u8(0).u64(*ticket).u8(known.len() as u8);
+                let out = known.iter().fold(out, |out, k| out.u8(k.number()));
+                out.offers(offers)
+            }
+            MenuTell::Inner(ticket, menu, offers) => {
+                out.u8(6).u64(*ticket).u32(*menu).offers(offers)
+            }
             MenuTell::Failed(ticket) => out.u8(1).u64(*ticket),
             MenuTell::Own(ticket, own, shift) => {
                 out.u8(2).u64(*ticket).u8(own.number()).u8(*shift as u8)
@@ -429,12 +538,21 @@ impl Message for MenuTell {
     fn decode(bytes: &[u8]) -> Option<Self> {
         let mut b = In(bytes);
         Some(match b.u8()? {
-            0 => MenuTell::Made(b.u64()?),
+            0 => MenuTell::Made(
+                b.u64()?,
+                {
+                    let count = b.u8()?;
+                    let known = (0..count).map(|_| Known::numbered(b.u8()?));
+                    known.collect::<Option<_>>()?
+                },
+                b.offers()?,
+            ),
             1 => MenuTell::Failed(b.u64()?),
             2 => MenuTell::Own(b.u64()?, Own::numbered(b.u8()?)?, b.flag()?),
             3 => MenuTell::Runs(b.u64()?),
             4 => MenuTell::Closed(b.u64()?),
             5 => MenuTell::Crashed(b.path()?, b.path()?),
+            6 => MenuTell::Inner(b.u64()?, b.u32()?, b.offers()?),
             _ => return None,
         })
     }
@@ -694,6 +812,26 @@ mod tests {
     #[test]
     fn the_menu() {
         let paths = vec![vec![67, 58, 92], vec![67, 0xD800]];
+        let offer = Offer {
+            number: 7,
+            title: "Öffnen 😀".into(),
+            verb: "x".into(),
+            picture: Some(Pixels {
+                width: 2,
+                height: 1,
+                bytes: vec![9; 8],
+            }),
+            ..Offer::default()
+        };
+        let line = Offer::default();
+        let offers = vec![
+            offer.clone(),
+            line,
+            Offer {
+                menu: true,
+                ..offer
+            },
+        ];
         same(vec![
             MenuAsk::Make {
                 ticket: 7,
@@ -708,9 +846,28 @@ mod tests {
                 x: -1500,
                 y: 20,
             },
+            MenuAsk::Inner { ticket: 9, menu: 3 },
+            MenuAsk::Run {
+                ticket: 9,
+                entry: Pick::Number(70_000),
+                x: -4,
+                y: 5,
+                shift: true,
+                control: false,
+            },
+            MenuAsk::Run {
+                ticket: 10,
+                entry: Pick::Known(Known::Properties),
+                x: 4,
+                y: 5,
+                shift: false,
+                control: true,
+            },
         ]);
         same(vec![
-            MenuTell::Made(1),
+            MenuTell::Made(1, vec![Known::Share, Known::Properties], offers.clone()),
+            MenuTell::Made(1, Vec::new(), Vec::new()),
+            MenuTell::Inner(1, 2, offers),
             MenuTell::Failed(2),
             MenuTell::Own(3, Own::Delete, true),
             MenuTell::Runs(4),

@@ -504,7 +504,7 @@ Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` a
 - **Nothing gets lost.** The entries of other programs still come from the helper process, under "More programs" and, for those the person chose, directly. Our menu opens at once and never waits
   for them; they are filled in when they come. The complete menu of Windows stays one click away at the end of ours, and is what appears if ours cannot.
 - **Everywhere:** on files and folders, on an empty place (new, paste, view, sort, group, refresh, properties), and on the sidebar, the path row and tabs, which was left open in milestone 7.
-- **Compressing and extracting** with what is in Windows 11 already (`tar.exe`, which writes ZIP, 7z and TAR), so that no library is added; find out first what the version on the test PC can do.
+- **Compressing and extracting** with what is in Windows 11 already (`archiveint.dll`, which writes ZIP, 7z and TAR; see "What `tar.exe` can do" for why not that one), so that no library is added.
   It runs as a process of its own that can be stopped, with progress. It is a file operation like the others: it goes through `src/win/files.rs`, has undo and never overwrites. A new archive gets
   its name only when it is complete, and a stopped one leaves nothing behind. Extracting goes into a new folder first, and no entry can get out of it, whatever its name says. Never on
   files that are only online. Passwords are not part of it.
@@ -576,7 +576,25 @@ What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archive
 - **Strength**, 123 MB, half of it already compressed: ZIP 3.7 s and 85.3 MB, the same at the highest level, 2.5 s and 86.2 MB at the lowest. 7z 69 s and 79.4 MB with 99 MB of memory; lowest 19 s, 81.9 MB and 14 MB; highest 92 s, 78.6 MB and 679 MB.
   7z uses one processor only. TAR 0.2 s, not compressed.
 - **Harmful archives:** `..` is refused and names with a drive or `\\` land inside the folder. A file through a link that leads out is refused, but the link itself is made. It does make names like `CON`, `dot.` and `nul.txt`, and `case.txt` silently replaces `Case.txt`.
-- **Not yet known:** passwords, damaged archives and the mark for files from the internet; those checks failed because of the crash before them. They are in the script for the next run.
+- **Names again:** in an archive that another program made, `tar.exe` leaves out every file with an emoji, Japanese or Greek in its name or folder. It cannot take out what we need it to take out.
+- **Passwords** are asked for in the console, so without one it gives up. From an archive that was cut off it takes out what is whole and ends with code 1. The mark for files from the internet is not handed on.
+
+**So `archiveint.dll` is used instead,** the library of Windows below `tar.exe` (decided by the hub on 28 December 2026, after the probe in 7486218). It has functions with full names, and what they wrote and read was right for ZIP, 7z and TAR:
+Japanese, Greek, emoji and Italian names, dates before 1980 (ZIP shows them as 1980 in File Explorer, the exact one is there too), and an archive with such a name in a path of more than 260 characters. File Explorer lists all three.
+Not tried yet: decomposed accents, which the test of the archive part has to have. Names of old ZIP files in the code page of DOS came without their accents until the option `hdrcharset` is set for them.
+
+Rules for the archive part:
+
+- **Loaded only from System32,** by its full path. If it is missing or lacks a function, compressing is off and says so.
+- **Its own process** writes only into a new hidden folder of its own beside the target, and is told no path of anything that exists already except what it has to read. `files.rs` moves what is complete to its place through `IFileOperation`,
+  so never overwriting, undo and Cancel are as for everything else. `tests/safety.rs` allows exactly this one more place.
+- **Nothing stays behind** after stopping, a fault or a crash. How a left-over folder is known for certain to be ours, and removed, is written here when it is built. One that is not certainly ours is never removed.
+- **Room:** if it is known before the start that there is not enough, it says so. While unpacking the free room is compared again and again, and it stops with a message, also for an archive made to unpack to an absurd size.
+- **Links** are left out and counted in the message. **The internet mark** of an archive goes to its files. Names that Windows cannot have, and two that differ only in capitals, are never replaced silently: another name, or left out and said.
+- **7z begins with its lowest level;** the stronger ones are under "More options", which says that they take longer.
+
+What Windows puts into the menu (`scripts/menu-entries.ps1`, 28 December 2026): the first one takes 0.26 to 0.5 seconds, later ones 14 to 230 ms. `properties`, `openas` ("Open with"), `Windows.ModernShare` and `copyaspath` have names that
+are the same in every language. Menus in it are filled when they open; "Cast to Device" took 347 ms, "New" 131, so each is asked for only when it is opened.
 
 How 0.8.5 is built:
 

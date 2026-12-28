@@ -43,12 +43,14 @@ pub struct Controls {
     pub menu: Option<Menu>,
     /// What the entries were for when it opened.
     menu_for: Option<About>,
+    /// When entries came to lie somewhere else while it was open.
+    pub menu_moved: Option<Instant>,
     /// What the keys are at, when they are not in the files.
     pub focus: Option<Hit>,
     /// Whether an arrow key was used after the last click.
     pub keys: bool,
     /// There are files to paste.
-    can_paste: bool,
+    pub can_paste: bool,
     /// The size of the pictures is being dragged.
     pub sliding: bool,
     pub tip: Option<Tip>,
@@ -340,9 +342,9 @@ impl App {
             return Some(hit);
         }
         if let Some(menu) = &self.controls.menu
-            && menu.place.contains(x, y)
+            && let Some((depth, i)) = menu.find(x, y)
         {
-            return Some(menu.hit(x, y).map_or(Hit::Menu, Hit::Entry));
+            return Some(i.map_or(Hit::Menu, |i| Hit::Entry(depth, i)));
         }
         let (all, button) = self.renderer.as_ref()?.notice_places?;
         self.works.notice()?;
@@ -375,6 +377,7 @@ impl App {
             Hit::Search => frame.search().field,
             Hit::SearchCross => frame.search().cross,
             Hit::Tool(tool) => self.controls.bar.place(tool)?,
+            Hit::Entry(depth, i) => self.place_of_entry(depth, i)?,
             Hit::Side(spot) => {
                 let side = frame.sidebar();
                 let all = self.sidebar.spots(side.w);
@@ -442,6 +445,10 @@ impl App {
                 let item = self.tabs.now.panes[p].item(i);
                 item.map(|i| i.1).hash(&mut out);
             }
+            Hit::Entry(depth, i) => {
+                let menu = self.controls.menu.as_ref()?.at_depth(depth)?;
+                format!("{:?}", menu.rows.get(i)?.act()).hash(&mut out);
+            }
             _ => return None,
         }
         Some(out.finish())
@@ -467,11 +474,12 @@ impl App {
             Hit::Search => self.open_search(),
             Hit::SearchCross => self.close_search(self.tabs.now.active),
             Hit::Tool(tool) => self.use_tool(tool),
-            Hit::Entry(i) => {
-                if let Some(menu) = &mut self.controls.menu {
+            Hit::Entry(depth, i) => {
+                let menu = self.controls.menu.as_mut();
+                if let Some(menu) = menu.and_then(|m| m.at_depth_mut(depth)) {
                     menu.chosen = Some(i);
                 }
-                self.use_entry();
+                self.use_entry(depth);
             }
             Hit::View(list) => {
                 if self.tabs.now.pane().view.grid.list != list {
@@ -566,9 +574,15 @@ impl App {
             ..Rect::default()
         };
         self.controls.menu = Some(Menu::new(tool, rows, button, text, key, window));
-        self.controls.menu_for = Some(self.about());
+        self.controls.menu_moved = None;
+        self.remember_about();
         self.appears(Fresh::Menu);
         self.redraw();
+    }
+
+    /// Entries that are about the folder or the selection have to find the same when they are used.
+    pub fn remember_about(&mut self) {
+        self.controls.menu_for = Some(self.about());
     }
 
     /// Lets something appear softly, unless animations are turned off in Windows.
@@ -589,7 +603,7 @@ impl App {
         self.redraw();
     }
 
-    fn sort_rows(&self) -> Vec<Row> {
+    pub fn sort_rows(&self) -> Vec<Row> {
         let pane = self.tabs.now.pane();
         let order = pane.visible_order();
         let mut rows = Vec::new();
@@ -696,7 +710,7 @@ impl App {
         pane::can_be_pinned(kind).then(|| favourites::contains(&self.sidebar.favourites, &path))
     }
 
-    fn toggle_favourite(&mut self, path: Vec<u16>, folder: bool) {
+    pub fn toggle_favourite(&mut self, path: Vec<u16>, folder: bool) {
         favourites::toggle(&mut self.sidebar.favourites, path, folder);
         for p in 0..self.tabs.now.panes.len() {
             self.items_replaced(p);
@@ -705,23 +719,28 @@ impl App {
         self.sidebar_changed();
     }
 
-    pub fn close_menu(&mut self) -> bool {
-        let open = self.controls.menu.take().is_some();
-        if open {
-            self.redraw();
-        }
-        open
-    }
-
-    fn use_entry(&mut self) {
-        let Some(act) = self.controls.menu.as_ref().and_then(Menu::act) else {
+    pub fn use_entry(&mut self, depth: usize) {
+        let menu = self.controls.menu.as_ref();
+        let menu = menu.and_then(|m| m.at_depth(depth));
+        let Some(act) = menu.and_then(Menu::act) else {
             return;
         };
+        if let (Act::Sub(_), Some(i)) = (act, menu.and_then(|m| m.chosen)) {
+            return self.open_beside(depth, i, false);
+        }
+        let asked = self.menus.asked.take();
         self.close_menu();
+        if act.is_fixed() {
+            if let Some(asked) = asked {
+                self.use_fixed(act, asked);
+            }
+            return;
+        }
         // The folder or the selection may have changed while the menu was open.
         let (was, now) = (self.controls.menu_for.take(), self.about());
         let same = match act {
             Act::SideMove(..) | Act::SideWidth | Act::SideOrder => Some(self.side_same()),
+            Act::Programs => Some(true),
             _ => was.map(|was| match act {
                 Act::Favourite => was == now,
                 Act::NewFolder | Act::SelectAll | Act::LikeAll => {
@@ -756,44 +775,26 @@ impl App {
             Act::Dual => self.switch_dual(),
             Act::Preview => self.toggle_preview(),
             Act::Settings => self.open_settings(),
+            Act::Programs => self.open_programs(),
+            Act::View(list) => {
+                if self.tabs.now.pane().view.grid.list != list {
+                    self.switch_view();
+                }
+            }
+            Act::NewTab => {
+                self.tab_key(VK_T);
+            }
+            Act::CloseTab(i) => self.close_tab(i),
+            Act::CloseOthers(i) => {
+                let others = (0..self.tabs.len()).rev().filter(|&n| n != i);
+                others.for_each(|n| self.close_tab(n));
+            }
             Act::SideMove(part, up) => self.side_shift(part, up),
             Act::SideWidth => self.side_usual(),
             Act::SideOrder => self.side_reset_order(),
-        }
-    }
-
-    fn menu_keys(&mut self, key: VIRTUAL_KEY) {
-        let Some(menu) = &mut self.controls.menu else {
-            return;
-        };
-        let of = menu.of;
-        match key {
-            VK_UP => menu.step(true),
-            VK_DOWN | VK_TAB => menu.step(false),
-            VK_HOME | VK_END => {
-                menu.chosen = None;
-                menu.step(key == VK_END);
-            }
-            VK_RETURN | VK_SPACE => {
-                // The menu of the sidebar is about what the keys are at.
-                if of.is_some() {
-                    self.controls.focus = None;
-                }
-                return self.use_entry();
-            }
-            VK_LEFT | VK_RIGHT => {
-                self.close_menu();
-                if let Some(of) = of {
-                    self.controls.focus = Some(Hit::Tool(of));
-                    self.step_focus(key == VK_LEFT);
-                }
-            }
-            VK_ESCAPE => {
-                self.close_menu();
-            }
+            // Those are done above.
             _ => {}
         }
-        self.redraw();
     }
 
     // Keys ------------------------------------------------------------------
@@ -942,7 +943,7 @@ impl App {
         }
     }
 
-    fn step_focus(&mut self, back: bool) {
+    pub fn step_focus(&mut self, back: bool) {
         let Some(now) = self.controls.focus else {
             return;
         };
@@ -1093,6 +1094,20 @@ impl App {
         self.redraw();
     }
 
+    /// Shows the words for a button, if there are any.
+    pub fn tip_of(&mut self, hit: Hit) -> bool {
+        let Some((text, key)) = self.button_tip(hit) else {
+            return false;
+        };
+        let (x, y) = self.mouse;
+        self.controls.tip = Some(Tip {
+            text: utf16(&text),
+            key,
+            about: self.place_of_hit(hit).unwrap_or(spot(x, y)),
+        });
+        true
+    }
+
     /// The mouse has rested for a moment.
     pub fn show_tip(&mut self) {
         let (x, y) = self.mouse;
@@ -1103,7 +1118,7 @@ impl App {
             || self.grab.is_some()
             || self.framing.is_some()
             || self.controls.sliding
-            || self.controls.menu.is_some()
+            || self.controls.menu.is_some() && !matches!(self.hover, Some(Hit::Entry(..)))
             || self.renaming.is_some()
             || self.preview.dragging()
         {
@@ -1112,12 +1127,7 @@ impl App {
         let Some(hit) = self.hover else { return };
         if let Hit::Pane(p, On::Item(i)) = hit {
             self.controls.card = self.card(p, i, (x, y));
-        } else if let Some((text, key)) = self.button_tip(hit) {
-            self.controls.tip = Some(Tip {
-                text: utf16(&text),
-                key,
-                about: self.place_of_hit(hit).unwrap_or(spot(x, y)),
-            });
+        } else if self.tip_of(hit) {
         } else if let Some(text) = self.tip_text(hit) {
             self.controls.tip = Some(Tip {
                 text,
@@ -1165,6 +1175,7 @@ impl App {
                 Tool::Dual => (words::common::TWO_PANES.now(), "Ctrl+P"),
                 Tool::Preview => (words::common::PREVIEW.now(), "Alt+P"),
             },
+            Hit::Entry(depth, i) => return self.picture_words(depth, i),
             Hit::Counts => {
                 let (folders, files) = self.status_scene().counts?;
                 let count = |n: usize, one: Text, more: Text| match n {

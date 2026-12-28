@@ -29,6 +29,9 @@ const PARTS: f32 = 30.0;
 const SWATCH: f32 = 26.0;
 const SWATCH_GAP: f32 = 6.0;
 pub const SWITCH: (f32, f32) = (40.0, 20.0);
+/// The buttons that move something up and down.
+const STEP: f32 = 28.0;
+const STEP_GAP: f32 = 10.0;
 pub const PICKER: f32 = 32.0;
 /// Beside the word in a picker, and for its arrow.
 pub const PICKER_PAD: f32 = 10.0;
@@ -53,14 +56,16 @@ pub enum Page {
     Files,
     Order,
     Start,
+    Menu,
     Mouse,
 }
 
-pub const PAGES: [Page; 5] = [
+pub const PAGES: [Page; 6] = [
     Page::Look,
     Page::Files,
     Page::Order,
     Page::Start,
+    Page::Menu,
     Page::Mouse,
 ];
 
@@ -87,6 +92,9 @@ pub enum What {
     Reset,
     Start,
     Recent,
+    /// How many programs are shown directly in the right-click menu, and one of them by its place in the list.
+    Directly,
+    Program(usize),
     Wheel,
     Preview,
 }
@@ -131,6 +139,12 @@ pub enum Control {
         show: Samples,
     },
     Switch(bool),
+    /// Something in a list that can be turned on. Its choices are moving it up, moving it down, and the switch.
+    Ordered {
+        on: bool,
+        up: bool,
+        down: bool,
+    },
     Button {
         word: String,
         usable: bool,
@@ -301,6 +315,7 @@ impl Control {
             // They take all the room there is.
             Control::Cards { .. } => (0.0, 0.0, vec![]),
             Control::Switch(_) => (SWITCH.0, SWITCH.1, vec![]),
+            Control::Ordered { .. } => (2.0 * STEP + STEP_GAP + SWITCH.0, STEP, vec![]),
             Control::Button { word: w, .. } => (word(w) + 28.0, PICKER, vec![]),
         }
     }
@@ -411,6 +426,16 @@ impl Window {
                     });
                     ends.map(|(a, b)| rect(a, control.y, b - a, ch)).collect()
                 }
+                Control::Ordered { .. } => vec![
+                    rect(control.x, control.y, STEP, STEP),
+                    rect(control.x + STEP, control.y, STEP, STEP),
+                    rect(
+                        control.x + control.w - SWITCH.0,
+                        control.y + (STEP - SWITCH.1) / 2.0,
+                        SWITCH.0,
+                        SWITCH.1,
+                    ),
+                ],
                 _ => vec![control],
             };
             self.placed.push(Placed {
@@ -574,6 +599,8 @@ impl Window {
                 Ask::Nothing
             }
             Control::Button { usable: false, .. } => Ask::Nothing,
+            Control::Ordered { up: false, .. } if part == 0 => Ask::Nothing,
+            Control::Ordered { down: false, .. } if part == 1 => Ask::Nothing,
             _ => Ask::Take(r.what, part),
         }
     }
@@ -610,6 +637,14 @@ impl Window {
                 }]);
             }
             (_, Focus::Pages) => {}
+            (_, Focus::Row(row)) if let Control::Ordered { .. } = self.rows[row].control => {
+                return match key {
+                    Key::Press => self.press(row, 2),
+                    Key::Up | Key::Left => self.press(row, 0),
+                    Key::Down | Key::Right => self.press(row, 1),
+                    _ => Ask::Nothing,
+                };
+            }
             (Key::Press, Focus::Row(row)) => {
                 let on = self.rows[row].control.on();
                 // The choice that is made already needs nothing.
@@ -668,6 +703,13 @@ impl Window {
         }
     }
 
+    /// A row changed its place with the one beside it, and the keys stay with it. The first row is not of the list.
+    pub fn moved(&mut self, from: usize, to: usize) {
+        if self.focus == Focus::Row(from + 1) {
+            self.focus = Focus::Row(to + 1);
+        }
+    }
+
     /// Keeps that row in sight when it is no longer where it was, as with larger text.
     pub fn keep(&mut self, was: Option<Rect>) {
         if was.is_some() && self.focused().is_some() && self.focused() != was {
@@ -679,6 +721,38 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_is_ordered_with_the_mouse_and_the_keys() {
+        let ordered = |up, down| Control::Ordered { on: true, up, down };
+        let mut w = window((740.0, 520.0), 7.0);
+        w.rows = vec![
+            row(What::Directly, Control::Switch(true)),
+            row(What::Program(0), ordered(false, true)),
+            row(What::Program(1), ordered(true, false)),
+        ];
+        let measure = |t: &str| t.chars().count() as f32 * 7.0;
+        let m = Measure {
+            bar: &measure,
+            small: &measure,
+        };
+        w.arrange(&["Look"], &m);
+        for (part, asks) in [
+            (0, Ask::Nothing),
+            (1, Ask::Take(What::Program(0), 1)),
+            (2, Ask::Take(What::Program(0), 2)),
+        ] {
+            let r = w.seen(w.placed[1].parts[part]);
+            let hit = w.hit(r.x + 2.0, r.y + 2.0);
+            assert_eq!(hit, Some(Hit::Row(1, part)));
+            assert_eq!(w.click(hit), asks);
+        }
+        assert_eq!(w.key(Key::Up), Ask::Nothing);
+        assert_eq!(w.key(Key::Down), Ask::Take(What::Program(0), 1));
+        w.moved(0, 1);
+        assert_eq!(w.key(Key::Up), Ask::Take(What::Program(1), 0));
+        assert_eq!(w.key(Key::Press), Ask::Take(What::Program(1), 2));
+    }
 
     fn row(what: What, control: Control) -> Row {
         Row {

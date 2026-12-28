@@ -14,6 +14,7 @@ fn page_glyph(page: Page) -> u16 {
         Page::Files => glyph::FILE,
         Page::Order => glyph::SORT,
         Page::Start => glyph::HOME,
+        Page::Menu => glyph::MENU,
         Page::Mouse => glyph::MOUSE,
     }
 }
@@ -289,6 +290,23 @@ impl Renderer {
                         self.glyph(glyph::CHECK, Size::Small, middle(part), mark);
                     }
                 }
+            }
+            Control::Ordered { on, up, down } => {
+                for (n, (can, code)) in [(*up, glyph::UP), (*down, glyph::BELOW)].iter().enumerate()
+                {
+                    let hot = *can && hot == Some(n);
+                    if hot {
+                        self.round(parts[n], ROUND, hover);
+                    }
+                    let rgb = match (can, hot) {
+                        (false, _) => t.off,
+                        (_, true) => t.on_hover,
+                        _ => t.text,
+                    };
+                    self.glyph(*code, Size::Small, middle(parts[n]), rgb);
+                }
+                let hot = hot.filter(|&n| n == 2);
+                self.control(&Control::Switch(*on), parts[2], &[], hot, pressed);
             }
             Control::Switch(on) => {
                 let round = r.h / 2.0;

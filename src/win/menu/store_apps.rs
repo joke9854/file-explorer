@@ -25,6 +25,7 @@ use windows::core::{GUID, HSTRING, PCWSTR, PWSTR, w};
 use super::super::dropping::items_of;
 use super::super::system;
 use file_explorer::menu::{self, About, same_title};
+use file_explorer::messages::Pixels;
 
 /// How long they get once Windows has made its own menu.
 const PATIENCE: Duration = Duration::from_secs(1);
@@ -204,6 +205,18 @@ fn text(given: windows::core::Result<PWSTR>) -> Option<String> {
         CoTaskMemFree(Some(given.0 as *const _));
         Some(text)
     }
+}
+
+/// An icon in a program or library, as its points.
+pub fn picture_at(file: &str, index: i32, size: u32) -> Option<Pixels> {
+    let bitmap = HBITMAP(picture(&format!("{file},{index}"), size)? as *mut _);
+    let points = super::super::icons::pixels(bitmap, size as i32).ok();
+    let _ = unsafe { DeleteObject(bitmap.into()) };
+    points.map(|p| Pixels {
+        width: p.width,
+        height: p.height,
+        bytes: p.pixels,
+    })
 }
 
 /// An icon in a program or library, as a bitmap for a menu.

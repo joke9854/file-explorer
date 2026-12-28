@@ -1,0 +1,663 @@
+//! Our own menus in use: opening them, those beside others, the mouse and the keys in them, and the right-click menus. What
+//! is in a menu and where is in `popup.rs` in the folder above. The entries of other programs come from `menu.rs`.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+
+use super::controls::Fresh;
+use super::files::Item;
+use super::menu::Asked;
+use super::render::Hit;
+use super::{App, shell};
+use file_explorer::favourites;
+use file_explorer::grid::Rect;
+use file_explorer::history::Visit;
+use file_explorer::listing::{Location, last_part, wide};
+use file_explorer::menu::Own;
+use file_explorer::popup::{Act, Menu, Row, Sub};
+use file_explorer::programs::{self, Known, NEW, OPEN_WITH, Offer};
+use file_explorer::words::{common, controls, groups, keys, menus};
+
+/// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
+pub const TIMER_BESIDE: usize = 30;
+const BESIDE_AFTER: u32 = 200;
+/// Entries that have just moved below the mouse are not clicked by mistake.
+const MOVED: Duration = Duration::from_millis(350);
+/// Windows has "Run as administrator" for these.
+const PROGRAMS: [&str; 5] = ["exe", "bat", "cmd", "msc", "cpl"];
+
+impl App {
+    fn whole_window(&self) -> Rect {
+        let frame = self.frame();
+        Rect {
+            w: frame.width,
+            h: frame.height,
+            ..Rect::default()
+        }
+    }
+
+    /// Opens a menu at a place in the window.
+    pub fn open_menu_at(&mut self, x: f32, y: f32, rows: Vec<Row>, by_key: bool) {
+        self.hide_tip();
+        let Some(r) = &self.renderer else { return };
+        let (text, key) = r.menu_widths(&rows);
+        let mut menu = Menu::at(x, y, rows, text, key, self.whole_window());
+        if by_key {
+            menu.step(false);
+        }
+        self.controls.menu = Some(menu);
+        self.controls.menu_moved = None;
+        self.remember_about();
+        self.appears(Fresh::Menu);
+        self.picture_tip();
+        self.redraw();
+    }
+
+    pub fn close_menu(&mut self) -> bool {
+        let open = self.controls.menu.take().is_some();
+        if open {
+            let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_BESIDE) };
+            self.controls.tip = None;
+            self.menu_not_used();
+            if let Some(r) = &mut self.renderer {
+                r.menu_pictures.clear();
+            }
+            self.redraw();
+        }
+        open
+    }
+
+    // Those beside others ---------------------------------------------------
+
+    /// Opens the one of an entry, unless it is open.
+    pub fn open_beside(&mut self, depth: usize, i: usize, by_key: bool) {
+        let window = self.whole_window();
+        let Some(menu) = self.menu_at(depth) else {
+            return;
+        };
+        let Some(sub) = menu.rows.get(i).and_then(Row::sub) else {
+            return;
+        };
+        if menu.inner.as_ref().is_none_or(|m| m.0 != sub) {
+            let rows = self.rows_of(sub);
+            let Some(r) = &self.renderer else { return };
+            let (text, key) = r.menu_widths(&rows);
+            if let Some(menu) = self.menu_at_mut(depth) {
+                menu.open(i, rows, text, key, window);
+            }
+        }
+        if let Some(menu) = self.menu_at_mut(depth) {
+            menu.chosen = Some(i);
+            if by_key && let Some((_, inner)) = &mut menu.inner {
+                inner.chosen = None;
+                inner.step(false);
+            }
+        }
+        self.hide_tip();
+        self.redraw();
+    }
+
+    fn menu_at(&self, depth: usize) -> Option<&Menu> {
+        self.controls.menu.as_ref()?.at_depth(depth)
+    }
+
+    fn menu_at_mut(&mut self, depth: usize) -> Option<&mut Menu> {
+        self.controls.menu.as_mut()?.at_depth_mut(depth)
+    }
+
+    /// The mouse is on something else.
+    pub fn menu_hovered(&mut self) {
+        if self.controls.menu.is_none() {
+            return;
+        }
+        if let Some(Hit::Entry(depth, i)) = self.hover {
+            if let Some(menu) = self.menu_at_mut(depth) {
+                menu.chosen = Some(i);
+            }
+            // Nothing is chosen any more in those further in, where the mouse was before.
+            if let Some(inner) = self.menu_at_mut(depth + 1) {
+                inner.chosen = None;
+            }
+            unsafe { SetTimer(Some(self.hwnd), TIMER_BESIDE, BESIDE_AFTER, None) };
+        } else if let Some(menu) = &mut self.controls.menu {
+            let deepest = menu.depth();
+            if let Some(menu) = menu.at_depth_mut(deepest) {
+                menu.chosen = None;
+            }
+        }
+    }
+
+    /// It has rested there for a moment.
+    pub fn menu_rests(&mut self) {
+        let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_BESIDE) };
+        let Some(Hit::Entry(depth, i)) = self.hover else {
+            return;
+        };
+        let Some(menu) = self.menu_at_mut(depth) else {
+            return;
+        };
+        match menu.rows.get(i).and_then(Row::sub) {
+            Some(_) => self.open_beside(depth, i, false),
+            None => {
+                if menu.inner.take().is_some() {
+                    self.redraw();
+                }
+            }
+        }
+    }
+
+    /// The wheel turned over a menu, which is higher than the window. Returns whether it was over one.
+    pub fn menu_wheel(&mut self, x: f32, y: f32, distance: f32) -> bool {
+        let Some(menu) = &mut self.controls.menu else {
+            return false;
+        };
+        let Some((depth, _)) = menu.find(x, y) else {
+            return false;
+        };
+        if let Some(menu) = menu.at_depth_mut(depth) {
+            menu.inner = None;
+            menu.scroll_by(distance);
+        }
+        self.hover = self.hit(x, y);
+        self.menu_hovered();
+        self.redraw();
+        true
+    }
+
+    /// Whether a click on an entry counts. It does not when the entries have moved in this moment.
+    pub fn entry_holds(&self) -> bool {
+        let moved = self.controls.menu_moved;
+        moved.is_none_or(|since| since.elapsed() > MOVED)
+    }
+
+    /// The words of an entry of which only the picture is shown.
+    pub fn picture_words(&self, depth: usize, i: usize) -> Option<(String, &'static str)> {
+        match self.menu_at(depth)?.rows.get(i)? {
+            Row::Entry {
+                small: true,
+                text,
+                key,
+                ..
+            } => Some((text.clone(), key)),
+            _ => None,
+        }
+    }
+
+    pub fn place_of_entry(&self, depth: usize, i: usize) -> Option<Rect> {
+        let menu = self.menu_at(depth)?;
+        (i < menu.rows.len()).then(|| menu.row(i))
+    }
+
+    /// With the keys, the words of a picture are shown at once.
+    fn picture_tip(&mut self) {
+        let chosen = self.controls.menu.as_ref().filter(|m| m.inner.is_none());
+        let hit = chosen.and_then(|m| m.chosen).map(|i| Hit::Entry(0, i));
+        self.controls.tip = None;
+        if let Some(hit) = hit {
+            self.tip_of(hit);
+        }
+    }
+
+    // Keys ------------------------------------------------------------------
+
+    pub fn menu_keys(&mut self, key: VIRTUAL_KEY) {
+        let Some(top) = &mut self.controls.menu else {
+            return;
+        };
+        let (of, depth) = (top.of, top.depth());
+        let Some(menu) = top.at_depth_mut(depth) else {
+            return;
+        };
+        match key {
+            VK_UP => menu.step(true),
+            VK_DOWN | VK_TAB => menu.step(false),
+            VK_HOME | VK_END => {
+                menu.chosen = None;
+                menu.step(key == VK_END);
+            }
+            VK_RETURN | VK_SPACE if self.repeated => return,
+            VK_RETURN | VK_SPACE => {
+                if let Some(i) = menu.chosen.filter(|&i| menu.rows[i].sub().is_some()) {
+                    return self.open_beside(depth, i, true);
+                }
+                // The menu of the sidebar is about what the keys are at.
+                if of.is_some() {
+                    self.controls.focus = None;
+                }
+                return self.use_entry(depth);
+            }
+            VK_LEFT | VK_RIGHT if menu.step_beside(key == VK_LEFT) => {}
+            VK_RIGHT if menu.chosen.is_some_and(|i| menu.rows[i].sub().is_some()) => {
+                let i = menu.chosen.unwrap_or_default();
+                return self.open_beside(depth, i, true);
+            }
+            VK_LEFT | VK_ESCAPE if depth > 0 => {
+                if let Some(outer) = top.at_depth_mut(depth - 1) {
+                    outer.inner = None;
+                }
+            }
+            VK_LEFT | VK_RIGHT => {
+                if let Some(of) = of {
+                    self.close_menu();
+                    self.controls.focus = Some(Hit::Tool(of));
+                    self.step_focus(key == VK_LEFT);
+                }
+            }
+            VK_ESCAPE => {
+                self.close_menu();
+            }
+            VIRTUAL_KEY(letter @ (0x30..=0x39 | 0x41..=0x5A)) => {
+                menu.step_to(letter as u8 as char);
+            }
+            _ => return,
+        }
+        self.picture_tip();
+        self.redraw();
+    }
+
+    // What is in the right-click menus --------------------------------------
+
+    /// Opens ours for what was asked, at a place on the screen. `None` is for an empty place that no program knows.
+    pub fn open_right_click(&mut self, at: POINT, by_key: bool) {
+        let mut p = at;
+        let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
+        let (x, y) = self.to_view(p);
+        let rows = match &self.menus.asked {
+            Some(asked) if asked.inside.is_none() => self.item_rows(asked),
+            _ => self.place_rows(),
+        };
+        self.open_menu_at(x, y, rows, by_key);
+    }
+
+    fn item_rows(&self, asked: &Asked) -> Vec<Row> {
+        let items = &asked.items;
+        let one = items.len() == 1;
+        let folder = one && items[0].folder;
+        let file = one && !items[0].folder;
+        let in_folder = matches!(asked.here, Location::Folder(_));
+        let below = asked.below || !in_folder;
+        let known = |k: Known| !asked.made || asked.known.contains(&k);
+        let files = items.iter().all(|i| !i.folder);
+        let own = |own, text: &'static str, key| Row::new(Act::Own(own), text, key);
+        let share = Row::new(Act::Known(Known::Share), menus::SHARE.now(), "");
+        let mut rows = vec![
+            own(Own::Cut, common::CUT.now(), "Ctrl+X").only_if(in_folder),
+            own(Own::Copy, common::COPY.now(), "Ctrl+C"),
+            own(Own::Rename, common::RENAME.now(), "F2").only_if(in_folder && one),
+            share.only_if(files && known(Known::Share)),
+            own(Own::Delete, common::DELETE.now(), keys::DELETE.now()).only_if(in_folder),
+        ];
+        rows = rows.into_iter().map(Row::as_picture).collect();
+        rows.push(Row::Line);
+        rows.push(own(Own::Open, common::OPEN.now(), keys::ENTER.now()));
+        if folder {
+            rows.push(Row::new(Act::OpenTab, menus::OPEN_TAB.now(), ""));
+            rows.push(Row::new(Act::OpenOther, menus::OPEN_OTHER.now(), ""));
+        }
+        if file {
+            rows.push(Row::new(
+                Act::Sub(Sub::OpenWith),
+                menus::OPEN_WITH.now(),
+                "",
+            ));
+            let end = items[0].path.extension().unwrap_or_default();
+            let end = end.to_string_lossy().to_lowercase();
+            if asked.known.contains(&Known::Admin)
+                || !asked.made && PROGRAMS.contains(&end.as_str())
+            {
+                rows.push(Row::new(Act::Known(Known::Admin), menus::ADMIN.now(), ""));
+            }
+        }
+        if asked.known.contains(&Known::Eject) {
+            rows.push(Row::new(Act::Known(Known::Eject), menus::EJECT.now(), ""));
+        }
+        if one && below && items[0].path.parent().is_some() {
+            rows.push(Row::new(Act::ShowIn, menus::SHOW_IN.now(), ""));
+        }
+        rows.push(Row::Line);
+        if folder {
+            let paste = own(Own::Paste, common::PASTE.now(), "");
+            rows.push(paste.only_if(self.controls.can_paste));
+        }
+        rows.push(Row::new(
+            Act::CopyPath,
+            menus::COPY_PATH.now(),
+            keys::COPY_PATH.now(),
+        ));
+        if one {
+            let path = wide(items[0].path.as_os_str());
+            let there = favourites::contains(&self.sidebar.favourites, &path);
+            let text = if there {
+                controls::UNPIN
+            } else {
+                controls::PIN
+            };
+            rows.push(Row::new(Act::Pin, text.now(), "Ctrl+D"));
+        }
+        rows.push(Row::Line);
+        self.program_rows(asked, &mut rows);
+        rows
+    }
+
+    /// The end of both menus: what other programs have, and the two of Windows.
+    fn program_rows(&self, asked: &Asked, rows: &mut Vec<Row>) {
+        let (direct, _) = programs::sorted(&self.choices.programs, &asked.offers, &asked.file());
+        if !direct.is_empty() {
+            rows.push(Row::Title(menus::FROM_OTHERS.now().into()));
+            rows.extend(direct.iter().map(|&i| offer_row(&asked.offers[i])));
+        }
+        rows.push(Row::new(
+            Act::Sub(Sub::Programs),
+            menus::MORE_PROGRAMS.now(),
+            "",
+        ));
+        rows.push(Row::Line);
+        let can = !asked.made || asked.known.contains(&Known::Properties);
+        let properties = Row::new(Act::Known(Known::Properties), menus::PROPERTIES.now(), "");
+        rows.push(properties.only_if(can));
+        rows.push(Row::new(Act::Whole, menus::WHOLE.now(), ""));
+    }
+
+    /// For the empty place in a folder, and in results.
+    fn place_rows(&self) -> Vec<Row> {
+        let pane = self.tabs.now.pane();
+        let list = pane.view.grid.list;
+        let mut rows = Vec::new();
+        if self.menus.asked.is_some() {
+            rows.push(Row::new(Act::Sub(Sub::New), controls::NEW.now(), ""));
+            let paste = Row::new(Act::Own(Own::Paste), common::PASTE.now(), "Ctrl+V");
+            rows.push(paste.only_if(self.controls.can_paste));
+            let undo = Row::new(Act::Own(Own::Undo), common::UNDO.now(), "Ctrl+Z");
+            rows.push(undo.only_if(self.works.can_undo()));
+            rows.push(Row::Line);
+        }
+        let sort = Row::new(Act::Sub(Sub::Sort), menus::ORDER_BY.now(), "");
+        let group = Row::new(Act::Sub(Sub::Group), groups::GROUP_BY.now(), "");
+        let some = !pane.view.items.is_empty();
+        rows.extend([
+            sort,
+            group,
+            Row::new(Act::View(false), common::GRID.now(), "").checked(!list),
+            Row::new(Act::View(true), common::LIST.now(), "").checked(list),
+            Row::Line,
+            Row::new(Act::SelectAll, controls::SELECT_ALL.now(), "Ctrl+A").only_if(some),
+            Row::new(Act::Refresh, common::REFRESH.now(), "F5"),
+        ]);
+        if let Some(asked) = &self.menus.asked {
+            rows.push(Row::Line);
+            self.program_rows(asked, &mut rows);
+        }
+        rows
+    }
+
+    fn rows_of(&mut self, sub: Sub) -> Vec<Row> {
+        match sub {
+            Sub::Sort => return self.sort_rows(),
+            Sub::Group => return self.group_rows(),
+            Sub::New | Sub::OpenWith | Sub::Programs | Sub::Theirs(_) => {}
+        }
+        let number = match sub {
+            Sub::New => Some(NEW),
+            Sub::OpenWith => Some(OPEN_WITH),
+            Sub::Theirs(number) => Some(number),
+            _ => None,
+        };
+        // It is asked for when it is opened, since some take their time.
+        if let Some(number) = number {
+            self.menu_asks(number);
+        }
+        let mut rows = Vec::new();
+        if sub == Sub::New {
+            let text = common::NEW_FOLDER.now();
+            rows.push(Row::new(
+                Act::Own(Own::NewFolder),
+                text,
+                keys::NEW_FOLDER.now(),
+            ));
+        }
+        let Some(asked) = &self.menus.asked else {
+            return rows;
+        };
+        let list = match number {
+            Some(number) => asked.inner.iter().find(|i| i.0 == number).map(|i| &i.1),
+            None => asked.made.then_some(&asked.offers),
+        };
+        let say = |text: &'static str| Row::new(Act::Whole, text, "").only_if(false);
+        let theirs = match list {
+            None => vec![say(menus::ASKING.now())],
+            Some(list) => {
+                let shown = match sub {
+                    Sub::Programs => {
+                        programs::sorted(&self.choices.programs, list, &asked.file()).1
+                    }
+                    // Lines at the ends are left out here too.
+                    _ => programs::sorted(&[], list, "").1,
+                };
+                shown.into_iter().map(|i| offer_row(&list[i])).collect()
+            }
+        };
+        if !rows.is_empty() && !theirs.is_empty() {
+            rows.push(Row::Line);
+        }
+        let none = theirs.is_empty() && rows.is_empty();
+        rows.extend(theirs);
+        match sub {
+            Sub::OpenWith => {
+                if !none {
+                    rows.push(Row::Line);
+                }
+                let other = menus::OTHER_PROGRAM.now();
+                rows.push(Row::new(Act::Known(Known::OpenWith), other, ""));
+            }
+            Sub::Programs => {
+                if none {
+                    rows.push(say(menus::NONE.now()));
+                }
+                rows.push(Row::Line);
+                rows.push(Row::new(Act::Programs, menus::CHOOSE.now(), ""));
+            }
+            _ if none => rows.push(say(menus::NONE.now())),
+            _ => {}
+        }
+        rows
+    }
+
+    /// Something has come for the open menu.
+    pub fn renew_menu(&mut self) {
+        let window = self.whole_window();
+        for depth in 0.. {
+            let Some(menu) = self.menu_at(depth) else {
+                break;
+            };
+            let sub = match depth {
+                0 => None,
+                _ => self
+                    .menu_at(depth - 1)
+                    .and_then(|m| Some(m.inner.as_ref()?.0)),
+            };
+            let (before, was) = (menu.rows.clone(), menu.rows_at());
+            let rows = match (sub, &self.menus.asked) {
+                (Some(sub), _) => self.rows_of(sub),
+                (None, Some(asked)) if asked.inside.is_none() => self.item_rows(asked),
+                (None, _) => self.place_rows(),
+            };
+            if rows == before {
+                continue;
+            }
+            let Some(r) = &self.renderer else { return };
+            let (text, key) = r.menu_widths(&rows);
+            let Some(menu) = self.menu_at_mut(depth) else {
+                return;
+            };
+            menu.renew(rows, text, key, window);
+            // Only what lies somewhere else now can be taken for something else.
+            let now = menu.rows_at();
+            let stays = |i: usize| now.get(i) == was.get(i) && menu.rows.get(i) == before.get(i);
+            if !(0..before.len()).all(stays) {
+                self.controls.menu_moved = Some(Instant::now());
+            }
+        }
+        let (x, y) = self.mouse;
+        if matches!(self.hover, Some(Hit::Entry(..) | Hit::Menu)) {
+            self.hover = self.hit(x, y);
+            self.menu_hovered();
+        }
+        self.redraw();
+    }
+
+    // Doing it --------------------------------------------------------------
+
+    /// What a right-click menu was asked for. It is about that and nothing else, whatever is selected by now.
+    pub fn use_fixed(&mut self, act: Act, asked: Asked) {
+        let shift = super::held(VK_SHIFT);
+        let ticket = asked.ticket;
+        match act {
+            Act::Own(own) => {
+                self.menus.asked = Some(asked);
+                self.menu_does(ticket, own, shift);
+            }
+            Act::OpenPlace => self.go_to(asked.place()),
+            Act::OpenTab => {
+                if let Some(place) = asked.place() {
+                    self.new_tab(self.tabs.at() + 1, Visit::new(place));
+                }
+            }
+            Act::OpenOther => {
+                if let Some(place) = asked.place() {
+                    self.open_other(Visit::new(place));
+                }
+            }
+            Act::ShowIn => {
+                let path = asked.items.first().map(|i| &i.path);
+                if let Some((path, folder)) = path.and_then(|p| Some((p, p.parent()?))) {
+                    let name = wide(path.as_os_str());
+                    self.go(Visit {
+                        selected: Some(last_part(&name).to_vec()),
+                        ..Visit::new(Location::Folder(folder.to_path_buf()))
+                    });
+                }
+            }
+            Act::CopyPath => self.copy_paths(asked.paths()),
+            Act::Pin => {
+                if let Some(item) = asked.items.first() {
+                    self.toggle_favourite(wide(item.path.as_os_str()), item.folder);
+                }
+            }
+            Act::Theirs(_) | Act::Known(_) | Act::Whole => self.menu_runs(act, asked, shift),
+            _ => {}
+        }
+    }
+
+    /// Shows a place in the other pane, and makes one if there is none. The keys stay where they are.
+    fn open_other(&mut self, visit: Visit) {
+        let from = self.tabs.now.active;
+        let other = if self.tabs.now.panes.len() == 1 {
+            self.switch_dual();
+            self.tabs.now.active
+        } else {
+            1 - from
+        };
+        self.go_in(other, visit);
+        self.activate(1 - other);
+    }
+
+    /// Each on a line of its own, and in quotation marks as Windows does it, so that spaces do no harm.
+    pub fn copy_paths(&mut self, paths: Vec<PathBuf>) {
+        let mut text = Vec::new();
+        for path in &paths {
+            if !text.is_empty() {
+                text.extend("\r\n".encode_utf16());
+            }
+            text.push(b'"' as u16);
+            text.extend(wide(path.as_os_str()));
+            text.push(b'"' as u16);
+        }
+        if !text.is_empty() {
+            self.copy_text(&text);
+        }
+    }
+
+    /// The same as Enter, for the items that the menu was opened on.
+    pub fn open_items(&mut self, items: Vec<Item>, still_here: bool, pane: u64) {
+        match items.as_slice() {
+            [one] if one.folder => {
+                if still_here {
+                    self.go(Visit::new(Location::Folder(one.path.clone())));
+                }
+            }
+            [one] => shell::open(one.path.clone(), self.post.clone(), pane),
+            _ if still_here && self.chosen() == items => {
+                self.open_several();
+            }
+            _ => self.has_changed(),
+        }
+    }
+
+    // Tabs and the path -----------------------------------------------------
+
+    /// The right button went up on something above the files. Returns whether there is a menu for it.
+    pub fn bar_menu(&mut self, hit: Hit, x: f32, y: f32) -> bool {
+        use file_explorer::tabs::Part;
+        let rows = match hit {
+            Hit::Title(Part::Tab(i) | Part::Cross(i)) => {
+                let more = self.tabs.len() > 1;
+                vec![
+                    Row::new(Act::NewTab, controls::NEW_TAB.now(), "Ctrl+T"),
+                    Row::Line,
+                    Row::new(Act::CloseTab(i), controls::CLOSE_TAB.now(), "Ctrl+W"),
+                    Row::new(Act::CloseOthers(i), menus::CLOSE_OTHERS.now(), "").only_if(more),
+                ]
+            }
+            Hit::Part(_) | Hit::Path => {
+                let here = || Some(self.tabs.now.pane().here().clone());
+                let place = self.place_of(hit).or_else(here);
+                let rows = self.place_only(place, None);
+                match hit {
+                    Hit::Path => rows.into_iter().filter(|r| *r != open_place()).collect(),
+                    _ => rows,
+                }
+            }
+            _ => return false,
+        };
+        self.open_menu_at(x, y, rows, false);
+        true
+    }
+
+    /// Makes the menu be about a place that is not among the files, and returns the rows for it.
+    pub fn place_only(&mut self, place: Option<Location>, item: Option<Item>) -> Vec<Row> {
+        let mut rows = Vec::new();
+        if place.is_some() {
+            rows.extend([
+                open_place(),
+                Row::new(Act::OpenTab, menus::OPEN_TAB.now(), ""),
+                Row::new(Act::OpenOther, menus::OPEN_OTHER.now(), ""),
+            ]);
+        }
+        if item.is_some() || matches!(place, Some(Location::Folder(_))) {
+            rows.push(Row::new(Act::CopyPath, menus::COPY_PATH.now(), ""));
+        }
+        self.menus.asked = Some(Asked::about(place, item));
+        rows
+    }
+}
+
+fn open_place() -> Row {
+    Row::new(Act::OpenPlace, common::OPEN.now(), "")
+}
+
+fn offer_row(offer: &Offer) -> Row {
+    if offer.is_line() {
+        return Row::Line;
+    }
+    let act = match offer.menu {
+        true => Act::Sub(Sub::Theirs(offer.number)),
+        false => Act::Theirs(offer.number),
+    };
+    let row = Row::new(act, offer.title.clone(), "").only_if(!offer.grey);
+    if offer.ticked { row.checked(true) } else { row }
+}

@@ -145,6 +145,8 @@ pub mod keys {
         UP = "Alt+Up", "Alt+Su";
         MOVE_UP = "Alt+Shift+Up", "Alt+Maiusc+Su";
         MOVE_DOWN = "Alt+Shift+Down", "Alt+Maiusc+Giù";
+        ENTER = "Enter", "Invio";
+        COPY_PATH = "Ctrl+Shift+C", "Ctrl+Maiusc+C";
         MIDDLE = "Middle click", "Clic centrale";
     }
 }
@@ -392,6 +394,35 @@ pub mod files {
 }
 
 /// Steps with files: waiting, undoing, and what does not work.
+/// The right-click menus.
+pub mod menus {
+    use super::Text;
+    words! {
+        SHARE = "Share", "Condividi";
+        OPEN_TAB = "Open in new tab", "Apri in una nuova scheda";
+        OPEN_OTHER = "Open in the other pane", "Apri nell’altro riquadro";
+        OPEN_WITH = "Open with", "Apri con";
+        OTHER_PROGRAM = "Another program…", "Un altro programma…";
+        ADMIN = "Run as administrator", "Esegui come amministratore";
+        EJECT = "Eject", "Rimuovi";
+        SHOW_IN = "Show in its folder", "Mostra nella sua cartella";
+        COPY_PATH = "Copy as path", "Copia come percorso";
+        ORDER_BY = "Order by", "Ordina per";
+        FROM_OTHERS = "From other programs", "Da altri programmi";
+        MORE_PROGRAMS = "More programs", "Altri programmi";
+        CHOOSE = "Choose what is shown…", "Scegli cosa mostrare…";
+        PROPERTIES = "Properties", "Proprietà";
+        WHOLE = "Menu of Windows", "Menu di Windows";
+        ASKING = "Asking the programs…", "Richiesta ai programmi…";
+        NONE = "Nothing for this", "Niente per questo";
+        CLOSE_OTHERS = "Close the other tabs", "Chiudi le altre schede";
+        NOT_THERE = "Windows does not have this for what is selected.", "Windows non lo prevede per gli elementi selezionati.";
+        NO_ANSWER = "The process for other programs ended before this began, so nothing was done. Please try again.",
+            "Il processo per gli altri programmi si è chiuso prima di iniziare, quindi non è stato fatto niente. Riprova.";
+        SLOW = "Windows has not answered yet. This can still begin.", "Windows non ha ancora risposto. Può ancora iniziare.";
+    }
+}
+
 pub mod works {
     use super::Text;
     words! {
@@ -507,6 +538,11 @@ pub mod settings {
         FILES = "Files", "File";
         ORDER = "Order and view", "Ordine e vista";
         START = "Start and Home", "Avvio e Home";
+        MENU = "Right-click menu", "Menu del tasto destro";
+        MENU_INTRO = "Programs that are switched on appear directly in the menu, in this order. The others are under “More programs”. A program is listed here once it has been in the menu.",
+            "I programmi attivati compaiono direttamente nel menu, in quest’ordine. Gli altri sono in “Altri programmi”. Un programma appare qui dopo essere stato una volta nel menu.";
+        DIRECTLY = "Programs shown directly", "Programmi mostrati direttamente";
+        DIRECTLY_WHY = "A higher number switches on the next ones in the list, a lower one switches off the last.", "Un numero più alto attiva i successivi nell’elenco, uno più basso disattiva gli ultimi.";
         MOUSE = "Mouse and preview", "Mouse e anteprima";
         ORDER_INTRO = "This applies to every folder. A folder where you change the order, the groups or the view keeps its own.",
             "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine, i gruppi o la vista mantiene i propri.";
@@ -591,6 +627,7 @@ mod tests {
             view::ALL,
             files::ALL,
             works::ALL,
+            menus::ALL,
             dragging::ALL,
             names::ALL,
             outcome::ALL,

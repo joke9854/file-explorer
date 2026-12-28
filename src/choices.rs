@@ -1,5 +1,6 @@
 //! What the person chose in the settings, and the folders that have an order or a view of their own.
 
+use crate::programs::{self, Program};
 use crate::words::Language;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -109,6 +110,8 @@ pub struct Choices {
     /// How folders are drawn.
     pub folders: Looks,
     pub places: Icons,
+    /// What other programs have had in the right-click menu, in the order of their entries.
+    pub programs: Vec<Program>,
 }
 
 impl Default for Choices {
@@ -127,6 +130,7 @@ impl Default for Choices {
             speaks: Speaks::Windows,
             folders: Looks::default(),
             places: Icons::default(),
+            programs: Vec::new(),
         }
     }
 }
@@ -245,6 +249,7 @@ impl Choices {
             word(&FOLDERS, &self.folders),
             word(&PLACES, &self.places),
         );
+        programs::write(&self.programs, out);
     }
 
     /// Takes one line of the settings file. Whatever cannot be understood leaves things as they are.
@@ -287,6 +292,7 @@ impl Choices {
             "places" => self.places = meant(&PLACES, rest).unwrap_or(self.places),
             // Before 0.8.5 pictures only looked out of folders under the mouse. Whoever had turned that off gets none now.
             "peek" if rest == "no" => self.folders = Looks::Shut,
+            "program" => programs::read(&mut self.programs, rest),
             "movement" => self.movement = rest != "no",
             _ => {}
         }

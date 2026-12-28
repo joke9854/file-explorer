@@ -6,6 +6,9 @@ use file_explorer::bar::{self, Act, Menu, Row, Tool};
 use file_explorer::choices::Icons;
 use file_explorer::frame::rect;
 use file_explorer::lift::{self, Lift};
+use file_explorer::menu::Own;
+use file_explorer::popup::Sub;
+use file_explorer::programs::Known;
 use file_explorer::sidebar::{DriveKind, Mark, Section, TITLE_ABOVE};
 use file_explorer::words;
 
@@ -57,6 +60,18 @@ pub mod glyph {
     pub const VIDEOS: u16 = 0xE714;
     pub const COLOUR: u16 = 0xE790;
     pub const SETTINGS: u16 = 0xE713;
+    pub const MENU: u16 = 0xE8FD;
+    pub const BELOW: u16 = 0xE74B;
+    pub const OPEN: u16 = 0xE8E5;
+    pub const WINDOW: u16 = 0xE737;
+    pub const PROGRAMS: u16 = 0xE71D;
+    pub const FOLDER_OPEN: u16 = 0xE838;
+    pub const LINK: u16 = 0xE71B;
+    pub const SHARE: u16 = 0xE72D;
+    pub const INFO: u16 = 0xE946;
+    pub const SHIELD: u16 = 0xEA18;
+    pub const EJECT: u16 = 0xF847;
+    pub const CANCEL: u16 = 0xE711;
     pub const MOUSE: u16 = 0xE962;
 }
 
@@ -159,7 +174,42 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::SelectAll => glyph::SELECT_ALL,
         Act::Refresh => glyph::REFRESH,
         Act::Hidden => glyph::HIDDEN,
-        Act::Settings => glyph::SETTINGS,
+        Act::Settings | Act::Programs => glyph::SETTINGS,
+        Act::Own(own) => match own {
+            Own::Open => glyph::OPEN,
+            Own::OpenTab => glyph::WINDOW,
+            Own::Rename => glyph::RENAME,
+            Own::Delete => glyph::DELETE,
+            Own::Cut => glyph::CUT,
+            Own::Copy => glyph::COPY,
+            Own::Paste => glyph::PASTE,
+            Own::NewFolder => glyph::NEW_FOLDER,
+            Own::Undo => glyph::UNDO,
+            Own::Redo => return None,
+        },
+        Act::Known(known) => match known {
+            Known::OpenWith => glyph::PROGRAMS,
+            Known::Admin => glyph::SHIELD,
+            Known::Eject => glyph::EJECT,
+            Known::Share => glyph::SHARE,
+            Known::Properties => glyph::INFO,
+        },
+        Act::OpenPlace | Act::ShowIn => glyph::FOLDER_OPEN,
+        Act::OpenTab => glyph::WINDOW,
+        Act::CopyPath => glyph::LINK,
+        Act::Pin => glyph::STAR,
+        Act::View(false) => glyph::GRID,
+        Act::View(true) => glyph::LIST,
+        Act::Whole => glyph::MENU,
+        Act::NewTab => glyph::ADD,
+        Act::CloseTab(_) => glyph::CANCEL,
+        Act::Sub(sub) => match sub {
+            Sub::New => glyph::ADD,
+            Sub::Sort => glyph::SORT,
+            Sub::OpenWith => glyph::PROGRAMS,
+            Sub::Programs => glyph::MORE,
+            Sub::Group | Sub::Theirs(_) => return None,
+        },
         _ => return None,
     })
 }
@@ -1051,7 +1101,18 @@ impl Renderer {
     pub fn menu_widths(&self, rows: &[Row]) -> (f32, f32) {
         let mut widest = (0.0_f32, 0.0_f32);
         for row in rows {
-            if let Row::Entry { text, key, .. } = row {
+            if let Row::Title(text) = row {
+                // They begin where the pictures of the others are.
+                let w = self.text_width_in(text, &self.fonts.cells).ceil();
+                widest.0 = widest.0.max(w - bar::CHECK);
+            }
+            if let Row::Entry {
+                text,
+                key,
+                small: false,
+                ..
+            } = row
+            {
                 widest.0 = widest.0.max(self.text_width(text).ceil());
                 widest.1 = widest
                     .1
@@ -1062,56 +1123,134 @@ impl Renderer {
     }
 
     pub(super) fn menu(&self, menu: &Menu) {
-        let t = &self.theme;
         self.sheet(menu.place, 8.0);
-        for (i, row) in menu.rows.iter().enumerate() {
-            let r = menu.row(i);
-            let Row::Entry {
-                act,
-                text,
-                key,
-                check,
-                enabled,
-            } = row
-            else {
+        let shown = menu.shown();
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(shown), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        for (i, (row, r)) in menu.rows.iter().zip(menu.rows_at()).enumerate() {
+            if r.y + r.h > shown.y && r.y < shown.y + shown.h {
+                self.menu_row(row, r, menu.chosen == Some(i));
+            }
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+        // What cannot be seen is said by an arrow at the edge.
+        let (above, below) = menu.more();
+        let x = menu.place.x + menu.place.w / 2.0;
+        for (more, y, code) in [
+            (above, shown.y + 4.0, glyph::UP_SMALL),
+            (below, shown.y + shown.h - 4.0, glyph::DOWN),
+        ] {
+            if more {
+                let ground = Rect {
+                    x: menu.place.x + 1.0,
+                    y: y - 8.0,
+                    w: menu.place.w - 2.0,
+                    h: 16.0,
+                };
+                self.fill(ground, self.theme.menu);
+                self.glyph(code, Size::Small, (x, y), self.theme.dim);
+            }
+        }
+        if let Some((_, inner)) = &menu.inner {
+            self.menu(inner);
+        }
+    }
+
+    fn menu_row(&self, row: &Row, r: Rect, chosen: bool) {
+        let t = &self.theme;
+        let (act, text, key, check, enabled, small) = match row {
+            Row::Line => {
                 let line = Rect {
                     y: self.snap(r.y + r.h / 2.0),
                     h: 1.0,
                     ..r
                 };
-                self.fill(line, t.menu_line);
-                continue;
-            };
-            let (mut rgb, mut dim) = (t.text, t.dim);
-            if !enabled {
-                (rgb, dim) = (t.off, t.off);
-            } else if menu.chosen == Some(i) {
-                self.round(r, 4.0, t.hover_menu);
-                (rgb, dim) = (t.on_hover, t.on_hover);
+                return self.fill(line, t.menu_line);
             }
-            let (x, y) = (r.x + bar::ROW_PAD + bar::CHECK / 2.0, r.y + r.h / 2.0);
-            // What is on has a check mark instead of its icon.
-            match (act, act_glyph(*act)) {
-                _ if *check == Some(true) => self.glyph(glyph::CHECK, Size::Usual, (x, y), rgb),
-                (Act::Dual | Act::Preview, _) => self.panes_icon(*act == Act::Dual, x, y, rgb),
-                (_, Some(code)) => self.glyph(code, Size::Usual, (x, y), rgb),
-                _ => {}
+            Row::Title(text) => {
+                let text_at = Rect {
+                    x: r.x + bar::ROW_PAD,
+                    w: r.w - 2.0 * bar::ROW_PAD,
+                    ..r
+                };
+                return self.text(text, &self.fonts.cells, text_at, t.dim);
             }
-            let left = r.x + bar::ROW_PAD + bar::CHECK + bar::CHECK_GAP;
-            let w = self.text_width_in(key, &self.fonts.cells).ceil();
-            let right = Rect {
-                x: r.x + r.w - bar::ROW_PAD - w,
-                w: w + 1.0,
-                ..r
-            };
-            let room = Rect {
-                x: left,
-                w: (right.x - left).max(0.0),
-                ..r
-            };
-            self.text(text, &self.fonts.bar, room, rgb);
-            self.text(key, &self.fonts.cells, right, dim);
+            Row::Entry {
+                act,
+                text,
+                key,
+                check,
+                enabled,
+                small,
+            } => (*act, text, *key, *check, *enabled, *small),
+        };
+        let (mut rgb, mut dim) = (t.text, t.dim);
+        if !enabled {
+            (rgb, dim) = (t.off, t.off);
+        } else if chosen {
+            self.round(r, 4.0, t.hover_menu);
+            (rgb, dim) = (t.on_hover, t.on_hover);
         }
+        let y = r.y + r.h / 2.0;
+        let x = match small {
+            true => r.x + r.w / 2.0,
+            false => r.x + bar::ROW_PAD + bar::CHECK / 2.0,
+        };
+        let theirs = match act {
+            Act::Theirs(number) | Act::Sub(Sub::Theirs(number)) => self.menu_pictures.get(&number),
+            _ => None,
+        };
+        // What is on has a check mark instead of its icon.
+        match (act, act_glyph(act)) {
+            _ if check == Some(true) => self.glyph(glyph::CHECK, Size::Usual, (x, y), rgb),
+            (Act::Dual | Act::Preview, _) => self.panes_icon(act == Act::Dual, x, y, rgb),
+            (Act::OpenOther, _) => self.panes_icon(true, x, y, rgb),
+            (Act::Sub(Sub::Group), _) => self.groups_icon(x, y, rgb),
+            (_, Some(code)) => self.glyph(code, Size::Usual, (x, y), rgb),
+            _ => {}
+        }
+        if let Some(bitmap) = theirs.filter(|_| check != Some(true)) {
+            let to = Rect {
+                x: self.snap(x - 8.0),
+                y: self.snap(y - 8.0),
+                w: 16.0,
+                h: 16.0,
+            };
+            unsafe {
+                self.context.DrawBitmap(
+                    bitmap,
+                    Some(&d2d(to)),
+                    if enabled { 1.0 } else { 0.4 },
+                    D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+                    None,
+                    None,
+                );
+            }
+        }
+        if small {
+            return;
+        }
+        let left = r.x + bar::ROW_PAD + bar::CHECK + bar::CHECK_GAP;
+        let mut end = r.x + r.w - bar::ROW_PAD;
+        if matches!(act, Act::Sub(_)) {
+            self.glyph(glyph::RIGHT, Size::Small, (end - 4.0, y), dim);
+            end -= 14.0;
+        }
+        let w = self.text_width_in(key, &self.fonts.cells).ceil();
+        let right = Rect {
+            x: end - w,
+            w: w + 1.0,
+            ..r
+        };
+        let room = Rect {
+            x: left,
+            w: (right.x - left).max(0.0),
+            ..r
+        };
+        self.text(text, &self.fonts.bar, room, rgb);
+        self.text(key, &self.fonts.cells, right, dim);
     }
 
     /// A text that explains something, below what it is about.
