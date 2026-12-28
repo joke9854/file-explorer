@@ -28,7 +28,7 @@ jobs:
         run: ./scripts/menu-entries.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look archives') }}
         shell: pwsh
-        run: ./scripts/archives.ps1
+        run: ./scripts/seven-zip.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look windows') }}
         shell: pwsh
         run: ./scripts/in-place.ps1
