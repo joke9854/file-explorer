@@ -587,7 +587,7 @@ without a mark for UTF-8, as many programs on a Mac make them, come as `Ã¨` un
 
 Tried as an answer, outside of the program and here on Linux only: the crates `zip` 9.10, `tar` 0.4.47 and `sevenz-rust2` 0.30 with few features. All 16 names were the same in all three, also without the mark. They work on streams and never touch a file themselves.
 The program would grow by about 0.8 MB with all three (ZIP 0.34, TAR 0.06, 7z 0.39). 123 MB, half of it random: ZIP 0.9 to 2.3 s with 4 MB of memory; 7z at its lowest 14.5 s with 10 MB, in the middle 70 s with 95 MB, at its highest 94 s with 675 MB. Reading that 7z took
-about 235 MB of memory, which would have to be looked at. ZIP brings about 15 further crates with it, TAR 2, 7z 3.
+about 235 MB of memory, which would have to be looked at. ZIP brings 19 further crates with it, some of them only for building, TAR 2, 7z 3. `comet.exe` has 2.6 MB now.
 
 Rules for the archive part:
 
