@@ -611,6 +611,8 @@ How our own menu is built (0.8.6, first of three parts):
   Tags, compressing and extracting are not in the menu yet.
 - **Ctrl+Shift+C** copies the path, as in File Explorer. Before, it did the same as Ctrl+C.
 - **Seen on Windows** (28 December 2026): our menu could be used 22 to 48 ms after the click, where the menu of Windows alone took 260 to 500 the first time.
+  bfb0c88 against 0.8.5, taking turns: start, reading, frames, missed refreshes and memory are the same within chance. All file tests passed.
+- **Not tested:** whether the window for sharing appears (it did not within 3 seconds on GitHub, where it may not exist), and entries of programs that GitHub's machines do not have.
 - **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
 How 0.8.5 is built:
