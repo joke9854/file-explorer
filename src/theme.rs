@@ -328,7 +328,7 @@ impl Theme {
             on_icon: accent,
             on_place: accent,
             edge: (0x1B3A4A, 0.17),
-            tile: white(8),
+            tile: ink(8),
             shadow: 0.25,
             ..usual
         }
