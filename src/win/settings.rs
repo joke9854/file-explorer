@@ -254,8 +254,10 @@ impl App {
         let (w, h) = size_of_client(s.hwnd);
         s.places.size = (w as f32 * 96.0 / dpi, h as f32 * 96.0 / dpi);
         (s.places.rows, s.places.intro) = (rows, intro.into());
+        let was = s.places.focused();
         s.renderer
             .arrange_settings(&mut s.places, &NAMES.map(Text::now));
+        s.places.keep(was);
     }
 
     fn paint_settings(&mut self) {

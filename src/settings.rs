@@ -644,6 +644,11 @@ impl Window {
         let at = stops.iter().position(|&f| f == self.focus).unwrap_or(0);
         let step = if back { stops.len() - 1 } else { 1 };
         self.focus = stops[(at + step) % stops.len()];
+        self.show();
+    }
+
+    /// Scrolls to the row that the keys are at.
+    fn show(&mut self) {
         if let Focus::Row(i) = self.focus {
             let (r, room) = (self.placed[i].all, self.view().h);
             // The first one brings the heading along.
@@ -652,6 +657,21 @@ impl Window {
                 (self.scroll.max(r.y + r.h + 8.0 - room).min(top)).clamp(0.0, self.most());
         } else {
             self.scroll = 0.0;
+        }
+    }
+
+    /// Where the row is that the keys are at.
+    pub fn focused(&self) -> Option<Rect> {
+        match self.focus {
+            Focus::Row(i) => self.placed.get(i).map(|p| p.all),
+            Focus::Pages => None,
+        }
+    }
+
+    /// Keeps that row in sight when it is no longer where it was, as with larger text.
+    pub fn keep(&mut self, was: Option<Rect>) {
+        if was.is_some() && self.focused().is_some() && self.focused() != was {
+            self.show();
         }
     }
 }

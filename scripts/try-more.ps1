@@ -220,11 +220,13 @@ foreach ($n in 1..150) {
     foreach ($k in 1..2) { [IO.File]::Copy("$looks/known/$k.png", "$one/$k.png") }
 }
 "$large" | Set-Content $settings -NoNewline
-Start-App "`"$many`""
-[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 $clock = [Diagnostics.Stopwatch]::StartNew()
+$script:app = Start-Process $exe "--settings `"$settings`" `"$many`"" -PassThru
 Check (Seen $blue 10) 'the first of many folders shows its pictures'
 "::notice title=Pictures in folders::the first of 150 folders shows its pictures $($clock.ElapsedMilliseconds) ms after the start"
+$app.Refresh()
+$windows[$app.Id] = $app.MainWindowHandle
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
 Start-Sleep 3
 Shot 'folders-many'
 Send '{F12}'
@@ -235,7 +237,8 @@ Stop-App 'after many folders'
 # The sidebar: its order, its width, and the way back.
 $large | Set-Content $settings -NoNewline
 Start-App "`"$names`""
-function Side { Start-Sleep 1.2; @(Get-Content $settings) -match '^sidebar ' }
+# Settings are written up to 3 seconds after a change. The comma keeps one line from becoming a mere text.
+function Side { Start-Sleep 3.5; , @(@(Get-Content $settings) -match '^sidebar ') }
 Drag 90 169 @((90, 180), (90, 230), (90, 262))
 Start-Sleep -Milliseconds 100
 Shot 'sidebar-slides'
@@ -266,7 +269,7 @@ Shot 'sidebar-order-reset'
 Check (@((Side) -match '^sidebar place ').Count -eq 0) 'the usual order is back'
 Point 308 500
 Button 2; Button 4; Button 2; Button 4
-Check (@(Side).Count -eq 0) 'and with a double click the usual width'
+Check ((Side).Count -eq 0) 'and with a double click the usual width'
 Stop-App 'after arranging the sidebar'
 
 # The next picture is there before it is asked for. This one takes long to read.
