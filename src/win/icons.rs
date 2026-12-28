@@ -468,7 +468,13 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                         Some(picture)
                     }
                     Found::Never(error) => {
-                        if failed(queue, &want, maker, error, took) {
+                        if let Some(at_once) = failed(queue, &want, maker, error, took) {
+                            // The preview and the pictures in folders have ways of their own.
+                            let tile =
+                                matches!(thumb.shown_as, thumbs::Use::Tile | thumbs::Use::Card);
+                            if tile && !at_once {
+                                post.send(News::ThumbLate(thumb.clone(), *stamp));
+                            }
                             more.notify_all();
                             continue;
                         }
@@ -502,7 +508,7 @@ fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Maker
     }
 }
 
-/// Windows could not make a thumbnail. Returns whether it is to be tried again. It then waits for that as long as it is wanted,
+/// Windows could not make a thumbnail. Returns whether that is at once when it is to be tried again. It then waits for that as long as it is wanted,
 /// which it is no longer as soon as it cannot be seen.
 fn failed(
     queue: &Mutex<Queue>,
@@ -510,12 +516,12 @@ fn failed(
     maker: Option<Maker>,
     error: HRESULT,
     took: Duration,
-) -> bool {
+) -> Option<bool> {
     let Want::Thumb(thumb, stamp, path) = want else {
-        return false;
+        return None;
     };
     if thumbs::none_inside(path, error) {
-        return false;
+        return None;
     }
     let mut q = queue.lock().unwrap();
     let before = q.later.get(thumb).filter(|l| l.stamp == *stamp);
@@ -526,9 +532,7 @@ fn failed(
         false => stages::again(error.0 as u32, failed),
     };
     thumbs::failed(path, error, pause.is_some());
-    let Some(pause) = pause else {
-        return false;
-    };
+    let pause = pause?;
     if q.later.len() >= MOST_MISSING {
         q.later.clear();
     }
@@ -546,7 +550,7 @@ fn failed(
     if q.done(want) {
         q.wants.insert(0, want.clone());
     }
-    true
+    Some(at_once)
 }
 
 /// Puts a thumbnail back, to be made as soon as there is a worker for it, unless nobody wants it

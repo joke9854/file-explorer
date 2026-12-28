@@ -317,7 +317,8 @@ Right 'apple' 'for sharing'
 Choose 'Share'
 Start-Sleep 3
 Shot 'menu-share'
-Send '{ESC}'
+$sharing = [Native.Mouse]::GetForegroundWindow()
+if ($sharing -ne (Window)) { [Native.Mouse]::PostMessageW($sharing, 0x10, 0, 0) | Out-Null }
 Start-Sleep 1
 [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
 Same $play $all 'nothing has changed'

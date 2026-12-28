@@ -395,6 +395,8 @@ struct Ready {
     /// Windows could not make it, and whether that was so before this one too. Then its icon was on screen.
     failed: bool,
     failed_before: bool,
+    /// It is tried again after a while, and its icon is there until then.
+    trying: bool,
     /// With its size in real pixels, or `None` when Windows could not make it.
     picture: Option<(ID2D1Bitmap1, u32, u32)>,
 }
@@ -1029,10 +1031,36 @@ impl Renderer {
             came: (fades && first && ahead.is_none()).then_some(now),
             failed: new.is_none(),
             failed_before,
+            trying: false,
             picture,
         };
         self.thumbs.insert(thumb, ready, bytes);
         Ok(ahead.is_none())
+    }
+
+    /// Windows failed to make it and is asked again in some seconds. So long nobody should look at a grey tile, so its icon comes.
+    /// Returns whether it is on screen.
+    pub fn thumb_is_late(&mut self, thumb: Thumb, stamp: Stamp, fades: bool) -> bool {
+        let before = self.thumbs.peek(&thumb);
+        if before.is_some_and(|t| t.stamp == stamp || t.picture.is_some()) {
+            return false;
+        }
+        let failed_before = before.is_some_and(|t| t.failed);
+        // It stays noted there, because the picture may still come before it is on screen.
+        let ahead = self.ahead.get(&thumb).copied();
+        let now = Instant::now();
+        let ready = Ready {
+            stamp,
+            shown: ahead.unwrap_or(0),
+            left: ahead.is_none().then_some(now),
+            came: (fades && !failed_before && ahead.is_none()).then_some(now),
+            failed: true,
+            failed_before,
+            trying: true,
+            picture: None,
+        };
+        self.thumbs.insert(thumb, ready, 0);
+        ahead.is_none()
     }
 
     /// Nobody can see it.
@@ -2143,7 +2171,7 @@ impl Renderer {
                 return true;
             }
             (ready.shown, ready.left) = (pane.shown.0, None);
-            ready.stamp == stamp
+            ready.stamp == stamp && !ready.trying
         });
         // An older one stays until the new one is there.
         if !there {

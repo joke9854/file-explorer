@@ -6,7 +6,7 @@ The code in brackets is the commit it was built from.
 ## 0.8.7: the whole step into a folder, and quieter pictures
 
 - **Going into a folder** shows the whole movement. Until now its beginning got lost while the first picture of the new folder was being drawn.
-- **Pictures of photos and videos come more quietly:** a plain grey tile stands in their place until they are there, instead of the bright icon of a program, and they fade in, also while the step into the folder still runs. If there is no picture, the icon fades in.
+- **Pictures of photos and videos come more quietly:** a plain grey tile stands in their place until they are there, instead of the bright icon of a program, and they fade in, also while the step into the folder still runs. If there is no picture, the icon fades in, also while Windows is asked once more.
 - **More pictures at the same time,** also while scrolling. The box with figures (F12) says how many processors the PC has and how many pictures are made at a time.
 - **What the mouse is on** gets lighter and darker little by little: files, sidebar, bars and menus. With "Movement" off, while scrolling and in contrast themes it is there at once, as before.
 - **Right-click menu:** once you have chosen the programs that are shown directly, Comet adds none by itself any more. The page in the settings asks for all programs when it is opened, instead of learning them one by one, and those without a

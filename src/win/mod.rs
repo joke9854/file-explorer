@@ -185,6 +185,8 @@ enum News {
     /// Something about a type became known: its name, or whether it has thumbnails.
     TypeName,
     Thumb(Thumb, Stamp, Option<Picture>),
+    /// It could not be made, and is tried again after a while.
+    ThumbLate(Thumb, Stamp),
     Places(Vec<Place>),
     Drives(Vec<Drive>),
     Drive(Drive),
@@ -1842,6 +1844,14 @@ impl App {
                 self.redraw();
             }
             News::Thumb(thumb, stamp, picture) => self.thumb_is(thumb, stamp, picture),
+            News::ThumbLate(thumb, stamp) => {
+                let fades = self.may_move();
+                if let Some(r) = &mut self.renderer
+                    && r.thumb_is_late(thumb, stamp, fades)
+                {
+                    self.picture_seen();
+                }
+            }
             News::Places(places) => {
                 self.sidebar.places = places;
                 self.sidebar_changed();
