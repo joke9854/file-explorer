@@ -612,6 +612,8 @@ How they were repaired:
   only their names count. F12 says how long it took.
 - **What was missing:** apps from the Store live in processes of their own, and whoever had not answered within a second was left out; if even their list took longer, all of them were. Now they come later, for up to 20 seconds. Some programs
   draw their picture only when Windows draws the menu (`HBMMENU_CALLBACK`), so there seemed to be none; they are asked to draw it for us. That this is what happened on the person's PC is likely, not proven.
+- **What the keys chose** in the menu stays chosen when more entries come. Before, a mouse that rested beside the menu took it away.
+- **A broken photo:** Windows is asked again 2 and 5 seconds after it failed. The grey tile stayed so long; now the icon comes at the first failure, and a picture that comes later replaces it.
 - **Share** belongs to a window that can be seen, so ours asks for it (`menu/sharing.rs`) and says so if it fails.
 
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:

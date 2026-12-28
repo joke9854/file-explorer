@@ -766,10 +766,18 @@ fn how_long_packing_takes() {
             bytes += fs::copy(entry.path(), programs.join(entry.file_name())).unwrap_or(0);
         }
     }
+    // One large file, which a ZIP cannot share among processors.
+    let single = folder("single");
+    let mut one = File::create(single.join("one.db")).unwrap();
+    for entry in fs::read_dir(&programs).unwrap().flatten() {
+        io::copy(&mut File::open(entry.path()).unwrap(), &mut one).unwrap();
+    }
+    drop(one);
     let mut lines = Vec::new();
     for (what, from) in [
         ("2 GB of photos and videos", &photos),
         ("1 GB of programs", &programs),
+        ("one file of 1 GB", &single),
     ] {
         for kind in [Kind::Zip, Kind::SevenZip] {
             let mut all: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
