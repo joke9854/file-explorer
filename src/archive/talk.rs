@@ -45,6 +45,8 @@ pub enum Say {
     Done {
         count: Count,
         by_seven: bool,
+        /// When something was packed: how many bytes of how many were not made smaller, because they are already.
+        stored: (u64, u64),
     },
     Failed(Fault),
     /// It crashed: the place in the code and the message.
@@ -248,11 +250,17 @@ impl Say {
                 put(&mut out, *which as u64);
                 put_fault(&mut out, fault);
             }
-            Say::Done { count: c, by_seven } => {
+            Say::Done {
+                count: c,
+                by_seven,
+                stored,
+            } => {
                 let all = [c.files, c.folders, c.links, c.outside, c.renamed];
                 put(&mut out, 2);
                 all.iter().for_each(|&n| put(&mut out, n));
                 put(&mut out, *by_seven as u64);
+                put(&mut out, stored.0);
+                put(&mut out, stored.1);
             }
             Say::Failed(fault) => {
                 put(&mut out, 3);
@@ -284,6 +292,7 @@ impl Say {
                     renamed: get(from)?,
                 },
                 by_seven: get(from)? == 1,
+                stored: (get(from)?, get(from)?),
             },
             3 => Say::Failed(get_fault(from)?),
             4 => Say::Crashed(get_text(from)?, get_text(from)?),
@@ -365,6 +374,7 @@ mod tests {
             Say::Done {
                 count,
                 by_seven: true,
+                stored: (6, 7),
             },
         ];
         let name = || "è".to_owned();

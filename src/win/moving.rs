@@ -297,8 +297,16 @@ impl App {
             self.moving.opened, self.ahead.used, self.preview.way.used
         );
         let opened = match self.archives.used {
-            Some((by, took)) => {
-                format!("{opened}\nLast archive: {by}, {:.1} s", took.as_secs_f64())
+            Some((by, took, (stored, all))) => {
+                let mb = |bytes: u64| bytes >> 20;
+                let stored = match all {
+                    0 => String::new(),
+                    _ => format!(", {} of {} MB only stored", mb(stored), mb(all)),
+                };
+                format!(
+                    "{opened}\nLast archive: {by}, {:.1} s{stored}",
+                    took.as_secs_f64()
+                )
             }
             None => opened,
         };

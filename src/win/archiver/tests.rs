@@ -106,6 +106,7 @@ fn unpacked(work: &Work, archive: &Path, by_seven: bool) -> Result<(PathBuf, Cou
         Say::Done {
             count,
             by_seven: used,
+            ..
         } => {
             assert_eq!(used, by_seven);
             Ok((work.path.join(OUT).join("0"), count))
@@ -712,8 +713,14 @@ fn photos_are_stored_and_the_rest_is_made_smaller() {
             let work = room.work();
             let title = format!("x{}", kind.ending());
             let from = [path16(&room.0.join("from"))];
-            work.pack(&from, kind, Level::Fastest, &title, way(by_seven))
+            let said = work
+                .pack(&from, kind, Level::Fastest, &title, way(by_seven))
                 .unwrap();
+            let Say::Done { stored, .. } = said else {
+                panic!("{said:?}")
+            };
+            let pictures = 2 * photo.len() as u64;
+            assert_eq!(stored, (pictures, pictures + text.len() as u64));
             let archive = work.path.join(OUT).join(&title);
             let size = fs::metadata(&archive).unwrap().len();
             // The photos as they are, and next to nothing for the text.

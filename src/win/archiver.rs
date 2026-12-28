@@ -432,6 +432,7 @@ impl Work {
         Ok(Say::Done {
             count: all,
             by_seven: seven.is_some(),
+            stored: (0, 0),
         })
     }
 }
@@ -614,10 +615,10 @@ impl Work {
         // our own way does it if it can.
         let easy = groups.len() == 1 && wide(groups[0].0.as_os_str()).len() < search::LONG;
         let seven = seven.filter(|_| easy || kind == Kind::SevenZip);
-        match &seven {
+        let stored = match &seven {
             Some(seven) => self.pack_by_seven(seven, kind, level, &to, &found, &groups)?,
             None => self.pack_ourselves(kind, level, &to, &found)?,
-        }
+        };
         let folders = found.items.iter().filter(|i| i.folder).count() as u64;
         Ok(Say::Done {
             count: Count {
@@ -627,10 +628,12 @@ impl Work {
                 ..Count::default()
             },
             by_seven: seven.is_some(),
+            stored: (stored, found.bytes),
         })
     }
 
-    fn pack_ourselves(&self, kind: Kind, level: Level, to: &Path, found: &Found) -> Result<()> {
+    /// Returns how many bytes were only stored.
+    fn pack_ourselves(&self, kind: Kind, level: Level, to: &Path, found: &Found) -> Result<u64> {
         let out = File::create_new(to).map_err(own::unwritten)?;
         let mut teller = Teller { last: None };
         let mut looked = Instant::now();
@@ -657,9 +660,12 @@ impl Work {
         };
         pack.write(kind, &out, &found.items)?;
         // On a stick, writing can still fail long after.
-        out.sync_all().map_err(own::unwritten)
+        out.sync_all().map_err(own::unwritten)?;
+        let small = |i: &&Item| kind == Kind::Zip && own::only_stores(level, i);
+        Ok(found.items.iter().filter(small).map(|i| i.size).sum())
     }
 
+    /// Returns how many bytes were only stored.
     fn pack_by_seven(
         &self,
         seven: &Seven,
@@ -668,7 +674,7 @@ impl Work {
         to: &Path,
         found: &Found,
         groups: &[(PathBuf, Vec<usize>)],
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let mut teller = Teller { last: None };
         let mut looked = Instant::now();
         let mut before = 0;
@@ -723,7 +729,9 @@ impl Work {
                 return Err(Fault::Changed(item.name.clone()));
             }
         }
-        Ok(())
+        let only = parts.iter().filter(|(_, (_, stored))| *stored);
+        let sizes = only.flat_map(|(_, (all, _))| all.iter().map(|&i| found.items[i].size));
+        Ok(sizes.sum())
     }
 
     /// Why 7-Zip did not make an archive, or left something out.

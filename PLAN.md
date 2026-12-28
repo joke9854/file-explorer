@@ -627,7 +627,7 @@ How they were repaired:
 
   So nothing was lost on the way through Comet: looking for the files takes less than 0.1 s and the list afterwards 0.3 s at most. Only trying to make photos smaller cost the time. The second run, which copies the first archive, takes 1.2 to 1.6 s.
   Below normal priority costs nothing while the PC has nothing else to do. Windows slowing down processes in the background could not be measured there.
-  One file of 1 GB as ZIP keeps 7-Zip busy with one processor for 19 s, while our own way takes 10 s. Not changed, because the size of that archive was not compared.
+  One file of 1 GB as ZIP keeps 7-Zip busy with one processor for 19 s, while our own way takes 10 s. **For later, not in 0.8.7:** use our own way there. The sizes of the two archives have to be compared first, which was not done.
 - **Share** belongs to a window that can be seen, so ours asks for it (`menu/sharing.rs`) and says so if it fails.
 
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:

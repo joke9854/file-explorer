@@ -89,8 +89,8 @@ pub struct Archives {
     last: u64,
     /// How far it is, in words, when it takes long enough.
     text: Option<String>,
-    /// Which of the two did the last one, for the box with figures.
-    pub used: Option<(&'static str, Duration)>,
+    /// Which of the two did the last one, how long it took, and how many bytes of how many were only stored, for the box with figures.
+    pub used: Option<(&'static str, Duration, (u64, u64))>,
 }
 
 impl Archives {
@@ -413,9 +413,13 @@ impl App {
                 self.tell_archive();
             }
             Say::Bad(which, fault) => job.bad.push((which, fault)),
-            Say::Done { count, by_seven } => {
+            Say::Done {
+                count,
+                by_seven,
+                stored,
+            } => {
                 job.done = true;
-                self.archive_done(count, by_seven);
+                self.archive_done(count, by_seven, stored);
             }
             Say::Failed(fault) => self.archive_failed(&fault),
             Say::Crashed(..) => {}
@@ -447,12 +451,12 @@ impl App {
         self.archives_idle();
     }
 
-    fn archive_done(&mut self, count: Count, by_seven: bool) {
+    fn archive_done(&mut self, count: Count, by_seven: bool, stored: (u64, u64)) {
         let Some(job) = self.archive_ends() else {
             return;
         };
         let way = if by_seven { "7-Zip" } else { "built in" };
-        self.archives.used = Some((way, job.began.elapsed()));
+        self.archives.used = Some((way, job.began.elapsed(), stored));
         let out = job.work.join(OUT);
         let mut more = remarks(&count);
         let (all, told) = match &job.wish {

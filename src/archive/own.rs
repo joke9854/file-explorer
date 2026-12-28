@@ -145,6 +145,11 @@ pub struct Item {
     pub times: (u64, u64),
 }
 
+/// Whether a ZIP keeps it as large as it is.
+pub fn only_stores(level: Level, item: &Item) -> bool {
+    level != Level::Smallest && !item.folder && super::is_small(&item.name)
+}
+
 /// `open` gives the contents of the item with this number. `told` hears how many bytes are done.
 pub struct Pack<'a> {
     pub level: Level,
@@ -228,7 +233,7 @@ impl Pack<'_> {
                 out.add_directory(item.name.as_str(), how).map_err(wrong)?;
                 continue;
             }
-            let how = match self.level != Level::Smallest && super::is_small(&item.name) {
+            let how = match only_stores(self.level, item) {
                 true => how.compression_method(CompressionMethod::Stored),
                 false => how
                     .compression_method(CompressionMethod::Deflated)
