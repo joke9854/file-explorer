@@ -3675,6 +3675,7 @@ impl App {
         let new_places = |p| moves.previews().is_some() || moves.folds() == Some(p);
         let places = &self.moving.places;
         let panes = panes.map(|(p, pane)| PaneScene {
+            n: p,
             was: places.get(p).filter(|_| new_places(p)),
             title: pane.label(),
             icon: self.tab_icon(pane),
@@ -3714,6 +3715,8 @@ impl App {
             sidebar: &self.sidebar,
             side,
             hover: self.hover,
+            // While anything moves, light that comes and goes would make it miss refreshes.
+            glows: self.may_move() && !self.scrolling && !self.gliding() && !self.moving(),
             pressed: self.pressed.is_some() && self.pressed == self.hover,
             ring: self.ring(),
             path: self.path_box,

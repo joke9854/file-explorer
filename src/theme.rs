@@ -132,6 +132,8 @@ pub struct Theme {
     pub bad: u32,
     /// The line inside every picture, and how much of it covers what is below.
     pub edge: (u32, f32),
+    /// In the place of a picture that is on its way.
+    pub tile: u32,
     pub shadow: f32,
 }
 
@@ -163,6 +165,19 @@ pub fn mix(over: u32, below: u32, part: f32) -> u32 {
         ((a * part + b * (1.0 - part)).round() as u32) << shift
     };
     one(16) | one(8) | one(0)
+}
+
+/// A colour on its way to another one, which may both let something through.
+pub fn blend(to: u32, from: u32, part: f32) -> u32 {
+    let clear = |c: u32| (c >> 24) as f32;
+    let clear = clear(to) * part + clear(from) * (1.0 - part);
+    (clear.round() as u32) << 24 | mix(to, from, part)
+}
+
+/// Only so much of a colour.
+pub fn part_of(rgb: u32, part: f32) -> u32 {
+    let clear = 255.0 * (1.0 - solidity(rgb) * part.clamp(0.0, 1.0));
+    (clear.round() as u32) << 24 | rgb & 0xFFFFFF
 }
 
 /// How bright a colour looks, from 0 to 1.
@@ -256,6 +271,7 @@ impl Theme {
             on_selected: 0xF7F7F8,
             dim_selected: 0xD0D0D4,
             edge: (0xFFFFFF, 0.15),
+            tile: white(8),
             shadow: 0.5,
             ..usual
         }
@@ -312,6 +328,7 @@ impl Theme {
             on_icon: accent,
             on_place: accent,
             edge: (0x1B3A4A, 0.17),
+            tile: white(8),
             shadow: 0.25,
             ..usual
         }
@@ -387,6 +404,7 @@ impl Theme {
             star: 0xF2C14E,
             bad: 0xFF99A4,
             edge: (0xFFFFFF, 0.2),
+            tile: 0x333333,
             shadow: 0.45,
         }
     }
@@ -446,6 +464,7 @@ impl Theme {
             star: 0xA86A00,
             bad: 0xC42B1C,
             edge: (0, 0.14),
+            tile: 0xE8E8E8,
             shadow: 0.2,
         }
     }
@@ -508,6 +527,7 @@ impl Theme {
             star: c.selected,
             bad: c.link,
             edge: (c.text, 1.0),
+            tile: c.ground,
             shadow: 0.0,
         }
     }
@@ -624,5 +644,15 @@ mod tests {
         assert_eq!(mix(0xFFFFFF, 0, 1.0), 0xFFFFFF);
         assert_eq!(mix(0xFF0000, 0x0000FF, 0.5), 0x800080);
         assert_eq!(contrast(0, 0xFFFFFF).round(), 21.0);
+    }
+
+    #[test]
+    fn colours_on_their_way() {
+        assert_eq!(part_of(0x123456, 1.0), 0x123456);
+        assert_eq!(part_of(0x123456, 0.0), 0xFF12_3456);
+        assert!((solidity(part_of(veil(0xFFFFFF, 40), 0.5)) - 0.2).abs() < 0.01);
+        let (a, b) = (veil(0xFFFFFF, 40), 0x000000);
+        assert_eq!((blend(a, b, 1.0), blend(a, b, 0.0)), (a, b));
+        assert!((solidity(blend(a, b, 0.5)) - 0.7).abs() < 0.01);
     }
 }

@@ -204,7 +204,7 @@ impl Renderer {
             }
         }
         if let Some(thumb) = w.thumb() {
-            self.scroll_thumb(thumb, false);
+            self.scroll_thumb(thumb, 0.0);
         }
         unsafe { self.context.PopAxisAlignedClip() };
     }

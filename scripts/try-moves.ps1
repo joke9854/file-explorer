@@ -142,6 +142,43 @@ Send '%{UP}'
 Start-Sleep 6
 Moves 'into a folder with animations again' '{ENTER}' 'one' $true
 Stop-App 'after turning animations off and on'
+
+# What the mouse is on gets lighter and darker again little by little: at the end of the row of Home in the sidebar.
+function Ground {
+    $picture = [Drawing.Bitmap]::new(1, 1)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(204, 152, 0, 0, $picture.Size)
+    $c = $picture.GetPixel(0, 0)
+    $picture.Dispose()
+    [int]$c.G
+}
+foreach ($on in $true, $false) {
+    "file-explorer settings 1`nmovement $(if ($on) { 'yes' } else { 'no' })`n" | Set-Content $settings -NoNewline
+    Start-App "`"$views`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    Point 600 640
+    Start-Sleep 4
+    $rest = Ground
+    Point 100 146
+    Start-Sleep -Milliseconds 300
+    $comes = Ground
+    Start-Sleep 3
+    $full = Ground
+    # It costs nothing any more.
+    $app.Refresh(); $before = $app.TotalProcessorTime
+    Start-Sleep 3
+    $app.Refresh(); $cost = ($app.TotalProcessorTime - $before).TotalMilliseconds
+    Point 600 640
+    Start-Sleep -Milliseconds 700
+    $goes = Ground
+    Start-Sleep 4
+    $end = Ground
+    "below the mouse: $rest, $comes, $full, and after it $goes, $end; $cost ms of work in 3 seconds at rest"
+    Check ($full -gt $rest + 5 -and $end -eq $rest) "the ground below the mouse, movement $on"
+    if ($on) { Check ($comes -gt $rest -and $comes -lt $full -and $goes -gt $rest -and $goes -lt $full) 'it comes and goes little by little' }
+    else { Check ($comes -eq $full -and $goes -eq $rest) 'it is there and gone at once' }
+    Check ($cost -lt 100) 'nothing is drawn while the mouse rests'
+    Stop-App "after the ground below the mouse, movement $on"
+}
 Remove-Item env:FILE_EXPLORER_TEST_SLOW_MOVES
 $wrongMoves = $wrong
 $wrong = $null

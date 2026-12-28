@@ -3,6 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.7: the whole step into a folder, and quieter pictures
+
+- **Going into a folder** shows the whole movement. Until now its beginning got lost while the first picture of the new folder was being drawn.
+- **Pictures of photos and videos come more quietly:** a plain grey tile stands in their place until they are there, instead of the bright icon of a program, and they fade in, also while the step into the folder still runs. If there is no picture, the icon fades in.
+- **More pictures at the same time,** also while scrolling. The box with figures (F12) says how many processors the PC has and how many pictures are made at a time.
+- **What the mouse is on** gets lighter and darker little by little: files, sidebar, bars and menus. With "Movement" off, while scrolling and in contrast themes it is there at once, as before.
+
 ## 0.8.6: a right-click menu of our own, and in place of Windows Explorer (fa17f2e)
 
 - **The right mouse button opens a menu of our own** that is there at once, in the look of the rest: cut, copy, rename, share and delete as pictures at the top, then open, open in a new tab or in the other pane,

@@ -326,6 +326,37 @@ $icon.Save("$PWD/out/icon.png")
 $orange = 0
 foreach ($x in 0..($icon.Width - 1)) { foreach ($y in 0..($icon.Height - 1)) { $c = $icon.GetPixel($x, $y); if ($c.A -gt 200 -and $c.R -gt 180 -and $c.R - $c.B -gt 80) { $orange++ } } }
 Check ($orange -gt 150) "the program has its icon: $orange points of its colours"
+# While the pictures of photos are on their way there is a grey tile. Then come the pictures, and the icon for what is no photo.
+function Tiles {
+    $picture = [Drawing.Bitmap]::new(1000, 700)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(4, 4, 0, 0, $picture.Size)
+    $grey = [Drawing.Color]::FromArgb(0x33, 0x33, 0x33).ToArgb()
+    # Such a run of the same grey is nowhere else among the files.
+    $found = 0
+    for ($y = 130; $y -lt 660; $y += 6) { for ($x = 230; $x -lt 960; $x += 40) {
+        if (-not (0..9 | Where-Object { $picture.GetPixel($x + $_, $y).ToArgb() -ne $grey })) { $found++ }
+    } }
+    $picture.Dispose()
+    $found
+}
+$quiet = (New-Item -ItemType Directory "$root/quiet").FullName
+foreach ($n in 1..8) { [IO.File]::Copy("$root/base$n.jpg", "$quiet/photo $n.jpg") }
+[IO.File]::WriteAllText("$quiet/no photo.jpg", 'x')
+[IO.File]::WriteAllText("$quiet/text.txt", 'x')
+foreach ($makers in '0 0', '') {
+    "file-explorer settings 1`nlook grid name up first`npictures 128`n" | Set-Content $settings -NoNewline
+    if ($makers) { $env:FILE_EXPLORER_TEST_MAKERS = $makers }
+    Start-App "`"$quiet`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    Point 600 690
+    Start-Sleep 6
+    Shot "quiet-$(if ($makers) { 'before' } else { 'after' })"
+    $found = Tiles
+    if ($makers) { Check ($found -gt 60) "a grey tile stands for each photo on its way: $found" }
+    else { Check ($found -eq 0) "none is left when the pictures are there, or cannot be: $found" }
+    Stop-App 'after the grey tiles'
+    Remove-Item env:FILE_EXPLORER_TEST_MAKERS -ErrorAction Ignore
+}
 $settingsBefore | Set-Content $settings -NoNewline
 $wrongMore = $wrong
 $wrong = $null

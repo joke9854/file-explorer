@@ -225,7 +225,8 @@ const HOLD: Duration = Duration::from_secs(10);
 /// Several at a time, so that a huge or damaged picture does not hold up the others, and as many as `photos` can use.
 fn thumb_makers() -> [usize; 2] {
     let [still, moving] = photos::threads();
-    [still.max(2), moving]
+    // None at all is what a test asks for, to see what is there until then.
+    [if still == 0 { 0 } else { still.max(2) }, moving]
 }
 /// So many more only look up thumbnails that Windows has already, so that those never wait for new ones.
 const LOOKERS: usize = 2;

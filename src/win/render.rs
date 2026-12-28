@@ -38,6 +38,7 @@ use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
+use file_explorer::glow::Glow;
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
 use file_explorer::light::{self, Light};
@@ -156,6 +157,22 @@ pub enum On {
     StateButton,
 }
 
+/// The buttons in something that has a ground of its own below the mouse.
+fn inner(hit: Hit) -> Option<Hit> {
+    let is = matches!(hit, Hit::Title(Part::Cross(_)) | Hit::SearchCross);
+    is.then_some(hit)
+}
+
+/// What has its ground because the mouse is there.
+fn outer(hit: Hit) -> Hit {
+    match hit {
+        Hit::Title(Part::Cross(i)) => Hit::Title(Part::Tab(i)),
+        Hit::SearchCross => Hit::Search,
+        Hit::Pane(p, on) => Hit::Pane(p, on.item().map_or(on, On::Item)),
+        _ => hit,
+    }
+}
+
 impl On {
     /// The item that something belongs to.
     pub fn item(self) -> Option<usize> {
@@ -208,6 +225,8 @@ pub struct Scene<'a> {
     pub sidebar: &'a Sidebar,
     pub side: SideMoves,
     pub hover: Option<Hit>,
+    /// Whether what the mouse is on may get its light little by little.
+    pub glows: bool,
     /// Whether the mouse button is down there.
     pub pressed: bool,
     /// Where the keys are, when they are not in the files.
@@ -243,6 +262,8 @@ pub struct Scene<'a> {
 }
 
 pub struct PaneScene<'a> {
+    /// Which one it is.
+    pub n: usize,
     /// Where its files come from, while they go to new places.
     pub was: Option<&'a (Grid, f64, Rect)>,
     /// The name of its folder.
@@ -369,8 +390,11 @@ struct Ready {
     shown: u64,
     /// When that folder was left. Then it stays for a while, in case one comes back.
     left: Option<Instant>,
-    /// It came while its icon was on screen, over which it fades in.
+    /// It came while its icon or its tile was on screen, over which it fades in.
     came: Option<Instant>,
+    /// Windows could not make it, and whether that was so before this one too. Then its icon was on screen.
+    failed: bool,
+    failed_before: bool,
     /// With its size in real pixels, or `None` when Windows could not make it.
     picture: Option<(ID2D1Bitmap1, u32, u32)>,
 }
@@ -563,6 +587,10 @@ pub struct Renderer {
     /// Where each pane was scrolled to, and whether it moved up last.
     headed: [(f64, bool); 2],
     fading: bool,
+    /// The light of what the mouse is on, of buttons inside of it, and what the numbers of files were about then.
+    glow: Glow<Hit>,
+    glow_inside: Glow<Hit>,
+    glow_in: [Option<(u64, usize, Option<Order>)>; 2],
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
@@ -694,6 +722,8 @@ impl Renderer {
 
             let fonts = Fonts::new(&write)?;
 
+            let slowed = std::env::var("FILE_EXPLORER_TEST_SLOW_MOVES");
+            let slowed = slowed.ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
             let renderer = Renderer {
                 menu_pictures: HashMap::new(),
                 context,
@@ -725,6 +755,9 @@ impl Renderer {
                 ahead: HashMap::new(),
                 headed: Default::default(),
                 fading: false,
+                glow: Glow::slowed(slowed),
+                glow_inside: Glow::slowed(slowed),
+                glow_in: Default::default(),
                 took: [0.0; 3],
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 3],
@@ -982,7 +1015,11 @@ impl Renderer {
         let picture = bitmap.zip(new).map(|(b, p)| (b, p.width, p.height));
         let ahead = self.ahead.remove(&thumb);
         // One of another size is only replaced.
-        let first = self.thumbs.peek(&thumb).is_none_or(|t| t.picture.is_none());
+        let before = self.thumbs.peek(&thumb);
+        let failed_before = before.is_some_and(|t| t.failed);
+        let first = before.is_none_or(|t| t.picture.is_none());
+        // An icon that is there stays.
+        let first = first && !(failed_before && new.is_none());
         let now = Instant::now();
         let ready = Ready {
             stamp,
@@ -990,6 +1027,8 @@ impl Renderer {
             // The next frame says that it is still wanted.
             left: ahead.is_none().then_some(now),
             came: (fades && first && ahead.is_none()).then_some(now),
+            failed: new.is_none(),
+            failed_before,
             picture,
         };
         self.thumbs.insert(thumb, ready, bytes);
@@ -1757,6 +1796,7 @@ impl Renderer {
                 self.art.looks.clear();
                 self.fading = false;
             }
+            self.glow(scene);
             self.named = None;
             let mut items = self.files(scene, changed);
             if changed {
@@ -1779,7 +1819,7 @@ impl Renderer {
             // A message rises to its place, and a menu comes down to it.
             let said = said.and(self.appearing(notice_seen, 4.0, |r| r.notice(scene)));
             if let Some(menu) = scene.menu {
-                self.appearing(menu_seen, -4.0, |r| r.menu(menu));
+                self.appearing(menu_seen, -4.0, |r| r.menu(menu, 0, scene.hover));
             }
             let tip = self.card(scene).and(self.tip(scene));
             let said = said.and(self.held(scene));
@@ -1793,6 +1833,38 @@ impl Renderer {
             self.took = [files, bars - files, ms() - bars];
             items.and(tip).and(said)?;
             Ok(changed)
+        }
+    }
+
+    /// How much light what the mouse is on has in this picture, and what it was on before.
+    fn glow(&mut self, scene: &Scene) {
+        let about = |p: usize| {
+            let pane = scene.panes.get(p)?;
+            Some((pane.shown.0, pane.view.items.len(), pane.order))
+        };
+        let about = [about(0), about(1)];
+        let now = Instant::now();
+        let fades = scene.glows && !self.theme.contrast;
+        // The same numbers mean other files now.
+        let same = std::mem::replace(&mut self.glow_in, about) == about;
+        let inside = scene.hover.and_then(inner);
+        self.glow.next(now, scene.hover.map(outer), fades && same);
+        self.glow_inside.next(now, inside, fades && same);
+        self.fading |= self.glow.moves() || self.glow_inside.moves();
+    }
+
+    /// How much light something has that the mouse is on, or was a moment ago.
+    fn light_of(&self, hit: Hit) -> f32 {
+        match inner(hit) {
+            Some(hit) => self.glow_inside.of(hit),
+            None => self.glow.of(hit),
+        }
+    }
+
+    /// The ground of what the mouse is on, with as much light as it has.
+    fn lit(&self, r: Rect, radius: f32, rgb: u32, light: f32) {
+        if light > 0.0 {
+            self.round(r, radius, theme::part_of(rgb, light));
         }
     }
 
@@ -1998,7 +2070,7 @@ impl Renderer {
             let middle = (x + size / 2.0, y + size / 2.0);
             return self.shut_folder(art::folder_at(middle, size), seen);
         }
-        let Some(ready) = self.find_icon(folder, what, size) else {
+        let Some(ready) = self.find_icon(folder, what, size).filter(|_| seen > 0.0) else {
             return;
         };
         let r = Rect {
@@ -2022,8 +2094,9 @@ impl Renderer {
         }
     }
 
-    /// Asks for the thumbnail of an item, unless it is there already or cannot be.
-    fn find_thumb(&mut self, pane: &PaneScene, i: usize) -> Option<Thumb> {
+    /// Asks for the thumbnail of an item, unless it is there already or cannot be. Inside is nothing while it is not known whether
+    /// files of this type have any.
+    fn find_thumb(&mut self, pane: &PaneScene, i: usize) -> Option<Option<Thumb>> {
         let items = &pane.view.items;
         let facts = items.facts(i);
         let name = items.name(i);
@@ -2048,7 +2121,7 @@ impl Renderer {
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
-                return None;
+                return Some(None);
             }
         }
         let path = path_in(&pane.shown.1, &items.path(i));
@@ -2064,7 +2137,7 @@ impl Renderer {
             let newer = file(&ready.stamp) > file(&stamp) && ready.stamp.room == stamp.room;
             if ready.left.is_some() && file(&ready.stamp) != file(&stamp) && ready.shown != 0 {
                 // The file has changed since the folder was left.
-                ready.picture = None;
+                (ready.picture, ready.failed) = (None, false);
             } else if ready.left.is_none() && ready.shown != pane.shown.0 && newer {
                 // The other pane shows it too, and knows it better. If each asked for its own, that would go on for ever.
                 return true;
@@ -2085,7 +2158,7 @@ impl Renderer {
                 self.wants.push(Want::Thumb(thumb.clone(), stamp, path));
             }
         }
-        Some(thumb)
+        Some(Some(thumb))
     }
 
     /// The room for a picture in a tile, in real pixels.
@@ -2100,24 +2173,86 @@ impl Renderer {
         (px(grid.art_width()), px(grid.icon()))
     }
 
-    /// Draws the thumbnail of an item in place of its icon. Returns where, or nothing if there is none.
-    /// Calls `below` first if it is still appearing, with how solid its icon is.
+    /// Where a picture of this size goes in a tile.
+    fn picture_place(&self, grid: &Grid, tile: Rect, w: f32, h: f32) -> Rect {
+        let (x, y) = if grid.cards {
+            // In the middle of the room before the name.
+            let x = tile.x + grid::CARD_PAD + (grid::CARD_BOX - w) / 2.0;
+            (x, tile.y + (tile.h - h) / 2.0)
+        } else if grid.list {
+            let x = tile.x + frame::CELL_PAD + (grid.list_box() - w) / 2.0;
+            (x, tile.y + (tile.h - h) / 2.0)
+        } else {
+            // At the bottom, next to its name.
+            let y = tile.y + grid::ICON_TOP + grid.icon() - h;
+            (tile.x + (tile.w - w) / 2.0, y)
+        };
+        rect(self.snap(x), self.snap(y), w, h)
+    }
+
+    /// Stands where the picture of a photo or a video will be.
+    fn quiet_tile(&self, grid: &Grid, tile: Rect, seen: f32) {
+        let room = self.art_room(grid);
+        let (w, h) = (room.0 as f32, room.1 as f32);
+        let scale = self.dpi / 96.0;
+        let high = h.min(w * 0.75);
+        let r = self.picture_place(
+            grid,
+            tile,
+            (high / 0.75).round() / scale,
+            high.round() / scale,
+        );
+        self.round(r, corners(grid), theme::part_of(self.theme.tile, seen));
+    }
+
+    /// Draws the thumbnail of an item, or its icon if there is none. Returns where the thumbnail is. While that of a photo or a video
+    /// is on its way, there is a quiet tile. `icon` is told how solid the icon is.
     fn thumb(
         &mut self,
         pane: &PaneScene,
         i: usize,
         tile: Rect,
         seen: f32,
-        below: impl FnOnce(&mut Self, f32),
+        icon: impl FnOnce(&mut Self, f32),
     ) -> Option<Rect> {
-        let thumb = self.find_thumb(pane, i)?;
-        let ready = self.thumbs.get_mut(&thumb)?;
+        let grid = &pane.view.grid;
+        let Some(thumb) = self.find_thumb(pane, i) else {
+            icon(self, seen);
+            return None;
+        };
+        let kind = previews::kind(pane.view.items.name(i));
+        let quiet = matches!(kind, previews::Kind::Picture | previews::Kind::Video);
+        let quiet = quiet && !self.theme.contrast;
+        let ready = thumb.and_then(|thumb| self.thumbs.get_mut(&thumb));
+        let Some(ready) = ready.filter(|r| r.failed || r.picture.is_some()) else {
+            if quiet {
+                // Its icon is asked for all the same, in case it is needed.
+                icon(self, 0.0);
+                self.quiet_tile(grid, tile, seen);
+            } else {
+                icon(self, seen);
+            }
+            return None;
+        };
         ready.came.take_if(|came| came.elapsed() >= FADE);
         let came = ready.came.map_or(1.0, |came| {
             came.elapsed().as_secs_f32() / FADE.as_secs_f32()
         });
         let stamp = ready.stamp;
-        let (bitmap, w, h) = ready.picture.clone()?;
+        let quiet = quiet && !ready.failed_before;
+        let picture = ready.picture.clone();
+        // What was there goes in the second half, so that nothing dark shines through on the way.
+        let left = seen * (2.0 - 2.0 * came).min(1.0);
+        if came < 1.0 {
+            self.fading = true;
+            if quiet {
+                self.quiet_tile(grid, tile, left);
+            }
+        }
+        let Some((bitmap, w, h)) = picture else {
+            icon(self, if quiet { seen * came } else { seen });
+            return None;
+        };
         let scale = self.dpi / 96.0;
         // One made for another size of tiles fills the new size, unless the picture is small.
         let room = self.art_room(&pane.view.grid);
@@ -2132,43 +2267,11 @@ impl Renderer {
             factor = 1.0;
         }
         let (w, h) = (w * factor / scale, h * factor / scale);
-        let r = if pane.view.grid.cards {
-            // In the middle of the room before the name.
-            Rect {
-                x: tile.x + grid::CARD_PAD + (grid::CARD_BOX - w) / 2.0,
-                y: tile.y + (tile.h - h) / 2.0,
-                w,
-                h,
-            }
-        } else if pane.view.grid.list {
-            Rect {
-                x: tile.x + frame::CELL_PAD + (pane.view.grid.list_box() - w) / 2.0,
-                y: tile.y + (tile.h - h) / 2.0,
-                w,
-                h,
-            }
-        } else {
-            // At the bottom, next to its name.
-            Rect {
-                x: tile.x + (tile.w - w) / 2.0,
-                y: tile.y + grid::ICON_TOP + pane.view.grid.icon() - h,
-                w,
-                h,
-            }
-        };
-        let r = Rect {
-            x: self.snap(r.x),
-            y: self.snap(r.y),
-            w,
-            h,
-        };
-        let round = corners(&pane.view.grid);
-        if came < 1.0 {
-            self.fading = true;
-            // The icon goes in the second half, so that nothing dark shines through on the way.
-            below(self, seen * (2.0 - 2.0 * came).min(1.0));
+        let r = self.picture_place(grid, tile, w, h);
+        if came < 1.0 && !quiet {
+            icon(self, left);
         }
-        self.picture(&bitmap, r, exact, round, seen * came);
+        self.picture(&bitmap, r, exact, corners(grid), seen * came);
         Some(r)
     }
 
@@ -2325,15 +2428,12 @@ impl Renderer {
             let picture = self.thumb(pane, i, r, seen, |r, seen| {
                 r.icon_seen(Some(place), &what, (x, y), size, seen)
             });
-            match picture {
-                Some(at) => {
-                    let marked = pane.active && pane.view.is_selected(i);
-                    self.picture_edge(at, corners(grid), marked);
-                    if !list {
-                        self.length(scene, pane, i, at);
-                    }
+            if let Some(at) = picture {
+                let marked = pane.active && pane.view.is_selected(i);
+                self.picture_edge(at, corners(grid), marked);
+                if !list {
+                    self.length(scene, pane, i, at);
                 }
-                None => self.icon_seen(Some(place), &what, (x, y), size, seen),
             }
         }
         if is_shortcut(pane.view.items.name(i)) {
@@ -2396,9 +2496,8 @@ impl Renderer {
                 let thumb = self.thumb(pane, i, r, 1.0, |r, seen| {
                     r.icon_seen(Some(place), &what, at, size, seen)
                 });
-                match thumb {
-                    Some(at) => self.picture_edge(at, 4.0, false),
-                    None => self.icon(Some(&pane.shown.1), &what, at.0, at.1, size),
+                if let Some(at) = thumb {
+                    self.picture_edge(at, 4.0, false);
                 }
             }
         }
@@ -2540,19 +2639,15 @@ impl Renderer {
         self.note(pane);
         self.pane_title(pane);
         if let Some(thumb) = pane.thumb {
-            let hot = pane.hover == Some(On::Scrollbar);
-            self.scroll_thumb(thumb, hot);
+            let light = self.light_of(Hit::Pane(pane.n, On::Scrollbar));
+            self.scroll_thumb(thumb, light);
         }
         unsafe { self.context.PopAxisAlignedClip() };
         items
     }
 
-    fn scroll_thumb(&self, thumb: Rect, hot: bool) {
-        let rgb = if hot {
-            self.theme.dim
-        } else {
-            self.theme.faint
-        };
+    fn scroll_thumb(&self, thumb: Rect, light: f32) {
+        let rgb = theme::mix(self.theme.dim, self.theme.faint, light);
         self.round(thumb, thumb.w / 2.0, rgb);
     }
 
@@ -2731,23 +2826,21 @@ impl Renderer {
             &self.fonts.bar
         };
         self.text(&pane.title, format, text, rgb);
-        let mut rgb = t.dim;
-        if pane.hover == Some(On::Close) {
-            self.round(cross, 4.0, t.hover_shell);
-            rgb = t.on_hover;
-        }
+        let light = self.light_of(Hit::Pane(pane.n, On::Close));
+        self.lit(cross, 4.0, t.hover_shell, light);
+        let rgb = theme::mix(t.on_hover, t.dim, light);
         let at = (cross.x + cross.w / 2.0, cross.y + cross.h / 2.0);
         self.glyph(glyph::CLOSE, Size::Small, at, rgb);
     }
 
     /// The ground of something selected. Returns the colour for the text on it.
-    fn mark(&self, pane: &PaneScene, r: Rect, round: f32, hot: bool) -> u32 {
+    fn mark(&self, pane: &PaneScene, r: Rect, round: f32, light: f32) -> u32 {
         let t = &self.theme;
         if !pane.active {
             self.round(r, round, t.selected_off);
             return if t.contrast { t.on_selected } else { t.text };
         }
-        self.round(r, round, if hot { t.selected_hover } else { t.selected });
+        self.round(r, round, theme::blend(t.selected_hover, t.selected, light));
         if !pane.view.grid.rows_only() {
             self.outline_round(r, round, t.selected_line);
         }
@@ -2866,14 +2959,15 @@ impl Renderer {
                 continue;
             }
             let hot = pane.hover.and_then(On::item) == Some(i);
+            let light = self.light_of(Hit::Pane(p, On::Item(i)));
             let mut rgb = match self.texts[p].items[&i].hidden {
                 true => t.dim,
                 false => t.text,
             };
             if selected {
-                rgb = self.mark(pane, r, round, hot);
-            } else if hot {
-                let on_it = self.hovered(r, round);
+                rgb = self.mark(pane, r, round, light);
+            } else if light > 0.0 {
+                let on_it = self.hovered(r, round, light, t.text);
                 rgb = if rgb == t.text { on_it } else { rgb };
             }
             self.keys_at(pane, i, r, round);
@@ -2922,7 +3016,7 @@ impl Renderer {
             r.h += more as f32 * line_height();
             // Nothing may shine through.
             self.round(r, round, t.solid);
-            let rgb = self.mark(pane, r, round, false);
+            let rgb = self.mark(pane, r, round, 0.0);
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(scene, p, i, r);
             if let Some((_, full)) = &self.texts[p].full {
@@ -3011,13 +3105,12 @@ impl Renderer {
         let Some(part) = pane.view.grid.parts.as_ref().and_then(|p| p.all.get(k)) else {
             return;
         };
-        let hot = pane.hover == Some(On::Heading(k));
-        let (rgb, dim) = match hot {
-            true => (
-                self.hovered(r, 5.0),
-                if t.contrast { t.text } else { t.dim },
-            ),
-            false => (t.text, t.dim),
+        let light = self.light_of(Hit::Pane(pane.n, On::Heading(k)));
+        let rgb = self.hovered(r, 5.0, light, t.text);
+        let dim = if t.contrast && light > 0.0 {
+            t.text
+        } else {
+            t.dim
         };
         let y = r.y + r.h / 2.0;
         let middle = (r.x + 8.0 + bar::ARROW / 2.0, y);
@@ -3137,10 +3230,8 @@ impl Renderer {
                 w: w - 1.0,
                 h: area.h - 5.0,
             };
-            let mut rgb = t.dim;
-            if pane.hover == Some(On::Column(column)) {
-                rgb = self.hovered(r, 4.0);
-            }
+            let light = self.light_of(Hit::Pane(pane.n, On::Column(column)));
+            let mut rgb = self.hovered(r, 4.0, light, t.dim);
             let line = Rect {
                 x: self.snap(area.x + x + w - 1.0),
                 y: area.y + 8.0,
@@ -3151,7 +3242,7 @@ impl Renderer {
             self.fill(line, if used { t.accent } else { t.line2 });
             let title = title(column);
             let chosen = pane.order.filter(|o| o.by == column);
-            if chosen.is_some() && rgb == t.dim {
+            if chosen.is_some() && light == 0.0 {
                 rgb = t.text;
             }
             let arrow = if chosen.is_some() { 16.0 } else { 0.0 };
@@ -3363,15 +3454,18 @@ impl Renderer {
     }
 
     /// The ground of what the mouse is on, among the files. Gives the colour of its text. Contrast themes have no softer
-    /// colour than that of what is selected, so there it is only a line around it.
-    fn hovered(&self, r: Rect, radius: f32) -> u32 {
+    /// colour than that of what is selected, so there it is only a line around it. `rest` is the colour without the mouse.
+    fn hovered(&self, r: Rect, radius: f32, light: f32, rest: u32) -> u32 {
         let t = &self.theme;
+        if light == 0.0 {
+            return rest;
+        }
         if t.contrast {
             self.outline_round(r, radius, t.selected);
             return t.text;
         }
-        self.round(r, radius, t.hover);
-        t.on_hover
+        self.lit(r, radius, t.hover, light);
+        theme::mix(t.on_hover, rest, light)
     }
 
     fn outline_round(&self, r: Rect, radius: f32, rgb: u32) {

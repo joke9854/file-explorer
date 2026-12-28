@@ -268,11 +268,13 @@ impl Renderer {
         if !usable {
             return t.off;
         }
-        if scene.hover != Some(hit) {
-            return t.text;
+        if scene.pressed && scene.hover == Some(hit) {
+            self.round(r, ROUND, t.press);
+            return t.on_hover;
         }
-        self.round(r, ROUND, if scene.pressed { t.press } else { hover });
-        t.on_hover
+        let light = self.light_of(hit);
+        self.lit(r, ROUND, hover, light);
+        theme::mix(t.on_hover, t.text, light)
     }
 
     /// The soft shadow of what lies above the rest.
@@ -364,11 +366,9 @@ impl Renderer {
         let quiet = if scene.focused { t.text } else { t.dim };
         let mut plus = strip.plus();
         plus.x += scene.moves.plus(plus.x);
-        let hot = scene.hover == Some(Hit::Title(Part::New));
-        if hot {
-            self.round(plus, ROUND, t.hover_behind);
-        }
-        let rgb = if hot { t.on_hover } else { t.dim };
+        let light = self.light_of(Hit::Title(Part::New));
+        self.lit(plus, ROUND, t.hover_behind, light);
+        let rgb = theme::mix(t.on_hover, t.dim, light);
         self.glyph(glyph::ADD, Size::Usual, middle(plus), rgb);
 
         let maximize = if scene.maximized {
@@ -383,18 +383,15 @@ impl Renderer {
         ];
         for (n, (part, code)) in buttons.into_iter().enumerate() {
             let r = strip.button(n);
-            let hot = scene.hover == Some(Hit::Title(part));
-            let rgb = match (hot, part) {
-                (true, Part::Close) => {
-                    self.fill(r, CLOSE);
-                    0xFFFFFF
-                }
-                (true, _) => {
-                    self.fill(r, t.hover_behind);
-                    t.on_hover
-                }
-                _ => quiet,
+            let light = self.light_of(Hit::Title(part));
+            let (ground, on_it) = match part {
+                Part::Close => (CLOSE, 0xFFFFFF),
+                _ => (t.hover_behind, t.on_hover),
             };
+            if light > 0.0 {
+                self.fill(r, theme::part_of(ground, light));
+            }
+            let rgb = theme::mix(on_it, quiet, light);
             self.glyph(code, Size::Small, middle(r), rgb);
         }
     }
@@ -461,8 +458,7 @@ impl Renderer {
     fn tab(&mut self, scene: &Scene, i: usize, r: Rect) {
         let t = self.theme;
         let shown = i == scene.tab;
-        let on_cross = scene.hover == Some(Hit::Title(Part::Cross(i)));
-        let hot = on_cross || scene.hover == Some(Hit::Title(Part::Tab(i)));
+        let light = self.light_of(Hit::Title(Part::Tab(i)));
         let lit = if scene.focused {
             scene.moves.lit(i, scene.tab)
         } else {
@@ -471,16 +467,15 @@ impl Renderer {
         let mut rgb = theme::mix(t.text, t.dim, lit);
         if shown && t.contrast {
             rgb = t.on_selected;
-        } else if !shown && hot {
-            self.round(r, lift::RADIUS, t.hover_behind);
-            rgb = t.on_hover;
+        } else if !shown {
+            self.lit(r, lift::RADIUS, t.hover_behind, light);
+            rgb = theme::mix(t.on_hover, rgb, light);
         }
         let (title, icon) = &scene.tabs[i];
         self.tab_text(title, icon, r, rgb);
         let cross = Strip::cross(r);
-        if on_cross {
-            self.round(cross, 4.0, t.press);
-        }
+        let light = self.light_of(Hit::Title(Part::Cross(i)));
+        self.lit(cross, 4.0, t.press, light);
         self.glyph(glyph::CLOSE, Size::Small, middle(cross), rgb);
     }
 
@@ -590,9 +585,10 @@ impl Renderer {
     }
 
     /// A box to type in. In use it has a line in the accent colour around it.
-    pub(super) fn field(&self, r: Rect, hot: bool, used: bool) {
+    pub(super) fn field(&self, r: Rect, light: f32, used: bool) {
         let t = &self.theme;
-        self.round(r, ROUND, if hot && !used { t.hover_field } else { t.field });
+        let light = if used { 0.0 } else { light };
+        self.round(r, ROUND, theme::blend(t.hover_field, t.field, light));
         self.outline_round(r, ROUND, if used { t.accent } else { t.field_line });
         if used {
             let line = Rect {
@@ -612,7 +608,7 @@ impl Renderer {
             return;
         }
         let editing = matches!(scene.bar, PathBar::Edit { .. });
-        self.field(r, scene.hover == Some(Hit::Path), editing);
+        self.field(r, self.light_of(Hit::Path), editing);
         match &scene.bar {
             PathBar::Parts { parts, places } => {
                 if places.first().is_some_and(|p| p.0 > 0) && !scene.frame.short_path() {
@@ -633,14 +629,15 @@ impl Renderer {
                     };
                     unsafe { self.brush.SetOpacity(solid) };
                     let mut rgb = if last { t.text } else { t.dim };
-                    if scene.hover == Some(Hit::Part(i)) {
+                    let light = self.light_of(Hit::Part(i));
+                    if light > 0.0 {
                         let r = Rect {
                             y: p.y + (p.h - PART_HEIGHT) / 2.0,
                             h: PART_HEIGHT,
                             ..p
                         };
-                        self.round(r, 4.0, t.hover_field);
-                        rgb = t.on_hover;
+                        self.lit(r, 4.0, t.hover_field, light);
+                        rgb = theme::mix(t.on_hover, rgb, light);
                     }
                     let text = Rect {
                         x: p.x + PART_PAD,
@@ -695,8 +692,7 @@ impl Renderer {
             let rgb = self.button_ground(scene, Hit::Search, parts.field, true, t.hover_shell);
             return self.glyph(glyph::LENS, Size::Usual, lens, rgb);
         }
-        let hot = matches!(scene.hover, Some(Hit::Search | Hit::SearchCross));
-        self.field(parts.field, hot, search.typing);
+        self.field(parts.field, self.light_of(Hit::Search), search.typing);
         self.glyph(glyph::LENS, Size::Usual, lens, t.dim);
         let text = search.field.map_or(&[][..], |f| f.text());
         if text.is_empty() {
@@ -716,11 +712,9 @@ impl Renderer {
             let _ = self.edit(room, field, search.typing, search.caret, SEARCH);
         }
         if !text.is_empty() {
-            let mut rgb = t.dim;
-            if scene.hover == Some(Hit::SearchCross) {
-                self.round(parts.cross, 4.0, t.hover_shell);
-                rgb = t.on_hover;
-            }
+            let light = self.light_of(Hit::SearchCross);
+            self.lit(parts.cross, 4.0, t.hover_shell, light);
+            let rgb = theme::mix(t.on_hover, t.dim, light);
             self.glyph(glyph::CLOSE, Size::Small, middle(parts.cross), rgb);
         }
     }
@@ -763,7 +757,7 @@ impl Renderer {
                 self.round(r, ROUND, if open { t.press } else { t.on });
             }
             let mut rgb = if open { t.on_hover } else { t.text };
-            if !(on && scene.hover != Some(Hit::Tool(tool))) && !open {
+            if !(on && self.light_of(Hit::Tool(tool)) == 0.0) && !open {
                 rgb = self.button_ground(scene, Hit::Tool(tool), r, usable, t.hover_shell);
             }
             let icon_rgb = if on { t.on_icon } else { rgb };
@@ -892,11 +886,8 @@ impl Renderer {
                 Section::Drives => continue,
             };
             r.y += area.y + away(&|| (section, None), r.y);
-            let rgb = if scene.hover == Some(Hit::SideTitle(section)) {
-                t.text
-            } else {
-                t.dim
-            };
+            let light = self.light_of(Hit::SideTitle(section));
+            let rgb = theme::mix(t.text, t.dim, light);
             self.text(words.now(), &self.fonts.cells, heading(r), rgb);
         }
         for (spot, mut r) in layout.spots {
@@ -926,14 +917,15 @@ impl Renderer {
                 r
             };
             let (mut rgb, mut place_rgb) = (t.text, t.place);
+            let light = self.light_of(Hit::Side(spot));
             if here {
                 self.round(ground, ROUND, t.on_side);
                 if t.contrast {
                     (rgb, place_rgb) = (t.on_selected, t.on_place);
                 }
-            } else if scene.hover == Some(Hit::Side(spot)) {
-                self.round(ground, ROUND, t.hover_side);
-                rgb = t.on_hover;
+            } else if light > 0.0 {
+                self.lit(ground, ROUND, t.hover_side, light);
+                rgb = theme::mix(t.on_hover, t.text, light);
                 if t.contrast {
                     place_rgb = t.on_hover;
                 }
@@ -962,7 +954,11 @@ impl Renderer {
                     self.text(&name, &self.fonts.bar, text, rgb);
                 }
                 Spot::Drives => {
-                    let rgb = if here || rgb != t.text { rgb } else { t.dim };
+                    let rgb = if here {
+                        rgb
+                    } else {
+                        theme::mix(t.on_hover, t.dim, light)
+                    };
                     let words = words::common::THIS_PC.now();
                     self.text(words, &self.fonts.cells, heading(r), rgb);
                 }
@@ -1069,14 +1065,12 @@ impl Renderer {
             if on {
                 self.round(r, 4.0, t.on);
             }
-            let hot = scene.hover == Some(Hit::View(n == 1));
-            let rgb = if !on && hot {
-                self.round(r, 4.0, t.hover_shell);
-                t.on_hover
-            } else if on {
+            let light = self.light_of(Hit::View(n == 1));
+            let rgb = if on {
                 t.on_icon
             } else {
-                t.dim
+                self.lit(r, 4.0, t.hover_shell, light);
+                theme::mix(t.on_hover, t.dim, light)
             };
             self.glyph(code, Size::Usual, middle(r), rgb);
         }
@@ -1093,11 +1087,7 @@ impl Renderer {
                 ..s
             };
             self.round(line, 1.0, t.line2);
-            let half = if scene.hover == Some(Hit::Slider) {
-                7.0
-            } else {
-                6.0
-            };
+            let half = 6.0 + self.light_of(Hit::Slider);
             let knob = Rect {
                 x: x - half,
                 y: y - half,
@@ -1133,7 +1123,7 @@ impl Renderer {
         widest
     }
 
-    pub(super) fn menu(&self, menu: &Menu) {
+    pub(super) fn menu(&self, menu: &Menu, depth: usize, hover: Option<Hit>) {
         self.sheet(menu.place, 8.0);
         let shown = menu.shown();
         unsafe {
@@ -1142,7 +1132,14 @@ impl Renderer {
         }
         for (i, (row, r)) in menu.rows.iter().zip(menu.rows_at()).enumerate() {
             if r.y + r.h > shown.y && r.y < shown.y + shown.h {
-                self.menu_row(row, r, menu.chosen == Some(i));
+                // The keys choose at once, wherever the mouse is.
+                let hit = Hit::Entry(depth, i);
+                let light = match (menu.chosen == Some(i), hover == Some(hit)) {
+                    (chosen, on_it) if chosen == on_it => self.light_of(hit),
+                    (true, _) => 1.0,
+                    _ => 0.0,
+                };
+                self.menu_row(row, r, light);
             }
         }
         unsafe { self.context.PopAxisAlignedClip() };
@@ -1165,11 +1162,11 @@ impl Renderer {
             }
         }
         if let Some((_, inner)) = &menu.inner {
-            self.menu(inner);
+            self.menu(inner, depth + 1, hover);
         }
     }
 
-    fn menu_row(&self, row: &Row, r: Rect, chosen: bool) {
+    fn menu_row(&self, row: &Row, r: Rect, light: f32) {
         let t = &self.theme;
         let (act, text, key, check, enabled, small) = match row {
             Row::Line => {
@@ -1200,9 +1197,12 @@ impl Renderer {
         let (mut rgb, mut dim) = (t.text, t.dim);
         if !enabled {
             (rgb, dim) = (t.off, t.off);
-        } else if chosen {
-            self.round(r, 4.0, t.hover_menu);
-            (rgb, dim) = (t.on_hover, t.on_hover);
+        } else if light > 0.0 {
+            self.lit(r, 4.0, t.hover_menu, light);
+            (rgb, dim) = (
+                theme::mix(t.on_hover, t.text, light),
+                theme::mix(t.on_hover, t.dim, light),
+            );
         }
         let y = r.y + r.h / 2.0;
         let x = match small {

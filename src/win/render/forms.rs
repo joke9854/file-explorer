@@ -66,7 +66,7 @@ impl Renderer {
             };
             self.text(&line.label, &self.fonts.bar, p.label, rgb);
             if line.what == What::Name {
-                self.field(p.control, hot, here);
+                self.field(p.control, hot as u8 as f32, here);
                 if let Some((field, end)) = &form.field {
                     let wide = self.text_width(end) + EDIT_PAD;
                     let r = typed(p.control, wide);
