@@ -164,9 +164,9 @@ foreach ($on in $true, $false) {
     Start-Sleep 3
     $full = Ground
     # It costs nothing any more.
-    $app.Refresh(); $before = $app.TotalProcessorTime
+    $app.Refresh(); $spent = $app.TotalProcessorTime
     Start-Sleep 3
-    $app.Refresh(); $cost = ($app.TotalProcessorTime - $before).TotalMilliseconds
+    $app.Refresh(); $cost = ($app.TotalProcessorTime - $spent).TotalMilliseconds
     Point 600 640
     Start-Sleep -Milliseconds 700
     $goes = Ground
