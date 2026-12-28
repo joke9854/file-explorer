@@ -123,9 +123,10 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
         let (place, nothing) = (folder.variant()?, VARIANT::default());
         let window = post.window();
         let here: Here = Arc::new(Mutex::new(Some(first)));
-        // Who waits for the folder is told of a window only if it was announced before.
-        let me = GetCurrentThreadId() as i32;
-        let pending = list.RegisterPending(me, &place, &nothing, SWC_BROWSER);
+        // Who waits for the folder is told of a window only if it was announced before. Windows knows by the thread
+        // of the window, which is not this one, that both are the same.
+        let thread = GetWindowThreadProcessId(window, None) as i32;
+        let pending = list.RegisterPending(thread, &place, &nothing, SWC_BROWSER);
         let seen: IWebBrowserApp = Seen {
             post: post.clone(),
             here: here.clone(),
