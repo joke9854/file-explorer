@@ -581,7 +581,13 @@ What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archive
 
 **So `archiveint.dll` is used instead,** the library of Windows below `tar.exe` (decided by the hub on 28 December 2026, after the probe in 7486218). It has functions with full names, and what they wrote and read was right for ZIP, 7z and TAR:
 Japanese, Greek, emoji and Italian names, dates before 1980 (ZIP shows them as 1980 in File Explorer, the exact one is there too), and an archive with such a name in a path of more than 260 characters. File Explorer lists all three.
-Not tried yet: decomposed accents, which the test of the archive part has to have. Names of old ZIP files in the code page of DOS came without their accents until the option `hdrcharset` is set for them.
+**Its reading failed the test of names** (c6c5ae0, 28 December 2026; 18 names, compared character by character). Writing keeps every name in ZIP and TAR, as .NET confirmed, if ZIP gets `hdrcharset=UTF-8`; without that it fails. Reading joins letters and accents that
+are apart in the archive, without a word: 10 of 18 names were the same, for ZIP, 7z and TAR, from any program, with every option. `è` as one character and `è` as two, which can lie side by side in a folder, then have the same name. Names in ZIP and TAR files
+without a mark for UTF-8, as many programs on a Mac make them, come as `Ã¨` until UTF-8 is asked for. By the rule set before the test nothing is built on it, and the hub decides what comes in its place.
+
+Tried as an answer, outside of the program and here on Linux only: the crates `zip` 9.10, `tar` 0.4.47 and `sevenz-rust2` 0.30 with few features. All 16 names were the same in all three, also without the mark. They work on streams and never touch a file themselves.
+The program would grow by about 0.8 MB with all three (ZIP 0.34, TAR 0.06, 7z 0.39). 123 MB, half of it random: ZIP 0.9 to 2.3 s with 4 MB of memory; 7z at its lowest 14.5 s with 10 MB, in the middle 70 s with 95 MB, at its highest 94 s with 675 MB. Reading that 7z took
+about 235 MB of memory, which would have to be looked at. ZIP brings about 15 further crates with it, TAR 2, 7z 3.
 
 Rules for the archive part:
 
