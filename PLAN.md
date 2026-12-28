@@ -628,7 +628,8 @@ What Windows does with another program for folders (`scripts/in-place.ps1`, 28 D
   Windows stays as it is and leads to Windows Explorer, so handing something over cannot come back to us. Control Panel, This PC, the Recycle Bin, ZIP files and the page of a server do not use these entries at all, as long as `Folder` is left alone.
 - **Programs that start `explorer.exe` with a folder or with `/select`** always get Windows Explorer. That cannot be changed, and the settings say so.
 - **"Show in folder"** (`SHOpenFolderAndSelectItems`) opens the folder with us and then waits up to 20 seconds for a window that says it shows that folder. It has to be announced and entered in the list of `IShellWindows` as a window of the kind
-  `SWC_BROWSER`; then Windows asks it for its document, that for its view, and the view for `SelectItem`.
+  `SWC_BROWSER`; then Windows asks it for its document, that for its view, and the view for `SelectItem`. The announcement needs the thread of the **window**. With another one it stays in the list after the window is closed, and
+  the next "Show in folder" for that folder waits 20 seconds and opens nothing. With the right one, 36 of 36 tries on four machines worked: 97 to 237 ms with a new window, 4 to 9 ms in one that is open.
 - **Win+E** follows the entry on this build, and so does `explorer.exe` without a folder. No keyboard hook is needed there. Whether that holds on the test PC, only that PC can show.
 
 How the page Windows is built (0.8.6, third part, built before the second):

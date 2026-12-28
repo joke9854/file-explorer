@@ -20,7 +20,6 @@ jobs:
   look:
     if: contains(github.event.head_commit.message, '[look ')
     runs-on: windows-latest
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -32,9 +31,7 @@ jobs:
         run: ./scripts/archives.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look windows') }}
         shell: pwsh
-        run: |
-          cargo build
-          ./scripts/show-in-folder.ps1
+        run: ./scripts/in-place.ps1
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') }}
