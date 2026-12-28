@@ -220,11 +220,12 @@ foreach ($kind in 'zip', '7z') {
 Remove-Item $huge -Recurse
 
 Part 'Taking out what is there already'
+Tar '-a', '-cf', "$root\simple.zip", './plain.txt', "./perché è così.txt", './Una cartella' $from | Out-Null
 $r = "$root\over"; New-Item -ItemType Directory $r | Out-Null
 [IO.File]::WriteAllText("$r\plain.txt", 'MINE')
-Tar '-xkf', "$root\args 0.zip", './plain.txt' $r | Out-Null
+Tar '-xkf', "$root\simple.zip", './plain.txt' $r | Out-Null
 Say "  with -k: $([IO.File]::ReadAllText("$r\plain.txt"))"
-Tar '-xf', "$root\args 0.zip", './plain.txt' $r | Out-Null
+Tar '-xf', "$root\simple.zip", './plain.txt' $r | Out-Null
 Say "  without: $([IO.File]::ReadAllText("$r\plain.txt"))"
 
 Part 'Archives that mean harm, or come from elsewhere'
@@ -267,18 +268,107 @@ Tar '-xf', "$root\old.zip" "$root\old" | Out-Null
 Tree "$root\old" | ForEach-Object { Say "  $_" }
 Say "`n--- with a password, damaged, cut off, and no archive at all"
 # One small file, encrypted the old way; the bytes need not be right, only the mark that says so.
-$bytes = [IO.File]::ReadAllBytes("$root\v.zip"); $bytes[6] = $bytes[6] -bor 1
+$bytes = [IO.File]::ReadAllBytes("$root\simple.zip"); $bytes[6] = $bytes[6] -bor 1
 for ($k = 0; $k -lt $bytes.Length - 4; $k++) { if ($bytes[$k] -eq 0x50 -and $bytes[$k + 1] -eq 0x4b -and $bytes[$k + 2] -eq 1 -and $bytes[$k + 3] -eq 2) { $bytes[$k + 8] = $bytes[$k + 8] -bor 1 } }
 [IO.File]::WriteAllBytes("$root\password.zip", $bytes)
-$bytes = [IO.File]::ReadAllBytes("$root\args 0.zip")
+$bytes = [IO.File]::ReadAllBytes("$root\simple.zip")
 [IO.File]::WriteAllBytes("$root\cut.zip", $bytes[0..([int]($bytes.Length / 2))])
 [IO.File]::WriteAllText("$root\text.zip", 'no archive')
 foreach ($n in 'password', 'cut', 'text') { New-Item -ItemType Directory "$root\x $n" | Out-Null; Tar '-xf', "$root\$n.zip" "$root\x $n" -seconds 10 | Out-Null; Say "  taken out: $(@(Get-ChildItem "$root\x $n" -Recurse).Count)" }
 Say "`n--- the mark of files from the internet"
-[IO.File]::WriteAllText("$root\v.zip:Zone.Identifier", "[ZoneTransfer]`r`nZoneId=3`r`n")
+[IO.File]::WriteAllText("$root\simple.zip:Zone.Identifier", "[ZoneTransfer]`r`nZoneId=3`r`n")
 New-Item -ItemType Directory "$root\mark" | Out-Null
-Tar '-xf', "$root\v.zip" "$root\mark" | Out-Null
+Tar '-xf', "$root\simple.zip" "$root\mark" | Out-Null
 Say "  is on what was taken out: $([bool](Get-Item "$root\mark\plain.txt" -Stream Zone.Identifier -ErrorAction Ignore))"
+
+Part 'Which name it cannot take'
+foreach ($n in $names) {
+    $one = "$root\one"; New-Item -ItemType Directory $one | Out-Null; Copy-Item -LiteralPath "$from\$n" $one
+    $a = Tar '-a', '-cf', "$root\one.zip", '-C', $one, '.' -quiet
+    Say "  ${n}: $($a.Code) $($a.Err.Trim())"
+    Remove-Item $one, "$root\one.zip" -Recurse -Force -ErrorAction Ignore
+}
+
+Part 'The library of Windows below it, archiveint.dll, with real names'
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text;
+public static class Lib {
+    const string D = "archiveint.dll"; const CallingConvention C = CallingConvention.Cdecl;
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_write_new();
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_set_format_zip(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_set_format_7zip(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_set_format_pax_restricted(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_set_options(IntPtr a, [MarshalAs(UnmanagedType.LPStr)] string o);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_open_filename_w(IntPtr a, [MarshalAs(UnmanagedType.LPWStr)] string f);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_header(IntPtr a, IntPtr e);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_write_data(IntPtr a, byte[] b, UIntPtr n);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_close(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_write_free(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_entry_new();
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_free(IntPtr e);
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_copy_pathname_w(IntPtr e, [MarshalAs(UnmanagedType.LPWStr)] string n);
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_set_size(IntPtr e, long n);
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_set_filetype(IntPtr e, uint t);
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_set_perm(IntPtr e, ushort p);
+    [DllImport(D, CallingConvention = C)] static extern void archive_entry_set_mtime(IntPtr e, long s, int ns);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_error_string(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_read_new();
+    [DllImport(D, CallingConvention = C)] static extern int archive_read_support_format_all(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_read_support_filter_all(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern int archive_read_open_filename_w(IntPtr a, [MarshalAs(UnmanagedType.LPWStr)] string f, UIntPtr n);
+    [DllImport(D, CallingConvention = C)] static extern int archive_read_next_header(IntPtr a, out IntPtr e);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_read_data(IntPtr a, byte[] b, UIntPtr n);
+    [DllImport(D, CallingConvention = C)] static extern int archive_read_free(IntPtr a);
+    [DllImport(D, CallingConvention = C)] static extern IntPtr archive_entry_pathname_w(IntPtr e);
+    [DllImport(D, CallingConvention = C)] static extern long archive_entry_mtime(IntPtr e);
+    static string Error(IntPtr a) { return Marshal.PtrToStringAnsi(archive_error_string(a)); }
+    public static string Write(string kind, string to, string[] names, string[] files) {
+        var said = new StringBuilder(); var a = archive_write_new();
+        int r = kind == "zip" ? archive_write_set_format_zip(a) : kind == "7z" ? archive_write_set_format_7zip(a) : archive_write_set_format_pax_restricted(a);
+        if (kind != "7z") r = Math.Min(r, archive_write_set_options(a, "hdrcharset=UTF-8"));
+        r = Math.Min(r, archive_write_open_filename_w(a, to));
+        said.Append("open " + r + " " + Error(a) + "; ");
+        for (int i = 0; i < names.Length; i++) {
+            var b = File.ReadAllBytes(files[i]); var e = archive_entry_new();
+            archive_entry_copy_pathname_w(e, names[i]); archive_entry_set_size(e, b.Length); archive_entry_set_filetype(e, 0x8000); archive_entry_set_perm(e, 420);
+            archive_entry_set_mtime(e, new DateTimeOffset(File.GetLastWriteTimeUtc(files[i])).ToUnixTimeSeconds(), 0);
+            int h = archive_write_header(a, e); long w = b.Length == 0 ? 0 : (long)archive_write_data(a, b, (UIntPtr)b.Length);
+            if (h != 0 || w != b.Length) said.Append(names[i] + ": " + h + " " + w + " " + Error(a) + "; ");
+            archive_entry_free(e);
+        }
+        said.Append("close " + archive_write_close(a)); archive_write_free(a); return said.ToString();
+    }
+    public static string[] Read(string from) {
+        var found = new List<string>(); var a = archive_read_new(); archive_read_support_format_all(a); archive_read_support_filter_all(a);
+        int r = archive_read_open_filename_w(a, from, (UIntPtr)65536);
+        if (r != 0) { found.Add("open " + r + " " + Error(a)); archive_read_free(a); return found.ToArray(); }
+        IntPtr e; var b = new byte[65536];
+        while ((r = archive_read_next_header(a, out e)) >= -20) {
+            if (r == 1) break;
+            var name = Marshal.PtrToStringUni(archive_entry_pathname_w(e)); long n = 0, got;
+            while ((got = (long)archive_read_data(a, b, (UIntPtr)b.Length)) > 0) n += got;
+            found.Add(name + " | " + n + (got < 0 ? " data " + got + " " + Error(a) : "") + " | " + archive_entry_mtime(e) + (r != 0 ? " | " + r + " " + Error(a) : ""));
+        }
+        if (r < 0) found.Add("stopped " + r + " " + Error(a));
+        archive_read_free(a); return found.ToArray();
+    }
+}
+'@
+foreach ($kind in 'zip', '7z', 'tar') {
+    # A name for the archive that tar.exe cannot take either, and a path longer than Windows usually allows.
+    $out = "\\?\$deep\日本 😀.$kind"
+    Say "`n--- $kind"
+    Say "  $([Lib]::Write($kind, $out, [string[]]($names | ForEach-Object { "Übung 😀/$_" }), [string[]]($names | ForEach-Object { "$from\$_" })))"
+    [Lib]::Read($out) | ForEach-Object { Say "  $_" }
+    [IO.File]::Copy($out, "$root\lib.$kind")
+    $to = "$root\lib $kind"; New-Item -ItemType Directory $to | Out-Null
+    Tar '-xf', "$root\lib.$kind" $to | Out-Null
+    Say '  taken out by tar.exe:'; Tree $to | ForEach-Object { Say "    $_" }
+    Say '  Explorer reads:'
+    (New-Object -ComObject Shell.Application).NameSpace("$root\lib.$kind").Items() | ForEach-Object { Say "    $($_.Name)"; $_.GetFolder.Items() | ForEach-Object { Say "      $($_.Name) | $($_.ModifyDate) | $($_.Size)" } }
+}
+Say "`n--- what it says about bad ones"
+foreach ($n in 'password', 'cut', 'text', 'up', 'old') { Say "  ${n}:"; [Lib]::Read("$root\$n.zip") | ForEach-Object { Say "    $_" } }
 
 # Only our own new folder, and what may have got out of it.
 Remove-Item 'C:\evil-absolute.txt', 'C:\evil-exact.txt', 'C:\absolute.txt' -ErrorAction Ignore

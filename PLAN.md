@@ -566,6 +566,18 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
+What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archives.ps1`, version 3.8.9 of Windows build 26100, on GitHub, code page 1252):
+
+- **Not good enough: names.** It only takes characters of the code page of the PC. With names in Japanese or Greek or with an emoji it ended with an error, or crashed (C0000005) and left a broken archive, also when it was given only the folder.
+  Worse, such characters become `?`, which it takes for a wildcard: asked for `日本語.txt` it packed `@at.txt`. The archive itself cannot have such a name either. Accents of Italian work. A list of names in a file is no way out.
+- **Works:** ZIP, 7z and TAR, more than 4 GB, paths of 395 characters when they are given with `\\?\`, being ended at any moment (5 ms, the unfinished file can be deleted), nothing left among the temporary files.
+- **Dates:** whole seconds in ZIP and TAR, exact in 7z. "Hidden" was lost in TAR.
+- **Links:** a junction becomes an empty folder. A link to a file is stored with its full path, which has the name of the person's account in it. A file in use is left out, the rest is packed, and it ends with code 1.
+- **Strength**, 123 MB, half of it already compressed: ZIP 3.7 s and 85.3 MB, the same at the highest level, 2.5 s and 86.2 MB at the lowest. 7z 69 s and 79.4 MB with 99 MB of memory; lowest 19 s, 81.9 MB and 14 MB; highest 92 s, 78.6 MB and 679 MB.
+  7z uses one processor only. TAR 0.2 s, not compressed.
+- **Harmful archives:** `..` is refused and names with a drive or `\\` land inside the folder. A file through a link that leads out is refused, but the link itself is made. It does make names like `CON`, `dot.` and `nul.txt`, and `case.txt` silently replaces `Case.txt`.
+- **Not yet known:** passwords, damaged archives and the mark for files from the internet; those checks failed because of the crash before them. They are in the script for the next run.
+
 How 0.8.5 is built:
 
 - **Folders:** `src/folders.rs` has the shapes of the prototype as numbers, `win/render/art.rs` draws them and keeps the finished pictures (at most 16 MB for what is inside). `win/insides.rs` finds what is inside: one worker, one
@@ -587,6 +599,9 @@ How 0.8.5 is built:
   Typical frames, reading and missed refreshes are the same. The start and the one slow frame are most likely the coloured icons of the sidebar, each of which is drawn once and then kept; this was not measured by itself.
   Opening a folder of 300 new photos (middle of five, pictures in folders off for 0.8.5, because closed folders would make some early): 802 ms against 792, End 800 against 801 to 806, the same folder again 206 against 202 to 215.
   The first of 150 folders showed its pictures 477 and 507 ms after the start of the program, in two runs.
+- **Why the start takes longer, and what did not help** (8f046f8 against 0f587a8 and 0.8.4, taking turns): it is the coloured icons. A normal start takes 41 ms and 6.5 MB in 0.8.4, 50 ms and 8.5 MB with
+  icons in full colour, and 42 ms and 6.7 MB with icons in one colour. 15 drawings take 11 to 12 ms together. With all places in one picture there were only 3, but they took as long, the start stayed at 50 ms and
+  memory went up to 9.2 MB. So it is not the number of pictures that costs, but most likely drawing the shapes themselves, here without a graphics card. It was taken back. `--bench` still tells what the drawings took.
 
 How 0.8.4 is built:
 
