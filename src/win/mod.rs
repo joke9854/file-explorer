@@ -1882,7 +1882,7 @@ impl App {
             && r.add_inside(inside, found, more, fades)
                 .is_ok_and(|seen| seen)
         {
-            self.redraw();
+            self.picture_seen();
         }
     }
 
@@ -1897,7 +1897,7 @@ impl App {
                 && r.add_page(&thumb.path, picture.as_ref(), fades)
                     .is_ok_and(|seen| seen)
             {
-                self.redraw();
+                self.picture_seen();
             }
             return;
         }
@@ -1906,7 +1906,7 @@ impl App {
             && r.add_thumb(thumb, stamp, picture.as_ref(), fades)
                 .is_ok_and(|seen| seen)
         {
-            self.redraw();
+            self.picture_seen();
         }
     }
 
@@ -3527,7 +3527,7 @@ impl App {
         }
         self.moves_step();
         let (now, rate) = system::ticks();
-        if fading {
+        if self.pictures_due(fading) {
             self.moving.changed.set(true);
         }
         if gliding {
@@ -3765,6 +3765,10 @@ impl App {
         };
         renderer.resize(size, dpi)?;
         let changed = self.moving.changed.replace(false);
+        if changed || !self.moving.moves.going() {
+            self.moving.came.set(false);
+            self.moving.steps.set(0);
+        }
         if !renderer.draw(&scene, changed)? {
             // Only something moved, and what the files need is known from the time before.
             self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;

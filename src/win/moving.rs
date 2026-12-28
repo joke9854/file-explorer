@@ -24,6 +24,8 @@ const JUST_NOW: Duration = Duration::from_millis(50);
 /// Until then everything handed to the screen can be seen, and Windows tells about it.
 pub const SEEN_BY_THEN: u32 = 80;
 pub const TIMER_SEEN: usize = 32;
+/// While something moves, pictures that come and fade in are seen at every third refresh.
+const PICTURES_EVERY: u32 = 3;
 
 /// How one went away from a folder, which it was, and where on screen the next one was in it.
 type Left = (Way, Location, Option<(f32, f32)>);
@@ -33,12 +35,14 @@ pub struct Moving {
     pub moves: Moves,
     /// Something in the window has changed, so that the pictures of what moves are drawn again.
     pub changed: Cell<bool>,
+    /// Only a picture came, which can wait for a moment, and how many steps ago the files were drawn.
+    pub came: Cell<bool>,
+    pub steps: Cell<u32>,
     /// The tab that was closed: its words, its icon, and where it was.
     pub closed: Option<(String, TabIcon, f32, f32)>,
     /// Where the files were, while they go to new places.
     pub places: Vec<(Grid, f64, Rect)>,
     clock: Patient,
-    trial: file_explorer::motion::Clock,
     pub pace: Pace,
     /// How many times slower than usual everything moves.
     slowed: f64,
@@ -108,20 +112,34 @@ impl App {
             // And try a first picture that takes long to draw.
             waits = test("FILE_EXPLORER_TEST_SLOW_FIRST").unwrap_or(0.0);
             self.moving.clock.start();
-            self.moving.trial.start(now, period);
             self.moves_seen();
             let frames = self.renderer.as_ref().map_or(0, |r| r.frames());
             self.moving.pace.start_short(frames);
         }
-        let passed = match super::old("clock") {
-            true => self.moving.trial.next(now, period),
-            false => self.moving.clock.next(now, period),
-        };
+        let passed = self.moving.clock.next(now, period);
         self.moving.moves.tick(passed / self.moving.slowed);
         std::thread::sleep(Duration::from_secs_f64(waits / 1000.0));
         if !self.moving.moves.going() {
             self.moves_ended();
         }
+    }
+
+    /// A picture is there that belongs to the files. While something moves, the files are not drawn again for each of them.
+    pub fn picture_seen(&self) {
+        if self.moving() && !super::old("each") {
+            self.moving.came.set(true);
+        } else {
+            self.redraw();
+        }
+    }
+
+    /// Whether this step draws the files again, because of pictures that came or are fading in. Drawing all of them takes much longer
+    /// than moving what was drawn, so a movement would miss refreshes if every step did.
+    pub fn pictures_due(&self, fading: bool) -> bool {
+        let steps = self.moving.steps.get() + 1;
+        self.moving.steps.set(steps);
+        let due = !self.moving() || steps >= PICTURES_EVERY || super::old("each");
+        due && (fading || self.moving.came.get())
     }
 
     /// A picture was handed to the screen while something moved.

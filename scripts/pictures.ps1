@@ -1,4 +1,4 @@
-# How the step into a folder and pictures that come during it behave with the clock of 0.8.6 and with the new one.
+# How the step into a folder and pictures that come during it behave when the files are drawn again more or less often.
 # Runs only when a commit message contains [look pictures]. Everything is made in a new temporary folder.
 $ErrorActionPreference = 'Stop'
 cargo build --release --locked
@@ -33,7 +33,7 @@ function Bench($name, $more) {
 $base = @(Get-ChildItem "$root/small" -File)
 foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | Out-Null; [IO.File]::Copy($base[$n % $base.Count].FullName, "$root/moves/a folder/IMG_$n.jpg") }
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
-$ways = [ordered]@{ 'as in 0.8.6' = 'clock fades'; 'new clock' = 'fades'; 'new clock and fading' = '' }
+$ways = [ordered]@{ 'without fading' = 'fades each'; 'fading at each refresh' = 'each'; 'fading at every third' = '' }
 foreach ($turn in 0..5) {
     foreach ($slow in 0, 60) {
         # Nobody is always the first.
