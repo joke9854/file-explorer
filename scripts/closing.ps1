@@ -44,12 +44,15 @@ foreach ($i in 1..14) {
 foreach ($i in 1..3) {
     [Cold]::Forget() | Out-Null
     "reading C:\Windows, $i"
+    # Or the watch in window.ps1 takes this for a program that hangs.
+    $pulse.at = [DateTime]::UtcNow.AddMinutes(2)
     [Cold]::Walk($env:SystemRoot, 40, 300) | Select-Object -Last 40 | ForEach-Object { "  $_" }
 }
 # How much memory the compact space costs in the list, after the grid.
 foreach ($n in 1..4600) { [IO.File]::WriteAllText("$root/many/Holiday in the mountains $n.txt", '') }
 foreach ($turn in 1..2) {
     foreach ($space in 'wide', 'compact') {
+        $pulse.at = [DateTime]::UtcNow
         "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace $space`n" | Set-Content "$root/$space.txt" -NoNewline
         $p = Start-Process $exe "--bench `"$root/$space.out`" --settings `"$root/$space.txt`" `"$root/many`"" -PassThru
         $p.WaitForExit(120000) | Out-Null

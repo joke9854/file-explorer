@@ -502,6 +502,13 @@ How it was measured (GitHub machine, 28 December 2026): while the slider is pull
 At 512, all photos on the screen were there within 0.4 s; the window took 41 MB, 16 of them for thumbnails. At 125 %, where that is 640 pixels, 46 and 17 MB. So the upper end can stay at 512. The windows there are small, and thumbnails follow the
 area of the window, so on a large monitor it will be more, up to the limit there has always been. Icons of files and programs were made for 256 pixels at most and look softer above that.
 
+What the compact space costs, in turns on one machine: going into a folder with new pictures, 88 and 90 of about 315 refreshes were missed, against 71 and 55 of about 297 with the wide one, because more pictures come at once. No clear difference
+in other folders. The list takes about 2 MB more than in 0.8.6, the same with 4,700 and with 50,000 files; why was not found out.
+
+**The process that ends late.** Three times, always the first time that a GitHub machine had counted the folders in `C:\Windows`, the process ended some seconds after its window was gone (9 seconds the last time). With the memory of Windows for files emptied before
+each of 14 tries it ended within 0.1 seconds. Reading the same folders without Comet, single calls of Windows took up to 1.3 seconds the very first time and 0.15 later. So most likely Windows waits for one such call, which nothing can stop, on the disk of a rented machine that
+fetches what was never read. Not proven, since it did not happen again while looking. Counting itself stops after 0.3 seconds, and only the one folder being read is held until then. `[look close]` runs that trial.
+
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
 - **Where:** the card, the preview of a selected folder and of the open one, and below it the five largest things in it. The bars there stay an option, off by default. The list shows none yet.
