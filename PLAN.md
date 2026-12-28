@@ -1102,12 +1102,13 @@ Chosen by the person. "Open" and "Save as" come first, the order of the others i
 | **Folder sizes** | Counted when asked for, by workers of low priority | |
 | **Instant folder sizes** | Only as an option, off by default: it needs a service in the background with administrator rights that keeps a list of all files. Glint reports 168 MB for a drive with 3 million files. The same list would make searching a whole drive instant | Glint's instant search |
 | **Results by kind** | All, folders, pictures, videos and so on, above the results of a search. They are in the approved model; where they go is still to be asked | The model |
-| **More kinds of files in the preview** | Asked for by the person on 28 December 2026. Which come first is still to be asked. Shown today: pictures, PDF, video, sound and text. To choose from: Word, Excel and PowerPoint; what is in a ZIP, 7z or RAR; SVG as a picture; Markdown with its formatting; CSV as a table; fonts; e-books (EPUB); Photoshop. Each is read in the helper with few rights, and none may make the start slower or need Office | Glint's previews |
+| **Archives: seen in the preview, and opened like folders** | Asked for by the person on 28 December 2026, as the first of the further previews. First what is in a ZIP, 7z or RAR, with names, sizes and folders, in the preview. Then going into one like into a folder, with tabs, path, back and search. Only for looking and copying out at first: nothing inside is changed, and what would change it is grey and says why. Files are taken out by the code of 0.8.6 with the same limits, into a folder for temporary files that is emptied. 7z and RAR need 7-Zip, as in 0.8.6, and say so without it. What is inside is read from the list in the archive, without unpacking it, where the kind allows that | Glint's `docs/archives.md` and `crates/glint-core/src/archive/` |
+| **More kinds of files in the preview** | In the order the person gave on 28 December 2026: Word, Excel, PowerPoint; Markdown with its formatting; CSV as a table; then SVG as a picture, Photoshop, fonts, e-books (EPUB). Each is read in the helper with few rights, and none may make the start slower or need Office | Glint's previews |
 | **Photo timeline** | Much later. The pictures of a folder uncropped, by date, with a bar to jump to a month or year | Cajonera's Photos view |
 
 ## Not in version 1
 
-Previews of Office and other further kinds (after 1.0, see above), free pane splitting, cloud sync status, Git information, FTP, archive browsing, plugins.
+Previews of Office and other further kinds (after 1.0, see above), free pane splitting, cloud sync status, Git information, FTP, opening archives like folders (after 1.0, see above), plugins.
 
 ## Licences
 
