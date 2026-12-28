@@ -235,6 +235,17 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Groups:** a heading over the files that belong together, by name, date, type, size or tag, with their number. A click folds a group; the menu of the button "Group" folds or opens all.
 - **Hidden files,** while they are shown: picture at 50 %, name in the dim colour, so that they are never taken for ordinary ones.
 - **Sizes of the grid:** 48, 60, 72, 84, 96, 112, 128, 152, 176, 216 and 256.
+- **Space between items, from 0.8.7** (asked for by the person on 28 December 2026; not in the model yet): Settings, "Order and view", with three choices for all folders. "Normal" is the one to begin with.
+
+  | | Wide, as until 0.8.6 | Normal | Compact |
+  |---|---|---|---|
+  | Narrowest tile | 104 | 94 | 84 |
+  | Tile for a size | 1.4 x size + 14 | 1.34 x size + 10 | 1.34 x size + 4 |
+  | At the sides, above, picture to name, below | 8, 12, 7, 9 | 5, 7, 5, 5 | 2, 4, 4, 2 |
+  | What is left of a row | spread over all tiles | tiles up to 6 % wider, the rest stays at the right | as Normal |
+  | Lines kept free for names | as many as chosen | as many as the longest name of the folder needs, at most those chosen | as Normal |
+  | Rows of the list | as they are | 2 lower | 6 lower |
+
 - **Size of folders and pictures, from 0.8.7** (asked for by the person on 28 December 2026; not in the model yet): any whole number, in the grid from 48 to 512 and in the list from 16 to 96.
   - The slider goes to every number. Beside it stands the size. A click on it opens a small menu with a field to type the number, and where it applies.
   - **Where it applies** works like the view. Changing the size changes this folder, which then keeps its own. The menu has "Use for the folders inside too", which asks first and tells how many it changes,
