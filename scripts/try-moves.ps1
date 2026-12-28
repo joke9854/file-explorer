@@ -81,7 +81,8 @@ function Moves($what, $keys, $title, $does) {
 }
 $env:FILE_EXPLORER_TEST_SLOW_MOVES = 20
 foreach ($on in $true, $false) {
-    Remove-Item $settings
+    # Only with much space do the two folders move to other places when the preview opens. With little they stay where they are.
+    "file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
     Start-App "`"$views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Point 600 640

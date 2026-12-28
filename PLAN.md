@@ -614,6 +614,20 @@ How they were repaired:
   draw their picture only when Windows draws the menu (`HBMMENU_CALLBACK`), so there seemed to be none; they are asked to draw it for us. That this is what happened on the person's PC is likely, not proven.
 - **What the keys chose** in the menu stays chosen when more entries come. Before, a mouse that rested beside the menu took it away.
 - **A broken photo:** Windows is asked again 2 and 5 seconds after it failed. The grey tile stayed so long; now the icon comes at the first failure, and a picture that comes later replaces it.
+- **Compressing:** measured on 28 December 2026 on a GitHub machine with 4 processors, 0.8.6 and the new version in turns, the middle of four, always the quickest level. Archives are equally large.
+
+  | | 0.8.6 | 7-Zip by hand | now |
+  |---|---|---|---|
+  | 2 GB of photos and videos, ZIP | 17.2 s | 16.2 s | 6.3 s (1.6 to 15.7, depending on the drive) |
+  | the same, 7z | 57.8 s | 58.1 s | 1.9 s |
+  | 1 GB of programs, ZIP | 7.0 s | 6.8 s | 6.9 s |
+  | the same, 7z | 14.0 s | 13.9 s | 14.0 s |
+  | 1 GB of each, ZIP | 14.8 s | 14.6 s | 9.3 s |
+  | the same, 7z | 42.7 s | 42.7 s | 18.6 s |
+
+  So nothing was lost on the way through Comet: looking for the files takes less than 0.1 s and the list afterwards 0.3 s at most. Only trying to make photos smaller cost the time. The second run, which copies the first archive, takes 1.2 to 1.6 s.
+  Below normal priority costs nothing while the PC has nothing else to do. Windows slowing down processes in the background could not be measured there.
+  One file of 1 GB as ZIP keeps 7-Zip busy with one processor for 19 s, while our own way takes 10 s. Not changed, because the size of that archive was not compared.
 - **Share** belongs to a window that can be seen, so ours asks for it (`menu/sharing.rs`) and says so if it fails.
 
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:

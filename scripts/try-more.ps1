@@ -174,7 +174,7 @@ Check (Seen $green 5) 'the newest picture is on top of its folder'
 Check (Seen $orange 10) 'and one that Windows did not know is made'
 Check (-not (Seen $purple 2)) 'nothing is looked at through a link'
 Shot 'folders-top'
-Point 300 200
+Point 280 165
 Start-Sleep 1
 Shot 'folders-top-raised'
 $free = $true
