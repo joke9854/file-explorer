@@ -547,9 +547,6 @@ pub mod archives {
         ENDED = "The process for it ended.", "Il processo che se ne occupava si è chiuso.";
         NOTHING = "Nothing was changed.", "Non è stato cambiato niente.";
         NOT_ON_DRIVES = "Drives cannot be compressed as a whole.", "Le unità non si possono comprimere per intero.";
-        LEFT_OVER = "What was left of something unfinished could not be removed: {}",
-            "Non è stato possibile rimuovere i resti di un’operazione non finita: {}";
-        BUSY = "Files are still being compressed or extracted.", "Alcuni file sono ancora in fase di compressione o estrazione.";
     }
 }
 
