@@ -126,7 +126,7 @@ impl App {
 
     /// A picture is there that belongs to the files. While something moves, the files are not drawn again for each of them.
     pub fn picture_seen(&self) {
-        if self.moving() && !super::old("each") {
+        if self.moving() {
             self.moving.came.set(true);
         } else {
             self.redraw();
@@ -138,7 +138,7 @@ impl App {
     pub fn pictures_due(&self, fading: bool) -> bool {
         let steps = self.moving.steps.get() + 1;
         self.moving.steps.set(steps);
-        let due = !self.moving() || steps >= PICTURES_EVERY || super::old("each");
+        let due = !self.moving() || steps >= PICTURES_EVERY;
         due && (fading || self.moving.came.get())
     }
 

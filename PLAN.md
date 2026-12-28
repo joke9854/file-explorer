@@ -576,6 +576,15 @@ Recordings of the same folders in 0.8.5, Glint and File Pilot (laptop, 60 Hz, 37
 - **Pictures that come during the step** are there at once, and those after it fade in.
 - **Pictures are made too slowly.** First screen of 300 new photos: about 25 a second, Glint 32, File Pilot 55. Scrolling through 2,000: icons almost everywhere in 7 of 19 moments, in the other two in none. Only one is made at a time while the page moves.
 
+How it was repaired in 0.8.7, measured on GitHub machines with 4 processors and no graphics card, by taking turns:
+
+- **The clock of a movement starts when its first picture was handed to the screen** (`Patient` in `motion.rs`), and no more than one refresh at a time is left out until it is 0.1 s late. What is left of the zoom when the new files can be seen, typical of six turns:
+  a folder 2.2 % (before 2.2), one with new photos 2.2 % (1.1), and with a first picture made 60 ms slower on purpose 2.2 % and 2.2 % (0.7 and 0.3). It costs a little: 42 of 285 refreshes missed instead of 35 of 267.
+- **The box with figures counted only a part of each short movement,** because Windows tells about a frame two or three later. Now all of them count, the last ones 80 ms after the end.
+- **While something moves, the files are drawn again for pictures at every third refresh** instead of for each one that comes. So they can fade in during the step and it still misses less: 68 of 303 refreshes, against 88 of 313 without fading and 93 of 314 with fading at each refresh.
+- **Two pictures are made at a time while the page moves** (one before) with 4 processors. The part of the screen without pictures while scrolling fell from 6 to 2 % with small photos and from 7 to 5 % with medium ones; refreshes missed 43 of 343 (38 of 338) and 43 of 343 (the same), which is chance.
+  With three or four at a time more were missed (50 to 77). Memory: 1 MB more. With more than 5 processors three quarters of them are used while the page stands still, 8 at most, and half of them while it moves, 4 at most. **That could not be tried:** GitHub's machines have 4.
+
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:
 
 1. **Thumbnails stay when a folder is left.** Now `forget_icons` throws them away at once, so a folder just visited fills in again. They stay within the 24 MB there are already, those not seen for longest go first, and they go when nobody has looked at

@@ -35,9 +35,6 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look close') }}
         shell: pwsh
         run: ./scripts/closing.ps1
-      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look pictures') }}
-        shell: pwsh
-        run: ./scripts/pictures.ps1
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[look close]') }}

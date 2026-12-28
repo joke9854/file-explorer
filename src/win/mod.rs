@@ -1877,7 +1877,7 @@ impl App {
     }
 
     fn inside_is(&mut self, inside: insides::Inside, found: insides::Contents, more: bool) {
-        let fades = self.may_move() && (!self.moving() || !old("fades"));
+        let fades = self.may_move();
         if let Some(r) = &mut self.renderer
             && r.add_inside(inside, found, more, fades)
                 .is_ok_and(|seen| seen)
@@ -1890,7 +1890,7 @@ impl App {
         if thumb.shown_as == thumbs::Use::Still && self.preview.subject.is_none() {
             return;
         }
-        let fades = self.may_move() && (!self.moving() || !old("fades"));
+        let fades = self.may_move();
         self.picture_came = Instant::now();
         if thumb.shown_as == thumbs::Use::Inside {
             if let Some(r) = &mut self.renderer
@@ -4304,13 +4304,6 @@ fn field_key(field: &mut Field, key: VIRTUAL_KEY, ctrl: bool) -> bool {
         _ => return false,
     }
     true
-}
-
-/// TRIAL ONLY: how it was in 0.8.6, to compare.
-fn old(what: &str) -> bool {
-    static OLD: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| std::env::var("FILE_EXPLORER_TEST_OLD").unwrap_or_default());
-    OLD.contains(what)
 }
 
 /// How many items are selected and how large the files among them are.

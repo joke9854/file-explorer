@@ -1735,6 +1735,11 @@ Bench 'bench-photos-72' '' "--photos --settings `"$root/photos-72.txt`""
 Bench 'bench-photos-72-again' '' "--photos --settings `"$root/photos-72.txt`""
 "${start}tab 0.5 0`n$many$many" | Set-Content "$root/photos-two.txt"
 Bench 'bench-photos-two-panes' '' "--photos --settings `"$root/photos-two.txt`""
+# Turning the wheel through photos that are new to Windows.
+New-Item -ItemType Directory "$root/rolled" | Out-Null
+foreach ($n in 1..1200) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/rolled/IMG_20261228_$n.jpg") }
+"${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/rolled").FullName)`nsize 60`n" | Set-Content "$root/rolled.txt"
+Bench 'bench-scroll-photos' '' "--scroll --settings `"$root/rolled.txt`""
 foreach ($folder in 'big', 'many') {
     Bench "bench-glide-$folder" "$root/$folder" '--glide'
 }
@@ -1745,6 +1750,11 @@ foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | 
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
+# With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.
+$env:FILE_EXPLORER_TEST_SLOW_FIRST = 60
+Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
+Remove-Item env:FILE_EXPLORER_TEST_SLOW_FIRST
+Check ("$report" -match 'moves: a folder: [\d.]+ % of the size .* and ([\d.]+) % at least' -and [double]$Matches[1] -gt 1.5) "the beginning of the step into a folder is seen: $($Matches[1]) %"
 # Typing in the box with 50,000 files, and then a few or all of 100,000 files in 2,211 folders.
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'

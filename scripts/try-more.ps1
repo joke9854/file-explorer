@@ -343,6 +343,21 @@ $quiet = (New-Item -ItemType Directory "$root/quiet").FullName
 foreach ($n in 1..8) { [IO.File]::Copy("$root/base$n.jpg", "$quiet/photo $n.jpg") }
 [IO.File]::WriteAllText("$quiet/no photo.jpg", 'x')
 [IO.File]::WriteAllText("$quiet/text.txt", 'x')
+# How it looks in all four themes. The checks below are for the dark one.
+$env:FILE_EXPLORER_TEST_MAKERS = '0 0'
+$env:FILE_EXPLORER_TEST_WALLPAPER = (Get-Item "$root/wall.jpg").FullName
+$env:FILE_EXPLORER_LOOK = $null
+foreach ($theme in 'dark', 'light', 'frosted-dark', 'frosted-light') {
+    "file-explorer settings 1`nlook grid name up first`npictures 72`ntheme $theme`n" | Set-Content $settings -NoNewline
+    Start-App "`"$quiet`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    Point 600 640
+    Start-Sleep 3
+    Shot "quiet-theme-$theme"
+    Stop-App "after the grey tiles in $theme"
+}
+$env:FILE_EXPLORER_LOOK = 'dark'
+Remove-Item env:FILE_EXPLORER_TEST_WALLPAPER, env:FILE_EXPLORER_TEST_MAKERS
 foreach ($makers in '0 0', '') {
     "file-explorer settings 1`nlook grid name up first`npictures 128`n" | Set-Content $settings -NoNewline
     if ($makers) { $env:FILE_EXPLORER_TEST_MAKERS = $makers }
