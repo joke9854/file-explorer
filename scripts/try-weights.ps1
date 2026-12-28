@@ -4,7 +4,7 @@ $settingsBefore = Get-Content $settings -Raw
 
 # The number itself, to the byte: hidden files count, what is behind a link or only online does not.
 $weighed = New-Folder 'weighed'
-New-Item -ItemType Directory "$weighed/first/inside", "$weighed/second", "$weighed/hidden", "$weighed/closed", "$root/elsewhere" | Out-Null
+New-Item -ItemType Directory "$weighed/first/inside", "$weighed/second", "$weighed/hidden", "$weighed/closed", "$root/behind a link" | Out-Null
 function Bytes($file, $count) { [IO.File]::WriteAllBytes($file, [byte[]]::new($count)) }
 Bytes "$weighed/first/inside/a.bin" 3000000
 Bytes "$weighed/first/b.bin" 70000
@@ -14,12 +14,12 @@ Bytes "$weighed/secret.bin" 200
 Bytes "$weighed/plain.bin" 11
 Bytes "$weighed/online.bin" 777777
 Bytes "$weighed/closed/e.bin" 400000
-Bytes "$root/elsewhere/f.bin" 8000000
+Bytes "$root/behind a link/f.bin" 8000000
 [IO.File]::SetAttributes("$weighed/hidden", 'Hidden, Directory')
 [IO.File]::SetAttributes("$weighed/secret.bin", 'Hidden, System')
 [IO.File]::SetAttributes("$weighed/online.bin", 'Offline')
-New-Item -ItemType Junction "$weighed/link" -Target "$root/elsewhere" | Out-Null
-New-Item -ItemType SymbolicLink "$weighed/link of a file" -Target "$root/elsewhere/f.bin" | Out-Null
+New-Item -ItemType Junction "$weighed/link" -Target "$root/behind a link" | Out-Null
+New-Item -ItemType SymbolicLink "$weighed/link of a file" -Target "$root/behind a link/f.bin" | Out-Null
 function Weigh($name, $folder) {
     $pulse.at = [DateTime]::UtcNow.AddSeconds(200); $pulse.step = $name
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" --weigh `"$folder`"" -PassThru
