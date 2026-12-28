@@ -77,6 +77,8 @@ pub struct Asked {
     again: bool,
     /// The list has come, with what of it has a row of its own.
     pub made: bool,
+    /// The other process had nothing, or ended twice.
+    failed: bool,
     pub known: Vec<Known>,
     pub offers: Vec<Offer>,
     /// What is in the menus of it that were opened. One that is asked for and has not come is in `asks`.
@@ -102,6 +104,7 @@ impl Asked {
             pick: None,
             again: false,
             made: false,
+            failed: false,
             known: Vec::new(),
             offers: Vec::new(),
             inner: Vec::new(),
@@ -401,11 +404,19 @@ impl App {
             Act::Known(known) => Pick::Known(known),
             _ => {
                 asked.whole = true;
+                let failed = std::mem::take(&mut asked.failed);
+                if failed {
+                    // Once more, since the person asks for it. If that fails too, the simple menu comes.
+                    (asked.made, asked.again) = (false, true);
+                }
                 let made = asked.made;
                 self.menus.asked = Some(asked);
                 if made {
                     self.show_whole();
                 } else {
+                    if failed {
+                        self.make_menu();
+                    }
                     unsafe { SetTimer(Some(self.hwnd), TIMER_MENU, PATIENCE, None) };
                 }
                 return;
@@ -596,7 +607,7 @@ impl App {
         if asked.whole {
             return self.menu_late();
         }
-        asked.made = true;
+        (asked.made, asked.failed) = (true, true);
         for number in std::mem::take(&mut asked.asks) {
             if !asked.inner.iter().any(|i| i.0 == number) {
                 asked.inner.push((number, Vec::new()));

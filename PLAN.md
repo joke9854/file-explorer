@@ -606,10 +606,11 @@ How our own menu is built (0.8.6, first of three parts):
 - **Menus in the menu** (Open with, New, 7-Zip) are asked for only when they are opened, since "Cast to Device" alone took 347 ms.
 - **What is shown directly** is in the settings file (`program direct` or `program more`). The first three programs that appear are shown directly to begin with. Names of files in titles ("Add to photos.zip") are
   replaced before they are written down.
-- **The menu of Windows** is the last row, and what comes when the helper fails is the simple menu as before. In that one, "Open" on a file only moved the keys and did not open it, since 0.7.3; it does now.
+- **The menu of Windows** is the last row, and what comes there when the helper fails twice is the simple menu as before. In that one, "Open" on a file only moved the keys and did not open it, since 0.7.3; it does now.
 - **Not as in the design:** "Share with" is left out, because its list cannot be had without waiting; the button for sharing opens the window of Windows. The page in the settings shows programs without their icons.
   Tags, compressing and extracting are not in the menu yet.
 - **Ctrl+Shift+C** copies the path, as in File Explorer. Before, it did the same as Ctrl+C.
+- **Seen on Windows** (28 December 2026): our menu could be used 22 to 48 ms after the click, where the menu of Windows alone took 260 to 500 the first time.
 - **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
 How 0.8.5 is built:

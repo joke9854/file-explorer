@@ -184,12 +184,12 @@ function At-Mouse($name, $dpi) {
         $e = (Menus)[0]
         Check $e.Ours 'it is ours'
         Check ([Math]::Abs($e.L - $x) -le 8 -and [Math]::Abs($e.T - $y) -le 8) "its corner at $($e.L), $($e.T) is where the mouse is, at $x, $y"
-        Check ([Front]::Scaling() -eq "True $dpi") "it follows the screen: $([Front]::Scaling())"
         # Without what other programs put into it, which differs.
         $sizes[$name] = $e.R - $e.L
         Whole "$name, that of Windows, time $try"
         $e = (Menus)[0]
         Check ([Math]::Abs($e.L - $x) -le 8 -and ($e.T - $y -le 8)) "that of Windows at $($e.L), $($e.T) is where the mouse was"
+        Check ([Front]::Scaling() -eq "True $dpi") "it follows the screen: $([Front]::Scaling())"
         Press 0x1B
         Check (@(Menus).Count -eq 0) 'Esc closes it at this scaling'
         Start-Sleep -Milliseconds 400
