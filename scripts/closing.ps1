@@ -1,37 +1,58 @@
-# Once the window did not end within five seconds after it was closed while the folders inside of C:\Windows were being counted.
-# This does the same again and again and tells how long it takes. Runs only when a commit message contains [look close].
+# At times the process takes seconds to end after its window was closed while the folders inside of C:\Windows were being counted.
+# This does the same again and again, each time as if the PC had just started, and tells which thread Windows waits for and what
+# that one does. Runs only when a commit message contains [look close].
 $ErrorActionPreference = 'Stop'
-$env:CARGO_PROFILE_RELEASE_STRIP = 'false'
-$env:CARGO_PROFILE_RELEASE_DEBUG = '1'
 cargo build --release --locked
 if ($LASTEXITCODE) { exit 1 }
-$env:_NT_SYMBOL_PATH = "srv*$env:TEMP\symbols*https://msdl.microsoft.com/download/symbols;$PWD\target\release"
 $exe = (Resolve-Path target/release/comet.exe).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) "closing-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"
-New-Item -ItemType Directory "$root/views/one/deep", "$root/settings", out -Force | Out-Null
+New-Item -ItemType Directory "$root/views/one/deep", "$root/settings", "$root/many", out -Force | Out-Null
 . "$PSScriptRoot/window.ps1"
+Add-Type -Path "$PSScriptRoot/closing.cs"
+"calls: list $([Cold]::Number('NtQueryDirectoryFile')) and $([Cold]::Number('NtQueryDirectoryFileEx')), open $([Cold]::Number('NtOpenFile')) and $([Cold]::Number('NtCreateFile')), close $([Cold]::Number('NtClose')), read $([Cold]::Number('NtReadFile')), device $([Cold]::Number('NtDeviceIoControlFile')), attributes $([Cold]::Number('NtQueryFullAttributesFile')), end $([Cold]::Number('NtTerminateProcess'))"
 function List { Click ((Width) - 172) ((Height) - 16) }
-# Exactly what was done then. Without the first half, and without counting, 40 of 40 ended within 80 ms.
-foreach ($i in 1..25) {
+$clock = [Diagnostics.Stopwatch]::StartNew()
+foreach ($i in 1..14) {
+    # Without counting in the last ones: only going there.
+    $counting = $i -le 10
     Remove-Item $settings -ErrorAction Ignore
     Start-App "`"$root\views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
-    List
-    List
-    Start-Sleep -Milliseconds 600
-    Send '{ENTER}'
-    Start-Sleep -Milliseconds 400
-    Click ((Width) - 60) ((Height) - 65)
-    Send '{HOME}'
-    Send '{ENTER}'
+    $forgot = [Cold]::Forget()
     GoTo $env:SystemRoot 'Windows' | Out-Null
-    List
-    List
+    $asked = Get-Date
+    if ($counting) { List; List }
     Start-Sleep -Milliseconds 600
     Send '{ESC}'
+    $app.Refresh()
+    $open = @($app.Threads | ForEach-Object { try { "$($_.Id) from $([int]($_.StartTime - $asked).TotalMilliseconds) ms, $([Cold]::LastCall($_.Id))" } catch { } })
     $began = [Diagnostics.Stopwatch]::StartNew()
+    $closed = Get-Date
     Close
-    if (-not $app.WaitForExit(2000)) { "${i}: slow"; Stuck }
-    if (-not $app.WaitForExit(60000)) { $app.Kill(); 'It never ended' }
-    "${i}: ended after $($began.ElapsedMilliseconds) ms"
+    $said = $false
+    while (-not $app.WaitForExit(400)) {
+        if ($began.Elapsed.TotalSeconds -gt 90) { $app.Kill(); 'It never ended'; break }
+        if ($said -and $began.ElapsedMilliseconds % 2000 -gt 450) { continue }
+        if (-not $said) { "before closing:"; $open | ForEach-Object { "    $_" } }
+        $said = $true
+        $app.Refresh()
+        try { $app.Threads | ForEach-Object { "  after $($began.ElapsedMilliseconds) ms: thread $($_.Id), $($_.ThreadState) $(try { $_.WaitReason } catch { }), $([Cold]::LastCall($_.Id))" } } catch { "  $_" }
+    }
+    "${i}: counting $counting, forgot $forgot, closed $([int]($closed - $asked).TotalMilliseconds) ms after asking, ended after $($began.ElapsedMilliseconds) ms"
+}
+# The same reading without Comet.
+foreach ($i in 1..3) {
+    [Cold]::Forget() | Out-Null
+    "reading C:\Windows, $i"
+    [Cold]::Walk($env:SystemRoot, 40, 300) | Select-Object -Last 40 | ForEach-Object { "  $_" }
+}
+# How much memory the compact space costs in the list, after the grid.
+foreach ($n in 1..4600) { [IO.File]::WriteAllText("$root/many/Holiday in the mountains $n.txt", '') }
+foreach ($turn in 1..2) {
+    foreach ($space in 'wide', 'compact') {
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace $space`n" | Set-Content "$root/$space.txt" -NoNewline
+        $p = Start-Process $exe "--bench `"$root/$space.out`" --settings `"$root/$space.txt`" `"$root/many`"" -PassThru
+        $p.WaitForExit(120000) | Out-Null
+        "space $space`: $((Get-Content "$root/$space.out") -match 'memory' -join ', ')"
+    }
 }

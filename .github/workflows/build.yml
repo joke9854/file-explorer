@@ -40,7 +40,7 @@ jobs:
         run: ./scripts/closing.ps1
 
   windows:
-    if: ${{ !contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[look close]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[look ') }}
     runs-on: windows-latest
     # Usually 25 minutes, and with all comparisons an hour. Some of these machines are much slower.
     timeout-minutes: ${{ contains(github.event.head_commit.message, '[compare') && 100 || 45 }}
