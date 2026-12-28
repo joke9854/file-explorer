@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.4: Italian, groups, and pictures ahead
+## 0.8.4 (5a58b0d): Italian, groups, and pictures ahead
 
 - **Italian,** when Windows is in Italian. The settings have a choice of their own for the language, on the page Look.
 - **Files in groups** by name, date, type or size, with a new button beside the one for sorting. A click on the heading of a group folds it. Every folder can have groups of its own; the settings have the choice for all others.
