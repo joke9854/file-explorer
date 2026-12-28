@@ -1817,15 +1817,18 @@ New-Item -ItemType Directory "$root/rolled" | Out-Null
 foreach ($n in 1..1200) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/rolled/IMG_20261228_$n.jpg") }
 "${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/rolled").FullName)`nsize 60`n" | Set-Content "$root/rolled.txt"
 Bench 'bench-scroll-photos' '' "--scroll --settings `"$root/rolled.txt`""
-# Photos that are new to Windows, alone and while a large folder is being counted by the disk's other side, in turns.
+# Photos that are new to Windows, alone and while a large folder is being counted at the same time, in turns.
 foreach ($turn in 1..2) {
     foreach ($way in 'alone', 'counting') {
         New-Item -ItemType Directory "$root/busy" | Out-Null
         foreach ($n in 1..1200) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/busy/IMG_2026$turn$($way.Length)_$n.jpg") }
         "${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/busy").FullName)`nsize 128`n" | Set-Content "$root/busy.txt"
+        # Over and over, so that it lasts as long as the photos.
+        $env:FILE_EXPLORER_TEST_WEIGH = 'low 1000'
         $other = if ($way -eq 'counting') { Start-Process $exe "--bench `"$root/other.txt`" --weigh `"$env:SystemRoot`"" -PassThru }
+        Remove-Item env:FILE_EXPLORER_TEST_WEIGH
         Bench "bench-busy-$way-$turn" '' "--photos --settings `"$root/busy.txt`""
-        if ($other) { "it was still counting at the end: $(-not $other.HasExited)"; if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() } }
+        if ($other) { Check (-not $other.HasExited) 'it was still counting at the end'; if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() } }
         Remove-Item "$root/busy" -Recurse
     }
 }
@@ -1839,12 +1842,6 @@ foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | 
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
-# The compact space shows more pictures at once than the wide one of 0.8.6. In turns, to see what that costs.
-"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`n" | Set-Content "$root/moves-wide.txt"
-foreach ($turn in 1..2) {
-    Bench "bench-moves-wide-$turn" "$root/moves" "--moves --settings `"$root/moves-wide.txt`""
-    Bench "bench-moves-compact-$turn" "$root/moves" "--moves --settings `"$root/moves.txt`""
-}
 # With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.
 $env:FILE_EXPLORER_TEST_SLOW_FIRST = 60
 Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report

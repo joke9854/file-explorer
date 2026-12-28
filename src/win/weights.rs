@@ -364,11 +364,15 @@ impl Weights {
 }
 
 /// `--bench <file> --weigh <folder>`: how long a folder takes, first with the lowest priority, as in use, and then with the usual one.
-/// Twice each, since Windows remembers what it has read.
+/// Twice each, since Windows remembers what it has read. `FILE_EXPLORER_TEST_WEIGH` has another number of times, and then all are `low`
+/// or `usual`.
 pub fn bench(report: &Path, folder: &Path) {
     let mut out = String::new();
-    for turn in 0..4 {
-        let low = turn % 2 == 0;
+    let chosen = std::env::var("FILE_EXPLORER_TEST_WEIGH").unwrap_or_default();
+    let chosen = chosen.split_once(' ');
+    let times = chosen.and_then(|c| c.1.parse().ok()).unwrap_or(4);
+    for turn in 0..times {
+        let low = chosen.map_or(turn % 2 == 0, |c| c.0 == "low");
         let priority = |mode| unsafe {
             let _ = SetThreadPriority(GetCurrentThread(), mode);
         };

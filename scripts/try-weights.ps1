@@ -119,6 +119,14 @@ Check (Select-String -Path $settings -Pattern '^bars yes$') 'and that for the ba
 # How long it takes: Windows itself, with low and with usual priority.
 Weigh 'weigh-windows' $env:SystemRoot
 Weigh 'weigh-deep' "$root/deep"
+# Folders that nothing has read before, much like each other, in turns with low and usual priority.
+$n = 0
+foreach ($folder in Get-ChildItem 'C:/hostedtoolcache/windows/Python' -Directory -ErrorAction Ignore | Select-Object -First 6) {
+    $env:FILE_EXPLORER_TEST_WEIGH = "$(if ($n % 2) { 'usual' } else { 'low' }) 1"
+    Weigh "weigh-new-$n" $folder.FullName
+    $n++
+}
+Remove-Item env:FILE_EXPLORER_TEST_WEIGH -ErrorAction Ignore
 
 $settingsBefore | Set-Content $settings -NoNewline
 $wrongWeights = $wrong
