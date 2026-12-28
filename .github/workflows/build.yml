@@ -31,7 +31,7 @@ jobs:
         run: ./scripts/archives.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look windows') }}
         shell: pwsh
-        run: ./scripts/in-place.ps1
+        run: cargo test --bin comet windows_finds -- --ignored --nocapture
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') }}

@@ -125,13 +125,22 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
         let here: Here = Arc::new(Mutex::new(Some(first)));
         // Who waits for the folder is told of a window only if it was announced before.
         let me = GetCurrentThreadId() as i32;
-        let _ = list.RegisterPending(me, &place, &nothing, SWC_BROWSER);
+        let pending = list.RegisterPending(me, &place, &nothing, SWC_BROWSER);
         let seen: IWebBrowserApp = Seen {
             post: post.clone(),
             here: here.clone(),
         }
         .into();
-        let cookie = list.Register(&seen, window.0 as i32, SWC_BROWSER)?;
+        let cookie = match list.Register(&seen, window.0 as i32, SWC_BROWSER) {
+            Ok(cookie) => cookie,
+            Err(e) => {
+                // Left there, it would keep everyone waiting who wants to see something in this folder.
+                if let Ok(pending) = pending {
+                    let _ = list.Revoke(pending);
+                }
+                return Err(e);
+            }
+        };
         let _ = list.OnNavigate(cookie, &place);
         let mut message = MSG::default();
         'all: while GetMessageW(&mut message, None, 0, 0).as_bool() {
@@ -370,5 +379,91 @@ impl IShellView_Impl for View_Impl {
         AddPropertySheetPages(u32, LPFNSVADDPROPSHEETPAGE, LPARAM) -> ();
         SaveViewState() -> ();
         GetItemObject(&_SVGIO, *const GUID, *mut *mut c_void) -> ();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asks what Windows asks, in the same order.
+    #[test]
+    fn a_file_is_passed_on() {
+        let _com = super::super::shell::Com::start();
+        let (sender, news) = channel();
+        let post = Post { sender, window: 0 };
+        let file = std::env::current_exe().unwrap();
+        let folder = file.parent().unwrap().to_path_buf();
+        let here = Arc::new(Mutex::new(Some(folder.clone())));
+        let seen: IWebBrowserApp = Seen { post, here }.into();
+        let whole = Folder::of(&file).unwrap();
+        unsafe {
+            assert_eq!(seen.HWND().unwrap().0, 0);
+            let page: IServiceProvider = seen.Document().unwrap().cast().unwrap();
+            let view: IShellView = page.QueryService(&GUID::zeroed()).unwrap();
+            let last = ILFindLastID(whole.0);
+            let how = SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0;
+            view.SelectItem(last, how as u32).unwrap();
+        }
+        assert!(matches!(news.try_recv(), Ok(News::Show(f, true)) if f == file));
+        let place = Folder::of(&folder).unwrap().variant().unwrap();
+        drop(place);
+    }
+
+    /// With the real list of Windows, where a program asks for a file in a window that is there already. Each step
+    /// is written down, since nothing here can be seen on a screen.
+    #[test]
+    #[ignore = "needs Windows Explorer"]
+    fn windows_finds_the_window_and_forgets_it() {
+        let _com = super::super::shell::Com::start();
+        let file = std::env::current_exe().unwrap();
+        let folder = file.parent().unwrap().to_path_buf();
+        let place = Folder::of(&folder).unwrap().variant().unwrap();
+        let nothing = VARIANT::default();
+        unsafe {
+            let window = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                windows::core::w!("STATIC"),
+                windows::core::w!("shown"),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                0,
+                0,
+                300,
+                200,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).unwrap();
+            let there = |when: &str| {
+                let mut found = 0;
+                let options = SWFO_INCLUDEPENDING;
+                let one = list.FindWindowSW(&place, &nothing, SWC_BROWSER, &mut found, options);
+                println!("{when}: window {found:x}, {:?}", one.map(|_| ()));
+                found
+            };
+            there("before");
+            let (sender, news) = channel();
+            let post = Post {
+                sender,
+                window: window.0 as usize,
+            };
+            let shown = Shown::new(folder.clone(), post).unwrap();
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(there("while it is shown"), window.0 as i32);
+            let began = std::time::Instant::now();
+            let whole = Folder::of(&file).unwrap();
+            let asked = SHOpenFolderAndSelectItems(whole.0, None, 0);
+            println!("asked for a file: {asked:?} after {:?}", began.elapsed());
+            let told = news.recv_timeout(Duration::from_secs(2));
+            assert!(matches!(told, Ok(News::Show(f, true)) if f == file));
+            let began = std::time::Instant::now();
+            shown.end();
+            println!("ended after {:?}", began.elapsed());
+            assert_eq!(there("afterwards"), 0);
+            let _ = DestroyWindow(window);
+        }
     }
 }

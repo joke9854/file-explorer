@@ -122,7 +122,8 @@ public static class InPlace {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         & $do
         $new = $null
-        while (-not $new -and $clock.Elapsed.TotalSeconds -lt 15) { $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1; Start-Sleep -Milliseconds 20 }
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        while (-not $new -and $waited.Elapsed.TotalSeconds -lt 10) { $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1; Start-Sleep -Milliseconds 20 }
         $took = $clock.ElapsedMilliseconds
         Check ($null -ne $new) "$what opens our window after $took ms"
         if (-not $new) { return }
