@@ -16,7 +16,7 @@ use super::{App, Tab, held, look, system};
 use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
 use file_explorer::favourites;
 use file_explorer::format;
-use file_explorer::grid::Rect;
+use file_explorer::grid::{self, Rect};
 use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
 use file_explorer::preview;
@@ -94,6 +94,8 @@ enum Group {
     Path,
     Tools,
     Side,
+    /// The line beside it.
+    Edge,
     /// Those of groups of files.
     Headings,
     Files,
@@ -208,7 +210,7 @@ impl App {
         } else {
             0
         };
-        let mut out = vec![Tool::More, Tool::Dual, Tool::Settings];
+        let mut out = vec![Tool::More, Tool::Dual];
         let mut add = |tool, can: bool| {
             if can {
                 out.push(tool);
@@ -380,6 +382,14 @@ impl App {
                 r.y += side.y;
                 r
             }
+            Hit::SideTitle(section) => {
+                let side = frame.sidebar();
+                let all = self.sidebar.layout(side.w).titles;
+                let mut r = all.into_iter().find(|s| s.0 == section)?.1;
+                r.y += side.y;
+                r
+            }
+            Hit::SideEdge => frame.side_edge()?,
             Hit::View(list) => frame.views()[list as usize],
             Hit::Slider => frame.slider()?,
             Hit::Pane(p, On::Close) => self.area(p).cross(),
@@ -508,7 +518,6 @@ impl App {
             Tool::Undo => self.undo(false),
             Tool::Dual => self.switch_dual(),
             Tool::Preview => self.toggle_preview(),
-            Tool::Settings => self.open_settings(),
         }
     }
 
@@ -711,14 +720,17 @@ impl App {
         self.close_menu();
         // The folder or the selection may have changed while the menu was open.
         let (was, now) = (self.controls.menu_for.take(), self.about());
-        let same = was.is_some_and(|was| match act {
-            Act::Favourite => was == now,
-            Act::NewFolder | Act::SelectAll | Act::LikeAll => {
-                was.place == now.place && was.results == now.results
-            }
-            _ => true,
-        });
-        if !same {
+        let same = match act {
+            Act::SideMove(..) | Act::SideWidth | Act::SideOrder => Some(self.side_same()),
+            _ => was.map(|was| match act {
+                Act::Favourite => was == now,
+                Act::NewFolder | Act::SelectAll | Act::LikeAll => {
+                    was.place == now.place && was.results == now.results
+                }
+                _ => true,
+            }),
+        };
+        if same != Some(true) {
             return self.has_changed();
         }
         let p = self.tabs.now.active;
@@ -744,6 +756,9 @@ impl App {
             Act::Dual => self.switch_dual(),
             Act::Preview => self.toggle_preview(),
             Act::Settings => self.open_settings(),
+            Act::SideMove(part, up) => self.side_shift(part, up),
+            Act::SideWidth => self.side_usual(),
+            Act::SideOrder => self.side_reset_order(),
         }
     }
 
@@ -760,13 +775,18 @@ impl App {
                 menu.step(key == VK_END);
             }
             VK_RETURN | VK_SPACE => {
-                self.controls.focus = None;
+                // The menu of the sidebar is about what the keys are at.
+                if of.is_some() {
+                    self.controls.focus = None;
+                }
                 return self.use_entry();
             }
             VK_LEFT | VK_RIGHT => {
                 self.close_menu();
-                self.controls.focus = Some(Hit::Tool(of));
-                self.step_focus(key == VK_LEFT);
+                if let Some(of) = of {
+                    self.controls.focus = Some(Hit::Tool(of));
+                    self.step_focus(key == VK_LEFT);
+                }
             }
             VK_ESCAPE => {
                 self.close_menu();
@@ -786,6 +806,7 @@ impl App {
             }
             Some(Hit::Tool(_)) => Group::Tools,
             Some(Hit::Side(_)) => Group::Side,
+            Some(Hit::SideEdge) => Group::Edge,
             Some(Hit::Pane(_, On::Heading(_))) => Group::Headings,
             Some(Hit::View(_) | Hit::Slider) => Group::Status,
             _ => Group::Files,
@@ -827,6 +848,10 @@ impl App {
                 let all = self.sidebar.spots(side.w);
                 all.into_iter().map(|s| Hit::Side(s.0)).collect()
             }
+            Group::Edge => {
+                let there = self.frame().side_edge().is_some();
+                there.then_some(Hit::SideEdge).into_iter().collect()
+            }
             Group::Headings => {
                 let count = pane.view.grid.parts.as_ref().map_or(0, |p| p.all.len());
                 let p = self.tabs.now.active;
@@ -836,7 +861,7 @@ impl App {
             Group::Status if *pane.here() == Location::Home => Vec::new(),
             Group::Status => {
                 let mut out = vec![Hit::View(false), Hit::View(true)];
-                if self.frame().slider().is_some() && !pane.view.grid.list {
+                if self.frame().slider().is_some() {
                     out.push(Hit::Slider);
                 }
                 out
@@ -846,11 +871,12 @@ impl App {
 
     /// Goes to the next part of the window, or the one before.
     fn next_group(&mut self, back: bool) {
-        const ALL: [Group; 7] = [
+        const ALL: [Group; 8] = [
             Group::Tabs,
             Group::Path,
             Group::Tools,
             Group::Side,
+            Group::Edge,
             Group::Headings,
             Group::Files,
             Group::Status,
@@ -970,16 +996,22 @@ impl App {
         let Some(focus) = self.controls.focus else {
             return false;
         };
+        // They are only the beginning of something, or open the menu of what the keys are at.
+        if matches!(key, VK_SHIFT | VK_CONTROL | VK_MENU | VK_APPS) {
+            return false;
+        }
         if ctrl {
             self.leave_controls();
             return false;
         }
         match key {
             VK_LEFT | VK_RIGHT if focus == Hit::Slider => {
-                let level = self.tabs.now.pane().view.grid.level as i32;
+                let level = self.tabs.now.pane().view.grid.size() as i32;
                 let to = level + if key == VK_LEFT { -1 } else { 1 };
                 self.set_level(to.max(0) as usize);
             }
+            VK_LEFT | VK_RIGHT if focus == Hit::SideEdge => self.side_step(key == VK_RIGHT),
+            VK_HOME | VK_END if focus == Hit::SideEdge => self.side_end(key == VK_END),
             VK_LEFT | VK_UP => self.step_focus(true),
             VK_RIGHT | VK_DOWN => self.step_focus(false),
             VK_HOME | VK_END => {
@@ -1026,14 +1058,18 @@ impl App {
     // The size of pictures --------------------------------------------------
 
     pub fn set_level(&mut self, level: usize) {
-        if !self.tabs.now.pane().view.grid.list {
-            self.choose(|c| c.level = level);
-        }
+        let list = self.tabs.now.pane().view.grid.list;
+        let level = level.min(grid::sizes(list) - 1);
+        self.choose(|c| match list {
+            true => c.list_level = level,
+            false => c.level = level,
+        });
     }
 
     /// Follows the mouse on the slider.
     pub fn slide(&mut self, x: f32) {
-        if let Some(level) = self.frame().level_at(x) {
+        let sizes = grid::sizes(self.tabs.now.pane().view.grid.list);
+        if let Some(level) = self.frame().level_at(x, sizes) {
             self.set_level(level);
         }
     }
@@ -1062,6 +1098,7 @@ impl App {
         let (x, y) = self.mouse;
         if self.tab_drag.is_some()
             || self.divider_drag.is_some()
+            || self.side_dragging()
             || self.drag.is_some()
             || self.grab.is_some()
             || self.framing.is_some()
@@ -1102,6 +1139,7 @@ impl App {
             Hit::SearchCross => (words::controls::END_SEARCH.now(), "Esc"),
             Hit::Title(Part::New) => (words::controls::NEW_TAB.now(), "Ctrl+T"),
             Hit::Title(Part::Cross(_)) => (words::controls::CLOSE_TAB.now(), "Ctrl+W"),
+            Hit::SideTitle(_) => (words::controls::DRAG_SECTION.now(), ""),
             Hit::Pane(p, On::Star(_)) => match self.star_of(p)? {
                 true => (words::controls::UNPIN.now(), "Ctrl+D"),
                 false => (words::controls::PIN.now(), "Ctrl+D"),
@@ -1126,7 +1164,6 @@ impl App {
                 Tool::Group => (words::groups::GROUP_BY.now(), ""),
                 Tool::Dual => (words::common::TWO_PANES.now(), "Ctrl+P"),
                 Tool::Preview => (words::common::PREVIEW.now(), "Alt+P"),
-                Tool::Settings => (words::common::SETTINGS.now(), "Ctrl+,"),
             },
             Hit::Counts => {
                 let (folders, files) = self.status_scene().counts?;

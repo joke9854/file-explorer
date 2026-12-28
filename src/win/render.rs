@@ -1,7 +1,7 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
+mod art;
 mod chrome;
-mod peek;
 mod preview;
 mod settings;
 mod works;
@@ -31,11 +31,12 @@ use super::icons::{Icon, Picture, Want, What};
 use super::measures::{Cover, Measures, Which};
 use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
+use file_explorer::art::Place;
 use file_explorer::bar::{self, Tool};
 use file_explorer::cache::Cache;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, NAME_BESIDES, Shown, Widths};
+use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
 use file_explorer::light::{self, Light};
@@ -44,7 +45,7 @@ use file_explorer::motion;
 use file_explorer::names::{self, Cluster};
 use file_explorer::preview as previews;
 use file_explorer::query::Query;
-use file_explorer::sidebar::{Drive, Sidebar, Spot};
+use file_explorer::sidebar::{Drive, Mark, Section, Sidebar, Spot};
 use file_explorer::sort;
 use file_explorer::tabs::{Part, Strip, TAB, TITLE};
 use file_explorer::theme::{self, Theme};
@@ -61,7 +62,6 @@ pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
 
 /// Icons that are drawn here when Windows has none to give.
-const FOLDER: u32 = 0xD9A441;
 const PAPER: u32 = 0xD8DBE2;
 const DRIVE: u32 = 0x8A94A6;
 
@@ -101,6 +101,10 @@ pub enum Hit {
     Entry(usize),
     Menu,
     Side(Spot),
+    /// The title of a part of the sidebar, unless it is one of its places.
+    SideTitle(Section),
+    /// Where the sidebar can be made wider.
+    SideEdge,
     /// Something in the pane with this number.
     Pane(usize, On),
     /// The line between two panes.
@@ -168,6 +172,17 @@ pub enum PathBar<'a> {
     },
 }
 
+/// What moves in the sidebar.
+#[derive(Default)]
+pub struct SideMoves {
+    /// Where everything was, and how much of the way from there is left.
+    pub slides: Option<(Vec<(Mark, f32)>, f32)>,
+    /// Where something that is being dragged would go, from the top of the sidebar.
+    pub line: Option<f32>,
+    /// Its edge is being dragged.
+    pub edge: bool,
+}
+
 pub struct Scene<'a> {
     pub frame: Frame,
     pub strip: Strip,
@@ -185,6 +200,7 @@ pub struct Scene<'a> {
     /// The folder that the bars are about.
     pub here: &'a Location,
     pub sidebar: &'a Sidebar,
+    pub side: SideMoves,
     pub hover: Option<Hit>,
     /// Whether the mouse button is down there.
     pub pressed: bool,
@@ -322,6 +338,15 @@ struct Prepared {
 }
 
 /// Where an item is that is shown in this place.
+/// How round the corners of pictures are.
+fn corners(grid: &Grid) -> f32 {
+    match (grid.cards, grid.list) {
+        (true, _) => 4.0,
+        (_, true) => 3.0,
+        _ => 6.0,
+    }
+}
+
 pub fn path_in(place: &Location, path: &[u16]) -> PathBuf {
     let path = PathBuf::from(listing::os_string(path));
     match place {
@@ -504,8 +529,7 @@ pub struct Renderer {
     files_now: Option<Cutout>,
     preview_now: Option<Cutout>,
     leaves: Option<Cutout>,
-    /// What looks out of a folder.
-    peek: Option<peek::Peeking>,
+    pub art: art::Art,
     pub theme: Theme,
     write: IDWriteFactory,
     fonts: Fonts,
@@ -674,7 +698,7 @@ impl Renderer {
                 files_now: None,
                 preview_now: None,
                 leaves: None,
-                peek: None,
+                art: Default::default(),
                 theme,
                 write,
                 fonts,
@@ -853,7 +877,7 @@ impl Renderer {
     /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
     pub fn set_shape(&mut self, p: usize, grid: &Grid, widths: &Widths) -> bool {
         let (columns, width) = if grid.rows_only() {
-            (frame::columns(grid.width, widths), 0)
+            (frame::columns(grid.width, widths), grid.list_box() as u32)
         } else {
             (Vec::new(), grid.text_width() as u32 + grid.cards as u32)
         };
@@ -871,14 +895,14 @@ impl Renderer {
     /// not make, so that they are asked for again, and not the large ones of the preview. Returns whether anything was dropped, so
     /// that `give_back` is worth calling, and whether anything waits for `forget_old`.
     pub fn forget_icons(&mut self, shown: &[u64]) -> (bool, bool) {
-        self.peek.take_if(|peek| !shown.contains(&peek.of.shown));
+        let folders = self.art.left(shown);
         self.icons.retain(|icon, picture| match &icon.what {
             What::Own(folder, _) => shown.contains(folder),
             // Windows had none, which can be a passing problem, so it is asked again.
             what => picture.is_some() || !what.is_shared(),
         });
         let before = self.thumbs.len();
-        let mut waits = false;
+        let mut waits = folders.1;
         self.thumbs.retain(|thumb, ready| {
             let still = thumb.shown_as == thumbs::Use::Still;
             if shown.contains(&ready.shown) && !still {
@@ -889,13 +913,14 @@ impl Renderer {
             waits |= keep;
             keep
         });
-        (self.thumbs.len() < before, waits)
+        (self.thumbs.len() < before || folders.0, waits)
     }
 
     /// Drops the thumbnails of folders that were left long ago, or of all that were left. Returns the same as `forget_icons`.
     pub fn forget_old(&mut self, all: bool) -> (bool, bool) {
+        let folders = self.art.forget_old(all);
         let before = self.thumbs.len();
-        let mut waits = false;
+        let mut waits = folders.1;
         self.thumbs.retain(|_, ready| {
             let keep = ready
                 .left
@@ -903,7 +928,7 @@ impl Renderer {
             waits |= keep && ready.left.is_some();
             keep
         });
-        (self.thumbs.len() < before, waits)
+        (self.thumbs.len() < before || folders.0, waits)
     }
 
     /// Direct2D and the graphics driver keep some memory of dropped pictures for later. This asks
@@ -928,9 +953,10 @@ impl Renderer {
         self.adapter.as_ref().map_or(0, system::graphics_memory)
     }
 
-    /// How many thumbnails are kept, and how many bytes they count for.
+    /// How many thumbnails are kept, those in folders included, and how many bytes they count for.
     pub fn thumbs_kept(&self) -> (usize, usize) {
-        (self.thumbs.len(), self.thumbs.bytes())
+        let (folders, bytes) = self.art.kept();
+        (self.thumbs.len() + folders, self.thumbs.bytes() + bytes)
     }
 
     /// Returns whether it is on screen.
@@ -1067,8 +1093,14 @@ impl Renderer {
     }
 
     /// A name on one line, which ends in an ellipsis if there is no room for all of it.
-    fn list_name(&mut self, p: usize, name: &[u16], columns: &[Shown]) -> Result<Name> {
-        let width = frame::list_name_width(columns);
+    fn list_name(
+        &mut self,
+        p: usize,
+        name: &[u16],
+        columns: &[Shown],
+        grid: &Grid,
+    ) -> Result<Name> {
+        let width = frame::list_name_width(columns, grid);
         let full: f32 = self.measure(name)?.iter().map(|c| c.width).sum();
         let mut out = Name {
             layout: self.cell(name, width)?,
@@ -1119,7 +1151,7 @@ impl Renderer {
                 },
             };
             let besides = if column == Column::Name {
-                NAME_BESIDES
+                frame::name_besides(&view.grid)
             } else {
                 CELL_BESIDES
             };
@@ -1189,7 +1221,7 @@ impl Renderer {
         let width = item.folder.as_ref()?.1;
         if grid.list {
             return Some(Rect {
-                x: tile.x + frame::NAME_LEFT,
+                x: tile.x + frame::name_left(grid),
                 y: tile.y + tile.h / 2.0,
                 w: width,
                 h: line_height(),
@@ -1223,7 +1255,7 @@ impl Renderer {
             return true;
         }
         if grid.list {
-            return at.0 < tile.x + frame::NAME_LEFT + m.width + AIR;
+            return at.0 < tile.x + frame::name_left(grid) + m.width + AIR;
         }
         let (middle, icon) = (tile.x + tile.w / 2.0, grid.icon());
         let beside = (at.0 - middle).abs() - AIR;
@@ -1276,7 +1308,7 @@ impl Renderer {
             name: if view.grid.cards {
                 self.card_name(&shown, view.grid.text_width())?
             } else if view.grid.list {
-                self.list_name(p, &shown, &columns)?
+                self.list_name(p, &shown, &columns, &view.grid)?
             } else {
                 self.name_layout(
                     Some(p),
@@ -1314,7 +1346,7 @@ impl Renderer {
             // The last part says most, and the rest is one rest of the mouse away.
             let folder = listing::last_part(view.items.folder(i));
             let width = if view.grid.list {
-                frame::list_name_width(&columns)
+                frame::list_name_width(&columns, &view.grid)
             } else {
                 view.grid.text_width() + 4.0
             };
@@ -1692,11 +1724,13 @@ impl Renderer {
             self.ground(scene);
             self.icons.next_frame();
             self.thumbs.next_frame();
+            self.art.next_frame();
             self.missing = (0, 0);
             if changed {
                 self.unmeasured.clear();
                 self.covers.clear();
                 self.ahead.clear();
+                self.art.looks.clear();
                 self.fading = false;
             }
             self.named = None;
@@ -1934,6 +1968,11 @@ impl Renderer {
         size: f32,
         seen: f32,
     ) {
+        // Folders are our own drawing, unless they have an icon of their own.
+        if *what == What::Folder {
+            let middle = (x + size / 2.0, y + size / 2.0);
+            return self.shut_folder(art::folder_at(middle, size), seen);
+        }
         let Some(ready) = self.find_icon(folder, what, size) else {
             return;
         };
@@ -2030,6 +2069,9 @@ impl Renderer {
         if grid.cards {
             return (px(grid::CARD_BOX), px(grid::CARD_BOX));
         }
+        if grid.list {
+            return (px(grid.list_box()), px(grid.list_icon()));
+        }
         (px(grid.art_width()), px(grid.icon()))
     }
 
@@ -2073,6 +2115,13 @@ impl Renderer {
                 w,
                 h,
             }
+        } else if pane.view.grid.list {
+            Rect {
+                x: tile.x + frame::CELL_PAD + (pane.view.grid.list_box() - w) / 2.0,
+                y: tile.y + (tile.h - h) / 2.0,
+                w,
+                h,
+            }
         } else {
             // At the bottom, next to its name.
             Rect {
@@ -2088,7 +2137,7 @@ impl Renderer {
             w,
             h,
         };
-        let round = if pane.view.grid.cards { 4.0 } else { 6.0 };
+        let round = corners(&pane.view.grid);
         if came < 1.0 {
             self.fading = true;
             // The icon goes in the second half, so that nothing dark shines through on the way.
@@ -2144,7 +2193,7 @@ impl Renderer {
     }
 
     /// For when Windows has no icon to give.
-    fn plain_icon(&self, what: &What, r: Rect) {
+    fn plain_icon(&mut self, what: &What, r: Rect) {
         let part = |x: f32, y: f32, w: f32, h: f32| Rect {
             x: r.x + x * r.w,
             y: r.y + y * r.h,
@@ -2154,8 +2203,8 @@ impl Renderer {
         let radius = r.w * 0.06;
         match what {
             What::Folder | What::Place(_) | What::Pinned(_) => {
-                self.round(part(0.02, 0.12, 0.45, 0.3), radius, FOLDER);
-                self.round(part(0.02, 0.22, 0.96, 0.64), radius, FOLDER);
+                let middle = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                self.shut_folder(art::folder_at(middle, r.w), 1.0);
             }
             What::Drive(_) | What::Computer => {
                 self.round(part(0.02, 0.3, 0.96, 0.4), radius, DRIVE)
@@ -2219,10 +2268,11 @@ impl Renderer {
             _ => 1.0,
         };
         let (x, y, size) = if list {
+            let size = grid.list_icon();
             (
-                r.x + frame::CELL_PAD + (frame::ICON_BOX - SMALL_ICON) / 2.0,
-                r.y + (r.h - SMALL_ICON) / 2.0,
-                SMALL_ICON,
+                r.x + frame::CELL_PAD + (grid.list_box() - size) / 2.0,
+                r.y + (r.h - size) / 2.0,
+                size,
             )
         } else {
             let size = grid.icon();
@@ -2233,24 +2283,33 @@ impl Renderer {
         {
             what = own;
         }
-        let picture = if list {
-            None
+        let folder = if list {
+            art::folder_at((x + size / 2.0, y + size / 2.0), size * 1.08)
+        } else {
+            // It stands on the same line as the pictures.
+            let place = art::folder_at((x + size / 2.0, 0.0), size * 0.84);
+            Rect {
+                y: y + size - place.h,
+                ..place
+            }
+        };
+        if self.item_folder(pane, i, &what, folder, seen) {
+            // Nothing else belongs on it.
         } else {
             let place = &pane.shown.1;
-            self.thumb(pane, i, r, seen, |r, seen| {
+            let picture = self.thumb(pane, i, r, seen, |r, seen| {
                 r.icon_seen(Some(place), &what, (x, y), size, seen)
-            })
-        };
-        match picture {
-            Some(at) => {
-                let marked = pane.active && pane.view.is_selected(i);
-                self.picture_edge(at, 6.0, marked);
-                self.length(scene, pane, i, at);
+            });
+            match picture {
+                Some(at) => {
+                    let marked = pane.active && pane.view.is_selected(i);
+                    self.picture_edge(at, corners(grid), marked);
+                    if !list {
+                        self.length(scene, pane, i, at);
+                    }
+                }
+                None => self.icon_seen(Some(place), &what, (x, y), size, seen),
             }
-            None if !list
-                && self.peek.is_some()
-                && self.peeking(pane, i, &what, (x, y, size), seen) => {}
-            None => self.icon_seen(Some(&pane.shown.1), &what, (x, y), size, seen),
         }
         if is_shortcut(pane.view.items.name(i)) {
             self.shortcut_mark(x, y, size);
@@ -2282,7 +2341,7 @@ impl Renderer {
         }
         // With a folder below it, the name stands a little higher.
         let up = if grid.below { 8.0 } else { 0.0 };
-        (r.x + frame::NAME_LEFT, y - up)
+        (r.x + frame::name_left(&pane.view.grid), y - up)
     }
 
     /// One of the places or favourites on Home.
@@ -2296,8 +2355,7 @@ impl Renderer {
         let place = self.theme.place;
         match &what {
             What::Place(path) => {
-                let code = chrome::place_glyph(path);
-                self.glyph(code, Size::Large, middle, place);
+                self.usual_folder(path, middle, Size::Large, place);
             }
             What::Computer => self.glyph(glyph::PC, Size::Large, middle, place),
             _ => {
@@ -2591,9 +2649,16 @@ impl Renderer {
                 self.round(Rect { x, y, w, h }, radius, rgb)
             };
             if grid.list {
-                bar(x + 9.0, y + r.h / 2.0 - 8.0, 16.0, 16.0, 3.0);
+                let (w, h) = (grid.list_box() - 2.0, grid.list_icon());
+                bar(x + 9.0, y + (r.h - h) / 2.0, w, h, 3.0);
                 let w = 90.0 + (i * 37 % 110) as f32;
-                bar(x + frame::NAME_LEFT, y + r.h / 2.0 - 5.0, w, 10.0, 3.0);
+                bar(
+                    x + frame::name_left(&grid),
+                    y + r.h / 2.0 - 5.0,
+                    w,
+                    10.0,
+                    3.0,
+                );
             } else {
                 let icon = grid.icon();
                 let w = icon * 0.8;
@@ -2625,9 +2690,9 @@ impl Renderer {
         let y = r.y + r.h / 2.0;
         let x = r.x + 12.0;
         match &pane.icon {
-            TabIcon::Home => self.glyph(glyph::HOME, Size::Usual, (x + 8.0, y), rgb),
+            TabIcon::Home => self.place_icon(Place::Home, (x + 8.0, y), Size::Usual, rgb),
             TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (x + 8.0, y), rgb),
-            TabIcon::Icon(what) => self.icon(None, what, x, y - 8.0, 16.0),
+            TabIcon::Icon(what) => self.small_icon(what, (x + 8.0, y), rgb),
         }
         let cross = pane.area.cross();
         let text = Rect {
@@ -2982,7 +3047,7 @@ impl Renderer {
     /// of that is missing, so does a whole screen in the direction in which the page moved last.
     fn look_ahead(&mut self, scene: &Scene) {
         let seen = self.missing.0;
-        let tiles = |pane: &PaneScene| !pane.view.grid.list && !pane.view.grid.cards;
+        let tiles = |pane: &PaneScene| !pane.view.grid.cards;
         let shown = |pane: &PaneScene| pane.view.grid.visible(pane.view.scroll);
         // As if none of them was smaller than its room.
         let takes = |r: &Self, pane: &PaneScene| {

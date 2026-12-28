@@ -16,12 +16,12 @@ mod folder;
 mod grouping;
 mod helper;
 mod icons;
+mod insides;
 mod look;
 mod measures;
 mod menu;
 mod moving;
 mod pane;
-mod peek;
 mod photos;
 mod preview;
 mod progress;
@@ -31,6 +31,7 @@ mod render;
 mod search;
 mod settings;
 mod shell;
+mod side;
 mod store;
 mod system;
 mod thumbs;
@@ -78,7 +79,7 @@ use file_explorer::walk::End;
 use file_explorer::wheel;
 use file_explorer::words;
 use folder::{Loaded, Results};
-use icons::{Icon, Loader, Picture};
+use icons::{Icon, Loader, Picture, Want};
 use pane::{Change, Pane};
 use preview::Preview;
 use render::{
@@ -115,6 +116,12 @@ const TIMER_HELD: usize = 18;
 const TIMER_MENU: usize = 19;
 // Others are in the files that they belong to.
 const TIMER_OLD: usize = 25;
+/// Asks again for what is in the folders on screen.
+const TIMER_INSIDES: usize = 28;
+/// How long the pictures of the open folder keep that waiting after the last one came. Some never come.
+const PICTURES_FIRST: Duration = Duration::from_secs(1);
+/// When it is tried again, in milliseconds.
+const INSIDES_LATER: u32 = 200;
 /// Subfolders are searched again when nothing has been typed for this long.
 const SEARCH_AFTER: u32 = 200;
 /// Leaving results that take more bytes than this is worth asking for the memory back.
@@ -178,7 +185,8 @@ enum News {
     /// The list of the folder that the mouse rests on.
     Ahead(Option<ahead::Read>),
     /// What looks out of a folder.
-    Peek(peek::Which, Vec<icons::Picture>),
+    /// What is in a folder, and whether more will come.
+    Insides(insides::Inside, insides::Contents, bool),
     /// From the helper with this number.
     Helper(u64, Tell),
     HelperEnded(u64),
@@ -322,6 +330,7 @@ struct App {
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
     sidebar: Sidebar,
+    side: side::Side,
     drives_asked: Option<Instant>,
     loader: Option<Loader>,
 
@@ -362,10 +371,11 @@ struct App {
     copying: copying::Copying,
     /// The key that is being handled was held down, and this is not the first time it says so.
     repeated: bool,
+    /// When the last picture of the open folder came, or it was opened.
+    picture_came: Instant,
     controls: controls::Controls,
     counts: counts::Counts,
     ahead: ahead::Ahead,
-    peek: peek::Peek,
     measures: measures::Measures,
     mouse: (f32, f32),
     tracking: bool,
@@ -656,7 +666,9 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             moving: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
+            side: side::Side::new(session.side_width),
             sidebar: Sidebar {
+                order: session.side_order.clone(),
                 places: session.places,
                 favourites: session.favourites,
                 own: std::env::var_os("USERPROFILE").map(PathBuf::from),
@@ -689,10 +701,10 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             cut: None,
             copying: copying::Copying::default(),
             repeated: false,
+            picture_came: Instant::now(),
             controls: controls::Controls::new(),
             counts: Default::default(),
             ahead: Default::default(),
-            peek: Default::default(),
             measures: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
@@ -1027,8 +1039,10 @@ impl App {
                 let shape = match self.hover {
                     _ if lp.0 as u32 & 0xFFFF != HTCLIENT => return None,
                     _ if self.drag.is_some() || self.divider_drag.is_some() => IDC_SIZEWE,
-                    Some(Hit::Pane(_, On::Line(_)) | Hit::Divider | Hit::PreviewEdge) => IDC_SIZEWE,
-                    _ if self.preview.dragging_edge() => IDC_SIZEWE,
+                    Some(
+                        Hit::Pane(_, On::Line(_)) | Hit::Divider | Hit::PreviewEdge | Hit::SideEdge,
+                    ) => IDC_SIZEWE,
+                    _ if self.preview.dragging_edge() || self.side_dragging_edge() => IDC_SIZEWE,
                     Some(Hit::Preview(InPreview::Contents)) if self.preview.is_text() => IDC_IBEAM,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
                     Some(Hit::Search) if !self.frame().search_is_button() => IDC_IBEAM,
@@ -1100,7 +1114,10 @@ impl App {
             }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
             WM_TIMER if wp.0 == ahead::TIMER_REST => self.mouse_rests(),
-            WM_TIMER if wp.0 == peek::TIMER_PEEK => self.peek_now(),
+            WM_TIMER if wp.0 == TIMER_INSIDES => {
+                let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_INSIDES) };
+                self.redraw();
+            }
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
@@ -1183,6 +1200,7 @@ impl App {
                         self.tabs.now.split = 0.5;
                         self.redraw();
                     }
+                    Some(Hit::SideEdge) => self.side_usual(),
                     Some(Hit::PreviewEdge) => {
                         self.preview.width = None;
                         self.redraw();
@@ -1207,6 +1225,7 @@ impl App {
                 self.drag = None;
                 self.divider_drag = None;
                 self.controls.sliding = false;
+                self.side_lost();
                 self.preview_drag_ends();
                 self.press_ends(false);
                 self.frame_ends();
@@ -1244,6 +1263,8 @@ impl App {
                 VK_F10 if !held(VK_SHIFT) && !held(VK_MENU) => self.focus_tools(),
                 VK_LEFT => self.back(),
                 VK_RIGHT => self.forward(),
+                VK_UP | VK_DOWN
+                    if held(VK_SHIFT) && self.side_shift_focus(wp.0 as u16 == VK_UP.0) => {}
                 VK_UP => self.up(),
                 VK_HOME => self.go_to(Some(Location::Home)),
                 VK_D => self.edit_path(),
@@ -1282,6 +1303,8 @@ impl App {
             preview: self.preview.open,
             preview_width: self.preview.width,
             places: self.sidebar.places.clone(),
+            side_width: self.side.width,
+            side_order: self.sidebar.order.clone(),
             choices: self.choices.clone(),
             owns: self.owns.clone(),
             wallpaper: self.wall.now.clone(),
@@ -1683,7 +1706,7 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
-            News::Peek(which, pictures) => self.peek_is(which, pictures),
+            News::Insides(inside, found, more) => self.inside_is(inside, found, more),
             News::Ahead(read) => self.read_ahead(read),
             News::Recent(paths) => self.recent_are(paths),
             News::RecentKept(kept) => self.recent_kept(kept),
@@ -1708,12 +1731,32 @@ impl App {
         }
     }
 
+    fn inside_is(&mut self, inside: insides::Inside, found: insides::Contents, more: bool) {
+        let fades = self.may_move() && !self.moving();
+        if let Some(r) = &mut self.renderer
+            && r.add_inside(inside, found, more, fades)
+                .is_ok_and(|seen| seen)
+        {
+            self.redraw();
+        }
+    }
+
     fn thumb_is(&mut self, thumb: Thumb, stamp: Stamp, picture: Option<Picture>) {
         if thumb.shown_as == thumbs::Use::Still && self.preview.subject.is_none() {
             return;
         }
         // While something moves, its picture has one more thing in it, and that is all.
         let fades = self.may_move() && !self.moving();
+        self.picture_came = Instant::now();
+        if thumb.shown_as == thumbs::Use::Inside {
+            if let Some(r) = &mut self.renderer
+                && r.add_page(&thumb.path, picture.as_ref(), fades)
+                    .is_ok_and(|seen| seen)
+            {
+                self.redraw();
+            }
+            return;
+        }
         // The folder may have been left while this was made. Then it stays for a while like the others.
         if let Some(r) = &mut self.renderer
             && r.add_thumb(thumb, stamp, picture.as_ref(), fades)
@@ -1757,6 +1800,7 @@ impl App {
                 self.rehover();
             }
             Change::Opened { reveal } => {
+                self.picture_came = Instant::now();
                 self.forget_icons();
                 self.items_replaced(p);
                 if reveal {
@@ -2094,7 +2138,6 @@ impl App {
         match event {
             DBT_DEVICEQUERYREMOVE if kind == DBT_DEVTYP_HANDLE => {
                 self.ahead.stop();
-                self.peek.stop();
                 // Someone wants to take out the drive we are showing: do not hold on to it.
                 let handle = unsafe { (*(lp.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
                 for p in 0..self.tabs.now.panes.len() {
@@ -2245,9 +2288,15 @@ impl App {
         if y < frame::TOP || frame.status().contains(x, y) {
             return self.hit_bars(x, y);
         }
+        if frame.side_edge().is_some_and(|e| e.contains(x, y)) {
+            return Some(Hit::SideEdge);
+        }
         let side = frame.sidebar();
         if side.contains(x, y) {
-            return self.sidebar.hit(x, y - side.y, side.w).map(Hit::Side);
+            let y = y - side.y;
+            let title = || self.sidebar.title_at(x, y, side.w).map(Hit::SideTitle);
+            let spot = self.sidebar.hit(x, y, side.w).map(Hit::Side);
+            return spot.or_else(title);
         }
         if frame.divider().is_some_and(|d| d.contains(x, y)) {
             return Some(Hit::Divider);
@@ -2353,7 +2402,7 @@ impl App {
             self.redraw();
             return;
         }
-        if self.preview_moved(x, y) {
+        if self.side_moved(x, y) || self.preview_moved(x, y) {
             return;
         }
         if self.framing.is_some() {
@@ -2480,6 +2529,9 @@ impl App {
                 unsafe { SetCapture(self.hwnd) };
             }
             Some(hit @ (Hit::PreviewEdge | Hit::Preview(_))) => self.preview_down(hit, x, y),
+            Some(hit @ (Hit::Side(_) | Hit::SideTitle(_) | Hit::SideEdge)) => {
+                self.side_down(hit, x, y);
+            }
             Some(Hit::Slider) => {
                 self.controls.sliding = true;
                 self.slide(x);
@@ -2564,7 +2616,7 @@ impl App {
     }
 
     fn mouse_up(&mut self, p: POINT) {
-        if self.preview_up() {
+        if self.preview_up() || self.side_up() {
             self.pressed = None;
             return;
         }
@@ -2679,20 +2731,13 @@ impl App {
         }
     }
 
-    /// Makes the tiles of a pane larger or smaller, keeping the item `at` in place.
+    /// Makes the pictures of a pane larger or smaller, keeping the item `at` in place.
     fn zoom(&mut self, p: usize, by: i32, at: Option<usize>) {
         self.hide_tip();
         let view = &mut self.tabs.now.panes[p].view;
-        let was = view.grid.list;
         if view.zoom(by, at) {
-            let (list, level) = (view.grid.list, view.grid.level);
+            (self.choices.level, self.choices.list_level) = (view.grid.level, view.grid.list_level);
             self.measure_selection(p);
-            if !list {
-                self.choices.level = level;
-            }
-            if list != was {
-                self.keep(p, |own| own.list = Some(list));
-            }
             self.follow_choices();
         }
     }
@@ -2950,6 +2995,9 @@ impl App {
         // AltGr counts as Ctrl and Alt together, but it is for typing.
         let ctrl = held(VK_CONTROL) && !held(VK_MENU);
         self.hide_tip();
+        if key == VK_ESCAPE && self.side_cancel() {
+            return true;
+        }
         if ctrl && matches!(key, VK_C | VK_X | VK_V) && self.text_key(key) {
             return true;
         }
@@ -3198,6 +3246,7 @@ impl App {
         Frame {
             width: w as f32 * scale,
             height: h as f32 * scale,
+            side: self.side.width,
             split: (self.tabs.now.panes.len() > 1).then_some(self.tabs.now.split),
             preview: (self.preview.open && *self.tabs.now.pane().here() != Location::Home)
                 .then(|| self.preview.width.unwrap_or(frame::PREVIEW)),
@@ -3366,6 +3415,7 @@ impl App {
             && !self.controls.sliding
             && self.framing.is_none()
             && !self.preview.dragging()
+            && !self.side_dragging()
         {
             self.rehover();
         }
@@ -3375,6 +3425,7 @@ impl App {
             self.light_up();
             self.preview_pictures_lost();
         }
+        self.new_drawings();
         let result = self.draw_what(Some((size, dpi)), None);
         self.preview_drawn();
         if self.stats.startup.is_none() && !self.tabs.now.loading() {
@@ -3396,6 +3447,7 @@ impl App {
     ) -> Result<bool> {
         let started = Instant::now();
         self.fit_path();
+        let side = self.side_moves();
         let mut counts: Vec<Vec<String>> = Vec::new();
         for p in 0..self.tabs.now.panes.len() {
             counts.push(self.home_counts(p));
@@ -3487,6 +3539,7 @@ impl App {
             preview_open: self.preview.open,
             here,
             sidebar: &self.sidebar,
+            side,
             hover: self.hover,
             pressed: self.pressed.is_some() && self.pressed == self.hover,
             ring: self.ring(),
@@ -3538,7 +3591,7 @@ impl App {
             return shown;
         }
         // Also what the preview asked for while its lines were laid out, before the drawing began.
-        let wants = std::mem::take(&mut renderer.wants);
+        let mut wants = std::mem::take(&mut renderer.wants);
         let unmeasured = std::mem::take(&mut renderer.unmeasured);
         let covers = std::mem::take(&mut renderer.covers);
         if let Some(loader) = &mut self.loader {
@@ -3546,6 +3599,15 @@ impl App {
             // Opening a folder or going to its end is no movement: all of them work on that at once.
             let moving = gliding || self.scrolling && at != self.scrolled;
             self.scrolled = at;
+            // What is in the folders on screen comes after everything that is in the open one itself, and never while
+            // something moves.
+            let looks = std::mem::take(&mut renderer.art.looks);
+            let first = renderer.missing.0 > 0 && self.picture_came.elapsed() < PICTURES_FIRST;
+            if !looks.is_empty() && (moving || first) {
+                unsafe { SetTimer(Some(self.hwnd), TIMER_INSIDES, INSIDES_LATER, None) };
+            } else {
+                wants.extend(looks.into_iter().map(Want::Inside));
+            }
             loader.want(wants, moving);
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;

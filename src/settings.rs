@@ -33,6 +33,14 @@ pub const PICKER: f32 = 32.0;
 /// Beside the word in a picker, and for its arrow.
 pub const PICKER_PAD: f32 = 10.0;
 pub const PICKER_ARROW: f32 = 22.0;
+/// Cards: how wide they are at least, the room between them, and in them above, between and below what they show.
+const CARD: f32 = 112.0;
+const CARD_GAP: f32 = 8.0;
+pub const CARD_TOP: f32 = 12.0;
+const CARD_WORDS: f32 = 8.0;
+const CARD_END: f32 = 9.0;
+/// How wide folders are in them.
+pub const FOLDER: f32 = 58.0;
 const LIST_PAD: f32 = 4.0;
 const LIST_ROW: f32 = 30.0;
 /// Before the words in an open picker, for the check mark.
@@ -67,8 +75,9 @@ pub enum What {
     Lines,
     Pictures,
     Hidden,
-    /// Pictures look out of folders.
-    Peek,
+    /// How folders are drawn, and the icons of places.
+    Folders,
+    Places,
     List,
     OrderBy,
     Direction,
@@ -80,6 +89,22 @@ pub enum What {
     Recent,
     Wheel,
     Preview,
+}
+
+/// What is shown in cards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Samples {
+    Folders,
+    Places,
+}
+
+impl Samples {
+    pub fn height(self) -> f32 {
+        match self {
+            Samples::Folders => (FOLDER * 40.0 / 48.0).round() + 5.0,
+            Samples::Places => 20.0,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +123,12 @@ pub enum Control {
     Swatches {
         colours: Vec<u32>,
         on: usize,
+    },
+    /// Choices with a picture of what they do, below the words of the row.
+    Cards {
+        words: Vec<String>,
+        on: usize,
+        show: Samples,
     },
     Switch(bool),
     Button {
@@ -125,6 +156,8 @@ pub struct Placed {
     pub control: Rect,
     /// Of choices that can be seen.
     pub parts: Vec<Rect>,
+    /// What is said in cards.
+    pub words: Vec<(String, Rect)>,
 }
 
 /// How wide words are, in the size of what is pressed and in that of explanations.
@@ -217,12 +250,17 @@ fn lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
 
 impl Control {
     fn wide(&self) -> bool {
-        matches!(self, Control::Parts { wide: true, .. })
+        matches!(
+            self,
+            Control::Parts { wide: true, .. } | Control::Cards { .. }
+        )
     }
 
     fn count(&self) -> usize {
         match self {
-            Control::Parts { words, .. } | Control::Picker { words, .. } => words.len(),
+            Control::Parts { words, .. }
+            | Control::Cards { words, .. }
+            | Control::Picker { words, .. } => words.len(),
             Control::Swatches { colours, .. } => colours.len(),
             _ => 1,
         }
@@ -232,6 +270,7 @@ impl Control {
     fn on(&self) -> Option<usize> {
         match self {
             Control::Parts { on, .. }
+            | Control::Cards { on, .. }
             | Control::Picker { on, .. }
             | Control::Swatches { on, .. } => Some(*on),
             _ => None,
@@ -259,10 +298,43 @@ impl Control {
                 let n = colours.len() as f32;
                 (n * (SWATCH + SWATCH_GAP) - SWATCH_GAP, SWATCH, vec![])
             }
+            // They take all the room there is.
+            Control::Cards { .. } => (0.0, 0.0, vec![]),
             Control::Switch(_) => (SWITCH.0, SWITCH.1, vec![]),
             Control::Button { word: w, .. } => (word(w) + 28.0, PICKER, vec![]),
         }
     }
+}
+
+/// Cards from the corner of their control, and the lines of what is said in them.
+fn cards(
+    words: &[String],
+    show: Samples,
+    width: f32,
+    m: &Measure,
+) -> (Vec<Rect>, Vec<(String, Rect)>) {
+    let many = ((width + CARD_GAP) / (CARD + CARD_GAP)).floor().max(1.0) as usize;
+    let many = many.min(words.len().max(1));
+    let w = (width + CARD_GAP) / many as f32 - CARD_GAP;
+    let line = (bar_text() + 5.0).round();
+    let said: Vec<_> = words.iter().map(|t| lines(t, w - 12.0, m.bar)).collect();
+    let (mut out, mut texts, mut y) = (Vec::new(), Vec::new(), 0.0);
+    for row in said.chunks(many) {
+        let most = row.iter().map(Vec::len).max().unwrap_or(0);
+        let top = CARD_TOP + show.height() + CARD_WORDS;
+        let h = top + most as f32 * line + CARD_END;
+        for (i, said) in row.iter().enumerate() {
+            let x = i as f32 * (w + CARD_GAP);
+            let (left, right) = (x.round(), (x + w).round());
+            out.push(rect(left, y, right - left, h));
+            for (n, text) in said.iter().enumerate() {
+                let r = rect(left, y + top + n as f32 * line, right - left, line);
+                texts.push((text.clone(), r));
+            }
+        }
+        y += h + CARD_GAP;
+    }
+    (out, texts)
 }
 
 impl Window {
@@ -286,7 +358,12 @@ impl Window {
         }
         self.placed.clear();
         for row in &self.rows {
-            let (cw, ch, parts) = row.control.size(m);
+            let (cw, mut ch, parts) = row.control.size(m);
+            let (mut shown, mut said) = (Vec::new(), Vec::new());
+            if let Control::Cards { words, show, .. } = &row.control {
+                (shown, said) = cards(words, *show, w, m);
+                ch = shown.last().map_or(0.0, |r| r.y + r.h);
+            }
             let wide = row.control.wide();
             let room = if wide { w } else { w - cw - BESIDE };
             let title_height = (bar_text() + 5.0).round();
@@ -310,7 +387,13 @@ impl Window {
             } else {
                 rect(x + w - cw, y + (h - ch) / 2.0, cw, ch)
             };
+            let there = |r: Rect| Rect {
+                x: r.x + control.x,
+                y: r.y + control.y,
+                ..r
+            };
             let places = match &row.control {
+                Control::Cards { .. } => shown.into_iter().map(there).collect(),
                 Control::Swatches { colours, .. } => (0..colours.len())
                     .map(|i| {
                         let left = control.x + i as f32 * (SWATCH + SWATCH_GAP);
@@ -348,6 +431,7 @@ impl Window {
                     .collect(),
                 control,
                 parts: places,
+                words: said.into_iter().map(|(l, r)| (l, there(r))).collect(),
             });
             y += h;
         }
@@ -600,6 +684,11 @@ mod tests {
             on,
             wide,
         };
+        let cards = |show| Control::Cards {
+            words: words.clone(),
+            on,
+            show,
+        };
         let button = |usable| Control::Button {
             word: "Reset all".into(),
             usable,
@@ -613,6 +702,8 @@ mod tests {
                 row(What::Hidden, Control::Switch(false)),
                 row(What::Reset, button(false)),
                 row(What::Wheel, picker),
+                row(What::Folders, cards(Samples::Folders)),
+                row(What::Places, cards(Samples::Places)),
                 row(What::Reset, button(true)),
             ],
             ..Window::default()
@@ -651,8 +742,14 @@ mod tests {
                     let beside = line.x + line.w <= control.x;
                     assert!(beside || line.y + line.h <= control.y);
                 }
+                for (said, line) in &p.words {
+                    assert!(said.chars().count() as f32 * letter <= line.w);
+                    let within = |r: &&Rect| r.contains(line.x + 1.0, line.y + line.h - 1.0);
+                    assert_eq!(p.parts.iter().filter(within).count(), 1);
+                }
                 for (a, b) in p.parts.iter().zip(&p.parts[1..]) {
-                    assert!(a.x + a.w <= b.x);
+                    // Cards may take more than one row.
+                    assert!(a.x + a.w <= b.x || a.y + a.h <= b.y);
                 }
             }
         }
@@ -661,13 +758,15 @@ mod tests {
     #[test]
     fn clicks_find_what_they_are_on() {
         let mut w = window(SIZE, 6.0);
-        for i in [0, 1, 2, 4] {
+        for i in [0, 1, 2, 4, 5, 6] {
+            w.scroll = if i > 4 { w.placed[i].all.y } else { 0.0 };
             for (n, &r) in w.placed[i].parts.iter().enumerate() {
                 let r = w.seen(r);
                 let hit = w.hit(r.x + r.w / 2.0, r.y + r.h / 2.0);
                 assert_eq!(hit, Some(Hit::Row(i, n)));
             }
         }
+        w.scroll_by(-9999.0);
         assert_eq!(w.click(Some(Hit::Row(0, 3))), Ask::Take(What::Theme, 3));
         assert_eq!(w.hit(735.0, 5.0), Some(Hit::Close));
         assert_eq!(w.hit(300.0, 5.0), Some(Hit::Title));
@@ -692,21 +791,23 @@ mod tests {
 
     #[test]
     fn everything_can_be_reached_with_keys() {
-        let mut w = window((740.0, 300.0), 6.0);
+        let mut w = window((740.0, 360.0), 6.0);
         w.key(Key::Down);
         assert_eq!((w.page, w.focus), (Page::Files, Focus::Pages));
         assert_eq!(w.key(Key::Press), Ask::Nothing);
         let mut seen = Vec::new();
-        for _ in 0..6 {
+        for _ in 0..8 {
             w.key(Key::Tab);
             let Focus::Row(i) = w.focus else { break };
             let (r, v) = (w.seen(w.placed[i].all), w.view());
             assert!(r.y >= v.y - 0.1 && r.y + r.h <= v.y + v.h + 0.1, "{i}");
             seen.push(i);
         }
-        assert_eq!((seen, w.focus), (vec![0, 1, 2, 4, 5], Focus::Pages));
+        assert_eq!((seen, w.focus), (vec![0, 1, 2, 4, 5, 6, 7], Focus::Pages));
         w.key(Key::TabBack);
         assert_eq!(w.key(Key::Press), Ask::Take(What::Reset, 0));
+        w.key(Key::TabBack);
+        assert_eq!(w.key(Key::Right), Ask::Take(What::Places, 2));
         w.focus = Focus::Row(0);
         assert_eq!(w.key(Key::Right), Ask::Take(What::Theme, 2));
         assert_eq!(w.key(Key::Left), Ask::Take(What::Theme, 0));

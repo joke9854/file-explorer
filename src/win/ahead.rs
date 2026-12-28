@@ -73,7 +73,6 @@ pub fn may_be_read(path: &Path) -> bool {
 impl App {
     /// Something else is under the mouse now.
     pub fn hover_changed(&mut self) {
-        self.peek_hover();
         unsafe {
             if self.folder_below_mouse().is_some() {
                 SetTimer(Some(self.hwnd), TIMER_REST, RESTS, None);

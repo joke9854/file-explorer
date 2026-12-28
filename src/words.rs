@@ -143,6 +143,8 @@ pub mod keys {
         BACK = "Alt+Left", "Alt+Sinistra";
         FORWARD = "Alt+Right", "Alt+Destra";
         UP = "Alt+Up", "Alt+Su";
+        MOVE_UP = "Alt+Shift+Up", "Alt+Maiusc+Su";
+        MOVE_DOWN = "Alt+Shift+Down", "Alt+Maiusc+Giù";
         MIDDLE = "Middle click", "Clic centrale";
     }
 }
@@ -167,6 +169,15 @@ pub mod controls {
         PICTURES = "Size of the pictures", "Dimensione delle immagini";
         SELECT_ALL = "Select all", "Seleziona tutto";
         PIN = "Add to favourites", "Aggiungi ai preferiti";
+        DRAG_SECTION = "Drag to move this section", "Trascina per spostare questa sezione";
+        MOVE_UP = "Move up", "Sposta su";
+        MOVE_DOWN = "Move down", "Sposta giù";
+        SECTION_UP = "Move section up", "Sposta la sezione su";
+        SECTION_DOWN = "Move section down", "Sposta la sezione giù";
+        RESET_WIDTH = "Reset sidebar width", "Ripristina la larghezza della barra laterale";
+        RESET_ORDER = "Reset sidebar order", "Ripristina l’ordine della barra laterale";
+        SIDE_MOVED = "“{}” moved in the sidebar.", "“{}” spostato nella barra laterale.";
+        SIDE_RESET = "Sidebar order reset.", "Ordine della barra laterale ripristinato.";
         UNPIN = "Remove from favourites", "Rimuovi dai preferiti";
         UPWARDS = "A to Z, small to large", "Dalla A alla Z, dal piccolo al grande";
         DOWNWARDS = "Z to A, large to small", "Dalla Z alla A, dal grande al piccolo";
@@ -526,8 +537,17 @@ pub mod settings {
         LINES_WHY = "A selected file always shows its whole name.", "Un file selezionato mostra sempre il nome intero.";
         PICTURES = "Picture size in the grid", "Dimensione delle immagini nella griglia";
         PICTURES_WHY = "Also with Ctrl and the wheel, and at the bottom right of the window.", "Anche con Ctrl e la rotellina, e in basso a destra nella finestra.";
-        PEEK = "Pictures look out of folders", "Le immagini spuntano dalle cartelle";
-        PEEK_WHY = "When the mouse rests on one in the grid, from size 72 on.", "Quando il mouse si ferma su una di esse nella griglia, dalla dimensione 72 in su.";
+        FOLDER_LOOKS = "Folders", "Cartelle";
+        FOLDER_LOOKS_WHY = "The newest pictures directly in a folder. Without pictures, folders are not looked into.", "Le immagini più recenti direttamente in una cartella. Senza immagini, le cartelle non vengono esaminate.";
+        LOOK_TOP = "Pictures on top", "Immagini in alto";
+        LOOK_FAN = "Pictures fanned out", "Immagini a ventaglio";
+        LOOK_INSIDE = "Inside, as in Windows", "Dentro, come in Windows";
+        LOOK_NONE = "Without pictures", "Senza immagini";
+        PLACE_ICONS = "Icons of places", "Icone delle posizioni";
+        PLACE_ICONS_WHY = "In the sidebar, on Home and in tabs.", "Nella barra laterale, nella Home e nelle schede.";
+        ICONS_ONE = "One colour", "Un solo colore";
+        ICONS_LINES = "Lines in colour", "Linee colorate";
+        ICONS_FULL = "Full colour", "A colori";
         NO_OWN = "None at the moment.", "Al momento nessuna.";
         ONE_OWN = "1 place keeps its own.", "1 posizione mantiene i propri.";
         OWN = "{} places keep their own.", "{} posizioni mantengono i propri.";
@@ -545,7 +565,6 @@ pub mod settings {
         OPEN_TABS = "Open the tabs from last time", "Apri le schede dell’ultima volta";
         RECENT = "Recent files on Home", "File recenti nella Home";
         RECENT_WHY = "The files you opened last, from the list that Windows keeps.", "Gli ultimi file aperti, dall’elenco tenuto da Windows.";
-        /// OPEN: the exact name of the switch in an Italian Windows is not known yet. Until then only the page is named.
         RECENT_OFF = "Windows keeps no list of them on this PC. You can turn that on in the settings of Windows: Personalisation, Start, “Show recommended files in Start, recent files in File Explorer and items in Jump Lists”.",
             "Su questo PC Windows non tiene un elenco. Puoi attivarlo nelle impostazioni di Windows: Personalizzazione, Start, “Recenti”, “Visualizza file recenti e suggeriti”.";
         RECENT_FORBIDDEN = "Windows keeps no list of them on this PC, because a policy forbids it.",

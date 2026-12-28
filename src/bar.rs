@@ -4,6 +4,7 @@
 use crate::frame::{BAR_PAD, BUTTON, Frame, rect};
 use crate::grid::Rect;
 use crate::listing::{Column, Dirs};
+use crate::sidebar::Part;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
@@ -19,7 +20,6 @@ pub enum Tool {
     Group,
     Dual,
     Preview,
-    Settings,
 }
 
 impl Tool {
@@ -138,18 +138,15 @@ impl Bar {
         }
         let mut x = frame.width - BAR_PAD;
         let put = |bar: &mut Bar, x: &mut f32, tool, w: f32| {
-            let w = width(tool, (right && tool != Settings).then_some(w));
+            let w = width(tool, right.then_some(w));
             *x -= w;
             bar.buttons.push(Button {
                 tool,
                 place: rect(*x, y, w, BUTTON),
-                word: right && tool != Settings,
+                word: right,
             });
             *x -= GAP;
         };
-        if rare {
-            put(&mut bar, &mut x, Settings, 0.0);
-        }
         if frame.width > NO_PREVIEW {
             put(&mut bar, &mut x, Preview, words.preview);
         }
@@ -199,6 +196,11 @@ pub enum Act {
     Dual,
     Preview,
     Settings,
+    /// Moves something in the sidebar up or down.
+    SideMove(Part, bool),
+    /// Gives the sidebar its usual width and order back.
+    SideWidth,
+    SideOrder,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -278,10 +280,10 @@ impl Row {
     }
 }
 
-/// An open menu of one of our buttons.
+/// An open menu of one of our buttons, or that of the sidebar.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Menu {
-    pub of: Tool,
+    pub of: Option<Tool>,
     pub rows: Vec<Row>,
     /// The one below the mouse, or chosen with the keys.
     pub chosen: Option<usize>,
@@ -299,6 +301,25 @@ pub const CHECK_GAP: f32 = 11.0;
 const KEY_GAP: f32 = 24.0;
 
 impl Menu {
+    /// Opens it at a place, or above that if there is no room below it.
+    pub fn at(x: f32, y: f32, rows: Vec<Row>, text: f32, key: f32, window: Rect) -> Menu {
+        let spot = rect(x, y - MENU_GAP, 0.0, 0.0);
+        let mut menu = Menu {
+            of: None,
+            ..Menu::new(Tool::More, rows, spot, text, key, window)
+        };
+        let (m, most) = (&mut menu.place, window.h - MENU_GAP);
+        if m.y + m.h > most {
+            m.y = if y >= m.h + MENU_GAP {
+                y - m.h
+            } else {
+                most - m.h
+            };
+            m.y = m.y.max(MENU_GAP);
+        }
+        menu
+    }
+
     /// Opens it below a button. `text` and `key` are the widths of the widest ones.
     pub fn new(of: Tool, rows: Vec<Row>, button: Rect, text: f32, key: f32, window: Rect) -> Menu {
         let keys = if key > 0.0 { KEY_GAP + key } else { 0.0 };
@@ -312,7 +333,7 @@ impl Menu {
             button.x
         };
         Menu {
-            of,
+            of: Some(of),
             rows,
             chosen: None,
             place: rect(
@@ -405,6 +426,17 @@ mod tests {
                 let last = all[all.len() - 1].place;
                 assert!(last.x + last.w <= width);
             }
+        }
+    }
+
+    #[test]
+    fn a_menu_at_the_mouse_stays_in_the_window() {
+        let window = rect(0.0, 0.0, 400.0, 300.0);
+        let rows = || vec![Row::Line, Row::new(Act::SideWidth, "Reset", "")];
+        for (x, y) in [(10.0, 10.0), (390.0, 10.0), (10.0, 290.0), (395.0, 295.0)] {
+            let m = Menu::at(x, y, rows(), 100.0, 0.0, window).place;
+            assert!(m.x >= 0.0 && m.x + m.w <= 400.0 && m.y >= 0.0 && m.y + m.h <= 300.0);
+            assert!(m.y == y || m.y + m.h == y, "{y} {m:?}");
         }
     }
 

@@ -1,5 +1,6 @@
 //! What was chosen in the settings, and what a folder has of its own, applied to what is on screen.
 
+use super::works::Kept;
 use super::{App, look, shell};
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
 use file_explorer::grid;
@@ -20,7 +21,8 @@ impl App {
         let look = self.look_of(here);
         let pane = &mut self.tabs.now.panes[p];
         pane.will_look(look);
-        pane.view.set_level(self.choices.level);
+        pane.view
+            .set_levels(self.choices.level, self.choices.list_level);
     }
 
     /// Takes something else from the settings, and shows it at once.
@@ -79,6 +81,16 @@ impl App {
         }
     }
 
+    /// How folders and places are drawn, and whether anything may move.
+    pub fn new_drawings(&mut self) {
+        let moves = self.may_move();
+        if let Some(r) = &mut self.renderer {
+            r.art.folders = self.choices.folders;
+            r.art.places = self.choices.places;
+            r.art.moves = moves;
+        }
+    }
+
     /// Takes the size of names and how many lines they have.
     pub fn new_text_size(&mut self) {
         let (size, lines) = (TEXTS[self.choices.text], self.choices.lines);
@@ -115,7 +127,7 @@ impl App {
     pub fn reset_owns(&mut self) {
         let before = std::mem::take(&mut self.owns);
         self.follow_choices();
-        self.notify_owns(words::view::ALL_FOLLOW.now(), before);
+        self.notify_kept(words::view::ALL_FOLLOW.now(), Kept::Owns(before));
     }
 
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.
@@ -126,7 +138,9 @@ impl App {
             let look = self.look_of(self.tabs.now.panes[p].here());
             let pane = &mut self.tabs.now.panes[p];
             let turned = pane.look_now(look, &self.post);
-            let sized = pane.view.set_level(self.choices.level);
+            let sized = pane
+                .view
+                .set_levels(self.choices.level, self.choices.list_level);
             if turned && p == active {
                 self.selection_changed(p, false);
             } else if turned || sized {
@@ -167,7 +181,7 @@ impl App {
         let before = self.owns.clone();
         if self.owns.give_up(self.tabs.now.pane().here()) {
             self.follow_choices();
-            self.notify_owns(words::view::FOLLOWS.now(), before);
+            self.notify_kept(words::view::FOLLOWS.now(), Kept::Owns(before));
         }
     }
 }

@@ -3,10 +3,17 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.5: Comet
+## 0.8.5: Comet, folders with pictures, and the sidebar
 
 - **The program is called Comet** and has an icon of its own: a folder that leans forward. The file is `comet.exe` now, and the name is in the titles of the windows.
 - **Your settings, favourites and tabs come along.** They are in `%LOCALAPPDATA%\Comet` from now on. The first start takes them from the folder of the older versions, `file-explorer`, which stays as it is.
+- **Folders show what is in them:** their newest pictures, videos and documents. The settings, page Look, have four choices: pictures on top, fanned out, inside as in Windows, or without pictures.
+  Pictures that Windows does not know yet are made, after those of the open folder. Only on the drives of this PC. If you had turned off the pictures that look out, you begin without pictures.
+- **Pictures in the list too,** of files and in folders, with five sizes. The slider at the bottom and Ctrl with the wheel now change the size in the view you are in, so going below the smallest tile no longer switches to the list.
+- **Icons of places in three styles:** one colour, lines in colour, or full colour, which is the one to begin with.
+- **The sidebar can be made wider** by dragging its edge; a double click there gives the usual width back. **Its places, favourites, drives and sections can be dragged into another order,** with undo.
+  The right mouse button in the sidebar has the same in a small menu, and Alt+Shift+Up and Down move what the keys are at.
+- **The settings have moved** from the toolbar into the menu "…". Ctrl+, opens them as before.
 
 ## 0.8.4 (5a58b0d): Italian, groups, and pictures ahead
 

@@ -19,11 +19,14 @@ use windows::core::{Error, HSTRING, Result, w};
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, emblem, held, look, point, title, with_app};
-use file_explorer::choices::{ACCENTS, Accent, GROUPS, LINES, Speaks, TEXTS, Theme, Wheel};
+use file_explorer::choices::{ACCENTS, Accent, GROUPS, Icons, LINES, Speaks, TEXTS, Theme, Wheel};
+use file_explorer::folders::Looks;
 use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
 use file_explorer::session;
-use file_explorer::settings::{Ask, Control, Hit, Key, Page, Row, SIZE, What, Window as Places};
+use file_explorer::settings::{
+    Ask, Control, Hit, Key, Page, Row, SIZE, Samples, What, Window as Places,
+};
 use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
 use file_explorer::words::groups::{GROUP_BY, NONE, WHY};
@@ -428,6 +431,26 @@ impl App {
                         on: place(&ACCENTS, c.accent),
                     },
                 ),
+                row(
+                    What::Folders,
+                    FOLDER_LOOKS,
+                    Some(FOLDER_LOOKS_WHY),
+                    Control::Cards {
+                        words: all(&FOLDERS.map(|f| f.1)),
+                        on: place(&FOLDERS.map(|f| f.0), c.folders),
+                        show: Samples::Folders,
+                    },
+                ),
+                row(
+                    What::Places,
+                    PLACE_ICONS,
+                    Some(PLACE_ICONS_WHY),
+                    Control::Cards {
+                        words: all(&PLACES.map(|p| p.1)),
+                        on: place(&PLACES.map(|p| p.0), c.places),
+                        show: Samples::Places,
+                    },
+                ),
                 row(What::Text, TEXT, None, wide(&SIZES, c.text)),
                 row(
                     What::Movement,
@@ -467,7 +490,6 @@ impl App {
                             wide: true,
                         },
                     ),
-                    row(What::Peek, PEEK, Some(PEEK_WHY), Control::Switch(c.peek)),
                     row(
                         What::Hidden,
                         common::HIDDEN_FILES,
@@ -586,7 +608,8 @@ impl App {
             What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures => self.choose(|c| c.level = n),
-            What::Peek => self.choose(|c| c.peek = !c.peek),
+            What::Folders => self.choose(|c| c.folders = FOLDERS[n].0),
+            What::Places => self.choose(|c| c.places = PLACES[n].0),
             What::Hidden => self.switch_hidden(),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
@@ -645,6 +668,17 @@ const THEMES: [(Theme, Text); 5] = [
     (Theme::Light, LIGHT),
     (Theme::FrostedLight, FROSTED_LIGHT),
     (Theme::FrostedDark, FROSTED_DARK),
+];
+pub const FOLDERS: [(Looks, Text); 4] = [
+    (Looks::Top, LOOK_TOP),
+    (Looks::Fan, LOOK_FAN),
+    (Looks::Inside, LOOK_INSIDE),
+    (Looks::Shut, LOOK_NONE),
+];
+pub const PLACES: [(Icons, Text); 3] = [
+    (Icons::One, ICONS_ONE),
+    (Icons::Lines, ICONS_LINES),
+    (Icons::Full, ICONS_FULL),
 ];
 const SIZES: [Text; TEXTS.len()] = [SMALL, NORMAL, MEDIUM, LARGE, LARGER, VERY_LARGE, LARGEST];
 fn group_text(by: Option<Column>) -> Text {

@@ -85,7 +85,7 @@ foreach ($on in $true, $false) {
     Start-App "`"$views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Point 600 640
-    if (-not $on) { Set-Row 'Look' 4 @(' ') 'settings-movement'; Point 600 640 }
+    if (-not $on) { Set-Row 'Look' 6 @(' ') 'settings-movement'; Point 600 640 }
     # Once before, so that icons and everything else are there.
     Send '{HOME}'
     Send '{ENTER}'

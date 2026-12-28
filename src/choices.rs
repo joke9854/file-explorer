@@ -4,7 +4,8 @@ use crate::words::Language;
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::grid::{self, ICONS};
+use crate::folders::Looks;
+use crate::grid::{self, ICONS, LIST_SIZES};
 use crate::guard;
 use crate::listing::{Column, Dirs, Location, Order, wide};
 use crate::session::{escape, number, unescape};
@@ -38,6 +39,16 @@ pub enum Speaks {
     #[default]
     Windows,
     Only(Language),
+}
+
+/// How usual folders and drives are drawn in the sidebar, on Home and in tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Icons {
+    /// All in the colour for places.
+    One,
+    Lines,
+    #[default]
+    Full,
 }
 
 /// How far one click of the wheel goes.
@@ -85,6 +96,8 @@ pub struct Choices {
     pub lines: usize,
     /// The size of the pictures in the grid, as a number in `ICONS`.
     pub level: usize,
+    /// The same for the list, as a number in `LIST_SIZES`.
+    pub list_level: usize,
     /// For every folder that has nothing of its own.
     pub look: Look,
     /// Recent files on Home.
@@ -93,8 +106,9 @@ pub struct Choices {
     /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
     pub movement: bool,
     pub speaks: Speaks,
-    /// Pictures look out of a folder while the mouse rests on it.
-    pub peek: bool,
+    /// How folders are drawn.
+    pub folders: Looks,
+    pub places: Icons,
 }
 
 impl Default for Choices {
@@ -105,12 +119,14 @@ impl Default for Choices {
             text: USUAL_TEXT,
             lines: grid::USUAL_LINES,
             level: 0,
+            list_level: grid::USUAL_LIST,
             look: Look::default(),
             recent: false,
             wheel: Wheel::default(),
             movement: true,
             speaks: Speaks::Windows,
-            peek: true,
+            folders: Looks::default(),
+            places: Icons::default(),
         }
     }
 }
@@ -141,6 +157,17 @@ const WHEELS: [(Wheel, &str); 4] = [
     (Wheel::Normal, "normal"),
     (Wheel::Long, "long"),
     (Wheel::Windows, "windows"),
+];
+const FOLDERS: [(Looks, &str); 4] = [
+    (Looks::Top, "top"),
+    (Looks::Fan, "fan"),
+    (Looks::Inside, "inside"),
+    (Looks::Shut, "none"),
+];
+pub const PLACES: [(Icons, &str); 3] = [
+    (Icons::One, "one"),
+    (Icons::Lines, "lines"),
+    (Icons::Full, "full"),
 ];
 const SPEAKS: [(Speaks, &str); 3] = [
     (Speaks::Windows, "windows"),
@@ -199,7 +226,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\npeek {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -214,7 +241,9 @@ impl Choices {
             yes(self.movement),
             word(&SPEAKS, &self.speaks),
             word(&GROUPS, &group),
-            yes(self.peek),
+            LIST_SIZES[self.list_level].0,
+            word(&FOLDERS, &self.folders),
+            word(&PLACES, &self.places),
         );
     }
 
@@ -249,7 +278,15 @@ impl Choices {
                 self.look.order.group = meant(&GROUPS, rest).unwrap_or(self.look.order.group)
             }
             "language" => self.speaks = meant(&SPEAKS, rest).unwrap_or(self.speaks),
-            "peek" => self.peek = rest != "no",
+            "rows" => {
+                if let Some(size) = number(rest, 1.0, 1000.0) {
+                    self.list_level = grid::nearest_list_level(size);
+                }
+            }
+            "folders" => self.folders = meant(&FOLDERS, rest).unwrap_or(self.folders),
+            "places" => self.places = meant(&PLACES, rest).unwrap_or(self.places),
+            // Before 0.8.5 pictures only looked out of folders under the mouse. Whoever had turned that off gets none now.
+            "peek" if rest == "no" => self.folders = Looks::Shut,
             "movement" => self.movement = rest != "no",
             _ => {}
         }
@@ -593,8 +630,19 @@ mod tests {
             c.level = level;
             check(&c);
         }
+        for level in 0..LIST_SIZES.len() {
+            c.list_level = level;
+            check(&c);
+        }
+        for (look, _) in FOLDERS {
+            c.folders = look;
+            check(&c);
+        }
+        for (icons, _) in PLACES {
+            c.places = icons;
+            check(&c);
+        }
         c.recent = true;
-        c.peek = false;
         check(&c);
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {
@@ -619,14 +667,23 @@ mod tests {
     }
 
     #[test]
+    fn pictures_that_were_off_stay_off() {
+        let mut c = Choices::default();
+        c.read("peek", "yes");
+        assert_eq!(c.folders, Looks::Top);
+        c.read("peek", "no");
+        assert_eq!(c.folders, Looks::Shut);
+    }
+
+    #[test]
     fn nonsense_changes_nothing() {
         let mut c = Choices::default();
         for what in [
             "theme", "accent", "text", "lines", "pictures", "look", "wheel", "language", "groups",
-            "peek",
+            "peek", "rows", "folders", "places",
         ] {
             for rest in ["", " ", "x", "-1", "NaN", "inf", "4", "a b c d"] {
-                if (what, rest) != ("text", "4") && (what, rest) != ("pictures", "4") {
+                if rest != "4" || !["text", "pictures", "rows"].contains(&what) {
                     c.read(what, rest);
                 }
             }

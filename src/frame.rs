@@ -1,6 +1,6 @@
 //! How the window is divided. All sizes are in 1/96 inch units.
 
-use crate::grid::{self, ICONS, LIST_MARGIN, Rect};
+use crate::grid::{self, Grid, LIST_MARGIN, Rect};
 use crate::listing::Column;
 use crate::tabs::TITLE;
 
@@ -22,6 +22,11 @@ pub const BUTTON: f32 = 32.0;
 fn sidebar_width() -> f32 {
     208.0 + 16.0 * grid::grown()
 }
+
+/// How narrow and how wide it can be made. The files keep most of the window.
+pub const SIDE_LEAST: f32 = 150.0;
+const SIDE_MOST: f32 = 480.0;
+const SIDE_PART: f32 = 0.4;
 
 /// Up to this width of the window the sidebar is gone, and of two panes only the active one is shown.
 const NARROW: f32 = 620.0;
@@ -62,6 +67,8 @@ const SLIDER: f32 = 96.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
+    /// The width that was chosen for the sidebar.
+    pub side: Option<f32>,
     pub width: f32,
     pub height: f32,
     /// The part of the room that the left one of two panes gets; `None` with a single pane.
@@ -160,12 +167,25 @@ impl Frame {
     }
 
     pub fn sidebar(&self) -> Rect {
-        let w = if self.width > NARROW {
-            sidebar_width()
-        } else {
-            0.0
+        let w = match self.side {
+            _ if self.width <= NARROW => 0.0,
+            None => sidebar_width(),
+            Some(w) => w.round().clamp(SIDE_LEAST, self.side_most()),
         };
         self.middle(0.0, w)
+    }
+
+    /// The widest that the sidebar can be made now.
+    pub fn side_most(&self) -> f32 {
+        (self.width * SIDE_PART)
+            .floor()
+            .clamp(SIDE_LEAST, SIDE_MOST)
+    }
+
+    /// Where the sidebar can be grabbed to make it wider.
+    pub fn side_edge(&self) -> Option<Rect> {
+        let s = self.sidebar();
+        (s.w > 0.0).then(|| rect(s.w - 1.0 - GRAB, s.y, LINE + 2.0 * GRAB, s.h))
     }
 
     /// Whether the other one of two panes is hidden.
@@ -342,18 +362,18 @@ impl Frame {
         (self.width > NARROWEST).then(|| rect(x, s.y + 1.0, SLIDER, s.h - 1.0))
     }
 
-    /// Where the knob is for one of the sizes.
-    pub fn knob(&self, level: usize) -> Option<f32> {
+    /// Where the knob is for one of so many sizes.
+    pub fn knob(&self, level: usize, sizes: usize) -> Option<f32> {
         let s = self.slider()?;
-        let part = level as f32 / (ICONS.len() - 1) as f32;
+        let part = level as f32 / (sizes - 1).max(1) as f32;
         Some(s.x + 6.0 + part * (s.w - 12.0))
     }
 
     /// The size nearest to a place on the slider.
-    pub fn level_at(&self, x: f32) -> Option<usize> {
+    pub fn level_at(&self, x: f32, sizes: usize) -> Option<usize> {
         let s = self.slider()?;
         let part = ((x - s.x - 6.0) / (s.w - 12.0)).clamp(0.0, 1.0);
-        Some((part * (ICONS.len() - 1) as f32).round() as usize)
+        Some((part * (sizes - 1) as f32).round() as usize)
     }
 
     /// Shows the files as a grid or as a list.
@@ -480,9 +500,9 @@ impl Widths {
 }
 
 /// Room for the text of a name in the list.
-pub fn list_name_width(columns: &[Shown]) -> f32 {
+pub fn list_name_width(columns: &[Shown], grid: &Grid) -> f32 {
     let name = columns.first().map_or(0.0, |c| c.2);
-    (name - NAME_BESIDES).max(20.0)
+    (name - name_besides(grid)).max(20.0)
 }
 
 /// Where the column of names ends.
@@ -490,13 +510,18 @@ pub fn names_end(columns: &[Shown]) -> f32 {
     columns.first().map_or(0.0, |c| c.1 + c.2)
 }
 
-/// Where a name starts in a row, behind the icon.
-pub const NAME_LEFT: f32 = CELL_PAD + ICON_BOX + 9.0;
-/// Room at the sides of what is in a column, and for the icon of a file.
+/// Where a name starts in a row, behind the picture.
+pub fn name_left(grid: &Grid) -> f32 {
+    CELL_PAD + grid.list_box() + 9.0
+}
+
+/// What a name takes besides its text: the picture and the space around it.
+pub fn name_besides(grid: &Grid) -> f32 {
+    name_left(grid) + CELL_PAD
+}
+
+/// Room at the sides of what is in a column.
 pub const CELL_PAD: f32 = 8.0;
-pub const ICON_BOX: f32 = 18.0;
-/// What a name takes besides its text: the icon and the space around it.
-pub const NAME_BESIDES: f32 = NAME_LEFT + CELL_PAD;
 /// The space kept free at the right of the other columns.
 pub const CELL_BESIDES: f32 = 2.0 * CELL_PAD;
 
@@ -524,7 +549,7 @@ mod tests {
                 c.windows(2)
                     .all(|p| (p[0].1 + p[0].2 - p[1].1).abs() < 0.01)
             );
-            assert!(list_name_width(&c) > 0.0);
+            assert!(list_name_width(&c, &Grid::default()) > 0.0);
         }
     }
 
@@ -639,17 +664,44 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_leaves_room_for_the_files() {
+        let of = |width, side| Frame {
+            width,
+            side,
+            height: 700.0,
+            ..Frame::default()
+        };
+        for (width, wanted, gets) in [
+            (1000.0, Some(300.0), 300.0),
+            (1000.0, Some(20.0), 150.0),
+            (1000.0, Some(900.0), 400.0),
+            (1920.0, Some(900.0), 480.0),
+            (700.0, Some(480.0), 280.0),
+            (600.0, Some(300.0), 0.0),
+            (1000.0, None, sidebar_width()),
+        ] {
+            assert_eq!(of(width, wanted).sidebar().w, gets, "{width} {wanted:?}");
+        }
+        assert_eq!(of(600.0, None).side_edge(), None);
+        let edge = of(1000.0, Some(300.0)).side_edge().unwrap();
+        assert!(edge.contains(299.0, 300.0) && !edge.contains(290.0, 300.0));
+    }
+
+    #[test]
     fn the_slider_has_a_place_for_every_size() {
         let f = Frame {
             width: 900.0,
             height: 700.0,
             ..Frame::default()
         };
-        for level in 0..ICONS.len() {
-            assert_eq!(f.level_at(f.knob(level).unwrap()), Some(level));
+        for sizes in [grid::sizes(false), grid::sizes(true)] {
+            for level in 0..sizes {
+                let knob = f.knob(level, sizes).unwrap();
+                assert_eq!(f.level_at(knob, sizes), Some(level));
+            }
+            assert_eq!(f.level_at(0.0, sizes), Some(0));
+            assert_eq!(f.level_at(5000.0, sizes), Some(sizes - 1));
         }
-        assert_eq!(f.level_at(0.0), Some(0));
-        assert_eq!(f.level_at(5000.0), Some(ICONS.len() - 1));
         assert!(f.views()[1].x + f.views()[1].w <= f.slider().unwrap().x);
         assert_eq!(Frame { width: 400.0, ..f }.slider(), None);
     }

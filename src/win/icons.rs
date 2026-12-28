@@ -1,6 +1,6 @@
 //! Loads icons and thumbnails from Windows in the background.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HRESULT, Interface, PCWSTR};
 
+use super::insides::{self, Inside};
 use super::photos;
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
@@ -65,6 +66,8 @@ pub enum Want {
     /// Whether files with this folded extension have thumbnails.
     HasThumbs(Vec<u16>),
     Thumb(Thumb, Stamp, PathBuf),
+    /// What is in a folder.
+    Inside(Inside),
 }
 
 /// Colours are blue, green, red, alpha, already multiplied by alpha.
@@ -90,6 +93,8 @@ struct Queue {
     moving: bool,
     /// The thumbnails that Windows does not have yet.
     missing: HashMap<Thumb, Stamp>,
+    /// Folders in which some have to be made first.
+    unfinished: HashSet<Inside>,
     /// Those that Windows failed to make, and that are tried again after a while.
     later: HashMap<Thumb, Later>,
 }
@@ -111,6 +116,13 @@ enum Maker {
 
 impl Queue {
     fn stage(&self, want: &Want) -> Stage {
+        if let Want::Inside(inside) = want {
+            // All folders are looked into before anything is made for one of them.
+            return match self.unfinished.contains(inside) {
+                true => Stage::Make,
+                false => Stage::Look,
+            };
+        }
         let Want::Thumb(thumb, stamp, path) = want else {
             return Stage::Look;
         };
@@ -197,8 +209,16 @@ pub struct Loader {
     held: Option<(String, Instant)>,
 }
 
-/// The drive, which is empty for types, and whether it is the lane for thumbnails.
-type Name = (String, bool);
+/// What a lane is for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum About {
+    Icons,
+    Thumbs,
+    Insides,
+}
+
+/// The drive, which is empty for types.
+type Name = (String, About);
 
 /// How long at most a drive is left alone when it turns out to stay.
 const HOLD: Duration = Duration::from_secs(10);
@@ -293,7 +313,11 @@ impl Loader {
         }
         for (name, wants) in sorted {
             // One more, so that thumbnails Windows has already never wait for new ones.
-            let most = if name.1 { thumb_makers() + 1 } else { 1 };
+            // Folders are looked into one at a time.
+            let most = match name.1 {
+                About::Thumbs => thumb_makers() + 1,
+                About::Icons | About::Insides => 1,
+            };
             let new = Lane {
                 shared: Default::default(),
                 idle: true,
@@ -318,9 +342,13 @@ impl Want {
 
     fn lane(&self) -> Name {
         match self {
-            Want::Icon(_, Some(path)) => (listing::volume(path), false),
-            Want::Thumb(_, _, path) => (listing::volume(path), true),
-            _ => (String::new(), false),
+            Want::Icon(_, Some(path)) => (listing::volume(path), About::Icons),
+            Want::Thumb(_, _, path) => (listing::volume(path), About::Thumbs),
+            Want::Inside(inside) => {
+                let path = PathBuf::from(listing::os_string(&inside.key.path));
+                (listing::volume(&path), About::Insides)
+            }
+            _ => (String::new(), About::Icons),
         }
     }
 }
@@ -387,6 +415,24 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
             Want::HasThumbs(ext) => {
                 thumbs::find_type(ext);
                 post.send(News::TypeName);
+            }
+            Want::Inside(inside) => {
+                let goes_on = || queue.lock().unwrap().still.contains(&want);
+                let found = insides::look(inside, &mut thumbs, maker.is_some(), &goes_on);
+                let more = found.as_ref().is_some_and(|f| f.more) && maker.is_none();
+                if let Some(found) = found {
+                    post.send(News::Insides(inside.clone(), found, more));
+                }
+                let mut q = queue.lock().unwrap();
+                if q.unfinished.len() >= MOST_MISSING {
+                    q.unfinished.clear();
+                }
+                if !more {
+                    q.unfinished.remove(inside);
+                } else if q.still.contains(&want) {
+                    q.unfinished.insert(inside.clone());
+                    q.wants.insert(0, want.clone());
+                }
             }
             Want::Thumb(thumb, stamp, path) => {
                 let photo = maker == Some(Maker::Ours);

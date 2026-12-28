@@ -63,8 +63,8 @@ impl Renderer {
         let (area, grid) = (pane.area.items, &pane.view.grid);
         let (x, w) = if grid.list {
             let columns = frame::columns(grid.width, pane.widths);
-            let width = frame::list_name_width(&columns).max(LEAST);
-            (tile.x + frame::NAME_LEFT - PAD, width + 2.0 * PAD)
+            let width = frame::list_name_width(&columns, grid).max(LEAST);
+            (tile.x + frame::name_left(grid) - PAD, width + 2.0 * PAD)
         } else {
             let width = grid.text_width().max(LEAST) + 2.0 * PAD;
             (tile.x + (tile.w - width) / 2.0, width)
@@ -76,7 +76,9 @@ impl Renderer {
         let lines = names::rows(name, &clusters, w - 2.0 * PAD - 1.0);
         let h = lines.len() as f32 * line_height() + 6.0;
         let y = if grid.list {
-            tile.y + (list_row() - line_height() - 6.0) / 2.0 - if grid.below { 1.0 } else { 0.0 }
+            // On the name, which stands a little higher with a folder below it.
+            let up = if grid.below { 8.0 } else { 0.0 };
+            tile.y + (tile.h - line_height() - 6.0) / 2.0 - up
         } else {
             tile.y + grid.text_top() - 3.0
         };

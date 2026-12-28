@@ -26,6 +26,8 @@ pub enum Use {
     Card,
     /// In the preview, larger than all others.
     Still,
+    /// In the picture of the folder it is in.
+    Inside,
 }
 
 /// One thumbnail: of which file, whatever folder that is shown in.

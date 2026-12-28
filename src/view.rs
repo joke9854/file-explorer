@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::grid::{Grid, ICONS};
+use crate::grid::{Grid, ICONS, LIST_SIZES, sizes};
 use crate::groups::{Label, Parts};
 use crate::listing::{Kind, Listing};
 use crate::marks::Marks;
@@ -275,36 +275,39 @@ impl View {
         self.reshape(None, |grid| grid.list = list);
     }
 
-    /// Makes the tiles larger or smaller. Below the smallest ones there is the list.
-    /// The item `at` stays where it is, if possible. Returns whether anything changed.
+    /// Makes the pictures larger or smaller, in the grid or in the list. The item `at` stays where it is, if possible.
+    /// Returns whether anything changed.
     pub fn zoom(&mut self, by: i32, at: Option<usize>) -> bool {
         if self.grid.cards {
             return false;
         }
-        let now = if self.grid.list {
-            -1
-        } else {
-            self.grid.level as i32
-        };
-        let new = (now + by).clamp(-1, ICONS.len() as i32 - 1);
+        let list = self.grid.list;
+        let now = self.grid.size() as i32;
+        let new = (now + by).clamp(0, sizes(list) as i32 - 1);
         if new != now {
-            self.reshape(at, |grid| {
-                grid.list = new < 0;
-                grid.level = new.max(0) as usize;
+            let new = new as usize;
+            self.reshape(at, |grid| match list {
+                true => grid.list_level = new,
+                false => grid.level = new,
             });
         }
         new != now
     }
 
-    /// Shows tiles of one of the sizes. Returns whether anything changed.
-    pub fn set_level(&mut self, level: usize) -> bool {
+    /// Takes the sizes for the grid and for the list. Returns whether anything on screen changed.
+    pub fn set_levels(&mut self, level: usize, list_level: usize) -> bool {
         let level = level.min(ICONS.len() - 1);
-        let new = !self.grid.list && self.grid.level != level;
+        let list_level = list_level.min(LIST_SIZES.len() - 1);
+        let new = match self.grid.list {
+            true => self.grid.list_level != list_level,
+            false => self.grid.level != level,
+        };
+        let change = |grid: &mut Grid| (grid.level, grid.list_level) = (level, list_level);
         if new {
-            self.reshape(None, |grid| grid.level = level);
+            self.reshape(None, change);
         }
-        // A list has them too, for when it becomes a grid again.
-        self.grid.level = level;
+        // The other one is for when the view is changed.
+        change(&mut self.grid);
         new
     }
 
@@ -982,9 +985,20 @@ mod tests {
             assert!(v.zoom(1, Some(502)));
             assert!((y(&v) - before).abs() < 0.01);
         }
-        assert!(!v.zoom(1, None) && v.zoom(-99, None));
-        assert!(v.grid.list && !v.zoom(-1, None) && v.zoom(1, None));
-        assert_eq!((v.grid.list, v.grid.level), (false, 0));
+        assert!(!v.zoom(1, None) && v.zoom(-99, None) && !v.zoom(-1, None));
+        // The list has sizes of its own, and the other ones stay as they are.
+        v.zoom(3, None);
+        v.set_list(true);
+        for _ in 1..LIST_SIZES.len() {
+            assert!(v.zoom(1, None));
+        }
+        assert!(!v.zoom(1, None));
+        assert_eq!((v.grid.level, v.grid.list_level), (3, 4));
+        assert_eq!(v.grid.row_height(), 70.0);
+        assert!(!v.set_levels(5, 4) && v.set_levels(5, 0));
+        assert_eq!((v.grid.row_height(), v.grid.list_box()), (28.0, 22.0));
+        v.set_list(false);
+        assert_eq!(v.grid.size(), 5);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::frame::Widths;
 use crate::grid;
 use crate::light::Wallpaper;
 use crate::listing::{Location, Order, os_string, wide};
-use crate::sidebar::Place;
+use crate::sidebar::{self, Place, Section};
 
 const FIRST_LINE: &str = "file-explorer settings 1";
 const MOST_TABS: usize = 500;
@@ -31,6 +31,9 @@ pub struct Session {
     /// The usual folders as Windows named them the last time. Asking again takes a while, and
     /// the first picture does not wait for it.
     pub places: Vec<Place>,
+    /// The width of the sidebar, if someone chose it, and its order.
+    pub side_width: Option<f32>,
+    pub side_order: sidebar::Order,
     pub choices: Choices,
     pub owns: Owns,
     /// The colours of the wallpaper, if a frosted theme was used.
@@ -79,6 +82,12 @@ impl Default for Pane {
         }
     }
 }
+
+const SECTIONS: [(Section, &str); 3] = [
+    (Section::Places, "places"),
+    (Section::Favourites, "favourites"),
+    (Section::Drives, "drives"),
+];
 
 impl Session {
     /// The tabs to start with and which one to show. A place that was asked for, on the command
@@ -133,6 +142,23 @@ impl Session {
             let path = wide(p.path.as_os_str());
             let _ = writeln!(out, "place {}\t{}", escape(&name), escape(&path));
         }
+        if let Some(w) = self.side_width {
+            let _ = writeln!(out, "sidebar width {w}");
+        }
+        if !self.side_order.sections.is_empty() {
+            let _ = write!(out, "sidebar sections");
+            for s in &self.side_order.sections {
+                let name = SECTIONS.iter().find(|n| n.0 == *s).map_or("", |n| n.1);
+                let _ = write!(out, " {name}");
+            }
+            out.push('\n');
+        }
+        let (places, drives) = (&self.side_order.places, &self.side_order.drives);
+        for (what, all) in [("place", places), ("drive", drives)] {
+            for name in all {
+                let _ = writeln!(out, "sidebar {what} {}", escape(name));
+            }
+        }
         self.choices.write(&mut out);
         self.owns.write(&mut out);
         if let Some(w) = &self.wallpaper {
@@ -183,6 +209,7 @@ impl Session {
                         });
                     }
                 }
+                "sidebar" => out.read_sidebar(rest),
                 "favourite" if out.favourites.len() < MOST_FAVOURITES => {
                     if let Some((kind, path)) = rest.split_once(' ').filter(|p| !p.1.is_empty()) {
                         out.favourites.push(Favourite {
@@ -234,6 +261,21 @@ impl Session {
         }
         out.shown = out.shown.min(out.tabs.len().saturating_sub(1));
         Some(out)
+    }
+
+    fn read_sidebar(&mut self, rest: &str) {
+        let (what, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+        let order = &mut self.side_order;
+        match what {
+            "width" => self.side_width = number(rest, 50.0, 10_000.0),
+            "sections" => {
+                let known = |w| SECTIONS.iter().find(|n| n.1 == w).map(|n| n.0);
+                order.sections = rest.split(' ').filter_map(known).collect();
+            }
+            "place" if order.places.len() < MOST_PLACES => order.places.push(unescape(rest)),
+            "drive" if order.drives.len() < MOST_PLACES => order.drives.push(unescape(rest)),
+            _ => {}
+        }
     }
 
     /// Before 0.8.1 every pane had an order, a view and a size, and new ones looked like the one used last. So
@@ -421,6 +463,13 @@ mod tests {
             restore: true,
             preview: true,
             preview_width: Some(412.5),
+            side_width: Some(260.0),
+            side_order: sidebar::Order {
+                sections: vec![Section::Drives, Section::Places, Section::Favourites],
+                // The empty one is Home.
+                places: vec!["C:\\a\nb".encode_utf16().collect(), Vec::new()],
+                drives: vec!["E:\\".encode_utf16().collect()],
+            },
             places: vec![Place {
                 name: "Documenti è".into(),
                 path: r"C:\Users\a b\Documents".into(),

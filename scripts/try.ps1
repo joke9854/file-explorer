@@ -94,8 +94,8 @@ Send '{HOME}'
 # Dragging the line after the title "Name" moves "Changed" to where "Name" was.
 Drag 728 133 @((700, 133), (500, 133), (400, 133))
 Shot 'narrow-column'
-Point 300 305
-Point 301 306
+Point 300 340
+Point 301 341
 Start-Sleep 1.6
 Shot 'tooltip'
 Click 450 133
@@ -470,17 +470,17 @@ Start-App "`"$names`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Send 'quart'
 $home2 = '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}', '{RIGHT}'
-Set-Row 'Look' 3 $home2 'settings-look'
+Set-Row 'Look' 5 $home2 'settings-look'
 Shot 'text-largest'
-Set-Row 'Look' 3 @('{HOME}')
+Set-Row 'Look' 5 @('{HOME}')
 Shot 'text-smallest'
-Set-Row 'Look' 3 @('{RIGHT}')
+Set-Row 'Look' 5 @('{RIGHT}')
 Set-Row 'Files' 1 @('{END}') 'settings-files'
 Shot 'five-lines'
 Set-Row 'Files' 1 @('{LEFT}')
 # Hidden files, and an order of its own for one folder, while all others follow the settings.
 GoTo "$root\sorted" 'sorted'
-Set-Row 'Files' 4 @('{ENTER}')
+Set-Row 'Files' 3 @('{ENTER}')
 Start-Sleep 1
 Shot 'hidden-files'
 Send '^h'
@@ -893,10 +893,10 @@ Send 'citta'
 Click ((Width) - 50) 138
 Expect (Found 'citta') 'the button for the subfolders'
 Start-Sleep -Milliseconds 600
-Point 253 219
+Point 267 219
 Start-Sleep -Milliseconds 700
 Shot 'results-list'
-Click 253 219
+Click 267 219
 Expect 'c' 'a click on the folder of a result'
 Send '%{LEFT}'
 Click ((Width) - 24) 57
@@ -1563,7 +1563,7 @@ Point 335 97
 Button 2; Button 4
 foreach ($i in 1..4) { Shot "look-appears-$i" }
 Send '{ESC}'
-Click 795 97
+Click 828 97
 Shot 'look-sort'
 # The second entry is "Changed", which puts the newest first, and the fifth turns that around. Folders stay before files.
 foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
@@ -1571,14 +1571,14 @@ Send '{HOME}'
 Send '{ENTER}'
 Check ((Title) -ne 'Projects 2026') 'sorted from the menu, newest first'
 Send '%{LEFT}'
-Click 795 97
+Click 828 97
 foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Expect 'Projects 2026' 'sorted from the menu, oldest first'
 Send '%{LEFT}'
 Expect 'names' 'back to the sorted folder'
-Click 795 97
+Click 828 97
 Send '{ESC}'
 Send '{ESC}'
 Send '{F10}'
@@ -1589,15 +1589,14 @@ Send '{ESC}'
 Send '{F10}'
 Send '{END}'
 Shot 'look-focus-last'
-Send '{LEFT}'
 Send '{ENTER}'
 Start-Sleep 1
 Shot 'look-preview'
 Send '{ESC}'
-Click 893 97
+Click 926 97
 GoTo "$root\second" 'second'
 Shot 'look-two-panes'
-Click 893 97
+Click 926 97
 Expect 'second' 'the button for two panes leaves the one in use'
 GoTo $names 'names'
 Point 270 200

@@ -566,6 +566,15 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
+How 0.8.5 is built:
+
+- **Folders:** `src/folders.rs` has the shapes of the prototype as numbers, `win/render/art.rs` draws them and keeps the finished pictures (at most 16 MB for what is inside). `win/insides.rs` finds what is inside: one worker, one
+  folder at a time, the 8 newest files that can have a picture, at most 20,000 entries. It begins 200 ms after the pictures of the open folder are there, or after 1 second at the latest, and not while something moves. A first round takes only what Windows has
+  already, a second one makes what is missing. Local drives only, no links, nothing online or hidden. This replaces the pictures that looked out in 0.8.4; a stored `peek no` becomes "Without pictures".
+- **Icons of places:** `src/art/` holds the paths of `design/prototype/icons.js`, made by a script from it. Arcs become Bezier curves there, because Wine draws them as straight lines.
+- **Sizes in the list** are in `grid.rs` (`LIST_SIZES`) and are kept apart from those of the grid (`rows` in the settings file).
+- **Sidebar:** what can go where is in `src/sidebar.rs` with tests, the mouse, menu and keys in `win/side.rs`. Only what differs from the usual order is kept; a drive that is away keeps its place. Sections for tags come with the tags.
+
 How 0.8.4 is built:
 
 - **Italian:** `words.rs` has both languages side by side, and a test fails if a text is anywhere else. "Same as Windows" is the first choice.

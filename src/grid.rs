@@ -11,8 +11,17 @@ use crate::groups::Parts;
 pub const ICONS: [f32; 11] = [
     48.0, 60.0, 72.0, 84.0, 96.0, 112.0, 128.0, 152.0, 176.0, 216.0, 256.0,
 ];
-/// Pictures look out of folders from this size on.
-pub const PEEKS_FROM: f32 = 72.0;
+/// The list has sizes of its own: how high the pictures are, and the rows.
+pub const LIST_SIZES: [(f32, f32); 5] = [
+    (16.0, 28.0),
+    (24.0, 34.0),
+    (32.0, 42.0),
+    (44.0, 54.0),
+    (60.0, 70.0),
+];
+pub const USUAL_LIST: usize = 1;
+/// The room for a picture there, by its height, so that all names begin at the same place.
+const LIST_BOX: f32 = 1.35;
 /// Tiles are never narrower than this, for the names. They get wider to fill the rows.
 const TILE_WIDTH: f32 = 104.0;
 /// Between the edge of a tile and what is in it, and between its picture and the name.
@@ -103,6 +112,11 @@ fn tall_row() -> f32 {
     list_row() + line_height() - 2.0
 }
 
+/// How many sizes there are in the list or in the grid.
+pub fn sizes(list: bool) -> usize {
+    if list { LIST_SIZES.len() } else { ICONS.len() }
+}
+
 pub const LIST_MARGIN: f32 = 8.0;
 const LIST_TOP: f32 = 3.0;
 /// Icons in the list and in the sidebar.
@@ -130,6 +144,8 @@ pub struct Grid {
     pub list: bool,
     /// Which of the sizes the icons in the grid have. Kept while the list is shown.
     pub level: usize,
+    /// The same for the list, one of `LIST_SIZES`.
+    pub list_level: usize,
     pub count: usize,
     /// Where the second and the third group of items start. Each group starts on a new row.
     pub groups: [usize; 2],
@@ -158,7 +174,8 @@ impl Grid {
         if self.cards {
             CARD_HEIGHT + (2.0 * grown()).round().max(0.0)
         } else if self.list {
-            if self.below { tall_row() } else { list_row() }
+            let row = LIST_SIZES[self.list_level].1 + (2.0 * grown()).round();
+            if self.below { row.max(tall_row()) } else { row }
         } else {
             // The name, and the folder of a result.
             let lines = max_lines() + self.below as usize;
@@ -182,6 +199,25 @@ impl Grid {
     /// The size of icons in the grid.
     pub fn icon(&self) -> f32 {
         ICONS[self.level]
+    }
+
+    /// How high pictures in the list are.
+    pub fn list_icon(&self) -> f32 {
+        LIST_SIZES[self.list_level].0
+    }
+
+    /// How wide the room for them is.
+    pub fn list_box(&self) -> f32 {
+        (self.list_icon() * LIST_BOX).round()
+    }
+
+    /// The size that is chosen for what is shown now, as a number among `sizes`.
+    pub fn size(&self) -> usize {
+        if self.list {
+            self.list_level
+        } else {
+            self.level
+        }
     }
 
     fn least_width(&self) -> f32 {
@@ -562,8 +598,16 @@ impl Grid {
 
 /// The size nearest to this one.
 pub fn nearest_level(icon: f32) -> usize {
-    let far = |i: &usize| (ICONS[*i] - icon).abs();
-    let nearest = (0..ICONS.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+    nearest(ICONS, icon)
+}
+
+pub fn nearest_list_level(icon: f32) -> usize {
+    nearest(LIST_SIZES.map(|s| s.0), icon)
+}
+
+fn nearest<const N: usize>(all: [f32; N], icon: f32) -> usize {
+    let far = |i: &usize| (all[*i] - icon).abs();
+    let nearest = (0..N).min_by(|a, b| far(a).total_cmp(&far(b)));
     nearest.unwrap_or(0)
 }
 

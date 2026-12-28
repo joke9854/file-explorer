@@ -564,6 +564,15 @@ impl Renderer {
         }
         let size = preview::ICON.min(room.w).min(room.h);
         let mut what = subject.what.clone();
+        if what == What::Folder && subject.own.is_none() {
+            let r = super::art::folder_at((room.x + room.w / 2.0, room.y + room.h / 2.0), size);
+            self.preview_folder(
+                listing::wide(subject.path.as_os_str()),
+                subject.facts.modified,
+                r,
+            );
+            return Some(r.y + r.h);
+        }
         if let Some(own) = &subject.own
             && let Some(Some(_)) = self.find_icon(None, own, size)
         {

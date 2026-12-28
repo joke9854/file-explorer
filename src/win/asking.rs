@@ -10,6 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::controls::Fresh;
 use super::render::{Hit, QuestionScene};
+use super::works::Kept;
 use super::{App, News, search};
 use file_explorer::below::{self, Inside};
 use file_explorer::choices;
@@ -196,7 +197,7 @@ impl App {
             Some(n) => words::view::DONE_MANY.fill(&[&grouped(n), &how]),
             None => words::view::DONE_ALL.with(how),
         };
-        self.notify_owns(&text, before);
+        self.notify_kept(&text, Kept::Owns(before));
     }
 
     /// Takes what is typed and pressed while there is a question. `None` leaves it to the rest of the window.

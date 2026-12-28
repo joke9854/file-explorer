@@ -1,10 +1,12 @@
 //! Drawing everything around the files: the bars, the sidebar, the menus of our own buttons, tips and cards.
 
 use super::*;
+use file_explorer::art::Place;
 use file_explorer::bar::{self, Act, Menu, Row, Tool};
+use file_explorer::choices::Icons;
 use file_explorer::frame::rect;
 use file_explorer::lift::{self, Lift};
-use file_explorer::sidebar::{DriveKind, TITLE_ABOVE};
+use file_explorer::sidebar::{DriveKind, Mark, Section, TITLE_ABOVE};
 use file_explorer::words;
 
 /// Pictures from the font for icons that comes with Windows.
@@ -53,8 +55,8 @@ pub mod glyph {
     pub const PICTURES: u16 = 0xE8B9;
     pub const MUSIC: u16 = 0xE8D6;
     pub const VIDEOS: u16 = 0xE714;
-    pub const SETTINGS: u16 = 0xE713;
     pub const COLOUR: u16 = 0xE790;
+    pub const SETTINGS: u16 = 0xE713;
     pub const MOUSE: u16 = 0xE962;
 }
 
@@ -115,26 +117,18 @@ pub struct StatusScene {
     pub views: Option<bool>,
 }
 
-/// The icon of a usual folder, by the name it always has on the disk.
-pub fn place_glyph(path: &std::path::Path) -> u16 {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match name.to_ascii_lowercase().as_str() {
-        "desktop" => glyph::DESKTOP,
-        "downloads" => glyph::DOWNLOADS,
-        "documents" => glyph::DOCUMENTS,
-        "pictures" => glyph::PICTURES,
-        "music" => glyph::MUSIC,
-        "videos" => glyph::VIDEOS,
-        _ => glyph::FOLDER,
-    }
-}
-
-fn drive_glyph(kind: DriveKind) -> u16 {
-    match kind {
-        DriveKind::Fixed => glyph::DRIVE,
-        DriveKind::Removable => glyph::USB,
-        DriveKind::Network => glyph::NETWORK,
-        DriveKind::Disc => glyph::DISC,
+/// The icon of a place in one colour.
+pub fn glyph_of(place: Place) -> u16 {
+    match place {
+        Place::Home => glyph::HOME,
+        Place::Desktop => glyph::DESKTOP,
+        Place::Downloads => glyph::DOWNLOADS,
+        Place::Documents => glyph::DOCUMENTS,
+        Place::Pictures => glyph::PICTURES,
+        Place::Music => glyph::MUSIC,
+        Place::Videos => glyph::VIDEOS,
+        Place::Drive => glyph::DRIVE,
+        Place::Stick => glyph::USB,
     }
 }
 
@@ -149,7 +143,6 @@ fn tool_glyph(tool: Tool) -> u16 {
         Tool::Undo => glyph::UNDO,
         Tool::More => glyph::MORE,
         Tool::Sort => glyph::SORT,
-        Tool::Settings => glyph::SETTINGS,
         // These are drawn with lines.
         Tool::Group | Tool::Dual | Tool::Preview => 0,
     }
@@ -455,13 +448,52 @@ impl Renderer {
         }
     }
 
+    /// The icon of a folder or a drive in a tab or the title of a pane.
+    pub(super) fn small_icon(&mut self, what: &What, middle: (f32, f32), rgb: u32) {
+        match what {
+            What::Drive(kind) => self.drive_icon(*kind, middle, rgb),
+            What::Computer => self.glyph(glyph::PC, Size::Usual, middle, rgb),
+            _ => self.icon(None, what, middle.0 - 8.0, middle.1 - 8.0, 16.0),
+        }
+    }
+
+    fn drive_icon(&mut self, kind: DriveKind, middle: (f32, f32), rgb: u32) {
+        let place = match kind {
+            DriveKind::Fixed => Place::Drive,
+            DriveKind::Removable => Place::Stick,
+            // These two have no drawing in colour.
+            DriveKind::Network => return self.glyph(glyph::NETWORK, Size::Usual, middle, rgb),
+            DriveKind::Disc => return self.glyph(glyph::DISC, Size::Usual, middle, rgb),
+        };
+        self.place_icon(place, middle, Size::Usual, rgb);
+    }
+
+    /// The icon of a usual folder. The person's own one has none, and is a folder like others.
+    pub(super) fn usual_folder(
+        &mut self,
+        path: &std::path::Path,
+        middle: (f32, f32),
+        size: Size,
+        rgb: u32,
+    ) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(place) = Place::of(&name) {
+            return self.place_icon(place, middle, size, rgb);
+        }
+        if self.art.places == Icons::One || self.theme.contrast {
+            return self.glyph(glyph::FOLDER, size, middle, rgb);
+        }
+        let wide = GLYPH_SIZES[size as usize] * 1.08;
+        self.shut_folder(super::art::folder_at(middle, wide), 1.0);
+    }
+
     fn tab_text(&mut self, title: &str, icon: &TabIcon, r: Rect, rgb: u32) {
         let left = r.x + 11.0;
         let y = r.y + r.h / 2.0;
         match icon {
-            TabIcon::Home => self.glyph(glyph::HOME, Size::Usual, (left + 8.0, y), rgb),
+            TabIcon::Home => self.place_icon(Place::Home, (left + 8.0, y), Size::Usual, rgb),
             TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (left + 8.0, y), rgb),
-            TabIcon::Icon(what) => self.icon(None, what, left, y - 8.0, 16.0),
+            TabIcon::Icon(what) => self.small_icon(what, (left + 8.0, y), rgb),
         }
         let cross = Strip::cross(r);
         let text = Rect {
@@ -665,7 +697,7 @@ impl Renderer {
                         .any(|p| p.active && p.order.is_some_and(|o| o.group.is_some())),
                     _ => false,
                 };
-            let open = scene.menu.is_some_and(|m| m.of == tool);
+            let open = scene.menu.is_some_and(|m| m.of == Some(tool));
             if on || open {
                 self.round(r, ROUND, if open { t.press } else { t.on });
             }
@@ -781,17 +813,33 @@ impl Renderer {
             w: r.w - 20.0,
             h: 18.0,
         };
-        if let Some(mut r) = scene.sidebar.favourites_title(area.w) {
-            r.y += area.y;
-            self.text(
-                words::controls::FAVOURITES.now(),
-                &self.fonts.cells,
-                heading(r),
-                t.dim,
-            );
+        // While something slides, it is still on its way from where it was.
+        let away = |mark: &dyn Fn() -> Mark, y: f32| {
+            scene.side.slides.as_ref().map_or(0.0, |(before, part)| {
+                let mark = mark();
+                let was = before.iter().find(|b| b.0 == mark);
+                was.map_or(0.0, |w| (w.1 - y) * part)
+            })
+        };
+        self.fading |= scene.side.slides.is_some();
+        let layout = scene.sidebar.layout(area.w);
+        for (section, mut r) in layout.titles {
+            let words = match section {
+                Section::Places => words::controls::PLACES,
+                Section::Favourites => words::controls::FAVOURITES,
+                // It is one of the spots.
+                Section::Drives => continue,
+            };
+            r.y += area.y + away(&|| (section, None), r.y);
+            let rgb = if scene.hover == Some(Hit::SideTitle(section)) {
+                t.text
+            } else {
+                t.dim
+            };
+            self.text(words.now(), &self.fonts.cells, heading(r), rgb);
         }
-        for (spot, mut r) in scene.sidebar.spots(area.w) {
-            r.y += area.y;
+        for (spot, mut r) in layout.spots {
+            r.y += area.y + away(&|| scene.sidebar.mark(spot), r.y);
             if r.y > area.y + area.h || r.y + r.h < area.y {
                 continue;
             }
@@ -838,17 +886,16 @@ impl Renderer {
             let y = r.y + r.h / 2.0;
             match spot {
                 Spot::Home => {
-                    self.glyph(glyph::HOME, Size::Usual, (icon, y), place_rgb);
+                    self.place_icon(Place::Home, (icon, y), Size::Usual, place_rgb);
                     self.text(words::common::HOME.now(), &self.fonts.bar, text, rgb);
                 }
                 Spot::Place(i) => {
                     let place = &bar.places[i];
-                    let code = place_glyph(&place.path);
-                    self.glyph(code, Size::Usual, (icon, y), place_rgb);
+                    self.usual_folder(&place.path, (icon, y), Size::Usual, place_rgb);
                     self.text(&place.name, &self.fonts.bar, text, rgb);
                 }
                 Spot::Favourite(i) => {
-                    self.icon(None, &What::Folder, icon - 8.0, y - 8.0, 16.0);
+                    self.shut_folder(super::art::folder_at((icon, y), 20.0), 1.0);
                     let name = listing::last_part(&bar.favourites[i].path);
                     let name = String::from_utf16_lossy(name);
                     self.text(&name, &self.fonts.bar, text, rgb);
@@ -866,8 +913,7 @@ impl Renderer {
                         w: r.w - 50.0,
                         ..text
                     };
-                    let code = drive_glyph(drive.kind);
-                    self.glyph(code, Size::Usual, (icon, r.y + 16.0), place_rgb);
+                    self.drive_icon(drive.kind, (icon, r.y + 16.0), place_rgb);
                     self.text(&drive.title(), &self.fonts.bar, line(7.0, 18.0), rgb);
                     if let Some(used) = drive.used() {
                         self.meter(line(29.0, 3.0), used);
@@ -878,7 +924,17 @@ impl Renderer {
             }
         }
         unsafe { self.context.PopAxisAlignedClip() };
-        self.fill(edge, t.seam);
+        if let Some(y) = scene.side.line {
+            let line = Rect {
+                x: area.x + 8.0,
+                y: self.snap(area.y + y - 1.0),
+                w: area.w - 16.0,
+                h: 2.0,
+            };
+            self.round(line, 1.0, t.accent);
+        }
+        let hot = scene.side.edge || scene.hover == Some(Hit::SideEdge);
+        self.fill(edge, if hot { t.accent } else { t.seam });
     }
 
     /// How full a drive is. Less than a tenth free is worth a warning.
@@ -964,7 +1020,10 @@ impl Renderer {
             self.glyph(code, Size::Usual, middle(r), rgb);
         }
         let level = scene.panes.iter().find(|p| p.active);
-        let knob = level.and_then(|p| scene.frame.knob(p.view.grid.level));
+        let knob = level.and_then(|p| {
+            let grid = &p.view.grid;
+            scene.frame.knob(grid.size(), grid::sizes(grid.list))
+        });
         if let (Some(s), Some(x)) = (scene.frame.slider(), knob) {
             let y = self.snap(s.y + s.h / 2.0);
             let line = Rect {
@@ -972,8 +1031,8 @@ impl Renderer {
                 h: 2.0,
                 ..s
             };
-            self.round(line, 1.0, if list { t.line } else { t.line2 });
-            let half = if !list && scene.hover == Some(Hit::Slider) {
+            self.round(line, 1.0, t.line2);
+            let half = if scene.hover == Some(Hit::Slider) {
                 7.0
             } else {
                 6.0
@@ -984,7 +1043,7 @@ impl Renderer {
                 w: 2.0 * half,
                 h: 2.0 * half,
             };
-            self.round(knob, half, if list { t.off } else { t.accent });
+            self.round(knob, half, t.accent);
         }
     }
 

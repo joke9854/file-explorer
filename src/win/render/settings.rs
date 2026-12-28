@@ -3,7 +3,10 @@
 use super::chrome::{ROUND, Size, glyph};
 use super::*;
 use crate::win::emblem;
-use file_explorer::settings::{self as places, Control, Focus, Hit, PAGES, Page, TITLE, Window};
+use crate::win::settings::{FOLDERS, PLACES};
+use file_explorer::settings::{
+    self as places, Control, Focus, Hit, PAGES, Page, Samples, TITLE, Window,
+};
 
 fn page_glyph(page: Page) -> u16 {
     match page {
@@ -135,7 +138,7 @@ impl Renderer {
         }
     }
 
-    fn settings_page(&self, scene: &SettingsScene) {
+    fn settings_page(&mut self, scene: &SettingsScene) {
         let (t, w) = (self.theme, scene.window);
         unsafe {
             self.context
@@ -170,6 +173,20 @@ impl Renderer {
             };
             let ring = scene.keys && w.open.is_none() && w.focus == Focus::Row(i);
             self.control(&row.control, w.seen(p.control), &parts, hot, scene.pressed);
+            let on = match &row.control {
+                Control::Cards { on, .. } => Some(p.parts[*on]),
+                _ => None,
+            };
+            for (word, r) in &p.words {
+                let marked = on.is_some_and(|on| on.contains(r.x + 1.0, r.y + 1.0));
+                let hovered = hot.is_some_and(|n| p.parts[n].contains(r.x + 1.0, r.y + 1.0));
+                let rgb = if marked || hovered {
+                    t.on_hover
+                } else {
+                    t.text
+                };
+                self.text(word, &self.fonts.button, w.seen(*r), rgb);
+            }
             if ring {
                 // Outside of it, where the line can be seen on any colour.
                 let r = w.seen(p.control);
@@ -188,7 +205,7 @@ impl Renderer {
     }
 
     /// A control. `hot` is the part below the mouse.
-    fn control(&self, c: &Control, r: Rect, parts: &[Rect], hot: Option<usize>, pressed: bool) {
+    fn control(&mut self, c: &Control, r: Rect, parts: &[Rect], hot: Option<usize>, pressed: bool) {
         let t = self.theme;
         let hover = mix_hover(&t, pressed);
         match c {
@@ -207,6 +224,44 @@ impl Renderer {
                     self.text(word, &self.fonts.button, part, rgb);
                 }
                 self.outline_round(r, ROUND, t.line2);
+            }
+            Control::Cards { on, show, .. } => {
+                for (n, &part) in parts.iter().enumerate() {
+                    let chosen = n == *on;
+                    if chosen || hot == Some(n) {
+                        self.round(part, ROUND, if chosen { t.on } else { hover });
+                    }
+                    self.outline_round(part, ROUND, if chosen { t.accent } else { t.line2 });
+                    if chosen {
+                        let inner = Rect {
+                            x: part.x + 1.0,
+                            y: part.y + 1.0,
+                            w: part.w - 2.0,
+                            h: part.h - 2.0,
+                        };
+                        self.outline_round(inner, ROUND - 1.0, t.accent);
+                    }
+                    let (x, y) = (part.x + part.w / 2.0, part.y + places::CARD_TOP);
+                    match show {
+                        Samples::Folders => {
+                            let r = art::folder_at((x, 0.0), places::FOLDER);
+                            let y = y + show.height() - r.h;
+                            self.sample_folder(FOLDERS[n].0, Rect { y, ..r });
+                        }
+                        Samples::Places => {
+                            let all = [Place::Home, Place::Pictures, Place::Music, Place::Drive];
+                            for (i, place) in all.into_iter().enumerate() {
+                                let at = (x + (i as f32 - 1.5) * 27.0, y + show.height() / 2.0);
+                                let rgb = if chosen && t.contrast {
+                                    t.on_place
+                                } else {
+                                    t.place
+                                };
+                                self.place_in(PLACES[n].0, place, at, Size::Usual, rgb);
+                            }
+                        }
+                    }
+                }
             }
             Control::Picker { words, on } => {
                 let ground = if hot.is_some() { hover } else { t.field };

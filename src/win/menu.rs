@@ -150,6 +150,11 @@ impl App {
             return;
         }
         let hit = self.hit(x, y);
+        self.side.pressed = self.frame().sidebar().contains(x, y) && self.hit_above(x, y).is_none();
+        if self.side.pressed {
+            self.close_menu();
+            self.stop_editing();
+        }
         let Some(Hit::Pane(p, on)) = hit else { return };
         if !matches!(
             on,
@@ -185,6 +190,9 @@ impl App {
 
     pub fn right_up(&mut self, p: POINT) {
         let (x, y) = self.to_view(p);
+        if std::mem::take(&mut self.side.pressed) {
+            return self.side_menu_at(x, y);
+        }
         let Some(Hit::Pane(pressed, on)) = self.menus.pressed.take() else {
             return;
         };
@@ -203,6 +211,9 @@ impl App {
     /// The key for the menu, or Shift+F10.
     pub fn menu_key(&mut self) {
         if self.renaming.is_some() || self.typing.is_some() || self.edit.is_some() {
+            return;
+        }
+        if self.side_menu_key() {
             return;
         }
         let p = self.tabs.now.active;
@@ -286,6 +297,7 @@ impl App {
             || self.drag.is_some()
             || self.tab_drag.is_some()
             || self.divider_drag.is_some()
+            || self.side_dragging()
             || self.dragging.press.is_some()
             || self.is_held()
     }

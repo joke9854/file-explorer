@@ -204,6 +204,32 @@ pub fn fit_box(width: u32, height: u32, room: (u32, u32)) -> (u32, u32) {
     }
 }
 
+/// The part of a picture that has the proportions of the room, made as small as that. A small one stays as large as it is.
+/// Of pages it is the upper part, else the middle. Returns the pixels with their width and height.
+pub fn fill(pixels: &[u8], old: (u32, u32), room: (u32, u32), page: bool) -> (Vec<u8>, u32, u32) {
+    let (w, h) = (old.0.max(1) as u64, old.1.max(1) as u64);
+    let (rw, rh) = (room.0.max(1) as u64, room.1.max(1) as u64);
+    // As wide or as high as the picture, whichever is less.
+    let part = if w * rh > h * rw {
+        ((h * rw / rh).max(1), h)
+    } else {
+        (w, (w * rh / rw).max(1))
+    };
+    let left = (w - part.0) / 2;
+    let top = if page { 0 } else { (h - part.1) / 2 };
+    let new = (part.0.min(rw) as u32, part.1.min(rh) as u32);
+    let mut small = Shrinker::new((part.0 as u32, part.1 as u32), new);
+    let cut = part.0 as usize * 4;
+    for row in pixels
+        .chunks_exact(w as usize * 4)
+        .skip(top as usize)
+        .take(part.1 as usize)
+    {
+        small.row(&row[left as usize * 4..][..cut]);
+    }
+    (small.finish(), new.0, new.1)
+}
+
 /// Whether width and height change places for a picture to be upright. The number from 1 to 8 is what
 /// a camera writes about how it was held.
 pub fn is_on_its_side(orientation: u16) -> bool {
@@ -295,6 +321,34 @@ mod tests {
         assert_eq!(fit_box(300, 200, (400, 400)), (300, 200));
         assert_eq!(fit_box(100_000, 1, (400, 10)), (400, 1));
         assert_eq!(fit_box(u32::MAX, u32::MAX, (0, 0)), (1, 1));
+    }
+
+    #[test]
+    fn fills_a_room_with_a_part() {
+        // Every pixel says in which column and row it is.
+        let picture = |w: u32, h: u32| -> Vec<u8> {
+            let all = (0..h).flat_map(|y| (0..w).map(move |x| [x as u8, y as u8, 0, 255]));
+            all.flatten().collect()
+        };
+        for (old, room, page) in [
+            ((200, 100), (40, 30), false),
+            ((100, 200), (40, 30), false),
+            ((100, 200), (40, 30), true),
+            ((30, 30), (30, 30), false),
+        ] {
+            let (pixels, w, h) = fill(&picture(old.0, old.1), old, room, page);
+            assert_eq!((w, h), room);
+            assert_eq!(pixels.len() as u32, w * h * 4);
+            let middle = &pixels[((h / 2 * w + w / 2) * 4) as usize..];
+            let near = |v: u8, to: u32| (v as i32 - to as i32).abs() <= 4;
+            assert!(near(middle[0], old.0 / 2), "{old:?} {}", middle[0]);
+            assert!(page || near(middle[1], old.1 / 2), "{old:?}");
+            assert!(!page || pixels[1] < 5, "from the top");
+        }
+        // Small ones are not made larger, but get the proportions.
+        let (pixels, w, h) = fill(&picture(10, 10), (10, 10), (40, 20), false);
+        assert_eq!((w, h, pixels.len()), (10, 5, 200));
+        assert_eq!(fill(&picture(1, 300), (1, 300), (40, 20), false).1, 1);
     }
 
     #[test]

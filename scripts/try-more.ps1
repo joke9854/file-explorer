@@ -3,7 +3,7 @@ $wrong = [Collections.Generic.List[string]]::new()
 $settingsBefore = Get-Content $settings -Raw
 $red, $blue, $green, $orange = (210, 40, 30), (40, 60, 215), (30, 170, 70), (230, 130, 20)
 function Date($file, $time) { [IO.File]::SetLastWriteTime($file, $time) }
-function Choose-Group($downs) { Click 842 97; Send '{HOME}'; foreach ($i in 1..$downs) { Send '{DOWN}' }; Send '{ENTER}'; Start-Sleep -Milliseconds 500 }
+function Choose-Group($downs) { Click 875 97; Send '{HOME}'; foreach ($i in 1..$downs) { Send '{DOWN}' }; Send '{ENTER}'; Start-Sleep -Milliseconds 500 }
 
 # Groups, folded with the keys and with the mouse.
 $grouped = New-Folder 'grouped'
@@ -14,7 +14,7 @@ Date "$grouped/older.png" ([DateTime]::new(2021, 5, 5))
 Date "$grouped/oldest.png" ([DateTime]::new(2019, 5, 5))
 Open-On $grouped 48
 Check ((Seen $red) -and (Seen $blue) -and (Seen $green)) 'three pictures without groups'
-Click 842 97
+Click 875 97
 Shot 'group-menu'
 Send '{ESC}'
 Choose-Group 2
@@ -88,7 +88,7 @@ $env:FILE_EXPLORER_TEST_LANGUAGE = 'it'
 Open-On $names 48
 Send '{HOME}'
 Shot 'italian'
-Click 842 97
+Click 875 97
 Shot 'italian-groups'
 Send '{ESC}'
 Click 335 97
@@ -139,45 +139,135 @@ Start-Sleep 3
 Stop-App 'after Italian'
 Remove-Item env:FILE_EXPLORER_TEST_LANGUAGE
 
-# Pictures that Windows knows look out of a folder.
+# The newest pictures in a folder are in its picture. Those that Windows knows come first, the others are made afterwards.
 $looks = New-Folder 'looks'
+$elsewhere = New-Folder 'elsewhere'
+$purple = (150, 40, 200)
 New-Item -ItemType Directory "$looks/known", "$looks/unknown" | Out-Null
 Paint "$looks/known/1.png" 900 700 $red $png
 Paint "$looks/known/2.png" 900 700 $blue $png
 Paint "$looks/known/3.png" 900 700 $green $png
+foreach ($n in 1..3) { Date "$looks/known/$n.png" ([DateTime]::new(2025, 5, $n)) }
 Paint "$looks/unknown/1.png" 900 700 $orange $png
+Paint "$elsewhere/1.png" 900 700 $purple $png
 foreach ($n in 1..3) { [Thumbnail]::Make((Get-Item "$looks/known/$n.png").FullName, 256) | Out-Null }
-$last = Get-Item "$looks/unknown/1.png"
-$inside = Get-ChildItem $looks -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
+New-Item -ItemType Junction "$looks/link" -Target $elsewhere | Out-Null
+$inside = Get-ChildItem "$looks/known", "$looks/unknown", $elsewhere -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 # Without the line about the look it would count as a file of an old version, where every folder had a size of its own.
-$large = "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npictures 96`nlook grid name up first`n"
-$large | Set-Content $settings -NoNewline
-Start-App "`"$looks`""
-[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
-Check (-not (Seen $red 1)) 'nothing looks out before the mouse is there'
-Point 290 190
-Check ((Seen $red 2) -and (Seen $blue 2) -and (Seen $green 2)) 'three pictures look out of the folder under the mouse'
-Shot 'folder-pictures'
-Point 700 640
-Start-Sleep -Milliseconds 600
-Check (-not (Seen $red 1)) 'they go when it leaves'
-Shot 'folder-pictures-gone'
-Point 450 190
-Check (-not (Seen $orange 2)) 'what Windows has no thumbnail of does not look out'
-Check ($null -eq [Thumbnail]::Points($last.FullName, $false)) 'and none is made for it'
-Point 290 190
-Start-Sleep -Milliseconds 500
+$large = "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npictures 128`nlook grid name up first`n"
+function Open-Looks($more) {
+    "$large$more" | Set-Content $settings -NoNewline
+    Start-App "`"$looks`""
+    [Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+}
+Open-Looks "folders none`n"
+Start-Sleep 2
+Check (-not (Seen $green 1)) 'nothing is in folders when that is turned off'
+Check ($null -eq [Thumbnail]::Points((Get-Item "$looks/unknown/1.png").FullName, $false)) 'and nothing is made for them'
+Shot 'folders-none'
+Stop-App 'without pictures in folders'
+Open-Looks "peek no`n"
+Check (-not (Seen $green 2)) 'nor when an older version had it turned off'
+Stop-App 'with the choice of an older version'
+Open-Looks "folders top`n"
+Check (Seen $green 5) 'the newest picture is on top of its folder'
+Check (Seen $orange 10) 'and one that Windows did not know is made'
+Check (-not (Seen $purple 2)) 'nothing is looked at through a link'
+Shot 'folders-top'
+Point 300 200
+Start-Sleep 1
+Shot 'folders-top-raised'
 $free = $true
 try { [IO.Directory]::Move("$looks/known", "$looks/known again") } catch { $free = $false }
-Check $free 'a folder with pictures looking out can be renamed'
+Check $free 'a folder whose pictures are shown can be renamed'
 [IO.Directory]::Move("$looks/known again", "$looks/known")
-Stop-App 'after pictures that look out'
-Check ((Get-ChildItem $looks -Recurse -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } | Out-String) -eq ($inside | Out-String)) 'nothing in the folders has changed'
-"${large}peek no`n" | Set-Content $settings -NoNewline
-Start-App "`"$looks`""
-Point 290 190
-Check (-not (Seen $red 2)) 'nor do they look out when that is turned off'
-Stop-App 'without pictures that look out'
+Start-Sleep 1
+Send '{HOME}'
+Send '%p'
+Start-Sleep 2
+Shot 'folders-preview'
+Send '%p'
+Send '^g'
+foreach ($i in 1..3) { Send '^{+}' }
+Check (Seen $green 5) 'they are in the list too'
+Shot 'folders-list'
+Stop-App 'after pictures in folders'
+Check (Select-String -Path $settings -Pattern '^rows 60$') 'the list has a size of its own'
+Check (Select-String -Path $settings -Pattern '^pictures 128$') 'and that of the grid stays'
+Open-Looks "folders fan`n"
+Check ((Seen $green 5) -and (Seen $blue 5) -and (Seen $red 5)) 'three pictures are fanned out'
+Shot 'folders-fan'
+Stop-App 'after pictures fanned out'
+Open-Looks "folders inside`nplaces lines`ntheme light`n"
+Check (Seen $green 5) 'pictures are inside, as in Windows'
+Shot 'folders-inside'
+Stop-App 'after pictures inside'
+Check ((Get-ChildItem "$looks/known", "$looks/unknown", $elsewhere -File | ForEach-Object { "$($_.FullName) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } | Out-String) -eq ($inside | Out-String)) 'nothing in the folders has changed'
+[IO.Directory]::Delete("$looks/link")
+
+# Pictures of the files themselves in the list.
+"$($large)rows 44`n" -replace 'look grid', 'look list' | Set-Content $settings -NoNewline
+Start-App "`"$looks\known`""
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Check ((Seen $green 5) -and (Seen $blue 5) -and (Seen $red 5)) 'the list shows pictures of files'
+Shot 'list-pictures'
+Stop-App 'after pictures in the list'
+
+# Many folders with pictures: they come one after the other, and nothing waits for them.
+$many = New-Folder 'many folders'
+foreach ($n in 1..150) {
+    $one = New-Item -ItemType Directory "$many/$n"
+    foreach ($k in 1..2) { [IO.File]::Copy("$looks/known/$k.png", "$one/$k.png") }
+}
+"$large" | Set-Content $settings -NoNewline
+Start-App "`"$many`""
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+$clock = [Diagnostics.Stopwatch]::StartNew()
+Check (Seen $blue 10) 'the first of many folders shows its pictures'
+"::notice title=Pictures in folders::the first of 150 folders shows its pictures $($clock.ElapsedMilliseconds) ms after the start"
+Start-Sleep 3
+Shot 'folders-many'
+Send '{F12}'
+Shot 'folders-many-figures'
+Send '{F12}'
+Stop-App 'after many folders'
+
+# The sidebar: its order, its width, and the way back.
+$large | Set-Content $settings -NoNewline
+Start-App "`"$names`""
+function Side { Start-Sleep 1.2; @(Get-Content $settings) -match '^sidebar ' }
+Drag 90 169 @((90, 180), (90, 230), (90, 262))
+Start-Sleep -Milliseconds 100
+Shot 'sidebar-slides'
+Start-Sleep -Milliseconds 500
+Shot 'sidebar-moved'
+Check (@((Side) -match '^sidebar place ').Count -gt 3) 'the order of the places is kept'
+$order = (Side) -join ' '
+Point 90 262
+Button 2
+foreach ($y in 250, 220, 200) { Point 90 $y }
+Shot 'sidebar-line'
+Send '{ESC}'
+Button 4
+Check (((Side) -join ' ') -eq $order) 'Esc leaves the order as it was'
+Drag 207 500 @((220, 500), (260, 500), (307, 500))
+Start-Sleep -Milliseconds 500
+Shot 'sidebar-wide'
+Check ((Side) -match '^sidebar width 308$') 'and its width'
+Point 90 169
+[Native.Mouse]::mouse_event(0x8, 0, 0, 0, [UIntPtr]::Zero); [Native.Mouse]::mouse_event(0x10, 0, 0, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 500
+Shot 'sidebar-menu'
+# The last two entries give the usual order and width back.
+Send '{END}'
+Send '{ENTER}'
+Start-Sleep -Milliseconds 500
+Shot 'sidebar-order-reset'
+Check (@((Side) -match '^sidebar place ').Count -eq 0) 'the usual order is back'
+Point 308 500
+Button 2; Button 4; Button 2; Button 4
+Check (@(Side).Count -eq 0) 'and with a double click the usual width'
+Stop-App 'after arranging the sidebar'
 
 # The next picture is there before it is asked for. This one takes long to read.
 $row = New-Folder 'a row'
