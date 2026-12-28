@@ -26,7 +26,7 @@ jobs:
       - if: contains(github.event.head_commit.message, 'menu]')
         shell: pwsh
         run: ./scripts/menu-entries.ps1
-      - if: contains(github.event.head_commit.message, '[look archives')
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look archives') }}
         shell: pwsh
         run: ./scripts/archives.ps1
 

@@ -25,13 +25,13 @@ public interface IShellFolder {
 public interface IContextMenu {
     [PreserveSig] int QueryContextMenu(IntPtr m, uint i, uint a, uint z, uint f);
     [PreserveSig] int InvokeCommand(IntPtr i);
-    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, byte[] n, uint m);
+    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out] byte[] n, uint m);
 }
 [ComImport, Guid("bcfce0a0-ec17-11d0-8d10-00a0c90f2719"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 public interface IContextMenu3 {
     [PreserveSig] int QueryContextMenu(IntPtr m, uint i, uint a, uint z, uint f);
     [PreserveSig] int InvokeCommand(IntPtr i);
-    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, byte[] n, uint m);
+    [PreserveSig] int GetCommandString(UIntPtr id, uint t, IntPtr r, [In, Out] byte[] n, uint m);
     [PreserveSig] int HandleMenuMsg(uint m, IntPtr w, IntPtr l);
     [PreserveSig] int HandleMenuMsg2(uint m, IntPtr w, IntPtr l, out IntPtr r);
 }
@@ -44,6 +44,7 @@ public static class Look {
     [DllImport("user32.dll")] static extern int GetMenuItemCount(IntPtr m);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool GetMenuItemInfoW(IntPtr m, uint i, bool by, ref INFO info);
     [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+    // An entry that is a menu itself has no name: asked for it, the menu of Windows crashes.
     static string Verb(IContextMenu m, uint id) {
         var b = new byte[600]; if (m.GetCommandString((UIntPtr)id, 4, IntPtr.Zero, b, 299) != 0) return "";
         var s = Encoding.Unicode.GetString(b); return s.Substring(0, Math.Max(0, s.IndexOf('\0')));
@@ -55,7 +56,7 @@ public static class Look {
             GetMenuItemInfoW(menu, i, true, ref n);
             var text = Marshal.PtrToStringUni(n.Text);
             if ((n.Type & 0x800) != 0) { all.Add(before + "-----"); continue; }
-            all.Add(before + "'" + text + "' verb '" + (n.Id >= 1 && n.Id < 0x7FFF ? Verb(from, n.Id - 1) : "") + "' id " + n.Id + " type " + n.Type.ToString("x") + " state " + n.State.ToString("x") + " picture " + n.Picture.ToInt64());
+            all.Add(before + "'" + text + "' verb '" + (n.Sub == IntPtr.Zero && n.Id >= 1 && n.Id < 0x7FFF ? Verb(from, n.Id - 1) : "") + "' id " + n.Id + " type " + n.Type.ToString("x") + " state " + n.State.ToString("x") + " picture " + n.Picture.ToInt64());
             if (n.Sub != IntPtr.Zero && deep < 3) {
                 var c = Stopwatch.StartNew(); var three = from as IContextMenu3; IntPtr r = IntPtr.Zero; int h = -1;
                 if (three != null) h = three.HandleMenuMsg2(0x117, n.Sub, (IntPtr)i, out r);
@@ -65,7 +66,7 @@ public static class Look {
         }
     }
     public static string[] Entries(string[] paths, bool inside, uint how) {
-        var all = new List<string>();
+        var all = new List<string>(); Console.WriteLine("now: " + string.Join(", ", paths));
         var t = new Thread(() => { try {
             var c = Stopwatch.StartNew(); object o; var f = new Guid("000214e6-0000-0000-c000-000000000046"); var g = new Guid("000214e4-0000-0000-c000-000000000046");
             var ids = new IntPtr[paths.Length]; IShellFolder parent = null;
