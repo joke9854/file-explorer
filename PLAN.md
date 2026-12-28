@@ -482,7 +482,7 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
 | **0.8.5: folders, sidebar, name and icon** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
-| **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show. Asked for by the person on 28 December 2026 |
+| **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show: the whole step into a folder, pictures that are made faster, what the mouse is on fades, a quiet tile while a picture is on its way. Asked for by the person on 28 December 2026 |
 | **0.8.8: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
@@ -568,6 +568,13 @@ How many videos were missing in each version was not written down, only that 0.8
 0.8.3 was tried on 27 December 2026 and approved. Pictures are there at once on coming back, the movement is better than in 0.8.2, nothing is worse. After three minutes on Home
 thumbnails kept went from 1,006 to 0, memory from 38.3 to 16.8 MB, graphics from 54.0 to 12.8 MB. Moving: 6 of 312 refreshes missed, the longest 53 ms. 104 mkv and 26 mp4 could not be
 read (A0040002), which 0.8.4 is to repair. Not tried: slow scrolling (step 3) and ejecting a stick (step 10).
+
+0.8.4 and 0.8.5 were tried together on 28 December 2026 and approved; 0.8.5 is the main version. All videos of the media test have their pictures. Two things were not good enough: scrolling through many new photos, and the movement, which is fine but looks better in Glint.
+Recordings of the same folders in 0.8.5, Glint and File Pilot (laptop, 60 Hz, 37 frames a second) showed why, and 0.8.7 is to repair it:
+
+- **The step into a folder loses its beginning.** Once the new folder can be read, 0.9 % of the zoom is left in Comet and 2.7 % in Glint (median of 24 openings each), 1 % or less in 14 of 24 and in none. Curve, time and size are the same.
+- **Pictures that come during the step** are there at once, and those after it fade in.
+- **Pictures are made too slowly.** First screen of 300 new photos: about 25 a second, Glint 32, File Pilot 55. Scrolling through 2,000: icons almost everywhere in 7 of 19 moments, in the other two in none. Only one is made at a time while the page moves.
 
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:
 
