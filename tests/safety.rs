@@ -100,7 +100,13 @@ fn only_one_place_changes_files() {
         let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
         let name = name.replace('\\', "/");
         // The tests of that place only work in folders of their own.
-        if ["win/files/tests.rs", "win/archiver/tests.rs"].contains(&name.as_str()) {
+        if [
+            "win/files/tests.rs",
+            "win/archiver/tests.rs",
+            "win/archiver/tests/packing.rs",
+        ]
+        .contains(&name.as_str())
+        {
             continue;
         }
         for line in code(&path) {

@@ -3,13 +3,14 @@
 //! makes is read by the other as well.
 
 use std::collections::BTreeMap;
-use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::AtomicU32;
 
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_OFFLINE;
 
 use super::*;
+
+mod packing;
 
 /// A folder to play in. It goes at the end, also when a test fails.
 struct Room(PathBuf);
@@ -735,111 +736,4 @@ fn photos_are_stored_and_the_rest_is_made_smaller() {
             work.remove();
         }
     }
-}
-
-/// Tells how long compressing takes, and which part of it. Only when a commit message contains [look packing].
-#[test]
-#[ignore = "takes minutes and gigabytes"]
-fn how_long_packing_takes() {
-    let Some(program) = seven::find() else {
-        panic!("this needs 7-Zip")
-    };
-    let room = Room::new();
-    let folder = |name: &str| {
-        let path = room.0.join(name);
-        fs::create_dir(&path).unwrap();
-        path
-    };
-    let photos = folder("photos");
-    for n in 0..250 {
-        fs::write(photos.join(format!("{n}.jpg")), noise(4 << 20, n + 1)).unwrap();
-    }
-    for n in 0..2 {
-        fs::write(photos.join(format!("{n}.mp4")), noise(500 << 20, n + 900)).unwrap();
-    }
-    let programs = folder("programs");
-    let mut bytes = 0;
-    for entry in fs::read_dir(r"C:\Windows\System32").unwrap().flatten() {
-        let size = entry.metadata().map_or(0, |m| m.len());
-        let dll = entry.path().extension().is_some_and(|e| e == "dll");
-        if dll && size > 0 && bytes < 1 << 30 {
-            bytes += fs::copy(entry.path(), programs.join(entry.file_name())).unwrap_or(0);
-        }
-    }
-    // One large file, which a ZIP cannot share among processors.
-    let single = folder("single");
-    let mut one = File::create(single.join("one.db")).unwrap();
-    for entry in fs::read_dir(&programs).unwrap().flatten() {
-        io::copy(&mut File::open(entry.path()).unwrap(), &mut one).unwrap();
-    }
-    drop(one);
-    let mut lines = Vec::new();
-    for (what, from) in [
-        ("2 GB of photos and videos", &photos),
-        ("1 GB of programs", &programs),
-        ("one file of 1 GB", &single),
-    ] {
-        for kind in [Kind::Zip, Kind::SevenZip] {
-            let mut all: BTreeMap<&str, Vec<f32>> = BTreeMap::new();
-            for _ in 0..3 {
-                let mut note = |name, since: Instant| {
-                    all.entry(name)
-                        .or_default()
-                        .push(since.elapsed().as_secs_f32());
-                };
-                let work = room.work();
-                let list = room.0.join("list.txt");
-                let name = from.file_name().unwrap().to_str().unwrap();
-                fs::write(&list, tell::list_file([name].into_iter())).unwrap();
-                for (way, priority) in [("by hand", 0), ("by hand, below normal", 0x4000)] {
-                    let to = room.0.join("by-hand");
-                    let since = Instant::now();
-                    let done = Command::new(program.program())
-                        .args(tell::pack(kind, Level::Fastest, false, &short(&list)))
-                        .arg(&to)
-                        .current_dir(&room.0)
-                        .creation_flags(priority | 0x0800_0000)
-                        .output()
-                        .unwrap();
-                    assert!(done.status.success());
-                    note(way, since);
-                    let made = [to.with_extension("zip"), to.with_extension("7z"), to];
-                    made.iter().for_each(|m| drop(fs::remove_file(m)));
-                }
-                let since = Instant::now();
-                let mut found = Found::default();
-                found.add(long(from), name.into(), &work.path).unwrap();
-                note("ours: only looking for the files", since);
-                let title = format!("x{}", kind.ending());
-                let since = Instant::now();
-                let items = [path16(from)];
-                work.pack(&items, kind, Level::Fastest, &title, seven::find())
-                    .unwrap();
-                note("ours: all", since);
-                let since = Instant::now();
-                program.list(&work.path.join(OUT).join(&title)).unwrap();
-                note("ours: only reading the list afterwards", since);
-                work.remove();
-                if kind == Kind::Zip {
-                    let work = room.work();
-                    let since = Instant::now();
-                    work.pack(&items, kind, Level::Fastest, &title, None)
-                        .unwrap();
-                    note("ours: all, without 7-Zip", since);
-                    work.remove();
-                }
-            }
-            for (name, mut took) in all {
-                took.sort_by(f32::total_cmp);
-                lines.push(format!(
-                    "{what}, {}, {name}: {:.1} s ({:.1} to {:.1})",
-                    kind.ending(),
-                    took[1],
-                    took[0],
-                    took[2]
-                ));
-            }
-        }
-    }
-    println!("::notice title=Compressing::{}", lines.join("%0A"));
 }
