@@ -482,7 +482,7 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
 | **0.8.5: folders, sidebar, name and icon** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
-| **0.8.7: any size** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Also what the recordings with the media test show. Asked for by the person on 28 December 2026 |
+| **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show. Asked for by the person on 28 December 2026 |
 | **0.8.8: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
@@ -494,6 +494,12 @@ How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For
 - What a folder has of its own (order, view) gets the size as well, one for the grid and one for the list, in the same place with the same limit. Settings files of 0.8.6 are read: the sizes in them become those for all folders.
 - **While the slider is pulled** the pictures there are get scaled, and new ones are asked for only when it rests. The item that was at the top, or under the mouse, stays where it is. This must stay within a frame in a folder of 50,000 files.
 - **Above 256** Windows has to give its next larger thumbnail (768), which costs memory. The fixed limit for thumbnails stays; measure memory and time at the largest size, on a screen at 125 %, and say so if the upper end has to be lower.
+
+**Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:
+
+- Narrower tiles alone do not help photos: they get smaller, not closer. What helps is not to spread what is left of a row over all tiles, and not to keep three lines free where all names are shorter.
+- The lines kept free are one number for the whole folder, so that all rows stay equally high and a place in 50,000 files is still found by reckoning. Count them without holding up the first picture; if that costs too much in
+  large folders, say so and keep three there. A file with a longer name that arrives must not make the rows jump while someone scrolls or drags.
 
 **Name and icon, in 0.8.5.** The program is called **Comet**, with the icon of a folder that leans forward (chosen by the person on 27 December 2026; that other programs have the name does not matter to them).
 The icon is in `design/icon/`: `comet.ico` with ten sizes, and the drawings, of which `comet-small.svg` is the one for 16 and 20 pixels.
