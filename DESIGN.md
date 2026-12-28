@@ -171,7 +171,7 @@ The person added this on 27 December 2026. It shows where something comes from a
 - **A thumbnail that comes** fades in over the icon in 150 ms, from 0.8.7 over its quiet tile (see below), also while the step into a folder still runs. One that is there already when a folder opens, and one that takes the place of another size, is simply there.
 - **What the mouse is on, from 0.8.7** (agreed by the person on 28 December 2026): its ground fades in within 70 ms and out within 160 ms, as in Glint, in files, sidebar, bars and menus. The colour of the text changes with it.
   What is selected, pressed or has the focus of the keyboard is there at once, and while the page scrolls nothing fades.
-- **The quiet tile, from 0.8.7** (agreed by the person on 28 December 2026): while the picture of a photo or a video is on its way, its place shows a plain grey tile, 333333 in dark and E8E8E8 in light, white 8 % over a frosted ground,
+- **The quiet tile, from 0.8.7** (agreed by the person on 28 December 2026): while the picture of a photo or a video is on its way, its place shows a plain grey tile, 333333 in dark and E8E8E8 in light, on a frosted ground white 8 % in dark and 1B3A4A 8 % in light,
   with the corners of thumbnails and no line, 4 wide to 3 high within the room for the picture. The bright icons of other programs, all at once, made the opening of a folder look hard.
   If no picture comes, the icon of the file fades in over it. Files of a type without pictures have their icon from the beginning, and so do folders. In contrast themes the icon stays.
 - **The preview** slides in and out at the edge. The files have their final width from the beginning, so that they are laid out only once.
