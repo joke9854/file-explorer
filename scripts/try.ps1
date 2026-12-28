@@ -1833,6 +1833,12 @@ Check ("$report" -match 'moves: a folder: [\d.]+ % of the size .* and ([\d.]+) %
 # Typing in the box with 50,000 files, and then a few or all of 100,000 files in 2,211 folders.
 # The slider for the size of pictures, where every row moves, and the time and memory that the largest size takes.
 foreach ($folder in 'big', 'more') { Bench "bench-sizes-$folder" "$root/$folder" '--sizes' }
+# And at 125%, as on the laptop, where the largest size is 640 pixels.
+[Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
+Start-Sleep 3
+Bench 'bench-sizes-more-125' "$root/more" '--sizes'
+[Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
+Start-Sleep 3
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'
 Bench 'bench-find-all' "$root/deep" '--find *'

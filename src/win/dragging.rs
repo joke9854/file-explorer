@@ -762,6 +762,11 @@ impl App {
 }
 
 impl Dragging {
+    /// Files are held over the window.
+    pub fn is_over(&self) -> bool {
+        self.over.is_some()
+    }
+
     /// What is drawn while files are held over the window.
     pub fn scene(&self) -> Option<HeldScene<'_>> {
         let over = self.over.as_ref()?;

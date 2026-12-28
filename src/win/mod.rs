@@ -3499,6 +3499,7 @@ impl App {
             || self.framing.is_some()
             || self.renaming.is_some()
             || self.dragging.press.is_some()
+            || self.dragging.is_over()
             || self.controls.sliding.is_some()
             || self.scrolling;
         for p in 0..self.tabs.now.panes.len() {

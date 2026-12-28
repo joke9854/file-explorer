@@ -3,8 +3,11 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.7: the whole step into a folder, and quieter pictures
+## 0.8.7: any size, less space, and quieter pictures
 
+- **Pictures and icons can have any size:** 48 to 512 in the grid and 16 to 96 in the list. The slider goes to every number, and the size stands beside it. A click on it opens a menu where a number can be typed.
+  The size can be used for the folders inside too, or for all folders, and Ctrl+Z takes it back. The settings, page "Order and view", have the sizes for folders without one of their own. Ctrl with the wheel still goes in steps.
+- **Less space between items.** The settings have three choices: Wide, as before, Normal and Compact, which is the one to begin with, also for you. Rows are only as high as the names in the folder need.
 - **Going into a folder** shows the whole movement. Until now its beginning got lost while the first picture of the new folder was being drawn.
 - **Pictures of photos and videos come more quietly:** a plain grey tile stands in their place until they are there, instead of the bright icon of a program, and they fade in, also while the step into the folder still runs. If there is no picture, the icon fades in, also while Windows is asked once more.
 - **More pictures at the same time,** also while scrolling. The box with figures (F12) says how many processors the PC has and how many pictures are made at a time.

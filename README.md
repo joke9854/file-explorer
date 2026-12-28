@@ -39,6 +39,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+Enter, or a click on the folder of a result | Open the folder that a result is in |
 | Ctrl+G, or the two buttons at the bottom right | Switch between grid and list |
 | Ctrl and the mouse wheel, or Ctrl and + or -, or the slider at the bottom right | Larger or smaller pictures, in the grid and in the list |
+| The number beside that slider | Type a size, 48 to 512 in the grid and 16 to 96 in the list, for this folder, the folders inside too, or all folders |
 | The button beside the one for sorting | Show files in groups by name, date, type or size; a click on a heading, or Enter on it, folds the group |
 | Right mouse button, "Compress to" or "Extract" | ZIP, TAR, and 7z if 7-Zip is installed; Esc cancels it, Ctrl+Z takes it back |
 | Ctrl+D, a click on the star of an item, or the menu with three dots | Add to the favourites on the Home page, or take off |
@@ -46,7 +47,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close tab, open the last closed one again |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 to 9 | Next tab, previous tab, tab by number (9 is the last) |
-| Middle click | On a folder, open it in a new tab; on a tab, close it |
+| Middle click | On a folder, open it in a new tab, like Ctrl with a double click; on a tab, close it |
 | Ctrl+P, or the button with two halves | One or two panes |
 | Alt+P, or the button at the right end of the row | Show or hide the preview of the selected item |
 | Alt+Page Up/Down, or the mouse wheel over the preview | Scroll in the preview |
