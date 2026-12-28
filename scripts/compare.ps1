@@ -81,8 +81,9 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
         foreach ($n in 1, 150, 300) { if ($null -ne [Thumbnail]::Points((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, $false)) { throw 'A new photo has a thumbnail already' } }
         if ($time -eq 'half') { foreach ($n in 1..120) { if ($n % 2) { [Thumbnail]::Make((Get-Item "$own/IMG_$($n.ToString('000')).jpg").FullName, 256) | Out-Null } } }
     }
+    # Since 0.8.5 a folder shows its newest photos before it is opened, which would make some of them early. Here only opening counts.
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
