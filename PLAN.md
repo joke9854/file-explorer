@@ -483,7 +483,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.5: folders, sidebar, name and icon** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
 | **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show: the whole step into a folder, pictures that are made faster, what the mouse is on fades, a quiet tile while a picture is on its way. Asked for by the person on 28 December 2026 |
-| **0.8.8: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
+| **0.8.8: folder sizes** | The size of a folder in its card and in the preview, and "What takes the most space" in the preview; see below. Moved forward from after 1.0 by the person on 28 December 2026 |
+| **0.8.9: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -496,6 +497,14 @@ How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For
 - **Above 256** Windows has to give its next larger thumbnail (768), which costs memory. The fixed limit for thumbnails stays; measure memory and time at the largest size, on a screen at 125 %, and say so if the upper end has to be lower.
   Read in the code of 0.8.6, not measured: thumbnails are made as small as their room before they are kept, so memory follows the area of the window, not the size chosen. Icons of files and programs
   are asked for with at most 256 pixels (`find_icon`), so at 512 and 125 % they are enlarged 2.5 times and look soft. The first look at a folder above 256 can be slow, because Windows has to make the larger thumbnails.
+
+**Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
+
+- **Where:** the card, the preview of a selected folder and of the open one, and below it the five largest things in it. The bars there stay an option, off by default. The list shows none yet.
+- **While it counts:** a small ring and "2.56 GB so far", as the design has it. It stops at once when nobody looks any more, and before a drive is let go.
+- **How:** by one worker of low priority, that never holds up thumbnails, scrolling or copying. What was counted is kept for a while, with a limit, and is thrown away when something in the folder changes, as far as that is told.
+- **What counts** (proposed by the hub, the person may still change it): everything that takes space, hidden files too, because the number would be wrong otherwise. Links to other folders do not count, what is only online counts as nothing and is never fetched. What may not be read is left out, and the number then says "at least".
+- **A switch in Settings,** on by default. A whole drive is never counted, since Windows knows its space already.
 
 **Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:
 
@@ -534,7 +543,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
 - **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
-  say it plainly, and removing the program (0.8.8) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+  say it plainly, and removing the program (0.8.9) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
 - **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
 - **"Show in folder" of other programs** has to select the file, not only open the folder.
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
@@ -548,7 +557,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
   and start time.
 - **All colours and sizes come from one place**, so that the other theme, another accent and later another text size need no change anywhere else. The accent and dark or light come from
   Windows, also when they change while the program runs. The contrast themes of Windows must stay readable.
-- **Buttons only for what works.** Tags, folder sizes, command search and renaming many files come after milestone 8, so they are not shown before.
+- **Buttons only for what works.** Tags, folder sizes (now 0.8.8), command search and renaming many files come after milestone 8, so they are not shown before.
 - **What was confirmed as good stays:** scrolling and its curve, the touchpad, the order of search results, what Home shows, and dragging. The right-click menu stays that of Windows until 0.8.6.
 - **Speed and memory must not suffer.** Each version is compared with the one before it, in turns. About 15 MB and a start of about 0.12 seconds on the test PC are the measure.
 - **Every text shown to the person is collected in one place in 0.8.0 already** if that is little extra work, and at the latest in 0.8.4.
@@ -1125,7 +1134,7 @@ Chosen by the person. "Open" and "Save as" come first, the order of the others i
 | **Several operations at the same time** | Probably a separate process for each, see 0.7.1. A list of what is being done and what waits, with pause, resume, cancel, speed and time left | Glint's copy queue |
 | **Renaming many files** | Names now and afterwards side by side while typing, clashes marked before anything happens, numbers and dates, and "type one new name and the rest follow". All or nothing, and one undo for all of it | Glint |
 | **Color tags** | Kept with the file itself, so that they survive renaming, moving and other programs. USB sticks often cannot keep them that way and need a small hidden file in the folder. OneDrive and Dropbox do not carry them to other PCs; that has to be said | Glint's "marks" |
-| **Folder sizes** | Counted when asked for, by workers of low priority | |
+| **Folder sizes in the list** | Without a click, as a column. What is asked for one folder at a time comes in 0.8.8 | |
 | **Instant folder sizes** | Only as an option, off by default: it needs a service in the background with administrator rights that keeps a list of all files. Glint reports 168 MB for a drive with 3 million files. The same list would make searching a whole drive instant | Glint's instant search |
 | **Results by kind** | All, folders, pictures, videos and so on, above the results of a search. They are in the approved model; where they go is still to be asked | The model |
 | **Archives: seen in the preview, and opened like folders** | Asked for by the person on 28 December 2026, as the first of the further previews. First what is in a ZIP, 7z or RAR, with names, sizes and folders, in the preview. Then going into one like into a folder, with tabs, path, back and search. Only for looking and copying out at first: nothing inside is changed, and what would change it is grey and says why. Files are taken out by the code of 0.8.6 with the same limits, into a folder for temporary files that is emptied. 7z and RAR need 7-Zip, as in 0.8.6, and say so without it. What is inside is read from the list in the archive, without unpacking it, where the kind allows that | Glint's `docs/archives.md` and `crates/glint-core/src/archive/` |

@@ -191,7 +191,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   before the ending of the name. Tags are dots before the name.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.
-- **Folder sizes:** only the number, no bar beside it in the list (the person asked for that). Bars under "What takes the most space" in the preview are
+- **Folder sizes, from 0.8.8** in the card and the preview, later in the list: only the number, no bar beside it in the list (the person asked for that). Bars under "What takes the most space" in the preview are
   an option in Settings, off by default. Drives keep the bar of their free
   space. While a size is counted: a small ring and "2.56 GB so far", the same in the
   list, the preview and the status line.
@@ -293,7 +293,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 |---|---|
 | Milestone 7 | Behaviour only: selection, renaming, deleting, undo, dragging, folders that open while dragging. Windows shows its own questions, progress and right-click menu for now |
 | Milestone 8 | This look in dark, light and frosted: colours, toolbar, status line, menus of our own buttons, states, Settings with order and view for each folder, groups, recent files, details under the mouse, pictures in folders and in the list, our own right-click menu with compressing, extracting, sharing and the choice of programs |
-| Later | Command search; renaming many files; folder sizes and tags; our own question for files that are already there; our own progress with a list of what is being done; much later a photo timeline |
+| Later | Command search; renaming many files; folder sizes in the list; tags; our own question for files that are already there; our own progress with a list of what is being done; much later a photo timeline |
 
 Different from 0.6.0: a second row for the toolbar and a status line (together 62 more in height), Windows' greys and accent instead of the present blue greys, the
 sidebar 8 wider, the preview 10 wider. Scrolling, the order of search results and what Home shows stay as they are.
