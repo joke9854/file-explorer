@@ -235,6 +235,12 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Groups:** a heading over the files that belong together, by name, date, type, size or tag, with their number. A click folds a group; the menu of the button "Group" folds or opens all.
 - **Hidden files,** while they are shown: picture at 50 %, name in the dim colour, so that they are never taken for ordinary ones.
 - **Sizes of the grid:** 48, 60, 72, 84, 96, 112, 128, 152, 176, 216 and 256.
+- **Size of folders and pictures, from 0.8.7** (asked for by the person on 28 December 2026; not in the model yet): any whole number, in the grid from 48 to 512 and in the list from 16 to 96.
+  - The slider goes to every number. Beside it stands the size. A click on it opens a small menu with a field to type the number, and where it applies.
+  - **Where it applies** works like the view. Changing the size changes this folder, which then keeps its own. The menu has "Use for the folders inside too", which asks first and tells how many it changes,
+    "Use for all folders", and "Use the size from settings". All with undo. Grid and list each have their own size.
+  - Settings, "Order and view", has the size for all folders, for grid and list, as a slider with a field.
+  - Ctrl with the wheel, a pinch, and Ctrl with + and - go in steps as before (the sizes above, then 320, 384, 448 and 512; in the list 16, 24, 32, 44, 60, 76 and 96), since single numbers would take too long.
 - **Results and tagged files:** grid or list, with the folder below the name. A click on it, or "Show in its folder", goes there with the file selected.
 - **Two panes:** the active one has a line of accent above its title, which is semibold on the lighter bar, and its selection has the accent; the other one's is grey.
 - **Recent files,** when Windows keeps no list of them: the row in Settings says so, and where in Windows that can be turned on. It is never just empty.

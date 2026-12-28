@@ -482,9 +482,18 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.4: language and extras** | Italian, following Windows; files in groups; pictures that look out of a folder; the next picture ready in the preview. Agreed for 0.8.3 at first; moved when its first part was given to the person by itself |
 | **0.8.5: folders, sidebar, name and icon** | Folders in three looks that always show their pictures; icons of places in three styles; a sidebar that can be made wider and put in another order; Settings in the "more" menu; thumbnails and sizes in the list. See `DESIGN.md`; asked for by the person on 27 December 2026 |
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
-| **0.8.7: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
+| **0.8.7: any size** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Also what the recordings with the media test show. Asked for by the person on 28 December 2026 |
+| **0.8.8: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
+
+**Any size, in 0.8.7.** Asked for by the person on 28 December 2026: more steps, best a range from which any number can be chosen, and the size "applied like the view": to one folder, to the folders inside too, or everywhere.
+How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For the building:
+
+- A size is a whole number, no longer a level: `ICONS` and `LIST_SIZES` remain only as the stops for Ctrl with the wheel, a pinch and the keys. The rows of the list are worked out from the size, so that the five of today stay as they are.
+- What a folder has of its own (order, view) gets the size as well, one for the grid and one for the list, in the same place with the same limit. Settings files of 0.8.6 are read: the sizes in them become those for all folders.
+- **While the slider is pulled** the pictures there are get scaled, and new ones are asked for only when it rests. The item that was at the top, or under the mouse, stays where it is. This must stay within a frame in a folder of 50,000 files.
+- **Above 256** Windows has to give its next larger thumbnail (768), which costs memory. The fixed limit for thumbnails stays; measure memory and time at the largest size, on a screen at 125 %, and say so if the upper end has to be lower.
 
 **Name and icon, in 0.8.5.** The program is called **Comet**, with the icon of a folder that leans forward (chosen by the person on 27 December 2026; that other programs have the name does not matter to them).
 The icon is in `design/icon/`: `comet.ico` with ten sizes, and the drawings, of which `comet-small.svg` is the one for 16 and 20 pixels.
@@ -517,7 +526,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
 - **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
-  say it plainly, and removing the program (0.8.7) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+  say it plainly, and removing the program (0.8.8) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
 - **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
 - **"Show in folder" of other programs** has to select the file, not only open the folder.
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
@@ -1093,11 +1102,12 @@ Chosen by the person. "Open" and "Save as" come first, the order of the others i
 | **Folder sizes** | Counted when asked for, by workers of low priority | |
 | **Instant folder sizes** | Only as an option, off by default: it needs a service in the background with administrator rights that keeps a list of all files. Glint reports 168 MB for a drive with 3 million files. The same list would make searching a whole drive instant | Glint's instant search |
 | **Results by kind** | All, folders, pictures, videos and so on, above the results of a search. They are in the approved model; where they go is still to be asked | The model |
+| **More kinds of files in the preview** | Asked for by the person on 28 December 2026. Which come first is still to be asked. Shown today: pictures, PDF, video, sound and text. To choose from: Word, Excel and PowerPoint; what is in a ZIP, 7z or RAR; SVG as a picture; Markdown with its formatting; CSV as a table; fonts; e-books (EPUB); Photoshop. Each is read in the helper with few rights, and none may make the start slower or need Office | Glint's previews |
 | **Photo timeline** | Much later. The pictures of a folder uncropped, by date, with a bar to jump to a month or year | Cajonera's Photos view |
 
 ## Not in version 1
 
-Office previews, free pane splitting, cloud sync status, Git information, FTP, archive browsing, plugins.
+Previews of Office and other further kinds (after 1.0, see above), free pane splitting, cloud sync status, Git information, FTP, archive browsing, plugins.
 
 ## Licences
 
