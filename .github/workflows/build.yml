@@ -43,7 +43,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       # Those that change files have a job of their own below.
-      - run: cargo test --locked -- --skip win::files
+      - run: cargo test --locked -- --skip win::files --skip win::archiver
       - run: cargo build --release --locked
       - name: Try it on real Windows
         shell: pwsh
@@ -74,7 +74,8 @@ jobs:
           if-no-files-found: ignore
 
   # Changing files. Only when the commit message asks for it: [files] for all parts, or
-  # [files module], [files window], [files drag] or [files menu] for one, or [files drag menu] for these two.
+  # [files module], [files window], [files drag], [files menu] or [files archives] for one, or [files drag menu] or
+  # [files module archives] for these two.
   files:
     if: contains(github.event.head_commit.message, '[files')
     runs-on: windows-latest
@@ -88,7 +89,9 @@ jobs:
           || contains(github.event.head_commit.message, '[files drag]') && '["drag"]'
           || contains(github.event.head_commit.message, '[files drag menu]') && '["drag", "menu"]'
           || contains(github.event.head_commit.message, '[files menu]') && '["menu"]'
-          || '["module", "window", "drag", "menu"]') }}
+          || contains(github.event.head_commit.message, '[files archives]') && '["archives"]'
+          || contains(github.event.head_commit.message, '[files module archives]') && '["module", "archives"]'
+          || '["module", "window", "drag", "menu", "archives"]') }}
     steps:
       - uses: actions/checkout@v7
       - if: matrix.part != 'module'

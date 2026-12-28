@@ -504,7 +504,7 @@ Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` a
 - **Nothing gets lost.** The entries of other programs still come from the helper process, under "More programs" and, for those the person chose, directly. Our menu opens at once and never waits
   for them; they are filled in when they come. The complete menu of Windows stays one click away at the end of ours, and is what appears if ours cannot.
 - **Everywhere:** on files and folders, on an empty place (new, paste, view, sort, group, refresh, properties), and on the sidebar, the path row and tabs, which was left open in milestone 7.
-- **Compressing and extracting** with what is in Windows 11 already (`archiveint.dll`, which writes ZIP, 7z and TAR; see "What `tar.exe` can do" for why not that one), so that no library is added.
+- **Compressing and extracting** with 7-Zip if it is installed, and otherwise with two libraries that are built in (decided by the person, see "What `tar.exe` can do" and what follows there).
   It runs as a process of its own that can be stopped, with progress. It is a file operation like the others: it goes through `src/win/files.rs`, has undo and never overwrites. A new archive gets
   its name only when it is complete, and a stopped one leaves nothing behind. Extracting goes into a new folder first, and no entry can get out of it, whatever its name says. Never on
   files that are only online. Passwords are not part of it.
@@ -579,22 +579,31 @@ What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archive
 - **Names again:** in an archive that another program made, `tar.exe` leaves out every file with an emoji, Japanese or Greek in its name or folder. It cannot take out what we need it to take out.
 - **Passwords** are asked for in the console, so without one it gives up. From an archive that was cut off it takes out what is whole and ends with code 1. The mark for files from the internet is not handed on.
 
-**So `archiveint.dll` is used instead,** the library of Windows below `tar.exe` (decided by the hub on 28 December 2026, after the probe in 7486218). It has functions with full names, and what they wrote and read was right for ZIP, 7z and TAR:
-Japanese, Greek, emoji and Italian names, dates before 1980 (ZIP shows them as 1980 in File Explorer, the exact one is there too), and an archive with such a name in a path of more than 260 characters. File Explorer lists all three.
-**Its reading failed the test of names** (c6c5ae0, 28 December 2026; 18 names, compared character by character). Writing keeps every name in ZIP and TAR, as .NET confirmed, if ZIP gets `hdrcharset=UTF-8`; without that it fails. Reading joins letters and accents that
-are apart in the archive, without a word: 10 of 18 names were the same, for ZIP, 7z and TAR, from any program, with every option. `è` as one character and `è` as two, which can lie side by side in a folder, then have the same name. Names in ZIP and TAR files
-without a mark for UTF-8, as many programs on a Mac make them, come as `Ã¨` until UTF-8 is asked for. By the rule set before the test nothing is built on it, and the hub decides what comes in its place.
+**`archiveint.dll`, the library of Windows below `tar.exe`, is not used either** (probe c6c5ae0): writing kept every name, but reading joined letters and accents that are apart in the archive, without a word. 10 of 16 names were the same, in every format and with every option.
 
-Tried as an answer, outside of the program and here on Linux only: the crates `zip` 9.10, `tar` 0.4.47 and `sevenz-rust2` 0.30 with few features. All 16 names were the same in all three, also without the mark. They work on streams and never touch a file themselves.
-The program would grow by about 0.8 MB with all three (ZIP 0.34, TAR 0.06, 7z 0.39). 123 MB, half of it random: ZIP 0.9 to 2.3 s with 4 MB of memory; 7z at its lowest 14.5 s with 10 MB, in the middle 70 s with 95 MB, at its highest 94 s with 675 MB. Reading that 7z took
-about 235 MB of memory, which would have to be looked at. ZIP brings 19 further crates with it, some of them only for building, TAR 2, 7z 3. `comet.exe` has 2.6 MB now.
+**Decided by the person on 28 December 2026: 7-Zip if it is installed, and otherwise the crates `zip` and `tar` built in.** Whether 7z without 7-Zip is worth `sevenz-rust2` (0.4 MB, much memory) is still open; until then 7z is not offered without 7-Zip, and
+on a .7z or .rar "Extract" says that 7-Zip is needed. A third way would be one more arm in `unpack_one` and `Work::pack` of `src/win/archiver.rs`.
+
+7-Zip on real Windows (`scripts/seven-zip.ps1`, version 26.06, c732765), compared with .NET:
+
+- **Writing:** every name exact in ZIP, 7z and TAR. ZIP needs `-mcu=on`. A list of names loses spaces at the ends unless each is in quotes, and version 23.01 refuses emoji in a list in UTF-8, so the list is UTF-16.
+- **Unpacking by itself is not good enough:** it changes names silently, lets twins replace each other, and does not hand on the mark of the internet. So it only lists (`l -slt`) and gives all contents in one stream (`x -so`), always in the order of the list and with
+  the right sizes. We cut that, compare sizes and checksums, and write the files ourselves. Names, links and limits are therefore the same code for both ways (`src/archive/take.rs`, `names.rs`).
+- **Codes:** damaged or cut off 2, but a damaged TAR 0, since that has no checksum. A file that could not be read gives 1 and an archive without it, so only 0 counts, and what is in a new archive is looked up afterwards.
+- **A password** is never waited for with an empty input and `-p`.
+- **Folders** are packed through links, so we walk them ourselves and give it a list.
+- **120 MB, half of it random:** ZIP 1.6 s at its lowest, 9.9 s in the middle. 7z 3.5 s with 26 MB, 19.9 s with 383 MB, highest 35 s with 1.2 GB. So "Fastest" is the first choice, "Smallest" is `-mx7` with 32 MB of dictionary and two threads, and the job it runs in may take 2 GB.
 
 Rules for the archive part:
 
-- **Loaded only from System32,** by its full path. If it is missing or lacks a function, compressing is off and says so.
+- **7-Zip is only looked for** where an administrator's rights are needed to put something: the path in `HKEY_LOCAL_MACHINE\SOFTWARE\7-Zip`, or `Program Files\7-Zip`, and only if that really lies below `Program Files`. Never by PATH, beside our program or in the
+  folder of now. Comet neither downloads nor installs it.
 - **Its own process** writes only into a new hidden folder of its own beside the target, and is told no path of anything that exists already except what it has to read. `files.rs` moves what is complete to its place through `IFileOperation`,
   so never overwriting, undo and Cancel are as for everything else. `tests/safety.rs` allows exactly this one more place.
-- **Nothing stays behind** after stopping, a fault or a crash. How a left-over folder is known for certain to be ours, and removed, is written here when it is built. One that is not certainly ours is never removed.
+- **Nothing stays behind** after stopping, a fault or a crash. The window holds a pipe to the process; when that closes, for whatever reason, the process ends 7-Zip and removes its folder. If the process itself is gone, another one does it.
+  **A left-over folder is ours** only if all of this is true: its name is `.comet-` and 32 hexadecimal digits; it is no link; in it lies `comet-unfinished.txt`, which says exactly that name and the number that the drive gave this very folder; and nobody has that file open,
+  as a process that still works in it does. A copy of such a folder has another number and is left alone. An empty one without the file is removed too. Nothing is searched for: beside the settings lies a note `unfinished-….txt` for each folder being used, and only those are
+  looked at, two seconds after the next start. A drive that is not there then is tried again another time.
 - **Room:** if it is known before the start that there is not enough, it says so. While unpacking the free room is compared again and again, and it stops with a message, also for an archive made to unpack to an absurd size.
 - **Links** are left out and counted in the message. **The internet mark** of an archive goes to its files. Names that Windows cannot have, and two that differ only in capitals, are never replaced silently: another name, or left out and said.
 - **7z begins with its lowest level;** the stronger ones are under "More options", which says that they take longer.

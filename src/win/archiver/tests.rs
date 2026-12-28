@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::atomic::AtomicU32;
 
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_OFFLINE;
+
 use super::*;
 
 /// A folder to play in. It goes at the end, also when a test fails.
@@ -582,6 +584,30 @@ fn a_full_drive_is_said_and_left_clean() {
     }
     let after = free(&small.0).unwrap().0;
     assert!(before.abs_diff(after) < 2 << 20, "{before} {after}");
+}
+
+#[test]
+fn what_is_only_online_is_not_opened() {
+    let room = Room::new();
+    room.put(&[("from/a.txt", b"a"), ("from/away.zip", b"PK")]);
+    let away = room.0.join(r"from\away.zip");
+    let path = HSTRING::from(away.as_os_str());
+    // Windows lets anybody say so of a file.
+    unsafe { SetFileAttributesW(&path, FILE_ATTRIBUTE_OFFLINE) }.unwrap();
+    if !only_online(fs::metadata(&away).unwrap().file_attributes()) {
+        assert!(std::env::var_os("GITHUB_ACTIONS").is_none());
+        return;
+    }
+    for by_seven in ways() {
+        let work = room.work();
+        let from = [path16(&room.0.join("from"))];
+        let said = work.pack(&from, Kind::Zip, Level::Fastest, "x.zip", way(by_seven));
+        let expected = Fault::Online("from/away.zip".into());
+        assert_eq!(said.map(|_| ()), Err(expected));
+        let said = unpacked(&work, &away, by_seven).map(|_| ());
+        assert_eq!(said, Err(Fault::Online("away.zip".into())));
+        work.remove();
+    }
 }
 
 #[test]

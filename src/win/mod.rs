@@ -3226,6 +3226,7 @@ impl App {
                         self.redraw();
                     }
                     VK_ESCAPE if self.cancel_waiting() => {}
+                    VK_ESCAPE if self.archive_cancelled() => {}
                     VK_ESCAPE if self.tabs.now.pane().search.is_some() => {
                         self.end_search(self.tabs.now.active)
                     }

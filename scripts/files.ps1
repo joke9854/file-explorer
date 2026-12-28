@@ -1,6 +1,6 @@
-# Tests everything that changes files: the module that does it, the window, dragging, or the right-click menu. All of it
+# Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, or archives. All of it
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window', 'drag', 'menu')] $part)
+param([ValidateSet('module', 'window', 'drag', 'menu', 'archives')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/comet.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"
@@ -32,6 +32,13 @@ try {
     if ($part -eq 'module') {
         cargo test --locked --bin comet -- --nocapture --test-threads=1 win::files 2>&1 | Tee-Object out/files-tests.txt
         if ($LASTEXITCODE) { $wrong.Add('the tests of the module that changes files') }
+        # Archives have times without saying where, and this machine is in the one place where that never shows.
+        $zone = (Get-TimeZone).Id
+        try {
+            Set-TimeZone 'W. Europe Standard Time'
+            cargo test --locked --bin comet -- --nocapture --test-threads=1 win::archiver 2>&1 | Tee-Object out/archives-tests.txt
+            if ($LASTEXITCODE) { $wrong.Add('the tests of the process for archives') }
+        } finally { Set-TimeZone $zone }
     } else {
         . "$PSScriptRoot/files-$part.ps1"
     }

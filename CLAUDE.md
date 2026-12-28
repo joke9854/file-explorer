@@ -36,6 +36,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - **Only `src/win/files.rs` may create, change, move or delete files of the person**, and only by asking Windows to
   (`IFileOperation`). It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
   code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
+- **`src/win/archiver.rs` writes too, but only in a new hidden folder that it makes itself,** in a process of its own. `files.rs` moves what is finished to its place. `tests/safety.rs` lists every line there that changes files; whoever changes that list has to look whether it
+  still stays in its folder. How a left-over folder is known to be ours is in "Rules for the archive part" in `PLAN.md`.
 - Its rules are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
 - **Only `src/win/in_place.rs` may write to the registry**, only for this person, and so that switching off puts back what was there (`tests/safety.rs` looks). Never try that in the real places outside of GitHub's machines: `FILE_EXPLORER_TEST_REGISTRY` names another key.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
@@ -107,6 +109,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Windows remembers that a thumbnail failed and then answers "could not" without trying. Only `WTS_FORCEEXTRACTION` has it made again.
 - `try-*.ps1` run inside `try.ps1` and share its variables: `$before` there is what the safety check at the end of a part compares with.
 - `SystemParametersInfo` in tests needs 3 as its last number, or nobody is told of the change.
+- 7-Zip gets names in a list in UTF-16 and in quotes: some versions refuse emoji in UTF-8, and spaces at the ends get lost. Only its code 0 is success.
+- Wine cannot move files with `IFileOperation`, so there the last step of every archive fails. Everything before it can be tried in Wine, also with a `7z.exe` in `Program Files\7-Zip` of its prefix.
 - Wine hides real bugs and its speed and memory mean nothing. Trust only the Windows build.
 
 ## Checking your work
@@ -116,8 +120,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 3. Builds cost the person: they once used up all minutes of a month. Collect several changes before pushing, never push only to see
    what happens while a build is running, and test here first what can be tested here. A new push stops the build of the one before,
    and changes of only `.md` files start none.
-4. Whatever changes files is tested by `scripts/files.ps1`, in four jobs of its own that run only when the commit message says `[files]`, or
-   `[files module]`, `[files window]`, `[files drag]` or `[files menu]` for one, or `[files drag menu]` for these two. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
+4. Whatever changes files is tested by `scripts/files.ps1`, in five jobs of its own that run only when the commit message says `[files]`, or
+   `[files module]`, `[files window]`, `[files drag]`, `[files menu]` or `[files archives]` for one, or `[files drag menu]` or `[files module archives]` for these two. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
    new temporary folder they make, and never empty the Recycle Bin.
 5. Every push that changes more than notes is built, tested, photographed and measured on real Windows by
    `scripts/try.ps1`. Extend that script for new features. To read the result:

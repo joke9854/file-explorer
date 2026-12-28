@@ -261,6 +261,7 @@ fn explained(fault: &Fault, name: &str) -> String {
         Fault::Changed(name) => texts::CHANGED.with(name),
         Fault::Name(name) => texts::BAD_NAME.with(name),
         Fault::Twins(name) => texts::TWINS.with(name),
+        Fault::Online(name) => texts::ONLINE.with(name),
         Fault::Denied => texts::DENIED.now().into(),
         Fault::Empty => texts::EMPTY.now().into(),
         Fault::Stopped => texts::CANCELLED.now().into(),
@@ -565,6 +566,15 @@ impl App {
         }
         self.notify(texts::CANCELLED.now());
         self.archives_idle();
+    }
+
+    /// Esc, while the message says how far it is. Returns whether that was so.
+    pub fn archive_cancelled(&mut self) -> bool {
+        let said = self.archives.text.is_some() && self.works.notice().is_none();
+        if said {
+            self.cancel_archive(false);
+        }
+        said
     }
 
     /// The window may have waited for this to close.

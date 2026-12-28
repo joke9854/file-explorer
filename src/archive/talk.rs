@@ -208,6 +208,7 @@ fn put_fault(out: &mut Vec<u8>, fault: &Fault) {
         Fault::Denied => (10, "", 0),
         Fault::Empty => (11, "", 0),
         Fault::Stopped => (12, "", 0),
+        Fault::Online(name) => (14, name.as_str(), 0),
         Fault::Other(why) => (13, why.as_str(), 0),
     };
     put(out, number);
@@ -232,6 +233,7 @@ fn get_fault(from: &mut impl Read) -> io::Result<Fault> {
         11 => Fault::Empty,
         12 => Fault::Stopped,
         13 => Fault::Other(text),
+        14 => Fault::Online(text),
         _ => return Err(bad()),
     })
 }
@@ -379,6 +381,7 @@ mod tests {
                 Fault::Changed(name()),
                 Fault::Name(name()),
                 Fault::Twins(name()),
+                Fault::Online(name()),
                 Fault::Denied,
                 Fault::Empty,
                 Fault::Stopped,

@@ -10,6 +10,10 @@ The code in brackets is the commit it was built from.
 - **Nothing is lost:** entries of other programs come a moment later. The first three are shown directly, all others are under "More programs", and the last entry opens the complete menu of Windows as before.
 - **Settings, page "Right-click menu":** which programs are shown directly, and in which order.
 - **Tabs, the path and the places in the sidebar** have a menu too.
+- **"Compress to"** a ZIP or TAR file, or a 7z file if 7-Zip is installed. "More options" has the name and the strength; the quickest is the one to begin with, because the others take much longer and save little.
+- **"Extract"** on an archive: here, to a folder with its name, or with options to another folder. With 7-Zip installed it does the work, and knows RAR and many others too. Without it, ZIP, TAR and TAR.GZ are done by Comet itself.
+  Nothing is ever replaced, and Ctrl+Z takes back what was made. When it takes longer, a message says how far it is, and Esc cancels it. A cancelled or broken one leaves nothing behind.
+  Links to other places are left out, names that Windows cannot have are changed, and both is said. Files from an archive of the internet keep the mark that warns before they are opened. Archives with a password cannot be opened here.
 - **Settings, page "Windows":** use Comet in place of Windows Explorer. Folders and drives open in it, also with "Show in folder" of other programs, and with Win+E; an entry in the right-click menu of Windows; waiting beside the clock; starting
   with Windows. All of it is off to begin with, applies only to you, and switching it off puts back exactly what was there before. Programs that start Windows Explorer directly still get it.
 - **Ctrl+Shift+C** copies the path of what is selected.

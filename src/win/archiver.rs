@@ -38,7 +38,7 @@ use file_explorer::archive::talk::{self, OUT, Order, Say};
 use file_explorer::archive::{Fault, Form, Kind, Level, Result, Time, base, form};
 use file_explorer::archive::{fits, kept_free, seven as tell};
 use file_explorer::guard;
-use file_explorer::listing::{os_string, wide};
+use file_explorer::listing::{only_online, os_string, wide};
 
 #[cfg(test)]
 mod tests;
@@ -445,6 +445,10 @@ fn unpack_one(
     let name = name(archive);
     let from = long(archive);
     let open = || File::open(&from).map_err(|_| Fault::Unread(name.clone(), 1));
+    let m = fs::metadata(&from).map_err(|_| Fault::Unread(name.clone(), 1))?;
+    if only_online(m.file_attributes()) {
+        return Err(Fault::Online(name));
+    }
     // Whether it can be read at all is said better by Windows than by whoever fails to understand it.
     drop(open()?);
     let mut disk = Disk {
@@ -514,6 +518,9 @@ impl Found {
         stopped()?;
         let gone = |_| Fault::Unread(name.clone(), 1);
         let m = path.symlink_metadata().map_err(gone)?;
+        if only_online(m.file_attributes()) {
+            return Err(Fault::Online(name));
+        }
         if m.file_type().is_symlink() {
             self.links += 1;
             return Ok(false);

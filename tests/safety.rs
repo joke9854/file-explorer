@@ -216,7 +216,7 @@ fn texts_for_the_person_are_in_one_place() {
         "ZoneId=",
     ];
     // The box with figures.
-    const FIGURES: [&str; 2] = ["Version {}", "Last folder on screen"];
+    const FIGURES: [&str; 3] = ["Version {}", "Last folder on screen", "Last archive: {by}"];
     let mut all = Vec::new();
     sources(Path::new("src/win"), &mut all);
     let mut found = Vec::new();

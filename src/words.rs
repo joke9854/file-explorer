@@ -541,6 +541,7 @@ pub mod archives {
         BAD_NAME = "“{}” has a name that cannot be in an archive.", "“{}” ha un nome che non può stare in un archivio.";
         TWINS = "Several of these are called “{}”, in different folders. Please compress them separately.",
             "Più elementi si chiamano “{}”, in cartelle diverse. Comprimili separatamente.";
+        ONLINE = "“{}” is only online and would have to be downloaded first.", "“{}” è solo online e andrebbe prima scaricato.";
         DENIED = "Windows does not allow writing in this folder.", "Windows non permette di scrivere in questa cartella.";
         EMPTY = "There is nothing in it.", "Non contiene niente.";
         ENDED = "The process for it ended.", "Il processo che se ne occupava si è chiuso.";

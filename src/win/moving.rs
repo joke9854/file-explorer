@@ -252,6 +252,12 @@ impl App {
             "Last folder on screen after: {:.0} ms\nRead in advance: {} folders, {} pictures",
             self.moving.opened, self.ahead.used, self.preview.way.used
         );
+        let opened = match self.archives.used {
+            Some((by, took)) => {
+                format!("{opened}\nLast archive: {by}, {:.1} s", took.as_secs_f64())
+            }
+            None => opened,
+        };
         if s.refreshes == 0 {
             return format!("Moving: none yet\n{opened}");
         }

@@ -60,6 +60,8 @@ pub enum Fault {
     Name(String),
     /// Files with the same name from different folders.
     Twins(String),
+    /// Only online. Reading it would download it.
+    Online(String),
     /// The folder does not let us write.
     Denied,
     /// There was nothing to put in or take out.
