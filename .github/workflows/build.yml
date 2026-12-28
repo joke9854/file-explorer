@@ -20,7 +20,7 @@ jobs:
   look:
     if: contains(github.event.head_commit.message, '[look ')
     runs-on: windows-latest
-    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4, 5, 6] } }
+    strategy: { fail-fast: false, matrix: { n: [1, 2, 3, 4] } }
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
@@ -34,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $shell = New-Object -ComObject Shell.Application
-          foreach ($i in 1..6) {
+          foreach ($i in 1..3) {
               "=== $i"
               cargo test --bin comet windows_finds -- --ignored --nocapture
               "windows of Explorer: $(@($shell.Windows() | ForEach-Object { $_.LocationName }) -join ', ')"

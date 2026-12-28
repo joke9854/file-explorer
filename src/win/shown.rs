@@ -430,6 +430,18 @@ mod tests {
         drop(place);
     }
 
+    /// Lets the window live as long.
+    fn wait(time: Duration) {
+        let began = std::time::Instant::now();
+        let mut message = MSG::default();
+        while began.elapsed() < time {
+            while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
+                unsafe { DispatchMessageW(&message) };
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// With the real list of Windows, where a program asks for a file in a window that is there already. Each step
     /// is written down, since nothing here can be seen on a screen.
     #[test]
@@ -471,11 +483,23 @@ mod tests {
                 window: window.0 as usize,
             };
             let shown = Shown::new(folder.clone(), post).unwrap();
-            std::thread::sleep(Duration::from_secs(1));
+            wait(Duration::from_secs(1));
             assert_eq!(there("while it is shown"), window.0 as i32);
             let began = std::time::Instant::now();
-            let whole = Folder::of(&file).unwrap();
-            let asked = SHOpenFolderAndSelectItems(whole.0, None, 0);
+            // Another program would ask, while this window goes on.
+            let (done, asked) = channel();
+            let name = file.clone();
+            std::thread::spawn(move || {
+                let _com = super::super::shell::Com::start();
+                let whole = Folder::of(&name).unwrap();
+                let _ = done.send(SHOpenFolderAndSelectItems(whole.0, None, 0));
+            });
+            let asked = loop {
+                wait(Duration::from_millis(1));
+                if let Ok(asked) = asked.try_recv() {
+                    break asked;
+                }
+            };
             println!("asked for a file: {asked:?} after {:?}", began.elapsed());
             let told = news.recv_timeout(Duration::from_secs(2));
             match told {
