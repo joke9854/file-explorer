@@ -4002,6 +4002,12 @@ impl App {
                 self.stats.startup.unwrap_or(0.0),
                 self.tabs.now.pane().took,
             );
+            if let Some((n, t)) = self.renderer.as_ref().map(|r| r.art.work()) {
+                out += &format!(
+                    "own drawings: {n} in {:.2} ms, of these {:.2} ms for the first, and {:.2} ms to get ready\n",
+                    t[2], t[1], t[0]
+                );
+            }
             if !b.tabs.is_empty() {
                 let t = summary(&mut b.tabs);
                 out += &format!(

@@ -240,8 +240,10 @@ $wall.Save("$PWD/out/wall.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
 $wall.Dispose()
 $env:FILE_EXPLORER_TEST_WALLPAPER = "$PWD/out/wall.jpg"
 "file-explorer settings 1`n$(-join $known)theme frosted-dark`n" | Set-Content out/frosted.txt -NoNewline
+# What the coloured icons of places cost. Versions before 0.8.5 have only those in one colour and skip the line.
+"file-explorer settings 1`n$(-join $known)places one`n" | Set-Content out/one.txt -NoNewline
 $scenes = [ordered]@{
-    '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`""; 'a start with four tabs' = "--settings `"$PWD/out/tabs.txt`""
+    '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`""; 'a normal start, icons in one colour' = "--settings `"$PWD/out/one.txt`""; 'a start with four tabs' = "--settings `"$PWD/out/tabs.txt`""
     '50000 files, now frosted' = "--settings `"$PWD/out/frosted.txt`" `"$folder`""
 }
 $found = @{}
@@ -267,7 +269,7 @@ foreach ($turn in 0..8) {
                     $what = if ($Matches[2] -eq 'drawing a frame') { 'slow to draw' } else { 'refreshes missed' }
                     $found["$scene|$($Matches[1])$what|$name"] += , [double]$Matches[3]
                 }
-                if ($line -match ': the slowest: ') { "$scene, ${name}, $line" }
+                if ($line -match ': the slowest: |^own drawings: ') { "$scene, ${name}, $line" }
                 # Should this be stopped before the end, something is known at least.
                 if ($line -match '^start to first picture: ([\d.]+)') { "$turn $scene, ${name}: $($Matches[1])" }
                 if ($line -match '^(start to first picture|reading the folder|\w+: drawing a frame|\w+: time between frames|\w+: memory): ([\d.]+)') {
@@ -285,4 +287,4 @@ foreach ($scene in $scenes.Keys) {
 }
 foreach ($key in $found.Keys | Sort-Object) { "all of ${key}: $($found[$key] -join ' ')" }
 Remove-Item $folder -Recurse -Force
-Remove-Item out/turn.txt, out/known.txt, out/tabs.txt, out/frosted.txt, out/wall.jpg
+Remove-Item out/turn.txt, out/known.txt, out/tabs.txt, out/one.txt, out/frosted.txt, out/wall.jpg

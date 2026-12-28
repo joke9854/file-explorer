@@ -127,6 +127,8 @@ pub struct Art {
     /// Draws on pictures of its own, so that this can be done while the window is drawn.
     easel: Option<ID2D1DeviceContext>,
     drawn: HashMap<(Drawn, u32, u32), ID2D1Bitmap1>,
+    /// How long it took to get ready for drawing, to make the first one, and all of them, in milliseconds.
+    took: [f64; 3],
     insides: Cache<Key, Within>,
     /// Folders on screen that have to be looked into.
     pub looks: Vec<Inside>,
@@ -142,6 +144,7 @@ impl Default for Art {
         Art {
             easel: None,
             drawn: HashMap::new(),
+            took: [0.0; 3],
             insides: Cache::new(LIMIT),
             looks: Vec::new(),
             raised: Vec::new(),
@@ -193,6 +196,11 @@ impl Art {
             keep
         });
         (self.insides.len() < before, waits)
+    }
+
+    /// For measuring: how many drawings there are, and what they took.
+    pub fn work(&self) -> (usize, [f64; 3]) {
+        (self.drawn.len(), self.took)
     }
 
     /// How many folders are kept, and their bytes.
@@ -336,15 +344,23 @@ impl Renderer {
     /// One of them in so many pixels. Lost graphics are noticed elsewhere, and everything is made again then.
     fn drawn(&mut self, what: Drawn, w: u32, h: u32) -> Option<ID2D1Bitmap1> {
         if !self.art.drawn.contains_key(&(what, w, h)) {
+            let began = Instant::now();
+            let ms = || began.elapsed().as_secs_f64() * 1000.0;
             if self.art.easel.is_none() {
                 let new = unsafe {
                     self.device
                         .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
                 };
                 self.art.easel = new.ok();
+                self.art.took[0] = ms();
             }
             let easel = self.art.easel.clone()?;
+            let ready = ms();
             let new = self.make(&easel, what, w, h).ok()?;
+            if self.art.drawn.is_empty() {
+                self.art.took[1] = ms() - ready;
+            }
+            self.art.took[2] += ms() - ready;
             if self.art.drawn.len() >= MOST_DRAWN {
                 self.art.drawn.clear();
             }
