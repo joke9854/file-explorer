@@ -295,6 +295,15 @@ pub fn open(path: PathBuf, post: Post, generation: u64) {
     });
 }
 
+/// What only Windows Explorer can show. Started like this it opens a window itself and never asks which program is
+/// for folders, so it cannot come back to us.
+pub fn leave_to_explorer(name: &str) {
+    if let Some(windows) = std::env::var_os("SystemRoot") {
+        let explorer = PathBuf::from(windows).join("explorer.exe");
+        let _ = std::process::Command::new(explorer).arg(name).spawn();
+    }
+}
+
 fn shortcut_folder(path: &Path) -> Option<PathBuf> {
     shortcut_target(path).filter(|target| target.is_dir())
 }

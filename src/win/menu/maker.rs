@@ -35,6 +35,7 @@ use super::super::dropping::{ids_of, items_of};
 use super::super::system::terminated;
 use super::super::{helper, icons, store};
 use super::store_apps::{self, Added};
+use file_explorer::in_place;
 use file_explorer::listing::os_string;
 use file_explorer::menu::Own;
 use file_explorer::messages::{MenuAsk, MenuTell, Message, Pick, Pixels};
@@ -731,7 +732,11 @@ impl Menu {
             };
             if line.inner.is_none() {
                 // "Open" is ours for files too: it is what Enter does.
-                if Own::of(&verb, true).is_some() || number == PASTE || programs::copies_path(&verb)
+                // Our own entry for Windows Explorer would only open another window.
+                if Own::of(&verb, true).is_some()
+                    || verb == in_place::VERB
+                    || number == PASTE
+                    || programs::copies_path(&verb)
                 {
                     continue;
                 }

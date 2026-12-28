@@ -105,7 +105,7 @@ Start-Sleep 1
 $text = [Text.StringBuilder]::new(100)
 [Native.Mouse]::GetWindowTextW((Settings), $text, 100) | Out-Null
 Check ("$text" -eq 'Impostazioni - Comet') "the settings are in Italian: $text"
-foreach ($n in 1..6) { Shot "italian-settings-$n"; Send '{DOWN}' }
+foreach ($n in 1..7) { Shot "italian-settings-$n"; Send '{DOWN}' }
 Send '{ESC}'
 Start-Sleep 1
 Send '%{HOME}'
@@ -124,7 +124,7 @@ if ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 120) {
     Send '^g'
     Send '^,'
     Start-Sleep 1
-    foreach ($n in 1..3) { Shot "italian-125-settings-$n"; Send '{DOWN}' }
+    foreach ($n in 1..5) { Shot "italian-125-settings-$n"; Send '{DOWN}' }
     Send '{ESC}'
     Start-Sleep 1
     Send '^p'

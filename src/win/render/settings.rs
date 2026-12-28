@@ -14,6 +14,7 @@ fn page_glyph(page: Page) -> u16 {
         Page::Files => glyph::FILE,
         Page::Order => glyph::SORT,
         Page::Start => glyph::HOME,
+        Page::Windows => glyph::WINDOW,
         Page::Menu => glyph::MENU,
         Page::Mouse => glyph::MOUSE,
     }
@@ -152,6 +153,9 @@ impl Renderer {
             self.text(line, &self.fonts.bar, w.seen(*r), t.text);
         }
         for (i, (row, p)) in w.rows.iter().zip(&w.placed).enumerate() {
+            if !row.head.is_empty() {
+                self.text(&row.head, &self.fonts.strong[1], w.seen(p.head), t.text);
+            }
             let all = w.seen(p.all);
             self.fill(
                 Rect {

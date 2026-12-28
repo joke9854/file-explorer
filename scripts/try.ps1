@@ -368,7 +368,7 @@ Check (@($now -match '^own list .*second').Count -eq 1) 'and the view that one o
 
 # The settings are a window of their own, used here with the keys alone: the arrows choose a page, Tab goes from row to row.
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
-$pages = 'Look', 'Files', 'Order', 'Start', 'Menu', 'Mouse'
+$pages = 'Look', 'Files', 'Order', 'Start', 'Windows', 'Menu', 'Mouse'
 function Set-Row($page, $row, $keys, $picture) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Send '^,'
@@ -376,7 +376,7 @@ function Set-Row($page, $row, $keys, $picture) {
     while (((Settings) -eq 0 -or [Native.Mouse]::GetForegroundWindow() -ne (Settings)) -and $clock.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 20 }
     Check ((Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings)) "the settings open within $($clock.ElapsedMilliseconds) ms, page $page"
     Send '{HOME}'
-    foreach ($i in 1..5) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
+    foreach ($i in 1..6) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
     foreach ($i in 1..$row) { Send '{TAB}' }
     foreach ($key in $keys) { Send $key }
     if ($picture) { Shot $picture }
@@ -1181,6 +1181,7 @@ Stop-App 'after resting'
 . ./scripts/try-videos.ps1
 . ./scripts/try-stay.ps1
 . ./scripts/try-more.ps1
+. ./scripts/try-in-place.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
@@ -1763,6 +1764,7 @@ foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
+if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
 if ($usual -ne ((Test-Path "$env:LOCALAPPDATA/Comet") -or (Test-Path "$env:LOCALAPPDATA/file-explorer"))) { throw 'The usual settings file was touched' }

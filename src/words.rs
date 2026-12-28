@@ -538,6 +538,37 @@ pub mod settings {
         FILES = "Files", "File";
         ORDER = "Order and view", "Ordine e vista";
         START = "Start and Home", "Avvio e Home";
+        WINDOWS = "Windows", "Windows";
+        WINDOWS_INTRO = "Use this program where Windows would open its own Explorer. Windows Explorer stays on the PC, and switching something off here brings it back.",
+            "Usa questo programma dove Windows aprirebbe il proprio Esplora file. Esplora file resta sul PC, e disattivando qualcosa qui torna come prima.";
+        MAIN = "Use as the main file explorer", "Usa come gestore di file principale";
+        MAIN_WHY = "Switches everything on this page on or off.", "Attiva o disattiva tutto in questa pagina.";
+        STARTED_FROM = "Windows starts the program from {}. If you move it, open it once from the new place.",
+            "Windows avvia il programma da {}. Se lo sposti, aprilo una volta dalla nuova posizione.";
+        OTHER_COPY = "Windows starts another copy of this program", "Windows avvia un’altra copia di questo programma";
+        USE_THIS = "Use this one", "Usa questa";
+        OPENING = "Opening folders", "Apertura delle cartelle";
+        ENTRY = "Entry in the right-click menu", "Voce nel menu del tasto destro";
+        ENTRY_WHY = "On folders and drives, in Windows Explorer and on the desktop. In Windows 11 it is under “Show more options”.",
+            "Su cartelle e unità, in Esplora file e sul desktop. In Windows 11 si trova in “Mostra altre opzioni”.";
+        ENTRY_TITLE = "Open in Comet", "Apri in Comet";
+        FOLDERS_HERE = "Open folders with this program", "Apri le cartelle con questo programma";
+        FOLDERS_HERE_WHY = "When you double-click a folder on the desktop, or another program opens one. Some programs start Windows Explorer directly, and that stays so.",
+            "Quando fai doppio clic su una cartella del desktop o un altro programma ne apre una. Alcuni programmi avviano direttamente Esplora file, e per loro non cambia.";
+        WIN_E = "Win+E opens this program", "Win+E apre questo programma";
+        WIN_E_WHY = "So does starting Windows Explorer without a folder.", "Lo stesso vale quando si avvia Esplora file senza una cartella.";
+        WIN_E_TRY = "Now press Win+E once. If Windows Explorer still opens, this version of Windows does not allow it.",
+            "Ora premi una volta Win+E. Se si apre ancora Esplora file, questa versione di Windows non lo permette.";
+        BACKGROUND = "In the background", "In background";
+        KEEP = "Keep running when the window is closed", "Resta in esecuzione quando la finestra è chiusa";
+        KEEP_WHY = "It waits beside the clock, where a click opens a window, and uses a little memory.", "Aspetta accanto all’orologio, dove un clic apre una finestra, e usa un po’ di memoria.";
+        AT_LOGIN = "Start with Windows", "Avvia con Windows";
+        AT_LOGIN_OFF = "Switched off in the settings of Windows. You can turn it on there: Apps, Startup.", "Disattivato nelle impostazioni di Windows. Puoi attivarlo lì: App, Avvio.";
+        NOT_TAKEN = "Windows did not accept this.", "Windows non l’ha accettato.";
+        MAY_NAME = "The program is in this folder:\n\n{}\n\nFrom now on Windows starts it from there. If you move or delete it, folders may not open until you start it once from its new place. You can switch this off here at any time.\n\nGo on?",
+            "Il programma è in questa cartella:\n\n{}\n\nDa ora Windows lo avvia da lì. Se lo sposti o lo elimini, le cartelle potrebbero non aprirsi finché non lo avvii una volta dalla nuova posizione. Puoi disattivarlo qui in qualsiasi momento.\n\nContinuare?";
+        WAITING_OPEN = "Open a window", "Apri una finestra";
+        WAITING_QUIT = "Quit", "Esci";
         MENU = "Right-click menu", "Menu del tasto destro";
         MENU_INTRO = "Programs that are switched on appear directly in the menu, in this order. The others are under “More programs”. A program is listed here once it has been in the menu.",
             "I programmi attivati compaiono direttamente nel menu, in quest’ordine. Gli altri sono in “Altri programmi”. Un programma appare qui dopo essere stato una volta nel menu.";

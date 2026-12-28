@@ -33,6 +33,17 @@ pub fn number(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<u32> {
     setting_in(root, key, name, RRF_RT_REG_DWORD).map(u32::from_le_bytes)
 }
 
+/// The number of this version of Windows, such as 26100, or 0 if it does not say.
+pub fn windows_build() -> u32 {
+    let key = w!("Software\\Microsoft\\Windows NT\\CurrentVersion");
+    // Five digits and the end.
+    let text: Option<[u8; 12]> =
+        setting_in(HKEY_LOCAL_MACHINE, key, w!("CurrentBuild"), RRF_RT_REG_SZ);
+    let digits = text.unwrap_or_default().into_iter().step_by(2);
+    let digits = digits.filter(u8::is_ascii_digit);
+    digits.fold(0, |n, d| n * 10 + u32::from(d - b'0'))
+}
+
 fn setting_in<const N: usize>(
     root: HKEY,
     key: PCWSTR,

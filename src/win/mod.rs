@@ -16,6 +16,7 @@ mod folder;
 mod grouping;
 mod helper;
 mod icons;
+mod in_place;
 mod insides;
 mod look;
 mod measures;
@@ -32,11 +33,13 @@ mod render;
 mod search;
 mod settings;
 mod shell;
+mod shown;
 mod side;
 mod store;
 mod system;
 mod thumbs;
 mod title;
+mod waiting;
 mod wallpaper;
 mod works;
 
@@ -68,6 +71,9 @@ use file_explorer::frame::{self, Area, Frame, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::guard;
 use file_explorer::history::Visit;
+use file_explorer::in_place::{
+    FOR_FOLDER, FOR_WIN_E, State, Switches, TO_WAIT, folder_named, is_path,
+};
 use file_explorer::listing::{self, Column, Listing, Location, Order};
 use file_explorer::messages::{MenuTell, Tell};
 use file_explorer::motion::{Clock, Pace};
@@ -195,6 +201,10 @@ enum News {
     Recent(Vec<Vec<u16>>),
     /// Whether Windows keeps a list of them.
     RecentKept(recent::Kept),
+    /// How the program is used in place of Windows Explorer, and what was asked for if something was.
+    InPlace(State, Option<Switches>),
+    /// Another program wants this file to be seen in its folder, alone or together with others.
+    Show(PathBuf, bool),
     /// Which wallpaper Windows shows.
     Wallpaper(wallpaper::Which),
     /// A task that changes files is finished.
@@ -320,6 +330,11 @@ struct App {
     save_soon: bool,
     /// What to write when the window is gone.
     last_words: Option<Session>,
+    in_place: in_place::InPlace,
+    /// The settings file, if it is not the usual one.
+    other_settings: Option<PathBuf>,
+    /// For other programs that show a file in its folder.
+    shown: Option<shown::Shown>,
     focused: bool,
     show_hidden: bool,
     choices: Choices,
@@ -485,10 +500,21 @@ enum FindStep {
     Left,
 }
 
+/// Who started this window.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Reason {
+    #[default]
+    Person,
+    /// Windows, to open a folder.
+    Folder,
+    WinE,
+}
+
 /// What the command line asks for.
 #[derive(Default)]
 struct Options {
     bench: Option<PathBuf>,
+    reason: Reason,
     /// Another file for the settings than the usual one.
     settings: Option<PathBuf>,
     list: bool,
@@ -542,6 +568,11 @@ pub fn run() {
     {
         return photos::run();
     }
+    if std::env::args_os().nth(1).is_some_and(|a| a == TO_WAIT) {
+        let mut rest = std::env::args_os().skip(2);
+        let named = rest.next().is_some_and(|a| a == "--settings");
+        return waiting::run(rest.next().filter(|_| named).map(PathBuf::from));
+    }
     let mut start = None;
     let mut options = Options::default();
     let mut args = std::env::args_os().skip(1);
@@ -550,6 +581,16 @@ pub fn run() {
             options.bench = args.next().map(PathBuf::from);
         } else if a == "--settings" {
             options.settings = args.next().map(PathBuf::from);
+        } else if a == FOR_WIN_E {
+            options.reason = Reason::WinE;
+        } else if a == FOR_FOLDER {
+            options.reason = Reason::Folder;
+            let named = args.next().unwrap_or_default();
+            let text = named.to_str().map(folder_named);
+            if let Some(other) = text.as_ref().filter(|t| !is_path(t)) {
+                return shell::leave_to_explorer(other);
+            }
+            start = Some(text.map_or(PathBuf::from(named), PathBuf::from));
         } else if a == "--list" {
             options.list = true;
         } else if a == "--no-icons" {
@@ -579,6 +620,11 @@ pub fn run() {
 fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     // Measuring always starts the same way and leaves nothing behind.
     let measuring = options.bench.is_some();
+    let other_settings = options.settings.clone().filter(|_| !measuring);
+    let for_folder = match (&start, options.reason) {
+        (Some(Location::Folder(folder)), Reason::Folder) => Some(folder.clone()),
+        _ => None,
+    };
     let (path, before) = match options.settings {
         Some(path) => (Some(path), None),
         None if measuring => (None, None),
@@ -589,7 +635,15 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     }
     store::crash_for_a_test("window");
     let (store, session) = path.map(|path| Store::open(path, before)).unzip();
-    let session = session.unwrap_or_default();
+    let mut session = session.unwrap_or_default();
+    let mut store: Option<Store> = store;
+    if for_folder.is_some() {
+        // Only this folder: what is open elsewhere, or was, is not repeated for every double click.
+        session.tabs.clear();
+        if let Some(store) = &mut store {
+            store.keep_tabs = true;
+        }
+    }
     unsafe {
         follow_scaling();
         let instance = GetModuleHandleW(None)?.into();
@@ -670,6 +724,9 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             moving: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
+            in_place: Default::default(),
+            other_settings: other_settings.clone(),
+            shown: None,
             side: side::Side::new(session.side_width),
             sidebar: Sidebar {
                 order: session.side_order.clone(),
@@ -792,6 +849,12 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
 
         // The window is there already and does not wait for this.
         dropping::register(hwnd);
+        if !measuring {
+            in_place::at_start(options.reason == Reason::WinE, other_settings);
+            if let Some(folder) = for_folder {
+                with_app(|app| app.shown = shown::Shown::new(folder, app.post.clone()));
+            }
+        }
 
         let mut message = MSG::default();
         loop {
@@ -852,12 +915,17 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 dropping::revoke(hwnd);
                 // Let go of the graphics now: at process exit the drivers are already unloading.
                 let app = APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.take()));
+                let mut app = app;
+                let shown = app.as_mut().and_then(|a| a.shown.take());
                 if let Some(mut app) = app
                     && let (Some(store), Some(session)) = (&mut app.store, &app.last_words)
                 {
                     store.save_now(session);
                 }
                 PostQuitMessage(0);
+                if let Some(shown) = shown {
+                    shown.end();
+                }
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
@@ -1496,6 +1564,27 @@ impl App {
         self.part_widths.clear();
         let title = words::titled(&self.tabs.now.pane().label());
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
+        if let Some(shown) = &mut self.shown {
+            shown.now(match self.tabs.now.pane().here() {
+                Location::Folder(folder) => Some(folder),
+                _ => None,
+            });
+        }
+    }
+
+    /// Another program wants this file to be seen.
+    fn show_file(&mut self, file: PathBuf, alone: bool) {
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
+            return;
+        };
+        // Of several, the first one shows where they are.
+        if alone {
+            self.go(Visit {
+                selected: Some(listing::wide(name)),
+                ..Visit::new(Location::Folder(folder.into()))
+            });
+            let _ = unsafe { SetForegroundWindow(self.hwnd) };
+        }
     }
 
     /// Shows a second pane, or only the active one. A new pane starts in the same folder.
@@ -1715,6 +1804,8 @@ impl App {
             News::Ahead(read) => self.read_ahead(read),
             News::Recent(paths) => self.recent_are(paths),
             News::RecentKept(kept) => self.recent_kept(kept),
+            News::InPlace(state, wanted) => self.in_place_is(state, wanted),
+            News::Show(file, alone) => self.show_file(file, alone),
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
                 if !self.wallpaper_told(id, &tell)

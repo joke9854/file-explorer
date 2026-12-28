@@ -105,6 +105,40 @@ fn only_one_place_changes_files() {
     );
 }
 
+/// Whatever can change the registry of Windows.
+const REGISTRY: [&str; 10] = [
+    "RegSet",
+    "RegCreate",
+    "RegDelete",
+    "RegRename",
+    "RegRestore",
+    "RegReplace",
+    "RegLoad",
+    "RegCopy",
+    "SHSetValue",
+    "SHDelete",
+];
+
+/// Being used in place of Windows Explorer can be switched off exactly only if one place writes what that takes.
+#[test]
+fn only_one_place_changes_the_registry() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&src, &mut all);
+    let mut found = 0;
+    for path in all {
+        let there = path.ends_with("win/in_place.rs");
+        for line in code(&path) {
+            let changes = REGISTRY.iter().any(|c| line.contains(c));
+            assert!(!changes || there, "{}: {line}", path.display());
+            found += usize::from(changes);
+            // Only for this person, never for the whole PC.
+            assert!(!there || !line.contains("LOCAL_MACHINE"), "{line}");
+        }
+    }
+    assert!(found > 0, "this test no longer finds anything");
+}
+
 /// What looks like a sentence or a label belongs in `src/words.rs`, where it is in every language.
 #[test]
 fn texts_for_the_person_are_in_one_place() {
@@ -114,7 +148,7 @@ fn texts_for_the_person_are_in_one_place() {
         "Performed DropEffect",
         "Logical Performed",
         "Preferred DropEffect",
-        "Software\\",
+        "Software",
         "Thumbnails that failed",
         "Gliding: ",
         "Moving: ",
@@ -141,6 +175,12 @@ fn texts_for_the_person_are_in_one_place() {
         "System.Photo",
         "AccentPalette",
         "AppsUseLightTheme",
+        "TaskbarCreated",
+        "CometWaiting",
+        "Local\\",
+        "CurrentBuild",
+        "Directory",
+        "Drive",
     ];
     // The box with figures.
     const FIGURES: [&str; 2] = ["Version {}", "Last folder on screen"];

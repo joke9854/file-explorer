@@ -37,6 +37,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   (`IFileOperation`). It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
   code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
 - Its rules are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
+- **Only `src/win/in_place.rs` may write to the registry**, only for this person, and so that switching off puts back what was there (`tests/safety.rs` looks). Never try that in the real places outside of GitHub's machines: `FILE_EXPLORER_TEST_REGISTRY` names another key.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
 - Browsing must never open the contents of a file that is only online (OneDrive and similar), because

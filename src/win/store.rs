@@ -21,6 +21,8 @@ pub struct Store {
     text: String,
     count: u64,
     written: Arc<Mutex<Written>>,
+    /// The tabs in the file stay: this window was opened for one folder, and its tabs are not those of the next start.
+    pub keep_tabs: bool,
 }
 
 /// About what went to disk last.
@@ -61,6 +63,7 @@ impl Store {
             text: text.unwrap_or_default(),
             count: 0,
             written: Arc::new(Mutex::new(written)),
+            keep_tabs: false,
         };
         (store, session)
     }
@@ -84,6 +87,7 @@ impl Store {
         self.count += 1;
         self.text = text;
         let (path, count, written) = (self.path.clone(), self.count, self.written.clone());
+        let keep_tabs = self.keep_tabs;
         move || {
             let mut written = written.lock().unwrap();
             if count <= written.count {
@@ -93,6 +97,10 @@ impl Store {
             // Another window may have changed the favourites, and those are more than habits.
             let before = std::mem::replace(&mut written.favourites, session.favourites.clone());
             let there = read(&path).as_deref().and_then(Session::understand);
+            if keep_tabs {
+                let tabs = there.as_ref().map(|t| (t.tabs.clone(), t.shown));
+                (session.tabs, session.shown) = tabs.unwrap_or_default();
+            }
             if let Some(there) = there {
                 let now = &session.favourites;
                 session.favourites = favourites::merge(&before, now, &there.favourites);
@@ -157,7 +165,7 @@ pub fn report(path: &Path, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
-fn read(path: &Path) -> Option<String> {
+pub fn read(path: &Path) -> Option<String> {
     let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST);
     small.then(|| std::fs::read_to_string(path).ok()).flatten()
 }

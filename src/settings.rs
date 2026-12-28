@@ -3,6 +3,7 @@
 
 use crate::frame::rect;
 use crate::grid::{Rect, bar_text, grown, line_height};
+use crate::in_place::Switch;
 
 pub const SIZE: (f32, f32) = (740.0, 520.0);
 pub const TITLE: f32 = 36.0;
@@ -17,6 +18,9 @@ const NAV_AFTER: f32 = 14.0;
 const PAGE_PAD: (f32, f32) = (24.0, 18.0);
 const PAGE_END: f32 = 28.0;
 const HEADING: f32 = 34.0;
+/// Above a heading between rows, and below it.
+const HEAD_ABOVE: f32 = 18.0;
+const HEAD_BELOW: f32 = 6.0;
 const ROW_PAD: f32 = 11.0;
 const LEAST_ROW: f32 = 54.0;
 /// Between the words of a row and its control: beside each other, and below each other.
@@ -56,15 +60,17 @@ pub enum Page {
     Files,
     Order,
     Start,
+    Windows,
     Menu,
     Mouse,
 }
 
-pub const PAGES: [Page; 6] = [
+pub const PAGES: [Page; 7] = [
     Page::Look,
     Page::Files,
     Page::Order,
     Page::Start,
+    Page::Windows,
     Page::Menu,
     Page::Mouse,
 ];
@@ -95,6 +101,9 @@ pub enum What {
     /// How many programs are shown directly in the right-click menu, and one of them by its place in the list.
     Directly,
     Program(usize),
+    /// Being used in place of Windows Explorer, and that by this copy of the program and not by another.
+    InPlace(Switch),
+    ThisCopy,
     Wheel,
     Preview,
 }
@@ -154,6 +163,8 @@ pub enum Control {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub what: What,
+    /// The heading above it, if something new starts here.
+    pub head: String,
     pub title: String,
     /// An explanation. Empty if there is none.
     pub text: String,
@@ -164,6 +175,7 @@ pub struct Row {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Placed {
     pub all: Rect,
+    pub head: Rect,
     /// The name, on more than one line if need be.
     pub title: Vec<(String, Rect)>,
     pub text: Vec<(String, Rect)>,
@@ -373,6 +385,11 @@ impl Window {
         }
         self.placed.clear();
         for row in &self.rows {
+            let mut head = Rect::default();
+            if !row.head.is_empty() {
+                head = rect(x, y + HEAD_ABOVE, w, big);
+                y += HEAD_ABOVE + big + HEAD_BELOW;
+            }
             let (cw, mut ch, parts) = row.control.size(m);
             let (mut shown, mut said) = (Vec::new(), Vec::new());
             if let Control::Cards { words, show, .. } = &row.control {
@@ -440,6 +457,7 @@ impl Window {
             };
             self.placed.push(Placed {
                 all: rect(x, y, w, h),
+                head,
                 title: (title.into_iter().enumerate())
                     .map(|(i, l)| {
                         (
@@ -687,7 +705,13 @@ impl Window {
         if let Focus::Row(i) = self.focus {
             let (r, room) = (self.placed[i].all, self.view().h);
             // The first one brings the heading along.
-            let top = if i == 0 { 0.0 } else { r.y };
+            // So does any that has one of its own.
+            let head = self.placed[i].head;
+            let top = match i {
+                0 => 0.0,
+                _ if head.h > 0.0 => head.y - HEAD_ABOVE,
+                _ => r.y,
+            };
             self.scroll =
                 (self.scroll.max(r.y + r.h + 8.0 - room).min(top)).clamp(0.0, self.most());
         } else {
@@ -757,6 +781,7 @@ mod tests {
     fn row(what: What, control: Control) -> Row {
         Row {
             what,
+            head: String::new(),
             title: "What happens when the program starts".into(),
             text: "“Same as Windows” changes between dark and light together with Windows.".into(),
             control,

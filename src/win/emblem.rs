@@ -11,7 +11,7 @@ use windows::core::PCWSTR;
 
 use super::icons::{self, Picture};
 
-fn load(pixels: i32) -> Option<HICON> {
+pub fn load(pixels: i32) -> Option<HICON> {
     let handle = unsafe {
         let program = GetModuleHandleW(None).ok()?.into();
         let one = PCWSTR(std::ptr::without_provenance(1));

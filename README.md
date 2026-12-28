@@ -5,7 +5,8 @@ and [what changed in each version](CHANGELOG.md).
 
 **It can change files since version 0.7.0,** and only when you tell it to: copy, move, rename, delete and make a new folder. Delete goes to the
 Recycle Bin; deleting permanently always asks. Nothing is replaced without asking. All of it is done by Windows itself, and asked for in one
-place in the code only, `src/win/files.rs`. Besides that, the app writes only its own settings file. Try it in a folder of copies first.
+place in the code only, `src/win/files.rs`. Besides that, the app writes only its own settings file, and the entries in the registry
+that the page Windows of the settings asks for. Try it in a folder of copies first.
 
 ## Try it
 
@@ -69,6 +70,8 @@ A search looks for parts of names, in any order, and does not care about capital
 one character, and "quotes" keep words together. Hidden files are only searched while they are shown.
 Folders on the drives of this PC show their newest pictures; how, or whether at all, is chosen in the settings. Resting the mouse on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
+The page Windows of the settings lets Windows open folders with this program, all off to begin with. Switch it off there before you delete the program. While it waits beside the clock, its file is in use: quit it there before you replace it.
+
 The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own order or view.
 The window, view, sorting, size of the pictures, sidebar, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\Comet\settings.txt`; delete that file to start afresh.
 

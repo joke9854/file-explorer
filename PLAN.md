@@ -622,6 +622,28 @@ How our own menu is built (0.8.6, first of three parts):
 - **Not tested:** whether the window for sharing appears (it did not within 3 seconds on GitHub, where it may not exist), and entries of programs that GitHub's machines do not have.
 - **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
+What Windows does with another program for folders (`scripts/in-place.ps1`, 28 December 2026, build 26100 on GitHub; `[look windows]` runs it):
+
+- **An entry of our own that is the usual one for folders and drives** (`Directory` and `Drive`, below `HKEY_CURRENT_USER`) is followed by a double click, `start`, other programs that open a folder, and network folders. The entry "open" of
+  Windows stays as it is and leads to Windows Explorer, so handing something over cannot come back to us. Control Panel, This PC, the Recycle Bin, ZIP files and the page of a server do not use these entries at all, as long as `Folder` is left alone.
+- **Programs that start `explorer.exe` with a folder or with `/select`** always get Windows Explorer. That cannot be changed, and the settings say so.
+- **"Show in folder"** (`SHOpenFolderAndSelectItems`) opens the folder with us and then waits up to 20 seconds for a window that says it shows that folder. It has to be announced and entered in the list of `IShellWindows` as a window of the kind
+  `SWC_BROWSER`; then Windows asks it for its document, that for its view, and the view for `SelectItem`.
+- **Win+E** follows the entry on this build, and so does `explorer.exe` without a folder. No keyboard hook is needed there. Whether that holds on the test PC, only that PC can show.
+
+How the page Windows is built (0.8.6, third part, built before the second):
+
+- **What is written, and how it is put back,** is in `src/in_place.rs` with tests on a made-up registry: before a value is changed, what was there is written down below `HKEY_CURRENT_USER\Software\Comet`, with the keys that had to be made. Switching off puts back
+  only values that are still ours; what another program set since then stays. Interrupted after any single step, folders still open and everything can be put back. When all is off, nothing is left, that key included.
+- **Only `src/win/in_place.rs` writes to the registry** (`tests/safety.rs` looks), and only below `HKEY_CURRENT_USER`.
+- **A switch shows what Windows says, not what we wrote.** For folders Windows is asked which program it would open; if it is not ours, the entry is taken out again and the row says that Windows did not accept it. For Win+E Windows cannot be asked: until it has
+  opened the program once on this version of Windows, the row says to try it. If "Start with Windows" was switched off in Windows itself, the row says where.
+- **Before Windows is told where the program is,** a question names the folder. Each start corrects the place if the program was moved. If another copy is named that is still there, the page says which, with a button to use this one.
+- **A window that Windows opens for a folder** has only that tab and leaves the tabs for the next start alone.
+- **Unlike the plan, there is not one program for all windows.** What waits beside the clock is a small process of its own (`src/win/waiting.rs`) that opens windows as before. So a waiting program keeps nothing of a window in memory, and a crash
+  of one window does not take others along. The price is that it does not make windows open faster.
+- **Tests** use a key of their own (`FILE_EXPLORER_TEST_REGISTRY`). What Windows does with the entries is only tried on GitHub's machines, in the real places, with the registry compared before and after (`scripts/try-in-place.ps1`).
+
 How 0.8.5 is built:
 
 - **Folders:** `src/folders.rs` has the shapes of the prototype as numbers, `win/render/art.rs` draws them and keeps the finished pictures (at most 16 MB for what is inside). `win/insides.rs` finds what is inside: one worker, one

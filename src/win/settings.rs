@@ -18,7 +18,7 @@ use windows::core::{Error, HSTRING, Result, w};
 
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
-use super::{App, SETTINGS, emblem, held, look, point, title, with_app};
+use super::{App, SETTINGS, emblem, held, in_place, look, point, title, with_app};
 use file_explorer::choices::{ACCENTS, Accent, GROUPS, Icons, LINES, Speaks, TEXTS, Theme, Wheel};
 use file_explorer::folders::Looks;
 use file_explorer::grid::ICONS;
@@ -38,7 +38,7 @@ use file_explorer::words::{self, Language, Text, common};
 const WHEEL: f32 = 60.0;
 
 pub struct Settings {
-    hwnd: HWND,
+    pub hwnd: HWND,
     renderer: Renderer,
     places: Places,
     hover: Option<Hit>,
@@ -162,6 +162,10 @@ extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 with_app(App::paint_settings);
                 return LRESULT(0);
             }
+            in_place::ASK => {
+                in_place::answer(hwnd);
+                return LRESULT(0);
+            }
             WM_PAINT => {
                 with_app(App::paint_settings);
                 let _ = ValidateRect(Some(hwnd), None);
@@ -222,6 +226,7 @@ impl App {
             tracking: false,
         });
         self.ask_recent_kept();
+        self.ask_in_place();
         self.paint_settings();
         Ok(())
     }
@@ -318,6 +323,7 @@ impl App {
                 if s.focused {
                     // Maybe back from the settings of Windows.
                     self.ask_recent_kept();
+                    self.ask_in_place();
                 }
                 return None;
             }
@@ -428,6 +434,7 @@ impl App {
         };
         let row = |what, title: Text, text: Option<Text>, control| Row {
             what,
+            head: String::new(),
             title: title.now().into(),
             text: text.map_or(String::new(), |t| t.now().into()),
             control,
@@ -592,6 +599,7 @@ impl App {
                     Control::Switch(c.recent),
                 ),
             ],
+            Page::Windows => self.in_place_rows(),
             Page::Menu => {
                 let direct = c.programs.iter().filter(|p| p.direct).count();
                 let most = c.programs.len().min(MOST_DIRECT);
@@ -608,6 +616,7 @@ impl App {
                 let last = c.programs.len().saturating_sub(1);
                 rows.extend(c.programs.iter().enumerate().map(|(i, p)| Row {
                     what: What::Program(i),
+                    head: String::new(),
                     title: p.title.clone(),
                     text: String::new(),
                     control: Control::Ordered {
@@ -683,6 +692,8 @@ impl App {
                     s.places.moved(i, to);
                 }
             }
+            What::InPlace(switch) => return self.switch_in_place(switch),
+            What::ThisCopy => return self.use_this_copy(),
             What::Wheel => self.choose(|c| c.wheel = WHEELS[n].0),
             What::Preview => self.toggle_preview(),
         }
@@ -711,13 +722,14 @@ fn place<T: PartialEq>(all: &[T], one: T) -> usize {
 fn intro(page: Page) -> &'static str {
     match page {
         Page::Order => ORDER_INTRO.now(),
+        Page::Windows => WINDOWS_INTRO.now(),
         Page::Menu => MENU_INTRO.now(),
         _ => "",
     }
 }
 
 /// Of the pages, in their order.
-const NAMES: [Text; 6] = [LOOK, FILES, ORDER, START, MENU, MOUSE];
+const NAMES: [Text; 7] = [LOOK, FILES, ORDER, START, WINDOWS, MENU, MOUSE];
 /// So many programs shown directly can be chosen as a number.
 const MOST_DIRECT: usize = 6;
 const LANGUAGES: [(Speaks, Text); 3] = [

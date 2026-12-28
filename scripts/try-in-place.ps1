@@ -1,0 +1,222 @@
+# Part of `try.ps1`: being used in place of Windows Explorer. First below a key made for this. What Windows does with the entries can
+# only be seen in the real places, so that part runs only on the machines of GitHub, which are thrown away afterwards.
+$wrong = [Collections.Generic.List[string]]::new()
+$settingsBefore = Get-Content $settings -Raw
+$key = 'Software\CometTry'
+$full = (Get-Item $exe).FullName
+function Registry($where) { @($where | ForEach-Object { reg query "HKCU\$_" /s 2>$null } | Where-Object { $_ }) }
+function Waiting { [Native.Mouse]::FindWindowW('CometWaiting', [NullString]::Value) }
+function Until($what, [scriptblock]$is, $seconds = 8) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (& $is) -and $clock.Elapsed.TotalSeconds -lt $seconds) { Start-Sleep -Milliseconds 50 }
+    Check (& $is) "$what ($($clock.ElapsedMilliseconds) ms)"
+}
+# Opens the page and goes to a row. The settings stay open.
+function Open-Page($row) {
+    [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+    Send '^,'
+    Until 'the settings are open' { (Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings) }
+    Send '{HOME}'
+    foreach ($i in 1..4) { Send '{DOWN}' }
+    foreach ($i in 1..$row) { Send '{TAB}' }
+}
+function Close-Page { Send '{ESC}'; Until 'the settings are closed' { (Settings) -eq 0 } }
+function Command($where) { (Get-ItemProperty -LiteralPath "HKCU:\$where\Classes\Directory\shell\comet\command" -ErrorAction Ignore).'(default)' }
+
+$env:FILE_EXPLORER_TEST_REGISTRY = $key
+Start-App "`"$names`""
+Open-Page 1
+Send ' '
+Check ([Native.Mouse]::GetForegroundWindow() -ne (Settings)) 'before the program is named to Windows, there is a question'
+Shot 'in-place-question'
+Send '{ESC}'
+Start-Sleep 1
+Check ((Registry $key).Count -eq 0) 'Esc changes nothing'
+Check ([Native.Mouse]::GetForegroundWindow() -eq (Settings)) 'and the settings are in front again'
+Send ' '
+Send '{ENTER}'
+Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --folder `"%1`"" -and (Get-ItemProperty "HKCU:\$key\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Ignore).Comet }
+Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
+Start-Sleep 1
+Shot 'in-place-on'
+foreach ($i in 1..5) { Send '{TAB}' }
+Shot 'in-place-on-below'
+# Turning off what waits beside the clock turns off starting with Windows as well.
+Send ' '
+Until 'it no longer waits' { (Waiting) -eq 0 }
+Check (-not (Get-ItemProperty "HKCU:\$key\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Ignore).Comet) 'nor does it start with Windows'
+foreach ($i in 1..3) { Send '+{TAB}' }
+Send ' '
+Until 'without the entry in the menu everything is gone' { (Registry $key).Count -eq 0 }
+Shot 'in-place-off'
+Close-Page
+Stop-App 'after trying the switches'
+
+# The program is moved while its entries are there.
+$first = (New-Item -ItemType Directory "$root/first place").FullName
+$later = (New-Item -ItemType Directory "$root/later place").FullName
+Copy-Item $exe "$first/comet.exe"
+$usualExe = $exe
+$exe = "$first/comet.exe"
+Start-App "`"$names`""
+Open-Page 3
+Send ' '
+Send '{ENTER}'
+Until 'a copy in another folder is named' { (Command $key) -like '*first place*' }
+Close-Page
+Stop-App 'the first copy'
+$exe = $usualExe
+Start-App "`"$names`""
+Start-Sleep 1
+Check ((Command $key) -like '*first place*') 'another copy that is there keeps its entries'
+Open-Page 1
+Start-Sleep 1
+Shot 'in-place-other-copy'
+Close-Page
+Stop-App 'beside another copy'
+Move-Item "$first/comet.exe" "$later/comet.exe"
+$exe = "$later/comet.exe"
+Start-App "`"$names`""
+Until 'after it was moved, one start corrects its place' { (Command $key) -like '*later place*' }
+Open-Page 2
+Send ' '
+Until 'and everything can be put back from there' { (Registry $key).Count -eq 0 }
+Close-Page
+Stop-App 'the moved copy'
+$exe = $usualExe
+Remove-Item env:FILE_EXPLORER_TEST_REGISTRY
+
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Threading;
+public static class InPlace {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string n, IntPtr c, out IntPtr idl, uint i, out uint o);
+    [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr idl, uint n, IntPtr all, uint flags);
+    [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+    // What browsers and other programs do for "Show in folder". Says how long it took, or less than 0.
+    public static long Select(string file) {
+        long took = -1;
+        var t = new Thread(() => {
+            IntPtr idl; uint o; if (SHParseDisplayName(file, IntPtr.Zero, out idl, 0, out o) != 0) return;
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            if (SHOpenFolderAndSelectItems(idl, 0, IntPtr.Zero, 0) == 0) took = w.ElapsedMilliseconds;
+        });
+        t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
+    }
+    public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
+}
+'@
+    $places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Comet'
+    # As if another program had been there before.
+    New-Item 'HKCU:\Software\Classes\Drive\shell\other\command' -Force | Out-Null
+    Set-Item -LiteralPath 'HKCU:\Software\Classes\Drive\shell' 'none'
+    $was = Registry $places
+    $shown = (New-Item -ItemType Directory "$root/shown here").FullName
+    foreach ($n in 'apple.txt', 'pear.txt', 'plum.txt') { [IO.File]::WriteAllText("$shown\$n", $n) }
+    # Windows that Windows opened itself. The one that comes is used from then on.
+    function Windows-Now { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }) }
+    function Comes($what, $title, [scriptblock]$do) {
+        $there = @(Windows-Now | ForEach-Object Id)
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        & $do
+        $new = $null
+        while (-not $new -and $clock.Elapsed.TotalSeconds -lt 15) { $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1; Start-Sleep -Milliseconds 20 }
+        $took = $clock.ElapsedMilliseconds
+        Check ($null -ne $new) "$what opens our window after $took ms"
+        if (-not $new) { return }
+        $null = $new.Handle
+        $script:app = $new
+        $windows[$new.Id] = $new.MainWindowHandle
+        Expect $title "$what shows $title"
+    }
+    function Selected { Start-Sleep -Milliseconds 700; Set-Clipboard 'nothing'; [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null; Send '^c'; Start-Sleep -Milliseconds 700; @([Windows.Forms.Clipboard]::GetFileDropList()) -join ', ' }
+
+    Start-App "`"$names`""
+    $main = $app
+    Open-Page 1
+    Send ' '
+    Send '{ENTER}'
+    Until 'it waits beside the clock' { (Waiting) -ne 0 }
+    Start-Sleep 1
+    Shot 'in-place-real'
+    Check ((Get-ItemProperty 'HKCU:\Software\Classes\Drive\shell').'(default)' -eq 'comet') 'Windows says as well that folders open here, or it would have been taken back'
+    Close-Page
+    Comes 'a folder' 'shown here' { Start-Process $shown }
+    Stop-App 'opened by Windows'
+    $drive = (Get-Item $root).Root.FullName
+    $app = $main
+    GoTo $drive "$(Title)" 2>$null
+    $label = Title
+    Comes 'a drive' $label { Start-Process $drive }
+    Stop-App 'opened for a drive'
+    $time = $null
+    Comes '"Show in folder"' 'shown here' { $script:time = [InPlace]::Select("$shown\pear.txt") }
+    Check ($time -ge 0 -and $time -lt 5000) "the other program gets its answer after $time ms"
+    Check ((Selected) -eq "$shown\pear.txt") "and the file is selected: $(Selected)"
+    Shot 'in-place-show'
+    $many = (Windows-Now).Count
+    $time = [InPlace]::Select("$shown\plum.txt")
+    Check ($time -ge 0 -and $time -lt 2000 -and (Windows-Now).Count -eq $many) "the next file is shown in the same window after $time ms"
+    Check ((Selected) -eq "$shown\plum.txt") 'and is selected'
+    # After going elsewhere this window is left alone.
+    GoTo $names 'names'
+    $here = $app
+    Comes 'after going elsewhere "Show in folder"' 'shown here' { $script:time = [InPlace]::Select("$shown\apple.txt") }
+    Check ((Selected) -eq "$shown\apple.txt") 'and there the file is selected'
+    Stop-App 'which showed a file'
+    $app = $here
+    Expect 'names' 'the other window stays where it was'
+    Stop-App 'which showed a file and went elsewhere'
+    Comes 'Win+E' 'Home' { [InPlace]::WinE() }
+    Until 'it is noted that Win+E works' { (Get-ItemProperty 'HKCU:\Software\Comet').WinE -eq [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild }
+    Stop-App 'opened by Win+E'
+    # What stays with Windows Explorer.
+    $explorer = New-Object -ComObject Shell.Application
+    $many = (Windows-Now).Count
+    Start-Process 'shell:RecycleBinFolder'
+    Start-Process explorer.exe "`"$shown`""
+    Start-Process $full '--folder ::{645FF040-5081-101B-9F08-00AA002F954E}'
+    Start-Sleep 5
+    $names3 = @($explorer.Windows() | ForEach-Object { $_.LocationName })
+    Check ($names3.Count -ge 2 -and (Windows-Now).Count -eq $many) "Windows Explorer shows what only it can, and nothing goes round in circles: $($names3 -join ', ')"
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    # The icon beside the clock, asked in the way that the taskbar does it.
+    $id = (Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object CommandLine -Match '--wait').ProcessId
+    Check (@($id).Count -eq 1) 'one process waits'
+    $used = (Get-Counter "\Process V2(comet:$id)\Working Set - Private" -ErrorAction Ignore).CounterSamples.CookedValue
+    "::notice title=Waiting beside the clock::$([Math]::Round($used / 1MB, 1)) MB, $((Get-Process -Id $id).Threads.Count) threads"
+    Check ($used -gt 0 -and $used -lt 10MB) "waiting takes $([Math]::Round($used / 1MB, 1)) MB"
+    Comes 'a click beside the clock' 'Home' { [Native.Mouse]::PostMessageW((Waiting), 0x8001, 0, 0x400) | Out-Null }
+    Stop-App 'opened beside the clock'
+    $middle = 400 + (400 -shl 16)
+    [Native.Mouse]::PostMessageW((Waiting), 0x8001, $middle, 0x7B) | Out-Null
+    Start-Sleep 1
+    Shot 'in-place-clock-menu'
+    Send '{DOWN}'
+    Send '{DOWN}'
+    Send '{ENTER}'
+    Until 'Quit ends it' { (Waiting) -eq 0 }
+    # Everything off again, from the window that was there from the beginning.
+    $app = $main
+    Open-Page 1
+    Send ' '
+    Start-Sleep 2
+    Shot 'in-place-real-off'
+    Close-Page
+    Stop-App 'at the end'
+    $now = Registry $places
+    Check (($now -join "`n") -eq ($was -join "`n")) "the registry is as it was before: $(@(Compare-Object $was $now) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })"
+    Check ($was.Count -gt 3) 'and there was something to compare'
+    Start-Process $shown
+    Start-Sleep 3
+    Check (@($explorer.Windows() | ForEach-Object { $_.LocationName }) -contains 'shown here' -and (Windows-Now).Count -eq 0) 'folders open in Windows Explorer again'
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    Remove-Item 'HKCU:\Software\Classes\Drive\shell\other' -Recurse
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Drive\shell' '(default)'
+    # Windows that Windows started had the usual settings, which were not there before.
+    if (-not $usual) { Remove-Item "$env:LOCALAPPDATA/Comet" -Recurse -ErrorAction Ignore }
+}
+$settingsBefore | Set-Content $settings -NoNewline
+$wrongInPlace = $wrong
+$wrong = $null

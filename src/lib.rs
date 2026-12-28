@@ -16,6 +16,7 @@ pub mod groups;
 pub mod guard;
 pub mod held;
 pub mod history;
+pub mod in_place;
 pub mod lift;
 pub mod light;
 pub mod listing;

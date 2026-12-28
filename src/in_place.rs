@@ -1,0 +1,732 @@
+//! Being used in place of Windows Explorer: which entries in the registry that takes, how the switches for it belong
+//! together, and how everything is put back afterwards. `win/in_place.rs` does it to the real registry.
+//!
+//! Before a value is changed, what was there is written down, and which keys had to be made. Switching off puts it
+//! back, but only where our own value still is: what another program or the person has set since then stays.
+
+/// Where we write down what was there before. It is gone when everything is switched off.
+pub const NOTES: &str = r"Software\Comet";
+const BEFORE: &str = r"Software\Comet\Before";
+const OURS: &str = r"Software\Comet\Ours";
+const MADE: &str = r"Software\Comet\Made";
+/// Whether the program waits beside the clock.
+const KEEP: &str = "Keep";
+/// The version of Windows in which Win+E was seen to start this program.
+const SEEN: &str = "WinE";
+
+/// What Windows calls our entry for folders.
+pub const VERB: &str = "comet";
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const RUN_NAME: &str = "Comet";
+const WIN_E: &str =
+    r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
+const DELEGATE: &str = "DelegateExecute";
+const KINDS: [&str; 2] = [r"Software\Classes\Directory", r"Software\Classes\Drive"];
+
+/// How the program is told why it was started.
+pub const FOR_FOLDER: &str = "--folder";
+pub const FOR_WIN_E: &str = "--win-e";
+pub const TO_WAIT: &str = "--wait";
+
+const TEXT: u32 = 1;
+const BINARY: u32 = 3;
+const NUMBER: u32 = 4;
+
+/// A value as the registry has it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Value {
+    pub kind: u32,
+    pub data: Vec<u8>,
+}
+
+impl Value {
+    pub fn text(text: &str) -> Value {
+        let units = text.encode_utf16().chain([0]);
+        Value {
+            kind: TEXT,
+            data: units.flat_map(u16::to_le_bytes).collect(),
+        }
+    }
+
+    fn number(n: u32) -> Value {
+        Value {
+            kind: NUMBER,
+            data: n.to_le_bytes().to_vec(),
+        }
+    }
+
+    fn as_text(&self) -> Option<String> {
+        let (units, _) = self.data.as_chunks::<2>();
+        let units = units.iter().map(|c| u16::from_le_bytes(*c));
+        let units: Vec<u16> = units.take_while(|&c| c != 0).collect();
+        (self.kind == TEXT).then(|| String::from_utf16_lossy(&units))
+    }
+
+    fn as_number(&self) -> Option<u32> {
+        let four = self.data.as_slice().try_into().ok()?;
+        (self.kind == NUMBER).then(|| u32::from_le_bytes(four))
+    }
+
+    /// To write down a value, or that there was none.
+    fn noted(value: Option<&Value>) -> Value {
+        let data = value.map_or(vec![], |v| {
+            [v.kind.to_le_bytes().as_slice(), &v.data].concat()
+        });
+        Value { kind: BINARY, data }
+    }
+
+    fn unpacked(&self) -> Option<Value> {
+        let (kind, data) = self.data.split_first_chunk::<4>()?;
+        Some(Value {
+            kind: u32::from_le_bytes(*kind),
+            data: data.to_vec(),
+        })
+    }
+}
+
+/// The part of the registry that belongs to this person. Whatever changes something says whether that worked.
+pub trait Registry {
+    fn value(&self, key: &str, name: &str) -> Option<Value>;
+    /// Makes the key as well.
+    fn set(&mut self, key: &str, name: &str, value: &Value) -> bool;
+    fn remove(&mut self, key: &str, name: &str) -> bool;
+    fn exists(&self, key: &str) -> bool;
+    /// Removes a key with no values and no keys in it, and no other.
+    fn remove_empty(&mut self, key: &str) -> bool;
+    fn names(&self, key: &str) -> Vec<String>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// All others at once.
+    Main,
+    Menu,
+    Folders,
+    WinE,
+    Keep,
+    Start,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Switches {
+    pub menu: bool,
+    pub folders: bool,
+    pub win_e: bool,
+    pub keep: bool,
+    pub start: bool,
+}
+
+impl Switches {
+    pub fn is_on(self, switch: Switch) -> bool {
+        match switch {
+            Switch::Main => self.menu && self.folders && self.win_e && self.keep && self.start,
+            Switch::Menu => self.menu,
+            Switch::Folders => self.folders,
+            Switch::WinE => self.win_e,
+            Switch::Keep => self.keep,
+            Switch::Start => self.start,
+        }
+    }
+
+    /// Turns one on or off, and whatever needs it or is needed by it.
+    pub fn turn(mut self, switch: Switch, on: bool) -> Switches {
+        match switch {
+            Switch::Main => {
+                return Switches {
+                    menu: on,
+                    folders: on,
+                    win_e: on,
+                    keep: on,
+                    start: on,
+                };
+            }
+            Switch::Menu => {
+                self.menu = on;
+                self.folders &= on;
+                self.win_e &= on;
+            }
+            Switch::Folders => {
+                self.folders = on;
+                self.menu |= on;
+            }
+            Switch::WinE => {
+                self.win_e = on;
+                self.menu |= on;
+            }
+            Switch::Keep => {
+                self.keep = on;
+                self.start &= on;
+            }
+            Switch::Start => {
+                self.start = on;
+                self.keep |= on;
+            }
+        }
+        self
+    }
+
+    /// The first one that is not as it was wanted.
+    pub fn differs(self, wanted: Switches) -> Option<Switch> {
+        let mut all = [
+            Switch::Menu,
+            Switch::Folders,
+            Switch::WinE,
+            Switch::Keep,
+            Switch::Start,
+        ]
+        .into_iter();
+        all.find(|&s| self.is_on(s) != wanted.is_on(s))
+    }
+
+    /// Whether Windows then has to know where the program is.
+    pub fn names_program(self) -> bool {
+        self.menu || self.folders || self.win_e || self.start
+    }
+}
+
+/// What the entries say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    /// The whole path of this program.
+    pub path: String,
+    /// What the entry in the right-click menu is called.
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub on: Switches,
+    /// Windows was told not to start it, although our entry is there.
+    pub start_refused: bool,
+    /// The program that the entries name.
+    pub path: Option<String>,
+    /// The version of Windows in which Win+E was seen to work.
+    pub seen: Option<u32>,
+}
+
+struct Entry {
+    key: String,
+    name: &'static str,
+    value: Value,
+}
+
+/// In the order in which they are set: nothing is named before it is there.
+fn entries(program: &Program, on: Switches) -> Vec<Entry> {
+    let path = &program.path;
+    let mut out = Vec::new();
+    let mut add = |key: String, name, text: &str| {
+        let value = Value::text(text);
+        out.push(Entry { key, name, value });
+    };
+    if on.menu {
+        for kind in KINDS {
+            let entry = format!(r"{kind}\shell\{VERB}");
+            let command = format!("\"{path}\" {FOR_FOLDER} \"%1\"");
+            add(format!(r"{entry}\command"), "", &command);
+            add(entry.clone(), "", &program.title);
+            add(entry, "Icon", &format!("\"{path}\",0"));
+        }
+    }
+    if on.folders {
+        for kind in KINDS {
+            add(format!(r"{kind}\shell"), "", VERB);
+        }
+    }
+    if on.win_e {
+        add(WIN_E.into(), "", &format!("\"{path}\" {FOR_WIN_E}"));
+        add(WIN_E.into(), DELEGATE, "");
+    }
+    if on.start {
+        add(RUN.into(), RUN_NAME, &format!("\"{path}\" {TO_WAIT}"));
+    }
+    out
+}
+
+/// The program that a command of ours starts.
+fn started(command: &str, why: &str) -> Option<String> {
+    let (path, rest) = command.strip_prefix('"')?.split_once('"')?;
+    let first = rest.split_whitespace().next();
+    (first == Some(why) && !path.is_empty()).then(|| path.into())
+}
+
+/// How things are now, whoever made them so.
+pub fn state(registry: &dyn Registry) -> State {
+    let text = |key: &str, name: &str| registry.value(key, name)?.as_text();
+    let command = |key: &str, name: &str, why| started(&text(key, name)?, why);
+    let menus = KINDS.map(|k| command(&format!(r"{k}\shell\{VERB}\command"), "", FOR_FOLDER));
+    let menu = menus.iter().all(Option::is_some);
+    let win_e = command(WIN_E, "", FOR_WIN_E)
+        .filter(|_| text(WIN_E, DELEGATE).is_some_and(|t| t.is_empty()));
+    let start = command(RUN, RUN_NAME, TO_WAIT);
+    // Windows notes there with an odd number what was switched off.
+    let approved = registry.value(APPROVED, RUN_NAME);
+    let refused = approved.is_some_and(|v| v.data.first().is_some_and(|b| b & 1 == 1));
+    let folders = menu
+        && KINDS
+            .iter()
+            .all(|k| text(&format!(r"{k}\shell"), "").as_deref() == Some(VERB));
+    let number = |name| registry.value(NOTES, name)?.as_number();
+    let [first, _] = menus;
+    State {
+        on: Switches {
+            menu,
+            folders,
+            win_e: win_e.is_some(),
+            keep: number(KEEP) == Some(1),
+            start: start.is_some() && !refused,
+        },
+        start_refused: start.is_some() && refused,
+        path: first.or(win_e).or(start),
+        seen: number(SEEN),
+    }
+}
+
+fn note_of(key: &str, name: &str) -> String {
+    format!("{key}|{name}")
+}
+
+/// The keys above a key that we may have to make, and itself, from the outside inwards.
+fn keys_to(key: &str) -> impl Iterator<Item = &str> {
+    let ends = key.match_indices('\\').map(|(i, _)| i);
+    ends.chain([key.len()]).map(|end| &key[..end])
+}
+
+fn put(registry: &mut dyn Registry, entry: &Entry) -> bool {
+    let (key, name, value) = (&entry.key, entry.name, &entry.value);
+    let note = note_of(key, name);
+    let now = registry.value(key, name);
+    let ours = registry.value(OURS, &note).and_then(|n| n.unpacked());
+    let is_ours = now.is_some() && now == ours;
+    if is_ours && ours.as_ref() == Some(value) {
+        return true;
+    }
+    if !is_ours {
+        // The same as we want can only be left over from us.
+        let before = now.as_ref().filter(|v| *v != value);
+        if !registry.set(BEFORE, &note, &Value::noted(before)) {
+            return false;
+        }
+        let new: Vec<String> = keys_to(key)
+            .filter(|k| !registry.exists(k))
+            .map(str::to_owned)
+            .collect();
+        let none = Value::noted(None);
+        if !new.iter().all(|k| registry.set(MADE, k, &none)) {
+            return false;
+        }
+    }
+    registry.set(OURS, &note, &Value::noted(Some(value))) && registry.set(key, name, value)
+}
+
+fn put_back(registry: &mut dyn Registry, note: &str) -> bool {
+    let Some((key, name)) = note.rsplit_once('|') else {
+        return true;
+    };
+    let ours = registry.value(OURS, note).and_then(|n| n.unpacked());
+    let now = registry.value(key, name);
+    if now.is_some() && now == ours {
+        let before = registry.value(BEFORE, note);
+        // Without a note about it, nothing was there.
+        let done = match before.and_then(|b| b.unpacked()) {
+            Some(before) => registry.set(key, name, &before),
+            None => registry.remove(key, name),
+        };
+        if !done {
+            return false;
+        }
+    }
+    registry.remove(OURS, note);
+    registry.remove(BEFORE, note);
+    true
+}
+
+/// Makes everything as wanted. Stops at the first thing that does not work, in an order in which folders open
+/// at any moment. Afterwards `state` says how it is.
+pub fn apply(registry: &mut dyn Registry, program: &Program, on: Switches) -> bool {
+    let done = change(registry, program, on);
+    tidy(registry);
+    done
+}
+
+fn change(registry: &mut dyn Registry, program: &Program, on: Switches) -> bool {
+    let wanted = entries(program, on);
+    let notes: Vec<String> = wanted.iter().map(|e| note_of(&e.key, e.name)).collect();
+    // The other way round than they were set, so that nothing names what is gone already.
+    let all = entries(program, Switches::default().turn(Switch::Main, true));
+    let known = all.iter().rev().map(|e| note_of(&e.key, e.name));
+    let there = registry.names(OURS);
+    for note in known.filter(|n| there.contains(n) && !notes.contains(n)) {
+        if !put_back(registry, &note) {
+            return false;
+        }
+    }
+    for entry in &wanted {
+        if !put(registry, entry) {
+            return false;
+        }
+    }
+    if on.keep {
+        if !registry.set(NOTES, KEEP, &Value::number(1)) {
+            return false;
+        }
+    } else if registry.value(NOTES, KEEP).is_some() {
+        registry.remove(NOTES, KEEP);
+    }
+    if !on.win_e && registry.value(NOTES, SEEN).is_some() {
+        registry.remove(NOTES, SEEN);
+    }
+    true
+}
+
+/// Removes the keys that we made, as far as they are empty.
+fn tidy(registry: &mut dyn Registry) {
+    let mut made = registry.names(MADE);
+    made.sort_by_key(|k| std::cmp::Reverse(k.len()));
+    let nothing_left = registry.names(OURS).is_empty();
+    if nothing_left {
+        // Left over from something that was interrupted.
+        for note in registry.names(BEFORE) {
+            registry.remove(BEFORE, &note);
+        }
+    }
+    for key in made {
+        if registry.exists(&key) {
+            registry.remove_empty(&key);
+        }
+        // Someone else may use it by now.
+        if nothing_left || !registry.exists(&key) {
+            registry.remove(MADE, &key);
+        }
+    }
+    for key in [BEFORE, OURS, MADE, NOTES] {
+        if registry.exists(key) {
+            registry.remove_empty(key);
+        }
+    }
+}
+
+/// Call at each start. Writes the entries again if they name a program that is gone, or in another language.
+/// Another copy of the program that is still there keeps them.
+pub fn correct(
+    registry: &mut dyn Registry,
+    program: &Program,
+    is_there: &dyn Fn(&str) -> bool,
+) -> bool {
+    if registry.names(OURS).is_empty() {
+        return true;
+    }
+    let mut now = state(registry);
+    let Some(path) = &now.path else { return true };
+    if !same(path, &program.path) && is_there(path) {
+        return true;
+    }
+    // What the person switched off in Windows is not taken out.
+    now.on.start |= now.start_refused;
+    apply(registry, program, now.on)
+}
+
+/// Whether two paths name the same program.
+pub fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Win+E started this program, so this version of Windows follows the entry.
+pub fn win_e_seen(registry: &mut dyn Registry, windows: u32) {
+    let now = state(registry);
+    if now.on.win_e && now.seen != Some(windows) {
+        registry.set(NOTES, SEEN, &Value::number(windows));
+    }
+}
+
+/// The folder that Windows names. It puts it between quotation marks, and a drive ends with a backslash, which
+/// makes the last of them part of the name.
+pub fn folder_named(argument: &str) -> String {
+    match argument.strip_suffix('"') {
+        Some(start) => format!("{start}\\"),
+        None => argument.into(),
+    }
+}
+
+/// Whether this is a path of a folder, and not a name that only Windows Explorer understands.
+pub fn is_path(name: &str) -> bool {
+    let b = name.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && &b[1..3] == b":\\";
+    drive || (name.starts_with(r"\\") && !name.starts_with(r"\\::"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// A registry in memory. After so many changes, it refuses all others.
+    #[derive(Clone, Default, Debug, PartialEq)]
+    struct Fake {
+        keys: BTreeSet<String>,
+        values: BTreeMap<(String, String), Value>,
+        left: Option<usize>,
+    }
+
+    impl Fake {
+        fn may(&mut self) -> bool {
+            match &mut self.left {
+                Some(0) => false,
+                Some(n) => {
+                    *n -= 1;
+                    true
+                }
+                None => true,
+            }
+        }
+
+        fn new() -> Fake {
+            Fake {
+                keys: ["Software".into()].into(),
+                ..Default::default()
+            }
+        }
+
+        /// Like a Windows on which someone has worked already.
+        fn used() -> Fake {
+            let mut r = Fake::new();
+            let run = r"Software\Microsoft\Windows\CurrentVersion\Run";
+            r.set(run, "Other", &Value::text("other.exe"));
+            r.set(
+                r"Software\Classes\Directory\shell\other\command",
+                "",
+                &Value::text("other"),
+            );
+            r.set(
+                r"Software\Classes\Directory\shell",
+                "",
+                &Value::text("other"),
+            );
+            r
+        }
+
+        fn text(&self, key: &str) -> Option<String> {
+            self.value(key, "")?.as_text()
+        }
+    }
+
+    impl Registry for Fake {
+        fn value(&self, key: &str, name: &str) -> Option<Value> {
+            self.values.get(&(key.into(), name.into())).cloned()
+        }
+        fn set(&mut self, key: &str, name: &str, value: &Value) -> bool {
+            if !self.may() {
+                return false;
+            }
+            self.keys.extend(keys_to(key).map(str::to_owned));
+            self.values.insert((key.into(), name.into()), value.clone());
+            true
+        }
+        fn remove(&mut self, key: &str, name: &str) -> bool {
+            self.may() && self.values.remove(&(key.into(), name.into())).is_some()
+        }
+        fn exists(&self, key: &str) -> bool {
+            self.keys.contains(key)
+        }
+        fn remove_empty(&mut self, key: &str) -> bool {
+            let below = format!("{key}\\");
+            let used = self.values.keys().any(|(k, _)| k == key)
+                || self.keys.iter().any(|k| k.starts_with(&below));
+            !used && self.may() && self.keys.remove(key)
+        }
+        fn names(&self, key: &str) -> Vec<String> {
+            let here = self.values.keys().filter(|(k, _)| k == key);
+            here.map(|(_, n)| n.clone()).collect()
+        }
+    }
+
+    fn program(path: &str) -> Program {
+        Program {
+            path: path.into(),
+            title: "Open".into(),
+        }
+    }
+
+    const SHELL: &str = r"Software\Classes\Directory\shell";
+    const HERE: &str = r"C:\Comet\comet.exe";
+
+    fn all() -> Switches {
+        Switches::default().turn(Switch::Main, true)
+    }
+
+    #[test]
+    fn switches_bring_what_they_need_and_take_what_needs_them() {
+        let none = Switches::default();
+        for (one, other) in [
+            (Switch::Folders, Switch::Menu),
+            (Switch::WinE, Switch::Menu),
+            (Switch::Start, Switch::Keep),
+        ] {
+            let on = none.turn(one, true);
+            assert!(on.is_on(one) && on.is_on(other));
+            assert_eq!(on.turn(other, false), none);
+            assert!(on.turn(one, false).is_on(other));
+        }
+        assert!(all().is_on(Switch::Main));
+        assert!(!all().turn(Switch::Start, false).is_on(Switch::Main));
+        assert_eq!(all().turn(Switch::Main, false), none);
+        assert!(!none.turn(Switch::Keep, true).names_program());
+        let less = all().turn(Switch::Folders, false);
+        assert_eq!(all().differs(less), Some(Switch::Folders));
+        assert_eq!(all().differs(all()), None);
+    }
+
+    #[test]
+    fn everything_is_put_back() {
+        for start in [Fake::new(), Fake::used()] {
+            for one in [
+                Switch::Main,
+                Switch::Menu,
+                Switch::Folders,
+                Switch::WinE,
+                Switch::Keep,
+                Switch::Start,
+            ] {
+                let mut r = start.clone();
+                let on = Switches::default().turn(one, true);
+                assert!(apply(&mut r, &program(HERE), on));
+                assert_eq!(state(&r).on, on);
+                // Twice changes nothing more.
+                let once = r.clone();
+                assert!(apply(&mut r, &program(HERE), on));
+                assert_eq!(r, once);
+                assert!(apply(&mut r, &program(HERE), Switches::default()));
+                assert_eq!(r, start, "{one:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_after_the_other_is_put_back_as_well() {
+        let start = Fake::used();
+        let mut r = start.clone();
+        let mut on = Switches::default();
+        for (one, how) in [
+            (Switch::Folders, true),
+            (Switch::Start, true),
+            (Switch::WinE, true),
+            (Switch::Folders, false),
+            (Switch::Folders, true),
+            (Switch::Keep, false),
+            (Switch::Menu, false),
+        ] {
+            on = on.turn(one, how);
+            assert!(apply(&mut r, &program(HERE), on));
+            assert_eq!(state(&r).on, on);
+        }
+        assert_eq!(r, start);
+    }
+
+    #[test]
+    fn what_others_set_since_then_stays() {
+        let mut r = Fake::used();
+        assert!(apply(&mut r, &program(HERE), all()));
+        r.set(SHELL, "", &Value::text("third"));
+        r.set(
+            r"Software\Classes\Drive\shell\third",
+            "",
+            &Value::text("Third"),
+        );
+        assert!(!state(&r).on.folders);
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r.text(SHELL).as_deref(), Some("third"));
+        assert!(r.exists(r"Software\Classes\Drive\shell\third"));
+        assert!(!r.exists(r"Software\Classes\Drive\shell\comet"));
+        assert!(!r.exists(NOTES));
+        // Switched on again, that is what comes back.
+        assert!(apply(&mut r, &program(HERE), all()));
+        assert!(state(&r).on.folders);
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r.text(SHELL).as_deref(), Some("third"));
+    }
+
+    #[test]
+    fn folders_open_whenever_it_stops() {
+        let start = Fake::used();
+        let mut on = start.clone();
+        assert!(apply(&mut on, &program(HERE), all()));
+        let opens = |r: &Fake| match r.text(SHELL).as_deref() {
+            Some(VERB) => r
+                .text(r"Software\Classes\Directory\shell\comet\command")
+                .is_some(),
+            other => other == Some("other"),
+        };
+        for (from, to) in [(&start, all()), (&on, Switches::default())] {
+            for left in 0..200 {
+                let mut r = from.clone();
+                r.left = Some(left);
+                let whole = apply(&mut r, &program(HERE), to);
+                assert!(opens(&r), "after {left} changes");
+                // And from there everything can still be put back.
+                r.left = None;
+                assert!(apply(&mut r, &program(HERE), Switches::default()));
+                assert_eq!(r, start, "after {left} changes, {whole}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_moved_program_is_found_again() {
+        let start = Fake::used();
+        let mut r = start.clone();
+        assert!(correct(&mut r, &program(HERE), &|_| false));
+        assert_eq!(r, start);
+        assert!(apply(&mut r, &program(HERE), all()));
+        let before = r.clone();
+        let there = r"D:\New\comet.exe";
+        // Another copy that is still there keeps the entries.
+        assert!(correct(&mut r, &program(there), &|_| true));
+        assert_eq!(r, before);
+        assert!(correct(&mut r, &program(there), &|_| false));
+        assert_eq!(state(&r).path.as_deref(), Some(there));
+        assert_eq!(state(&r).on, all());
+        assert!(apply(&mut r, &program(there), Switches::default()));
+        assert_eq!(r, start);
+    }
+
+    #[test]
+    fn what_windows_was_told_not_to_start_is_not_on() {
+        let mut r = Fake::new();
+        assert!(apply(&mut r, &program(HERE), all()));
+        let off = Value {
+            kind: BINARY,
+            data: vec![3, 0, 0, 0],
+        };
+        r.set(APPROVED, RUN_NAME, &off);
+        let now = state(&r);
+        assert!(!now.on.start && now.start_refused);
+        // Moving the program does not take the entry out.
+        assert!(correct(&mut r, &program(r"D:\comet.exe"), &|_| false));
+        assert!(state(&r).start_refused);
+    }
+
+    #[test]
+    fn win_e_is_known_to_work_once_it_was_seen() {
+        let mut r = Fake::new();
+        win_e_seen(&mut r, 26100);
+        assert_eq!(r, Fake::new());
+        assert!(apply(&mut r, &program(HERE), all()));
+        assert_eq!(state(&r).seen, None);
+        win_e_seen(&mut r, 26100);
+        assert_eq!(state(&r).seen, Some(26100));
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r, Fake::new());
+    }
+
+    #[test]
+    fn names_from_windows_are_understood() {
+        assert_eq!(folder_named("C:\""), r"C:\");
+        assert_eq!(folder_named(r"C:\A b"), r"C:\A b");
+        for path in [r"C:\", r"d:\x", r"\\server\share"] {
+            assert!(is_path(path));
+        }
+        for other in ["::{26EE0668}", "shell:Downloads", "C:", "", "x"] {
+            assert!(!is_path(other));
+        }
+    }
+}
