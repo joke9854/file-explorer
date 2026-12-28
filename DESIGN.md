@@ -235,7 +235,8 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Groups:** a heading over the files that belong together, by name, date, type, size or tag, with their number. A click folds a group; the menu of the button "Group" folds or opens all.
 - **Hidden files,** while they are shown: picture at 50 %, name in the dim colour, so that they are never taken for ordinary ones.
 - **Sizes of the grid:** 48, 60, 72, 84, 96, 112, 128, 152, 176, 216 and 256.
-- **Space between items, from 0.8.7** (asked for by the person on 28 December 2026; not in the model yet): Settings, "Order and view", with three choices for all folders. "Normal" is the one to begin with.
+- **Space between items, from 0.8.7** (asked for by the person on 28 December 2026; not in the model yet): Settings, "Order and view", with three choices for all folders. "Compact" is the one to begin with (chosen by the person on 28 December 2026).
+  In Compact a short name should not lose its last letter to a second line: look at names like `TEST_0.8.5.md` in the real font, and make the narrowest tile up to 4 wider if that helps.
 
   | | Wide, as until 0.8.6 | Normal | Compact |
   |---|---|---|---|
