@@ -271,8 +271,12 @@ Start-Sleep 5
 Shot 'menu-share'
 "After sharing, in front: $([Front]::Tell())"
 Check (-not $app.HasExited) 'sharing does not end the program'
-Press 0x1B
+$sharing = [Native.Mouse]::GetForegroundWindow()
+Check ($sharing -ne (Window)) 'a window of Windows is in front'
+[Native.Mouse]::PostMessageW($sharing, 0x10, 0, 0) | Out-Null
+Until { [Native.Mouse]::GetForegroundWindow() -ne $sharing } 'it can be closed'
 Start-Sleep 1
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
 Click 500 450
 Right 'apple' 'for another program'
 Choose 'Open with'

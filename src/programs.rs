@@ -69,7 +69,7 @@ pub fn copies_path(verb: &str) -> bool {
 }
 
 /// What else belongs to Windows and is not of a program.
-const OF_WINDOWS: [&str; 19] = [
+const OF_WINDOWS: [&str; 26] = [
     "open",
     "opennewwindow",
     "opennewprocess",
@@ -89,6 +89,13 @@ const OF_WINDOWS: [&str; 19] = [
     "rotate270",
     "runasuser",
     "setdesktopwallpaper",
+    "troubleshoot",
+    "encrypt-bde",
+    "encrypt-bde-elev",
+    "manage-bde",
+    "manage-bde-elev",
+    "unlock-bde",
+    "resume-bde",
 ];
 
 /// What a program has drawn of its picture into a strip three times as wide as high, with its place in the middle: many draw
