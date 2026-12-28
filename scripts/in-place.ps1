@@ -158,11 +158,16 @@ interface IShellView {
     [PreserveSig] int CreateViewWindow(IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e); [PreserveSig] int DestroyViewWindow(); [PreserveSig] int GetCurrentInfo(IntPtr a); [PreserveSig] int AddPropertySheetPages(uint a, IntPtr b, IntPtr c); [PreserveSig] int SaveViewState();
     [PreserveSig] int SelectItem(IntPtr child, uint flags); [PreserveSig] int GetItemObject(uint a, ref Guid b, out IntPtr c);
 }
+[ComImport, Guid("0002DF05-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+interface IWebBrowserApp {
+    [PreserveSig] int W_GoBack(); [PreserveSig] int W_GoForward(); [PreserveSig] int W_GoHome(); [PreserveSig] int W_GoSearch(); [PreserveSig] int W_Navigate(IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e); [PreserveSig] int W_Refresh(); [PreserveSig] int W_Refresh2(IntPtr a); [PreserveSig] int W_Stop(); [PreserveSig] int W_Application(IntPtr a); [PreserveSig] int W_Parent(IntPtr a); [PreserveSig] int W_Container(IntPtr a); [PreserveSig] int W_Document(IntPtr a); [PreserveSig] int W_TopLevelContainer(IntPtr a); [PreserveSig] int W_Type(IntPtr a); [PreserveSig] int W_Left(IntPtr a); [PreserveSig] int W_SetLeft(int a); [PreserveSig] int W_Top(IntPtr a); [PreserveSig] int W_SetTop(int a); [PreserveSig] int W_Width(IntPtr a); [PreserveSig] int W_SetWidth(int a); [PreserveSig] int W_Height(IntPtr a); [PreserveSig] int W_SetHeight(int a); [PreserveSig] int W_LocationName(IntPtr a); [PreserveSig] int W_LocationURL(IntPtr a); [PreserveSig] int W_Busy(IntPtr a); [PreserveSig] int W_Quit(); [PreserveSig] int W_ClientToWindow(IntPtr a, IntPtr b); [PreserveSig] int W_PutProperty(IntPtr a, IntPtr b); [PreserveSig] int W_GetProperty(IntPtr a, IntPtr b); [PreserveSig] int W_Name(IntPtr a); [PreserveSig] int W_HWND(out IntPtr a); [PreserveSig] int W_FullName(IntPtr a); [PreserveSig] int W_Path(IntPtr a); [PreserveSig] int W_Visible(IntPtr a); [PreserveSig] int W_SetVisible(short a); [PreserveSig] int W_StatusBar(IntPtr a); [PreserveSig] int W_SetStatusBar(short a); [PreserveSig] int W_StatusText(IntPtr a); [PreserveSig] int W_SetStatusText(IntPtr a); [PreserveSig] int W_ToolBar(IntPtr a); [PreserveSig] int W_SetToolBar(int a); [PreserveSig] int W_MenuBar(IntPtr a); [PreserveSig] int W_SetMenuBar(short a); [PreserveSig] int W_FullScreen(IntPtr a); [PreserveSig] int W_SetFullScreen(short a);
+}
 static class Log { public static void Line(string s) { using (var f = new FileStream(@"LOG", FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { var b = Encoding.UTF8.GetBytes(DateTime.Now.ToString("ss.fff ") + s + "\n"); f.Write(b, 0, b.Length); } } }
 [ComVisible(true), ClassInterface(ClassInterfaceType.AutoDispatch)]
-public class Seen : ICustomQueryInterface, IServiceProvider, IShellBrowser, IShellView {
+public class Seen : ICustomQueryInterface, IServiceProvider, IShellBrowser, IShellView, IWebBrowserApp {
     public IntPtr W; public static bool Known;
     const int No = unchecked((int)0x80004001);
+    int IWebBrowserApp.W_GoBack() { Log.Line("web W_GoBack"); return No; } int IWebBrowserApp.W_GoForward() { Log.Line("web W_GoForward"); return No; } int IWebBrowserApp.W_GoHome() { Log.Line("web W_GoHome"); return No; } int IWebBrowserApp.W_GoSearch() { Log.Line("web W_GoSearch"); return No; } int IWebBrowserApp.W_Navigate(IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e) { Log.Line("web W_Navigate"); return No; } int IWebBrowserApp.W_Refresh() { Log.Line("web W_Refresh"); return No; } int IWebBrowserApp.W_Refresh2(IntPtr a) { Log.Line("web W_Refresh2"); return No; } int IWebBrowserApp.W_Stop() { Log.Line("web W_Stop"); return No; } int IWebBrowserApp.W_Application(IntPtr a) { Log.Line("web W_Application"); return No; } int IWebBrowserApp.W_Parent(IntPtr a) { Log.Line("web W_Parent"); return No; } int IWebBrowserApp.W_Container(IntPtr a) { Log.Line("web W_Container"); return No; } int IWebBrowserApp.W_Document(IntPtr a) { Log.Line("web W_Document"); return No; } int IWebBrowserApp.W_TopLevelContainer(IntPtr a) { Log.Line("web W_TopLevelContainer"); return No; } int IWebBrowserApp.W_Type(IntPtr a) { Log.Line("web W_Type"); return No; } int IWebBrowserApp.W_Left(IntPtr a) { Log.Line("web W_Left"); return No; } int IWebBrowserApp.W_SetLeft(int a) { Log.Line("web W_SetLeft"); return No; } int IWebBrowserApp.W_Top(IntPtr a) { Log.Line("web W_Top"); return No; } int IWebBrowserApp.W_SetTop(int a) { Log.Line("web W_SetTop"); return No; } int IWebBrowserApp.W_Width(IntPtr a) { Log.Line("web W_Width"); return No; } int IWebBrowserApp.W_SetWidth(int a) { Log.Line("web W_SetWidth"); return No; } int IWebBrowserApp.W_Height(IntPtr a) { Log.Line("web W_Height"); return No; } int IWebBrowserApp.W_SetHeight(int a) { Log.Line("web W_SetHeight"); return No; } int IWebBrowserApp.W_LocationName(IntPtr a) { Log.Line("web W_LocationName"); return No; } int IWebBrowserApp.W_LocationURL(IntPtr a) { Log.Line("web W_LocationURL"); return No; } int IWebBrowserApp.W_Busy(IntPtr a) { Log.Line("web W_Busy"); Marshal.WriteInt16(a, (short)0); return 0; } int IWebBrowserApp.W_Quit() { Log.Line("web W_Quit"); return No; } int IWebBrowserApp.W_ClientToWindow(IntPtr a, IntPtr b) { Log.Line("web W_ClientToWindow"); return No; } int IWebBrowserApp.W_PutProperty(IntPtr a, IntPtr b) { Log.Line("web W_PutProperty"); return No; } int IWebBrowserApp.W_GetProperty(IntPtr a, IntPtr b) { Log.Line("web W_GetProperty"); return No; } int IWebBrowserApp.W_Name(IntPtr a) { Log.Line("web W_Name"); return No; } int IWebBrowserApp.W_HWND(out IntPtr a) { Log.Line("web W_HWND"); a = W; return 0; } int IWebBrowserApp.W_FullName(IntPtr a) { Log.Line("web W_FullName"); return No; } int IWebBrowserApp.W_Path(IntPtr a) { Log.Line("web W_Path"); return No; } int IWebBrowserApp.W_Visible(IntPtr a) { Log.Line("web W_Visible"); Marshal.WriteInt16(a, (short)-1); return 0; } int IWebBrowserApp.W_SetVisible(short a) { Log.Line("web W_SetVisible"); return No; } int IWebBrowserApp.W_StatusBar(IntPtr a) { Log.Line("web W_StatusBar"); return No; } int IWebBrowserApp.W_SetStatusBar(short a) { Log.Line("web W_SetStatusBar"); return No; } int IWebBrowserApp.W_StatusText(IntPtr a) { Log.Line("web W_StatusText"); return No; } int IWebBrowserApp.W_SetStatusText(IntPtr a) { Log.Line("web W_SetStatusText"); return No; } int IWebBrowserApp.W_ToolBar(IntPtr a) { Log.Line("web W_ToolBar"); return No; } int IWebBrowserApp.W_SetToolBar(int a) { Log.Line("web W_SetToolBar"); return No; } int IWebBrowserApp.W_MenuBar(IntPtr a) { Log.Line("web W_MenuBar"); return No; } int IWebBrowserApp.W_SetMenuBar(short a) { Log.Line("web W_SetMenuBar"); return No; } int IWebBrowserApp.W_FullScreen(IntPtr a) { Log.Line("web W_FullScreen"); return No; } int IWebBrowserApp.W_SetFullScreen(short a) { Log.Line("web W_SetFullScreen"); return No; }
     public CustomQueryInterfaceResult GetInterface(ref Guid g, out IntPtr p) { p = IntPtr.Zero; if (Known) Log.Line("QI " + g); return CustomQueryInterfaceResult.NotHandled; }
     int IServiceProvider.QueryService(ref Guid s, ref Guid f, out IntPtr p) { var u = Marshal.GetIUnknownForObject(this); int r = Marshal.QueryInterface(u, ref f, out p); Marshal.Release(u); Log.Line("QueryService " + s + " as " + f + " -> " + r.ToString("x")); return r; }
     int IShellBrowser.GetWindow(out IntPtr w) { Log.Line("browser GetWindow"); w = W; return 0; } int IShellBrowser.ContextSensitiveHelp(bool on) { return No; } int IShellBrowser.InsertMenusSB(IntPtr a, IntPtr b) { return No; } int IShellBrowser.SetMenuSB(IntPtr a, IntPtr b, IntPtr c) { return No; }
@@ -189,7 +194,6 @@ static class Program {
                 int kind = a[0][0] - '0'; object where = bytes, nothing = null; int pending;
                 if (a[0].EndsWith("p")) { all.RegisterPending(GetCurrentThreadId(), ref where, ref nothing, kind, out pending); Log.Line("pending as " + pending); }
                 all.Register(new Seen { W = form.Handle }, form.Handle.ToInt32(), kind, out cookie); all.OnNavigate(cookie, ref where); Seen.Known = true; Log.Line("known to Windows as " + cookie);
-                foreach (int k in new[] { 0, 1, 2, 8 }) foreach (int how in new[] { 1, 3 }) { int w = 0; string got; try { var d = all.FindWindowSW(ref where, ref nothing, k, out w, how); got = d == null ? "nothing" : "something"; } catch (Exception e) { got = e.Message; } Log.Line("  looking for it as kind " + k + ", " + how + ": " + got + ", window " + (w == form.Handle.ToInt32() ? "is ours" : w.ToString())); }
             } catch (Exception e) { Log.Line("failed: " + e); }
         };
         var end = new Timer { Interval = 9000 }; end.Tick += delegate { form.Close(); }; end.Start();
@@ -201,9 +205,9 @@ static class Program {
 [IO.File]::WriteAllText("$root\window.cs", $code, [Text.UTF8Encoding]::new($true))
 $window = "$root\window.exe"
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:winexe /r:System.Windows.Forms.dll "/out:$window" "$root\window.cs" | Out-Host
-foreach ($kind in '1', '1p', '0p') {
+foreach ($kind in '1p') {
     foreach ($k in 'Directory', 'Drive') { Put "$k\shell\open" "`"$window`" $kind `"%1`""; Set-Item -LiteralPath "$classes\$k\shell" 'open' }
-    foreach ($way in $(if ($kind -eq '0p') { 'not open yet' } else { 'not open yet', 'open already' })) {
+    foreach ($way in 'not open yet', 'open already') {
         Remove-Item $log -ErrorAction Ignore
         if ($way -eq 'open already') { Start-Process $window "$kind `"$folder`""; Start-Sleep 3; [IO.File]::AppendAllText($log, "--- asked now`n") }
         Say "`n  as a window of the kind ${kind}, ${way}: $([Sh]::Select("$folder\file due.txt"))"
@@ -216,12 +220,6 @@ foreach ($kind in '1', '1p', '0p') {
     }
     Clean
 }
-
-Part 'How long others wait for a window that never says so'
-foreach ($k in 'Directory', 'Drive') { Put "$k\shell\open" "`"$stub`" B `"%1`""; Set-Item -LiteralPath "$classes\$k\shell" 'open' }
-Say "  $([Sh]::Select("$folder\file due.txt", 150000))"
-CloseAll
-Clean
 
 Part 'Left as it was'
 foreach ($k in 'Directory', 'Drive', 'Folder') { Say "  ${k}: $(Test-Path "$classes\$k")" }
