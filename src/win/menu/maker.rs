@@ -10,19 +10,21 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{BufReader, Stdout};
+use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{CoTaskMemFree, IBindCtx, IDataObject};
 use windows::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Threading::GetCurrentProcessId;
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODT_MENU};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
@@ -31,10 +33,11 @@ use windows::core::{
     BOOL, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, PSTR, PWSTR, Result, implement, s, w,
 };
 
-use super::super::dropping::{ids_of, items_of};
+use super::super::dropping::{ids_of, ids_of_example, items_of};
+use super::super::icons::Picture;
 use super::super::system::terminated;
 use super::super::{helper, icons, store};
-use super::store_apps::{self, Added};
+use super::store_apps::{self, Added, Reading};
 use file_explorer::in_place;
 use file_explorer::listing::os_string;
 use file_explorer::menu::Own;
@@ -62,6 +65,12 @@ const KEPT: Duration = Duration::from_secs(60);
 /// An entry may still do something of which nothing is to be seen here.
 const SETTLES: Duration = Duration::from_secs(10);
 const LOOKS: u32 = 1000;
+/// How often it is looked whether an app has answered that did not in time, and for how long.
+const LATE: u32 = 60;
+/// How long apps get once Windows has made its own menu, when somebody waits for it and when nobody does.
+const PATIENCE: Duration = Duration::from_secs(1);
+const LEARNS: Duration = Duration::from_secs(4);
+const LATEST: Duration = Duration::from_secs(20);
 
 static WAITING: Mutex<VecDeque<MenuAsk>> = Mutex::new(VecDeque::new());
 /// The window of the explorer is gone, or wants no more.
@@ -94,6 +103,8 @@ struct Menu {
     from: IContextMenu,
     popup: HMENU,
     added: Added,
+    /// Apps that have not answered yet, and since when.
+    late: Option<(Reading, Instant)>,
     /// It is about one folder.
     folder: bool,
     /// Where what an entry starts begins.
@@ -179,6 +190,7 @@ pub fn run() {
                 answer(owner, ask, &mut menu, &out);
                 used = Instant::now();
             }
+            answer_late(owner, &mut menu, &out);
             if goes_on(owner) {
                 used = Instant::now();
             }
@@ -316,6 +328,7 @@ fn goes_on(owner: HWND) -> bool {
 
 fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
     match ask {
+        MenuAsk::Learn => learn(owner, out),
         MenuAsk::Make {
             ticket,
             paths,
@@ -325,8 +338,20 @@ fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
             y,
         } => {
             *menu = None;
-            let paths = paths.iter().map(|p| os_string(p).into()).collect();
-            *menu = make(owner, ticket, paths, inside, more, POINT { x, y });
+            let paths: Vec<PathBuf> = paths.iter().map(|p| os_string(p).into()).collect();
+            let ids = ids_of(&paths).ok();
+            *menu = ids.and_then(|ids| {
+                make(
+                    owner,
+                    ticket,
+                    paths,
+                    ids,
+                    inside,
+                    more,
+                    POINT { x, y },
+                    PATIENCE,
+                )
+            });
             out.tell(match menu {
                 Some(menu) => {
                     if inside {
@@ -373,6 +398,71 @@ fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
     }
 }
 
+/// Tells what programs have in the menus for usual things. Of the files only the names are needed, so they need not be there.
+fn learn(owner: HWND, out: &Out) {
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    let drive = std::env::var_os("SystemDrive").map(|mut d| {
+        d.push("\\");
+        PathBuf::from(d)
+    });
+    let program = std::env::current_exe().ok();
+    let Some(home) = home else {
+        return out.tell(MenuTell::LearnedAll);
+    };
+    let example = |end: &str| (home.join(format!("example.{end}")), false);
+    let mut all: Vec<(PathBuf, bool)> = ["txt", "jpg", "mp4", "mp3", "zip", "pdf", "docx"]
+        .map(example)
+        .into();
+    all.extend(program.map(|p| (p, false)));
+    all.extend([(home.clone(), false), (home.clone(), true)]);
+    all.extend(drive.map(|d| (d, false)));
+    for (path, inside) in all {
+        if ALONE.load(Ordering::Relaxed) {
+            return;
+        }
+        let ids = match path.exists() {
+            true => ids_of(std::slice::from_ref(&path)).ok(),
+            false => ids_of_example(&path).map(|ids| vec![ids]),
+        };
+        let Some(ids) = ids else { continue };
+        let name = path.file_name().unwrap_or_default().encode_wide().collect();
+        let at = POINT::default();
+        let menu = make(owner, 0, vec![path], ids, inside, false, at, LEARNS);
+        if let Some(mut menu) = menu {
+            if inside {
+                menu.find_new(owner);
+            }
+            let mut offers = menu.list(menu.popup).1;
+            // Whether there is a picture tells something, but nobody will look at it.
+            for picture in offers.iter_mut().filter_map(|o| o.picture.as_mut()) {
+                (picture.width, picture.height, picture.bytes) = (1, 1, vec![0; 4]);
+            }
+            out.tell(MenuTell::Learned(name, offers));
+        }
+    }
+    out.tell(MenuTell::LearnedAll);
+}
+
+/// Apps may take longer to start than anybody wants to wait. Their entries come into the menu when they are there.
+fn answer_late(owner: HWND, menu: &mut Option<Menu>, out: &Out) {
+    let Some(menu) = menu else { return };
+    // The menu of Windows must not change while it is shown.
+    let Some((mut reading, since)) = menu.late.take_if(|_| !UP.get()) else {
+        return;
+    };
+    let before = menu.inner_menus();
+    if reading.add_late(menu.popup, ADDED, &mut menu.added) {
+        menu.not_of_windows(&before);
+        let (known, offers) = menu.list(menu.popup);
+        out.tell(MenuTell::Made(menu.ticket, known, offers));
+    }
+    if reading.is_over() || since.elapsed() > LATEST {
+        let _ = unsafe { KillTimer(Some(owner), LATE as usize) };
+    } else {
+        menu.late = Some((reading, since));
+    }
+}
+
 /// The dots per inch of the screen with this point. The owner cannot tell: it only gets there when the menu is shown.
 fn scaling(at: POINT) -> u32 {
     type Ask = unsafe extern "system" fn(HMONITOR, i32, *mut u32, *mut u32) -> i32;
@@ -393,13 +483,16 @@ fn scaling(at: POINT) -> u32 {
 }
 
 /// Loads every program that has entries for these items and asks it for them, which can take a second.
+#[allow(clippy::too_many_arguments)]
 fn make(
     owner: HWND,
     ticket: u64,
     paths: Vec<PathBuf>,
+    ids: Vec<Vec<u8>>,
     inside: bool,
     more: bool,
     at: POINT,
+    patience: Duration,
 ) -> Option<Menu> {
     let first = paths.first()?;
     let folder = !inside && paths.len() == 1 && first.is_dir();
@@ -409,7 +502,6 @@ fn make(
         first.parent()
     };
     let place = terminated(place.unwrap_or(first).as_os_str());
-    let ids = ids_of(&paths).ok()?;
     let end = first
         .extension()
         .filter(|_| !inside && !folder && paths.len() == 1);
@@ -421,7 +513,7 @@ fn make(
     unsafe {
         let size = 16 * scaling(at) / 96;
         // Both at once, since each waits for programs to start.
-        let reading = store_apps::read(paths, ids.clone(), inside, size);
+        let mut reading = store_apps::read(paths, ids.clone(), inside, size);
         let from: IContextMenu = if inside {
             let ids = ids.first()?.as_ptr().cast::<ITEMIDLIST>();
             let shell: IShellFolder =
@@ -442,6 +534,7 @@ fn make(
             from,
             popup: CreatePopupMenu().ok()?,
             added: Added::default(),
+            late: None,
             folder,
             place,
             ids,
@@ -461,13 +554,13 @@ fn make(
         }
         let filled = menu.from.QueryContextMenu(menu.popup, 0, FIRST, LAST, how);
         filled.ok().ok()?;
-        let inner = || {
-            let count = GetMenuItemCount(Some(menu.popup)).max(0);
-            let all = (0..count).map(|i| GetSubMenu(menu.popup, i).0 as isize);
-            all.filter(|m| *m != 0).collect::<Vec<_>>()
-        };
-        let before = inner();
-        let added = reading.add_to(menu.popup, ADDED);
+        let before = menu.inner_menus();
+        OTHERS.set(Vec::new());
+        reading.add_to(menu.popup, ADDED, &mut menu.added, patience);
+        if !reading.is_over() {
+            menu.late = Some((reading, Instant::now()));
+            SetTimer(Some(owner), LATE as usize, LATE, None);
+        }
         if inside && !has_paste(&menu) {
             let files = IsClipboardFormatAvailable(CF_HDROP.0.into()).is_ok();
             let how = MF_BYPOSITION | if files { MF_STRING } else { MF_GRAYED };
@@ -480,10 +573,7 @@ fn make(
             );
             let _ = InsertMenuW(menu.popup, 1, MF_BYPOSITION | MF_SEPARATOR, 0, None);
         }
-        let mut others = inner();
-        others.retain(|m| !before.contains(m));
-        OTHERS.set(others);
-        menu.added = added;
+        menu.not_of_windows(&before);
         Some(menu)
     }
 }
@@ -602,12 +692,14 @@ struct Line {
     picture: Option<Pixels>,
     grey: bool,
     ticked: bool,
+    /// Its picture is drawn by its program, which gets this for it.
+    draws: Option<usize>,
 }
 
 fn line(menu: HMENU, i: i32) -> Option<Line> {
     let mut info = MENUITEMINFOW {
         cbSize: size_of::<MENUITEMINFOW>() as u32,
-        fMask: MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU | MIIM_STATE | MIIM_BITMAP,
+        fMask: MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU | MIIM_STATE | MIIM_BITMAP | MIIM_DATA,
         ..Default::default()
     };
     let mut text = [0u16; 512];
@@ -651,6 +743,7 @@ fn line(menu: HMENU, i: i32) -> Option<Line> {
         }),
         grey: info.fState.0 & MFS_GRAYED.0 != 0,
         ticked: info.fState.0 & MFS_CHECKED.0 != 0,
+        draws: (picture == HBMMENU_CALLBACK).then_some(info.dwItemData),
     })
 }
 
@@ -660,6 +753,90 @@ fn lines(menu: HMENU) -> Vec<Line> {
 }
 
 impl Menu {
+    /// The menus that are in it.
+    fn inner_menus(&self) -> Vec<isize> {
+        let count = unsafe { GetMenuItemCount(Some(self.popup)) }.max(0);
+        let all = (0..count).map(|i| unsafe { GetSubMenu(self.popup, i) }.0 as isize);
+        all.filter(|m| *m != 0).collect()
+    }
+
+    /// Remembers those that have been added since.
+    fn not_of_windows(&self, before: &[isize]) {
+        let new = self.inner_menus().into_iter();
+        let new = new.filter(|m| !before.contains(m));
+        OTHERS.with_borrow_mut(|others| others.extend(new));
+    }
+
+    /// Some programs draw the picture of their entry themselves, each time the menu is drawn. They are asked to do it here.
+    /// Where in the place they do so differs, so there is room beside it.
+    fn drawn(&self, number: u32, data: usize) -> Option<Picture> {
+        let third = self.from.cast::<IContextMenu3>().ok();
+        let second = self.from.cast::<IContextMenu2>().ok();
+        let ask = |msg: u32, lp: LPARAM| unsafe {
+            let mut result = LRESULT(0);
+            match (&third, &second) {
+                (Some(m), _) => m.HandleMenuMsg2(msg, WPARAM(0), lp, Some(&mut result)),
+                (_, Some(m)) => m.HandleMenuMsg(msg, WPARAM(0), lp),
+                _ => Err(E_NOTIMPL.into()),
+            }
+        };
+        let side = self.size as i32;
+        let mut measure = MEASUREITEMSTRUCT {
+            CtlType: ODT_MENU,
+            itemID: number,
+            itemWidth: self.size,
+            itemHeight: self.size,
+            itemData: data,
+            ..Default::default()
+        };
+        ask(WM_MEASUREITEM, LPARAM(&raw mut measure as isize)).ok()?;
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: 3 * side,
+                biHeight: -side,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        unsafe {
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let on = CreateCompatibleDC(None);
+            let before = SelectObject(on, bitmap.into());
+            let mut draw = DRAWITEMSTRUCT {
+                CtlType: ODT_MENU,
+                itemID: number,
+                itemAction: ODA_DRAWENTIRE,
+                hwndItem: HWND(self.popup.0),
+                hDC: on,
+                rcItem: RECT {
+                    left: side,
+                    top: 0,
+                    right: 2 * side,
+                    bottom: side,
+                },
+                itemData: data,
+                ..Default::default()
+            };
+            let done = ask(WM_DRAWITEM, LPARAM(&raw mut draw as isize));
+            SelectObject(on, before);
+            let _ = DeleteDC(on);
+            let found = icons::pixels(bitmap, 3 * side).ok();
+            let _ = DeleteObject(bitmap.into());
+            done.ok()?;
+            let found = found?;
+            let part = programs::drawn_part(&found.pixels, self.size as usize)?;
+            Some(Picture {
+                width: self.size,
+                height: self.size,
+                pixels: part,
+            })
+        }
+    }
+
     fn verb(&self, number: u32) -> String {
         match number {
             FIRST..=LAST => verb(&self.from, (number - FIRST) as usize),
@@ -747,11 +924,17 @@ impl Menu {
                     continue;
                 }
             }
+            let own = line.draws.and_then(|data| self.drawn(line.number, data));
+            let own = own.map(|p| Pixels {
+                width: p.width,
+                height: p.height,
+                bytes: p.pixels,
+            });
             offers.push(Offer {
                 number,
                 title: line.title,
                 verb,
-                picture: line.picture,
+                picture: line.picture.or(own),
                 grey: line.grey,
                 ticked: line.ticked,
                 menu: line.inner.is_some(),

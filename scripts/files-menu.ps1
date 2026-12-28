@@ -212,6 +212,16 @@ Choose 'More programs'
 Choose 'Choose what is shown…'
 Until { (Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings) } 'the settings open'
 Start-Sleep 1
+# The page asks for all programs, in a process of its own. Nothing is run for that.
+$since = [Diagnostics.Stopwatch]::StartNew()
+$other = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 }).Id
+Until { (Makers).Count -le 1 } 'all programs have been asked' 90
+"All programs were asked in $([Math]::Round($since.Elapsed.TotalSeconds + 1, 1)) s"
+$new = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.Id -notin $other })
+Check ($new.Count -eq 0) "and no window opened: $($new.ProcessName -join ', ')"
+Start-Sleep 3
+@(Get-Content $settings) -match '^program '
+Same $play $all 'asking for them changes nothing'
 Shot 'menu-settings'
 # From the names of the pages to the first row, which says how many are shown directly.
 Send '{TAB}'
@@ -223,6 +233,7 @@ $lines = @(Get-Content $settings) -match '^program '
 $lines
 Check ($lines.Count -gt 1 -and @($lines -match '^program direct').Count -eq 0) 'none is shown directly any more'
 Check (@($lines -match 'apple').Count -eq 0) 'names of files are not written down'
+Check (@(Get-Content $settings) -contains 'programs chosen') 'it is known that the person has chosen'
 Right 'apple' 'without programs of its own'
 Start-Sleep 1
 Check (@((Names) -eq '7-Zip').Count -eq 0) '7-Zip is not shown directly'
@@ -232,6 +243,37 @@ Shot 'menu-none-directly'
 Press 0x1B
 Press 0x1B
 Check (@(Menus).Count -eq 0) 'Esc twice closes both'
+# Apps that take their time come into the open menu later, and nothing is lost.
+function More($what) {
+    Right 'apple' $what
+    Choose 'More programs'
+    Start-Sleep 4
+    $script:found = @(Names)
+    Shot "menu-more-$($what -replace ' ', '-')"
+    Press 0x1B
+    Press 0x1B
+}
+More 'at once'
+$quick = $found
+"At once: $($quick -join ' | ')"
+Stop-App 'before the slow apps'
+$env:FILE_EXPLORER_TEST_LATE = '2500'
+Start-Sized "`"$play`""
+Remove-Item Env:FILE_EXPLORER_TEST_LATE
+Expect 'play' 'start with apps that are slow'
+More 'with slow apps'
+$slow = $found
+Check ((($quick | Sort-Object) -join '|') -eq (($slow | Sort-Object) -join '|')) "they are all there in the end: $($slow -join ' | ')"
+# The window of Windows for sharing belongs to ours. Whether it opens on a server is to be seen in the picture.
+Right 'apple' 'for sharing'
+Choose 'Share'
+Start-Sleep 5
+Shot 'menu-share'
+"After sharing, in front: $([Front]::Tell())"
+Check (-not $app.HasExited) 'sharing does not end the program'
+Press 0x1B
+Start-Sleep 1
+Click 500 450
 Right 'apple' 'for another program'
 Choose 'Open with'
 Start-Sleep 1

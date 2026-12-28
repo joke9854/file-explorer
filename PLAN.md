@@ -594,6 +594,26 @@ How it was repaired in 0.8.7, measured on GitHub machines with 4 processors and 
 - **Two pictures are made at a time while the page moves** (one before) with 4 processors. The part of the screen without pictures while scrolling fell from 6 to 2 % with small photos and from 7 to 5 % with medium ones; refreshes missed 43 of 343 (38 of 338) and 43 of 343 (the same), which is chance.
   With three or four at a time more were missed (50 to 77). Memory: 1 MB more. With more than 5 processors three quarters of them are used while the page stands still, 8 at most, and half of them while it moves, 4 at most. **That could not be tried:** GitHub's machines have 4.
 
+0.8.6 was tried on 28 December 2026: compressing and extracting work, Comet stays smooth meanwhile, and nothing is worse than before. The page "Windows" is still to be tried. F12 at 75 Hz: start 125 ms, a frame 3.04 ms, memory 13.1 MB, graphics 19.4 MB,
+gliding 0 of 301 refreshes missed, moving 2 of 205. To be repaired in 0.8.7:
+
+1. **Programs choose themselves** to be shown directly in the right-click menu, also after the person has chosen.
+2. **The list of programs in the settings is not complete** before menus were opened. It is to be asked for in the background when the page opens, and nothing is run for that.
+3. **An entry without a picture and a name** (Microsoft Defender) is under "More programs" but cannot be chosen.
+4. **Chosen programs or their pictures are sometimes missing** in the menu.
+5. **"Share" does nothing.**
+6. **Compressing is slow:** 5 GB take WinRAR 50 s, and Comet 1 to 2 minutes for ZIP and 3 to 4 for 7z.
+7. **Rows missing against the design:** the type in the card, folders and files counted apart, Ctrl with a double click in the card, and a column in the preview that is too narrow for Italian.
+
+How they were repaired:
+
+- **Choosing:** `programs chosen` in the settings file says that the person has changed something on that page. From then on nothing is shown directly by itself.
+- **Asking for all:** when the page is opened for the first time, a helper process of its own makes the menus for a text, picture, video, sound, ZIP, PDF, Word file, program, folder, empty place and drive, and ends. The files need not be there,
+  only their names count. F12 says how long it took.
+- **What was missing:** apps from the Store live in processes of their own, and whoever had not answered within a second was left out; if even their list took longer, all of them were. Now they come later, for up to 20 seconds. Some programs
+  draw their picture only when Windows draws the menu (`HBMMENU_CALLBACK`), so there seemed to be none; they are asked to draw it for us. That this is what happened on the person's PC is likely, not proven.
+- **Share** belongs to a window that can be seen, so ours asks for it (`menu/sharing.rs`) and says so if it fails.
+
 What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Glint. The person still saw a moment of hesitation in folders with pictures that Glint does not have, and found the movement good but not as good as Glint's:
 
 1. **Thumbnails stay when a folder is left.** Now `forget_icons` throws them away at once, so a folder just visited fills in again. They stay within the 24 MB there are already, those not seen for longest go first, and they go when nobody has looked at

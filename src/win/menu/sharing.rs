@@ -9,11 +9,12 @@ use windows::Storage::{IStorageItem, StorageFile};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::Shell::IDataTransferManagerInterop;
-use windows::core::{HSTRING, Interface, Result, factory};
+use windows::core::{AgileReference, HSTRING, Interface, Result, factory};
+use windows_collections::IIterable;
 
 /// Files as Windows wants them for it, and what they are called.
 pub struct Ready {
-    files: Vec<IStorageItem>,
+    files: Vec<AgileReference<IStorageItem>>,
     title: HSTRING,
 }
 
@@ -27,7 +28,7 @@ pub fn prepare(paths: Vec<PathBuf>) -> Result<Ready> {
     }
     let files = paths.iter().map(|path| {
         let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(path.as_os_str()))?;
-        file.join()?.cast()
+        AgileReference::new(&file.join()?.cast::<IStorageItem>()?)
     });
     Ok(Ready {
         files: files.collect::<Result<_>>()?,
@@ -47,9 +48,9 @@ pub fn show(window: HWND, ready: Ready) -> Result<()> {
     let give = move |args: &DataRequestedEventArgs| -> Result<()> {
         let data = args.Request()?.Data()?;
         data.Properties()?.SetTitle(&title)?;
-        let files: Vec<_> = files.iter().cloned().map(Some).collect();
-        let files: windows_collections::IIterable<IStorageItem> = files.into();
-        data.SetStorageItemsReadOnly(&files)
+        let files = files.iter().map(|f| f.resolve().map(Some));
+        let files: Vec<_> = files.collect::<Result<_>>()?;
+        data.SetStorageItemsReadOnly(&IIterable::from_marshaled(files)?)
     };
     // The one before is for other files.
     thread_local!(static LAST: std::cell::Cell<Option<i64>> = const { std::cell::Cell::new(None) });

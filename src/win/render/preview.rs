@@ -64,6 +64,8 @@ pub struct Kept {
     /// The name, with the width it was divided for.
     name: Option<(Vec<u16>, f32, Name)>,
     /// What is known about the file, with the width that the lines are divided for.
+    /// How wide the words before them are.
+    label: f32,
     facts: Vec<(Fact, f32, Name)>,
     /// For text, with the width of its letters.
     code: Option<(IDWriteTextFormat, f32)>,
@@ -108,9 +110,16 @@ impl Renderer {
             Some((title.into_owned(), width, name))
         });
         let mut old = std::mem::take(&mut self.preview.facts);
-        let room = (width - preview::LABEL).max(40.0);
+        let known = self.known(contents, subject);
+        let labels = known
+            .iter()
+            .map(|f| self.text_width_in(f.0, &self.fonts.cells));
+        let widest = labels.fold(0.0, f32::max).ceil() + preview::LABEL_GAP;
+        // Not more than half of a narrow pane.
+        self.preview.label = widest.max(preview::LABEL).min(width / 2.0);
+        let room = (width - self.preview.label).max(40.0);
         let mut height = 0.0;
-        for fact in self.known(contents, subject) {
+        for fact in known {
             let kept = old.iter().position(|f| f.0 == fact && f.1 == room);
             let new = match kept {
                 Some(n) => Ok(old.swap_remove(n)),
@@ -302,12 +311,12 @@ impl Renderer {
         for ((label, _), _, value) in &self.preview.facts {
             let line = Rect {
                 y: self.snap(y),
-                w: preview::LABEL - 8.0,
+                w: self.preview.label - 8.0,
                 h: line_height(),
                 ..parts.facts
             };
             self.text(label, &self.fonts.cells, line, self.theme.dim);
-            let x = self.snap(parts.facts.x + preview::LABEL);
+            let x = self.snap(parts.facts.x + self.preview.label);
             self.layout(&value.layout, x, line.y, self.theme.text);
             y += value.lines as f32 * line_height() + FACT_GAP;
         }
@@ -442,7 +451,7 @@ impl Renderer {
         known.map(|name| String::from_utf16_lossy(&name))
     }
 
-    fn want(&mut self, want: Want) {
+    pub fn want(&mut self, want: Want) {
         if !self.wants.contains(&want) {
             self.wants.push(want);
         }

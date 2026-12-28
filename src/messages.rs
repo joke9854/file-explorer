@@ -157,6 +157,8 @@ pub enum Tell {
 /// What the window asks the process that makes the right-click menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAsk {
+    /// What programs have for usual things, so that all of them can be chosen in the settings. Nothing is run.
+    Learn,
     /// Make a menu, but do not show it yet.
     Make {
         ticket: u64,
@@ -223,6 +225,10 @@ pub enum MenuTell {
     Closed(u64),
     /// As for the other helper.
     Crashed(Vec<u16>, Vec<u16>),
+    /// What is in the menu for a usual thing of this name, for the settings.
+    Learned(Vec<u16>, Vec<Offer>),
+    /// That was all of them.
+    LearnedAll,
 }
 
 /// No message is longer. A picture that fills a screen of 8K has 130 MB, but no pane is that large.
@@ -422,6 +428,7 @@ impl Message for MenuAsk {
                 paths.iter().fold(out, |out, path| out.path(path))
             }
             MenuAsk::Show { ticket, x, y } => out.u8(1).u64(*ticket).pair((*x as u32, *y as u32)),
+            MenuAsk::Learn => out.u8(4),
             MenuAsk::Inner { ticket, menu } => out.u8(2).u64(*ticket).u32(*menu),
             MenuAsk::Run {
                 ticket,
@@ -461,6 +468,7 @@ impl Message for MenuAsk {
                 x: b.u32()? as i32,
                 y: b.u32()? as i32,
             },
+            4 => MenuAsk::Learn,
             2 => MenuAsk::Inner {
                 ticket: b.u64()?,
                 menu: b.u32()?,
@@ -531,6 +539,8 @@ impl Message for MenuTell {
             MenuTell::Runs(ticket) => out.u8(3).u64(*ticket),
             MenuTell::Closed(ticket) => out.u8(4).u64(*ticket),
             MenuTell::Crashed(place, message) => out.u8(5).path(place).path(message),
+            MenuTell::Learned(name, offers) => out.u8(7).path(name).offers(offers),
+            MenuTell::LearnedAll => out.u8(8),
         }
         .0
     }
@@ -553,6 +563,8 @@ impl Message for MenuTell {
             4 => MenuTell::Closed(b.u64()?),
             5 => MenuTell::Crashed(b.path()?, b.path()?),
             6 => MenuTell::Inner(b.u64()?, b.u32()?, b.offers()?),
+            7 => MenuTell::Learned(b.path()?, b.offers()?),
+            8 => MenuTell::LearnedAll,
             _ => return None,
         })
     }
@@ -867,7 +879,9 @@ mod tests {
         same(vec![
             MenuTell::Made(1, vec![Known::Share, Known::Properties], offers.clone()),
             MenuTell::Made(1, Vec::new(), Vec::new()),
-            MenuTell::Inner(1, 2, offers),
+            MenuTell::Inner(1, 2, offers.clone()),
+            MenuTell::Learned(vec![97, 98], offers),
+            MenuTell::LearnedAll,
             MenuTell::Failed(2),
             MenuTell::Own(3, Own::Delete, true),
             MenuTell::Runs(4),

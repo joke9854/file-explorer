@@ -5,6 +5,7 @@
 //! our program, in the folder of now or in PATH, is never started.
 
 use std::io::{BufRead, BufReader, Read};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -188,6 +189,7 @@ impl Seven {
             .creation_flags(CREATE_NO_WINDOW.0 | BELOW_NORMAL_PRIORITY_CLASS.0)
             .spawn()
             .map_err(failed)?;
+        super::system::full_speed(HANDLE(child.as_raw_handle()));
         // It ends with us, whatever happens.
         *RUNNING.lock().unwrap() = tie(&child, MOST_MEMORY, Default::default()).map(Job);
         let complaints = child.stderr.take();

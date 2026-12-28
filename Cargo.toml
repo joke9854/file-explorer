@@ -16,11 +16,14 @@ tar = { version = "=0.4.47", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Part of `windows`, whose macro for implementing COM interfaces wants it by name. Keep both at the same version.
+windows-collections = "0.101"
 windows-core = "0.101"
 windows-numerics = "0.101"
 windows = { version = "0.101", features = [
+    "ApplicationModel_DataTransfer",
     "Data_Pdf",
     "Foundation",
+    "Storage",
     "Storage_Streams",
     "Win32_Foundation",
     "Win32_Globalization",

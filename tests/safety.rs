@@ -203,6 +203,7 @@ fn texts_for_the_person_are_in_one_place() {
         "DragWindow",
         "System.Photo",
         "AccentPalette",
+        "SystemDrive",
         "AppsUseLightTheme",
         "TaskbarCreated",
         "CometWaiting",
@@ -216,7 +217,12 @@ fn texts_for_the_person_are_in_one_place() {
         "ZoneId=",
     ];
     // The box with figures.
-    const FIGURES: [&str; 3] = ["Version {}", "Last folder on screen", "Last archive: {by}"];
+    const FIGURES: [&str; 4] = [
+        "Version {}",
+        "Last folder on screen",
+        "Last archive: {by}",
+        "Programs for the menu",
+    ];
     let mut all = Vec::new();
     sources(Path::new("src/win"), &mut all);
     let mut found = Vec::new();

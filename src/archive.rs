@@ -141,6 +141,42 @@ pub fn civil(ticks: u64) -> [u32; 6] {
     [y, m, d, h, min, s].map(|n| n as u32)
 }
 
+/// Files of these kinds are compressed already. Trying again takes nearly all of the time and saves a hundredth or two.
+const SMALL: [&str; 47] = [
+    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "heic", "heif", "avif", "jxl", "cr3",
+    "mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "mpg", "mpeg", "m2ts", "mts", "3gp", "flv",
+    "mp3", "m4a", "aac", "ogg", "opus", "wma", "flac", "zip", "7z", "rar", "gz", "tgz", "bz2",
+    "xz", "zst", "cab", "docx", "xlsx", "pptx", "apk", "epub", "msix",
+];
+
+pub fn is_small(name: &str) -> bool {
+    let end = name.rsplit_once('.').map(|n| n.1);
+    end.is_some_and(|end| SMALL.iter().any(|s| s.eq_ignore_ascii_case(end)))
+}
+
+/// What is given to 7-Zip at once, by numbers, and whether that is only stored. It has one way for all files of a run. A second
+/// run copies the archive of the first, so the smaller part comes first, and it is only worth it from some size on. `spare`
+/// says whether there is room on the drive for both archives at the same time.
+pub fn runs(sizes: &[(usize, u64, bool)], spare: bool) -> Vec<(Vec<usize>, bool)> {
+    let (small, others): (Vec<_>, Vec<_>) = sizes.iter().partition(|s| s.2);
+    let bytes = |part: &[(usize, u64, bool)]| part.iter().map(|s| s.1).sum::<u64>();
+    let (some, rest) = (bytes(&small), bytes(&others));
+    let numbers = |part: &[(usize, u64, bool)]| part.iter().map(|s| s.0).collect::<Vec<_>>();
+    if others.is_empty() {
+        return vec![(numbers(&small), true)];
+    }
+    if small.is_empty() || some < WORTH || !spare {
+        return vec![(numbers(sizes), false)];
+    }
+    let mut all = vec![(numbers(&small), true), (numbers(&others), false)];
+    if rest < some {
+        all.reverse();
+    }
+    all
+}
+
+const WORTH: u64 = 32 << 20;
+
 // Which files are archives --------------------------------------------------
 
 /// How an archive has to be read.
@@ -247,6 +283,22 @@ pub fn fits(bytes: u64, files: u64, free: u64, drive: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_small_already_is_only_stored() {
+        assert!(is_small("a/IMG_1.JPG") && is_small("b.tar.gz"));
+        assert!(!is_small("a.jpg.txt") && !is_small("jpg") && !is_small("a.bmp"));
+        let mb = 1 << 20;
+        let all = [(0, 100 * mb, true), (1, mb, false), (2, 0, false)];
+        assert_eq!(runs(&all, true), [(vec![1, 2], false), (vec![0], true)]);
+        assert_eq!(runs(&all, false), [(vec![0, 1, 2], false)]);
+        assert_eq!(runs(&all[..1], false), [(vec![0], true)]);
+        assert_eq!(runs(&all[1..], true), [(vec![1, 2], false)]);
+        let few = [(0, mb, true), (1, 100 * mb, false)];
+        assert_eq!(runs(&few, true), [(vec![0, 1], false)]);
+        let most = [(0, 40 * mb, true), (1, 100 * mb, false)];
+        assert_eq!(runs(&most, true), [(vec![0], true), (vec![1], false)]);
+    }
 
     #[test]
     fn dates_there_and_back() {

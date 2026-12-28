@@ -2,7 +2,7 @@
 //! leaves them out of the menu that it makes for a program, so they are read here and added.
 //!
 //! Each of them lives in a process of its app, which may have to be started first. So each has a thread, which keeps
-//! it as long as the menu is there. Whatever does not answer in time is left out.
+//! it as long as the menu is there. Whatever does not answer in time is added later.
 //!
 //! Adapted from Glint (`shellmenu/packaged.rs` and `shell/explorer_command.rs`), Copyright (c) 2025-2026 Shadi
 //! Sadi, MIT licence: see `licences/glint.txt`.
@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
@@ -27,8 +27,6 @@ use super::super::system;
 use file_explorer::menu::{self, About, same_title};
 use file_explorer::messages::Pixels;
 
-/// How long they get once Windows has made its own menu.
-const PATIENCE: Duration = Duration::from_secs(1);
 /// No menu in a menu has more, even if a list does not end.
 const MOST: usize = 64;
 
@@ -51,8 +49,16 @@ struct There {
 /// Which entry of its menu, or the entry itself, and what to do when it is done.
 pub struct Run(Option<usize>, Box<dyn FnOnce() + Send>);
 
-/// Entries that are being read.
-pub struct Reading(Receiver<Vec<(Arc<str>, Receiver<There>)>>);
+/// Entries that have been asked, with the name of their app if it has several.
+type Asked = Vec<(Arc<str>, Receiver<There>)>;
+
+/// Entries that are being read. First comes the list of them, then each says what it is.
+pub struct Reading {
+    list: Option<Receiver<Asked>>,
+    asked: Asked,
+    /// Menus that were made for an app with several.
+    of_apps: Vec<(Arc<str>, HMENU)>,
+}
 
 /// Entries in a menu, by their numbers.
 #[derive(Default)]
@@ -99,7 +105,11 @@ pub fn read(paths: Vec<PathBuf>, ids: Vec<Vec<u8>>, inside: bool, size: u32) -> 
         }
         let _ = tell.send(asked);
     });
-    Reading(told)
+    Reading {
+        list: Some(told),
+        asked: Vec::new(),
+        of_apps: Vec::new(),
+    }
 }
 
 fn what(path: &std::path::Path, inside: bool) -> About {
@@ -118,6 +128,13 @@ fn what(path: &std::path::Path, inside: bool) -> About {
 /// Asks an entry what it is for the items, and runs it if it is chosen.
 fn keep(class: &str, ids: &[Vec<u8>], size: u32, answer: &Sender<There>) -> Option<()> {
     let class = GUID::try_from(class).ok()?;
+    // For tests: as if the apps took their time to start.
+    if let Some(wait) = std::env::var("FILE_EXPLORER_TEST_LATE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+    {
+        std::thread::sleep(Duration::from_millis(wait));
+    }
     // Only a process of the app itself is asked for, so none of its code comes into this one.
     let entry: IExplorerCommand =
         unsafe { CoCreateInstance(&class, None, CLSCTX_LOCAL_SERVER) }.ok()?;
@@ -264,21 +281,57 @@ fn picture(place: &str, size: u32) -> Option<isize> {
 impl Reading {
     /// Puts those that have answered at the end of the first part of a menu, where programs have theirs. `first` is
     /// the number of the first one. Those that the menu has already are left out.
-    pub fn add_to(self, to: HMENU, first: u32) -> Added {
-        let until = Instant::now() + PATIENCE;
+    pub fn add_to(&mut self, to: HMENU, first: u32, added: &mut Added, patience: Duration) {
+        self.take(to, first, added, patience);
+    }
+
+    /// Adds those that have answered since. Returns whether there were any.
+    pub fn add_late(&mut self, to: HMENU, first: u32, added: &mut Added) -> bool {
+        self.take(to, first, added, Duration::ZERO)
+    }
+
+    /// Whether all have answered or given up.
+    pub fn is_over(&self) -> bool {
+        self.list.is_none() && self.asked.is_empty()
+    }
+
+    fn take(&mut self, to: HMENU, first: u32, added: &mut Added, patience: Duration) -> bool {
+        let until = Instant::now() + patience;
         let left = || until.saturating_duration_since(Instant::now());
-        let asked = self.0.recv_timeout(left()).unwrap_or_default();
-        let there = asked.into_iter();
-        let there =
-            there.filter_map(|(app, answer)| Some((app, answer.recv_timeout(left()).ok()?)));
-        let there: Vec<_> = there.filter(|(_, t)| !says(to, &t.look.title)).collect();
-        let mut added = Added::default();
+        if let Some(list) = &self.list {
+            match list.recv_timeout(left()) {
+                Ok(asked) => (self.asked, self.list) = (asked, None),
+                Err(RecvTimeoutError::Disconnected) => self.list = None,
+                Err(RecvTimeoutError::Timeout) => return false,
+            }
+        }
+        let mut there = Vec::new();
+        self.asked
+            .retain(|(app, answer)| match answer.recv_timeout(left()) {
+                Ok(one) => {
+                    there.push((app.clone(), one));
+                    false
+                }
+                Err(e) => e == RecvTimeoutError::Timeout,
+            });
+        there.retain(|(_, t)| !says(to, &t.look));
+        if there.is_empty() {
+            return false;
+        }
         let mut at = end_of_first(to);
         let mut rest = there.into_iter().peekable();
         while let Some((app, one)) = rest.next() {
             let mut own = vec![one];
             while let Some((_, next)) = rest.next_if(|(of, _)| Arc::ptr_eq(of, &app)) {
                 own.push(next);
+            }
+            // The others of the app were there before.
+            if let Some((_, inner)) = self.of_apps.iter().find(|a| Arc::ptr_eq(&a.0, &app)) {
+                for there in own {
+                    let end = unsafe { GetMenuItemCount(Some(*inner)) }.max(0) as u32;
+                    added.enter(*inner, end, first, there);
+                }
+                continue;
             }
             if own.len() == 1 {
                 own.into_iter().for_each(|t| added.enter(to, at, first, t));
@@ -293,10 +346,11 @@ impl Reading {
                     ticked: false,
                 };
                 insert(to, at, &look, 0, Some(inner));
+                self.of_apps.push((app, inner));
             }
             at += 1;
         }
-        added
+        true
     }
 }
 
@@ -371,15 +425,29 @@ fn end_of_first(menu: HMENU) -> u32 {
     (0..count).find(line).unwrap_or(count)
 }
 
-/// Whether a menu has an entry with this text.
-fn says(menu: HMENU, title: &str) -> bool {
+/// Whether a menu has an entry with this text. If that has no picture, it gets the one of the app.
+fn says(menu: HMENU, look: &Look) -> bool {
     let count = unsafe { GetMenuItemCount(Some(menu)) }.max(0) as u32;
     (0..count).any(|i| {
         let mut text = [0u16; 260];
         let length = unsafe { GetMenuStringW(menu, i, Some(&mut text), MF_BYPOSITION) };
         let text = String::from_utf16_lossy(&text[..length.max(0) as usize]);
         // After the tab come the keys.
-        length > 0 && same_title(text.split('\t').next().unwrap_or_default(), title)
+        let title = text.split('\t').next().unwrap_or_default();
+        let same = length > 0 && same_title(title, &look.title);
+        if let Some(picture) = look.picture.filter(|_| same) {
+            let mut info = MENUITEMINFOW {
+                cbSize: size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_BITMAP,
+                ..Default::default()
+            };
+            let found = unsafe { GetMenuItemInfoW(menu, i, true, &mut info) };
+            if found.is_ok() && info.hbmpItem.is_invalid() {
+                info.hbmpItem = HBITMAP(picture as *mut _);
+                let _ = unsafe { SetMenuItemInfoW(menu, i, true, &info) };
+            }
+        }
+        same
     })
 }
 

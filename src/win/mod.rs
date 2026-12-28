@@ -107,6 +107,8 @@ const NEWS: u32 = WM_APP + 1;
 const DRAG: u32 = WM_APP + 2;
 /// The simple right-click menu has to be shown.
 const BASIC_MENU: u32 = WM_APP + 3;
+/// What is to be shared is ready.
+const SHARE: u32 = WM_APP + 6;
 /// Opens the window for the settings.
 const SETTINGS: u32 = WM_APP + 5;
 /// Another window came to the front, perhaps one that cannot be seen.
@@ -193,7 +195,7 @@ enum News {
     /// About the file in the preview pane.
     Looked(u64, preview::Look),
     /// How many things are in a folder, if that could be found out.
-    Counted(PathBuf, Option<usize>),
+    Counted(PathBuf, Option<counts::Count>),
     /// The list of the folder that the mouse rests on.
     Ahead(Option<ahead::Read>),
     /// What looks out of a folder.
@@ -225,6 +227,8 @@ enum News {
     /// From the process with this number that makes the right-click menu.
     Menu(u64, MenuTell),
     MenuEnded(u64),
+    /// What is to be shared, or why that does not work.
+    Share(menu::Shared),
 }
 
 /// Lets a worker send news and wake up the window.
@@ -922,6 +926,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 menu::basic(hwnd);
                 return LRESULT(0);
             }
+            SHARE => {
+                menu::share(hwnd);
+                return LRESULT(0);
+            }
             SETTINGS => {
                 settings::open(hwnd);
                 return LRESULT(0);
@@ -1335,6 +1343,19 @@ impl App {
                         self.tabs.now.panes[p].view.select(Some(i));
                         self.selection_changed(p, false);
                         self.open_selected()
+                    }
+                    // The first click has marked it. With Ctrl a folder opens beside this one, as with the middle button.
+                    Some(hit @ Hit::Pane(p, On::Item(_)))
+                        if p == self.tabs.now.active
+                            && held(VK_CONTROL)
+                            && !held(VK_SHIFT)
+                            && self.last_down == Some(hit)
+                            && self.place_of(hit).is_some() =>
+                    {
+                        self.pressed = None;
+                        if let Some(place) = self.place_of(hit) {
+                            self.new_tab(self.tabs.at() + 1, Visit::new(place));
+                        }
                     }
                     // A fast second click on a button is just another click.
                     _ => self.mouse_down(point(lp)),
@@ -1816,7 +1837,10 @@ impl App {
                 }
                 self.redraw();
             }
-            News::TypeName => self.redraw(),
+            News::TypeName => {
+                self.fill_card();
+                self.redraw();
+            }
             News::Thumb(thumb, stamp, picture) => self.thumb_is(thumb, stamp, picture),
             News::Places(places) => {
                 self.sidebar.places = places;
@@ -1873,6 +1897,7 @@ impl App {
             News::Below(ticket, names) => self.below(ticket, names),
             News::Menu(id, tell) => self.menu_tells(id, tell),
             News::MenuEnded(id) => self.menu_ended(id),
+            News::Share(ready) => self.share_ready(ready),
         }
     }
 
@@ -3650,7 +3675,7 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nProcessors: {}, new thumbnails at a time: {}, while scrolling: {}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nProcessors: {}, new thumbnails at a time: {}, while scrolling: {}\n{}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -3663,6 +3688,7 @@ impl App {
                 photos::processors(),
                 photos::threads()[0],
                 photos::threads()[1],
+                self.learned_text(),
                 thumbs::failures(),
                 1.0 / self.pace.period(self.period),
                 self.moving_text(),

@@ -6,6 +6,7 @@
 //! and can still show the menu of Windows. If that takes long, there is a simple one.
 
 pub mod maker;
+mod sharing;
 mod store_apps;
 
 use std::io::BufReader;
@@ -25,7 +26,7 @@ use windows::core::HSTRING;
 
 use super::files::{Item, Task};
 use super::render::{Hit, On};
-use super::{App, BASIC_MENU, News, Post, TIMER_MENU, store, with_app};
+use super::{App, BASIC_MENU, News, Post, SHARE, TIMER_MENU, store, with_app};
 use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location, wide};
@@ -138,6 +139,10 @@ impl Asked {
 pub struct Menus {
     link: Option<Link>,
     pub asked: Option<Asked>,
+    /// The process that finds out what can be chosen in the settings, since when, and how long the last one took.
+    learns: Option<(Link, Instant)>,
+    learned: Option<Duration>,
+    pub sharing: Option<sharing::Ready>,
     /// What the right button went down on.
     pressed: Option<Hit>,
 }
@@ -496,7 +501,52 @@ impl App {
         }
     }
 
+    /// Asks in the background for all programs that can be chosen, once. A process of its own does it, so that a right-click
+    /// menu does not have to wait for it.
+    pub fn learn_programs(&mut self) {
+        if self.menus.learns.is_some() || self.menus.learned.is_some() {
+            return;
+        }
+        self.tickets += 1;
+        let link = Link::new(self.tickets, self.post.clone());
+        let _ = link.asks.send(MenuAsk::Learn);
+        self.menus.learns = Some((link, Instant::now()));
+    }
+
+    fn learn(&mut self, offers: &[Offer], file: &str) {
+        let chosen = self.choices.programs_chosen;
+        if programs::learn(&mut self.choices.programs, offers, file, chosen) {
+            self.save_soon();
+            self.settings_changed();
+        }
+    }
+
+    fn learnt(&mut self) {
+        if let Some((link, since)) = self.menus.learns.take() {
+            self.menus.learned = Some(since.elapsed());
+            link.give_up();
+        }
+    }
+
+    /// For the box with figures.
+    pub fn learned_text(&self) -> String {
+        let took = |t: Duration| format!("in {:.1} s", t.as_secs_f32());
+        let took = self.menus.learned.map_or("not asked yet".into(), took);
+        let known = self.choices.programs.len();
+        format!("Programs for the menu: {known}, asked for {took}")
+    }
+
     pub fn menu_tells(&mut self, id: u64, tell: MenuTell) {
+        if self.menus.learns.as_ref().is_some_and(|l| l.0.id == id) {
+            match tell {
+                MenuTell::Learned(name, offers) => {
+                    self.learn(&offers, &String::from_utf16_lossy(&name));
+                }
+                MenuTell::LearnedAll => self.learnt(),
+                _ => {}
+            }
+            return;
+        }
         let ours = self.menus.link.as_mut().filter(|l| l.id == id);
         let waits = |m: &Menus, ticket| {
             let asked = m.asked.as_ref();
@@ -520,11 +570,8 @@ impl App {
                 if let Some(r) = &mut self.renderer {
                     r.keep_menu_pictures(&asked.offers);
                 }
-                let file = asked.file();
-                if programs::learn(&mut self.choices.programs, &asked.offers, &file) {
-                    self.save_soon();
-                    self.settings_changed();
-                }
+                let (file, offers) = (asked.file(), asked.offers.clone());
+                self.learn(&offers, &file);
                 self.renew_menu();
             }
             MenuTell::Inner(ticket, number, offers) => {
@@ -567,11 +614,14 @@ impl App {
                     self.refresh_where(super::pane::Pane::unwatched);
                 }
             }
-            MenuTell::Crashed(..) => {}
+            MenuTell::Crashed(..) | MenuTell::Learned(..) | MenuTell::LearnedAll => {}
         }
     }
 
     pub fn menu_ended(&mut self, id: u64) {
+        if self.menus.learns.as_ref().is_some_and(|l| l.0.id == id) {
+            return self.learnt();
+        }
         if self.menus.link.take_if(|l| l.id == id).is_none() {
             return;
         }
@@ -721,6 +771,41 @@ impl App {
             Own::Redo => self.undo(true),
         }
     }
+}
+
+pub type Shared = windows::core::Result<sharing::Ready>;
+
+impl App {
+    /// Files of the menu, in the window that Windows has for it.
+    pub fn share(&mut self, asked: Asked) {
+        let (paths, post) = (asked.paths(), self.post.clone());
+        std::thread::spawn(move || post.send(News::Share(sharing::prepare(paths))));
+    }
+
+    pub fn share_ready(&mut self, ready: Shared) {
+        match ready {
+            Ok(ready) => {
+                self.menus.sharing = Some(ready);
+                let _ = unsafe { PostMessageW(Some(self.hwnd), SHARE, WPARAM(0), LPARAM(0)) };
+            }
+            Err(e) => self.notify(words::menus::SHARE_FAILED.with(e.message())),
+        }
+    }
+}
+
+/// Opens the window for sharing. It may send us messages, so the app must not be in use.
+pub fn share(window: HWND) {
+    let Some(ready) = with_app(|app| app.menus.sharing.take()).flatten() else {
+        return;
+    };
+    let failed = match sharing::is_there() {
+        true => match sharing::show(window, ready) {
+            Ok(()) => return,
+            Err(e) => words::menus::SHARE_FAILED.with(e.message()),
+        },
+        false => words::menus::SHARE_NOT.now().into(),
+    };
+    with_app(|app| app.notify(failed));
 }
 
 /// Shows the simple menu and waits for an answer, so the app must not be in use.

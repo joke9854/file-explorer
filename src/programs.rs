@@ -9,10 +9,10 @@ pub const LARGEST: u32 = 256;
 /// The menu with the programs for a file, which is not one of Windows, and that for new files.
 pub const OPEN_WITH: u32 = 0x4_0000;
 pub const NEW: u32 = 0x5_0000;
-/// So many are shown directly by themselves. The person can choose others in the settings.
+/// So many are shown directly by themselves, until the person has chosen in the settings.
 const DIRECT: usize = 3;
 /// So many are remembered for the settings.
-const MOST: usize = 40;
+const MOST: usize = 60;
 
 /// An entry in the menu of Windows. One without a title is a line.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -91,6 +91,32 @@ const OF_WINDOWS: [&str; 19] = [
     "setdesktopwallpaper",
 ];
 
+/// What a program has drawn of its picture into a strip three times as wide as high, with its place in the middle: many draw
+/// to the left of it. Nothing if it has drawn nothing. Old programs do not say how solid their points are.
+pub fn drawn_part(strip: &[u8], side: usize) -> Option<Vec<u8>> {
+    let points = strip.as_chunks::<4>().0;
+    let wide = 3 * side;
+    if side == 0 || points.len() != wide * side {
+        return None;
+    }
+    let filled = |x: &usize| (0..side).any(|y| points[y * wide + x] != [0; 4]);
+    let first = (0..wide).find(filled)?;
+    let last = (0..wide).rev().find(filled)?;
+    let from = match first / side == last / side {
+        true => first / side * side,
+        false => first.min(wide - side),
+    };
+    let solid = points.iter().any(|p| p[3] != 0);
+    let mut out = Vec::with_capacity(side * side * 4);
+    for y in 0..side {
+        for p in &points[y * wide + from..][..side] {
+            let alpha = if solid || *p == [0; 4] { p[3] } else { 255 };
+            out.extend([p[0], p[1], p[2], alpha]);
+        }
+    }
+    Some(out)
+}
+
 /// A title as Windows keeps it, with "&" before the letter for a key and the keys after a tab.
 pub fn plain(title: &str) -> String {
     let title = title.split('\t').next().unwrap_or_default();
@@ -125,7 +151,8 @@ impl Offer {
         if self.is_line() || OF_WINDOWS.iter().any(known) {
             return false;
         }
-        self.picture.is_some() || !self.verb.is_empty()
+        // "Send to" and "Give access to" of Windows are menus and have neither. What is no menu can only be of a program.
+        self.picture.is_some() || !self.verb.is_empty() || !self.menu
     }
 
     /// What it is known by from one time to the next. The name of the file is not part of it.
@@ -159,15 +186,16 @@ pub struct Program {
     pub direct: bool,
 }
 
-/// Remembers those that are new. Returns whether there were any. The first ones are shown directly.
-pub fn learn(programs: &mut Vec<Program>, offers: &[Offer], file: &str) -> bool {
+/// Remembers those that are new. Returns whether there were any. The first ones are shown directly, but after the person has
+/// `chosen` nothing is any more by itself.
+pub fn learn(programs: &mut Vec<Program>, offers: &[Offer], file: &str, chosen: bool) -> bool {
     let before = programs.len();
     for offer in offers.iter().filter(|o| o.of_program()) {
         let key = offer.key(file);
         if programs.len() >= MOST || key.is_empty() || programs.iter().any(|p| p.key == key) {
             continue;
         }
-        let direct = programs.iter().filter(|p| p.direct).count() < DIRECT;
+        let direct = !chosen && programs.iter().filter(|p| p.direct).count() < DIRECT;
         programs.push(Program {
             key,
             title: without(&offer.title, file),
@@ -269,6 +297,29 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_is_found_where_a_program_drew_it() {
+        let side = 4;
+        let strip = |from: usize, alpha: u8| {
+            let mut all = vec![0u8; 3 * side * side * 4];
+            for y in 0..side {
+                for x in from..from + side {
+                    let at = (y * 3 * side + x) * 4;
+                    all[at..at + 4].copy_from_slice(&[9, 8, 7, alpha]);
+                }
+            }
+            all
+        };
+        let whole = [9, 8, 7, 255].repeat(side * side);
+        for from in [0, side, side + 2, 2 * side] {
+            assert_eq!(drawn_part(&strip(from, 0), side), Some(whole.clone()));
+            assert_eq!(drawn_part(&strip(from, 255), side), Some(whole.clone()));
+        }
+        assert_eq!(drawn_part(&[0; 3 * 16 * 4], side), None);
+        assert_eq!(drawn_part(&[], side), None);
+        assert_eq!(drawn_part(&[], 0), None);
+    }
+
+    #[test]
     fn known_ones_are_found_by_name() {
         assert_eq!(Known::of("Properties"), Some(Known::Properties));
         assert_eq!(Known::of("Windows.ModernShare"), Some(Known::Share));
@@ -284,7 +335,11 @@ mod tests {
         assert!(offer("Open with Code", "VSCode").of_program());
         assert!(!offer("Print", "Print").of_program());
         // "Give access to" and "Send to" have neither a picture nor a name.
-        assert!(!offer("Send to", "").of_program());
+        let mut send = offer("Send to", "");
+        send.menu = true;
+        assert!(!send.of_program());
+        // Microsoft Defender had neither for us, and could not be chosen.
+        assert!(offer("Scan with Microsoft Defender…", "").of_program());
         let mut pictured = offer("Scan", "");
         pictured.picture = Some(Pixels {
             width: 1,
@@ -306,12 +361,15 @@ mod tests {
             offer("Scan", "scan"),
             offer("", ""),
             offer("", ""),
-            offer("Send to", ""),
+            Offer {
+                menu: true,
+                ..offer("Send to", "")
+            },
             offer("", ""),
         ];
         let mut programs = Vec::new();
-        assert!(learn(&mut programs, &offers, "photo.jpg"));
-        assert!(!learn(&mut programs, &offers, "photo.jpg"));
+        assert!(learn(&mut programs, &offers, "photo.jpg", false));
+        assert!(!learn(&mut programs, &offers, "photo.jpg", false));
         let direct: Vec<_> = programs.iter().map(|p| p.direct).collect();
         assert_eq!(direct, [true, true, true, false]);
         assert_eq!(programs[2].title, "Add to \"\u{2026}.zip\"");
@@ -333,14 +391,30 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_chosen_after_the_person_has() {
+        let mut programs = Vec::new();
+        learn(&mut programs, &[offer("One", "one")], "", false);
+        programs[0].direct = false;
+        let more = [offer("One", "one"), offer("Two", "two")];
+        assert!(learn(&mut programs, &more, "", true));
+        assert_eq!(programs.len(), 2);
+        assert!(programs.iter().all(|p| !p.direct));
+    }
+
+    #[test]
     fn a_menu_is_known_whatever_the_file_is_called() {
         let mut zip = offer("Pack holiday", "");
         zip.menu = true;
         zip.verb = "packs".into();
         let mut programs = Vec::new();
-        learn(&mut programs, std::slice::from_ref(&zip), "holiday.txt");
+        learn(
+            &mut programs,
+            std::slice::from_ref(&zip),
+            "holiday.txt",
+            false,
+        );
         zip.title = "Pack work".into();
-        assert!(!learn(&mut programs, &[zip], "work.txt"));
+        assert!(!learn(&mut programs, &[zip], "work.txt", false));
     }
 
     #[test]
@@ -350,6 +424,7 @@ mod tests {
             &mut programs,
             &[offer("A\tb", "x y"), offer("Zwei", "z")],
             "",
+            false,
         );
         programs[1].direct = false;
         let mut out = String::new();

@@ -36,7 +36,7 @@ use file_explorer::archive::own::{self, Item, Pack};
 use file_explorer::archive::take::{Count, Entry, Sink, Take};
 use file_explorer::archive::talk::{self, OUT, Order, Say};
 use file_explorer::archive::{Fault, Form, Kind, Level, Result, Time, base, form};
-use file_explorer::archive::{fits, kept_free, seven as tell};
+use file_explorer::archive::{fits, is_small, kept_free, runs, seven as tell};
 use file_explorer::guard;
 use file_explorer::listing::{only_online, os_string, wide};
 
@@ -672,7 +672,22 @@ impl Work {
         let mut teller = Teller { last: None };
         let mut looked = Instant::now();
         let mut before = 0;
-        for (n, (folder, all)) in groups.iter().enumerate().filter(|g| !g.1.1.is_empty()) {
+        let mut parts = Vec::new();
+        for (folder, all) in groups.iter().filter(|g| !g.1.is_empty()) {
+            let asks = kind != Kind::Tar && level != Level::Smallest;
+            let of = |&i: &usize| {
+                let item = &found.items[i];
+                (i, item.size, asks && !item.folder && is_small(&item.name))
+            };
+            let sizes: Vec<_> = all.iter().map(of).collect();
+            // The first archive is there until the second is done.
+            let spare = free(&self.path).is_some_and(|(free, all)| {
+                let twice = found.bytes.saturating_add(found.bytes / 2);
+                free > twice.saturating_add(kept_free(all))
+            });
+            parts.extend(runs(&sizes, spare).into_iter().map(|part| (folder, part)));
+        }
+        for (n, (folder, (all, stored))) in parts.iter().enumerate() {
             let list = self.path.join(format!("list{n}.txt"));
             let names: Vec<String> = all
                 .iter()
@@ -690,7 +705,7 @@ impl Work {
                 }
                 teller.tell(before + bytes / 100 * percent as u64, found.bytes)
             };
-            let said = tell::pack(kind, level, &short(&list));
+            let said = tell::pack(kind, level, *stored, &short(&list));
             let (code, complaint) = seven.pack(&said, to, folder, &mut told)?;
             if code != 0 {
                 return Err(self.why(code, &complaint, found));

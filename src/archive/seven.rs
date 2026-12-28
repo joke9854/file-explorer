@@ -9,12 +9,15 @@ use super::{Kind, Level, Time};
 /// The same for every call: its answers and the lists in UTF-8, no questions, and `*` in a name is only a `*`.
 const ALWAYS: [&str; 4] = ["-sccUTF-8", "-scsUTF-16LE", "-spd", "-y"];
 
-/// What to say to make an archive of what is in `list`, seen from the folder it is started in. The path of the archive comes last.
-pub fn pack(kind: Kind, level: Level, list: &str) -> Vec<String> {
+/// What to say to make an archive of what is in `list`, seen from the folder it is started in, or to add to one. The path of the
+/// archive comes last. With `stored` nothing is made smaller.
+pub fn pack(kind: Kind, level: Level, stored: bool, list: &str) -> Vec<String> {
     let mut all: Vec<&str> = vec!["a"];
     // More threads or larger dictionaries take more memory than a PC with 8 GB can spare.
     all.extend(match (kind, level) {
         (Kind::Tar, _) => &["-ttar"][..],
+        (Kind::Zip, _) if stored => &["-tzip", "-mcu=on", "-mx=0"],
+        (Kind::SevenZip, _) if stored => &["-t7z", "-mx=0"],
         // Without `-mcu` it writes accents in the letters of this PC and does not say so.
         (Kind::Zip, Level::Fastest) => &["-tzip", "-mcu=on", "-mx=1"],
         (Kind::Zip, Level::Normal) => &["-tzip", "-mcu=on", "-mx=5"],
@@ -260,7 +263,7 @@ mod tests {
     fn what_it_is_told_ends_with_the_archive() {
         for kind in super::super::KINDS {
             for level in super::super::LEVELS {
-                assert_eq!(pack(kind, level, "x").last().unwrap(), "--");
+                assert_eq!(pack(kind, level, false, "x").last().unwrap(), "--");
             }
         }
         assert!(list(true).contains(&"-mcp=65001") && !list(false).contains(&"-mcp=65001"));

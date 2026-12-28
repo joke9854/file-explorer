@@ -112,6 +112,8 @@ pub struct Choices {
     pub places: Icons,
     /// What other programs have had in the right-click menu, in the order of their entries.
     pub programs: Vec<Program>,
+    /// The person has chosen among them, so nothing is chosen by itself any more.
+    pub programs_chosen: bool,
 }
 
 impl Default for Choices {
@@ -131,6 +133,7 @@ impl Default for Choices {
             folders: Looks::default(),
             places: Icons::default(),
             programs: Vec::new(),
+            programs_chosen: false,
         }
     }
 }
@@ -249,6 +252,9 @@ impl Choices {
             word(&FOLDERS, &self.folders),
             word(&PLACES, &self.places),
         );
+        if self.programs_chosen {
+            *out += "programs chosen\n";
+        }
         programs::write(&self.programs, out);
     }
 
@@ -293,6 +299,7 @@ impl Choices {
             // Before 0.8.5 pictures only looked out of folders under the mouse. Whoever had turned that off gets none now.
             "peek" if rest == "no" => self.folders = Looks::Shut,
             "program" => programs::read(&mut self.programs, rest),
+            "programs" => self.programs_chosen = rest == "chosen",
             "movement" => self.movement = rest != "no",
             _ => {}
         }

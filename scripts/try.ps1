@@ -235,6 +235,17 @@ Send '^1'
 Expect 'Folder with its own icon' 'the dragged tab is the second now'
 MiddleClick 60 24
 Expect 'names' 'a middle click closes a tab'
+# Ctrl with a double click does the same as the middle button.
+Point 280 200
+[Native.Mouse]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero)
+foreach ($n in 1..2) { Button 2; Button 4; Start-Sleep -Milliseconds 60 }
+[Native.Mouse]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 500
+Expect 'names' 'Ctrl with a double click does not leave this folder'
+Send '^{TAB}'
+Expect 'Folder with its own icon' 'and opened a tab beside it'
+Send '^w'
+Expect 'names' 'which is closed again'
 Send '^+t'
 Expect 'Folder with its own icon' 'and it can be opened again'
 Click 192 24

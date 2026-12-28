@@ -1220,8 +1220,14 @@ impl App {
         let facts = view.items.facts(i);
         let name = render::title_of(&view.items, &self.sidebar, i).into_owned();
         let mut out = Vec::new();
-        if let Some(kind) = render::known_type(view, i) {
-            out.push((words::common::TYPE.now(), String::from_utf16_lossy(&kind)));
+        let mut wanted = None;
+        match render::known_type(view, i) {
+            Some(kind) if !kind.is_empty() => {
+                out.push((words::common::TYPE.now(), String::from_utf16_lossy(&kind)));
+            }
+            Some(_) => {}
+            // It is told a moment later, and then the card is filled again.
+            None => wanted = Some(render::type_of(view, i)),
         }
         if let Some(m) = measured {
             if m.size.0 > 0 {
@@ -1263,6 +1269,9 @@ impl App {
         }
         let how = (!facts.kind.is_file())
             .then_some((words::controls::OPENS_TAB.now(), words::keys::MIDDLE.now()));
+        if let (Some(ext), Some(r)) = (wanted, &mut self.renderer) {
+            r.want(super::icons::Want::TypeName(ext));
+        }
         Some(Card {
             name,
             facts: out,

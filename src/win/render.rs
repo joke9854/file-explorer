@@ -3626,7 +3626,7 @@ pub fn title(column: Column) -> &'static str {
 }
 
 /// The key of an item's type: its extension, or `None` for folders.
-fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
+pub fn type_of(view: &View, i: usize) -> Option<Vec<u16>> {
     match view.items.kind(i) {
         Kind::File => Some(folded_extension(view.items.name(i))),
         Kind::PinnedFile | Kind::Recent => {

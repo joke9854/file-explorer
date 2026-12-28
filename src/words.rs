@@ -149,7 +149,7 @@ pub mod keys {
         MOVE_DOWN = "Alt+Shift+Down", "Alt+Maiusc+Giù";
         ENTER = "Enter", "Invio";
         COPY_PATH = "Ctrl+Shift+C", "Ctrl+Maiusc+C";
-        MIDDLE = "Middle click", "Clic centrale";
+        MIDDLE = "Middle click or Ctrl + double click", "Clic centrale o Ctrl + doppio clic";
     }
 }
 
@@ -401,6 +401,8 @@ pub mod menus {
     use super::Text;
     words! {
         SHARE = "Share", "Condividi";
+        SHARE_FAILED = "Windows could not share this: {}", "Windows non ha potuto condividerlo: {}";
+        SHARE_NOT = "Sharing is not available on this PC.", "La condivisione non è disponibile su questo PC.";
         OPEN_TAB = "Open in new tab", "Apri in una nuova scheda";
         OPEN_OTHER = "Open in the other pane", "Apri nell’altro riquadro";
         OPEN_WITH = "Open with", "Apri con";
@@ -649,8 +651,8 @@ pub mod settings {
         WAITING_OPEN = "Open a window", "Apri una finestra";
         WAITING_QUIT = "Quit", "Esci";
         MENU = "Right-click menu", "Menu del tasto destro";
-        MENU_INTRO = "Programs that are switched on appear directly in the menu, in this order. The others are under “More programs”. A program is listed here once it has been in the menu.",
-            "I programmi attivati compaiono direttamente nel menu, in quest’ordine. Gli altri sono in “Altri programmi”. Un programma appare qui dopo essere stato una volta nel menu.";
+        MENU_INTRO = "Programs that are switched on appear directly in the menu, in this order. The others are under “More programs”. Asking all programs takes a few seconds when this page is opened for the first time.",
+            "I programmi attivati compaiono direttamente nel menu, in quest’ordine. Gli altri sono in “Altri programmi”. La prima volta che apri questa pagina, chiederli tutti richiede qualche secondo.";
         DIRECTLY = "Programs shown directly", "Programmi mostrati direttamente";
         DIRECTLY_WHY = "A higher number switches on the next ones in the list, a lower one switches off the last.", "Un numero più alto attiva i successivi nell’elenco, uno più basso disattiva gli ultimi.";
         MOUSE = "Mouse and preview", "Mouse e anteprima";

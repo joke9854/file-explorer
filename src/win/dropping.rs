@@ -460,6 +460,13 @@ pub fn ids_of(paths: &[PathBuf]) -> std::result::Result<Vec<Vec<u8>>, PathBuf> {
     Ok(ids)
 }
 
+/// How the shell calls a file that need not be there.
+pub fn ids_of_example(path: &std::path::Path) -> Option<Vec<u8>> {
+    let name = terminated(path.as_os_str());
+    let ids = Ids(unsafe { SHSimpleIDListFromPath(PCWSTR(name.as_ptr())) });
+    (!ids.0.is_null()).then(|| ids.bytes())
+}
+
 /// The items themselves.
 pub fn items_of(ids: &[Vec<u8>]) -> Result<IShellItemArray> {
     let ids: Vec<*const ITEMIDLIST> = ids.iter().map(|i| i.as_ptr().cast()).collect();

@@ -32,6 +32,9 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look windows') }}
         shell: pwsh
         run: ./scripts/in-place.ps1
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look packing') }}
+        shell: pwsh
+        run: cargo test --release --locked how_long_packing_takes -- --ignored --nocapture
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look close') }}
         shell: pwsh
         run: ./scripts/closing.ps1

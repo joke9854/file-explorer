@@ -1,4 +1,4 @@
-//! How many things are in folders, which the preview, Home and the details of a folder tell. One worker counts one
+//! How many folders and files are in folders, which the preview, Home and the details of a folder tell. One worker counts one
 //! folder at a time, only in those that lie on this PC, and only its list is read.
 
 use std::collections::HashMap;
@@ -8,8 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY;
+
 use super::{News, Post};
-use file_explorer::words;
+use file_explorer::words::{self, Text};
 use file_explorer::{format, listing};
 
 /// Then it is counted again.
@@ -18,9 +20,31 @@ const FRESH: Duration = Duration::from_secs(10);
 const MOST: usize = 100_000;
 const MOST_KEPT: usize = 64;
 
+/// Folders, and files.
+pub type Count = (usize, usize);
+
+/// In words, such as "9 folders, 1 file". What there is none of is left out.
+pub fn told((folders, files): Count) -> String {
+    use words::controls::{FILE_ONE, FILES, FOLDER_ONE, FOLDERS};
+    let count = |n: usize, one: Text, more: Text| match n {
+        0 => None,
+        1 => Some(one.now().to_owned()),
+        n => Some(more.with(format::grouped(n))),
+    };
+    let parts = [
+        count(folders, FOLDER_ONE, FOLDERS),
+        count(files, FILE_ONE, FILES),
+    ];
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
+    match parts.is_empty() {
+        true => words::common::ITEMS.with(0),
+        false => parts.join(", "),
+    }
+}
+
 #[derive(Default)]
 pub struct Counts {
-    known: HashMap<PathBuf, (Instant, Option<usize>)>,
+    known: HashMap<PathBuf, (Instant, Option<Count>)>,
     waits: Option<(PathBuf, Arc<AtomicBool>)>,
 }
 
@@ -38,13 +62,14 @@ impl Counts {
             });
         }
         match known?.1? {
-            1 => Some(words::common::ONE_ITEM.now().into()),
-            n if n >= MOST => Some(words::common::MANY_ITEMS.now().into()),
-            n => Some(words::common::ITEMS.with(format::grouped(n))),
+            (folders, files) if folders + files >= MOST => {
+                Some(words::common::MANY_ITEMS.now().into())
+            }
+            count => Some(told(count)),
         }
     }
 
-    pub fn counted(&mut self, path: PathBuf, number: Option<usize>) {
+    pub fn counted(&mut self, path: PathBuf, number: Option<Count>) {
         self.waits = None;
         if self.known.len() >= MOST_KEPT {
             self.known.clear();
@@ -66,18 +91,25 @@ impl Counts {
     }
 }
 
-fn count(path: &Path, hidden: bool, stop: &AtomicBool) -> Option<usize> {
-    let mut n = 0;
+fn count(path: &Path, hidden: bool, stop: &AtomicBool) -> Option<Count> {
+    let (mut folders, mut files) = (0, 0);
     for entry in std::fs::read_dir(path).ok()? {
         if stop.load(Relaxed) {
             return None;
         }
         // On Windows this comes with the list and costs no extra access.
         let attributes = entry.ok()?.metadata().map_or(0, |m| m.file_attributes());
-        n += (hidden || !listing::hidden(attributes)) as usize;
-        if n >= MOST {
+        if !hidden && listing::hidden(attributes) {
+            continue;
+        }
+        if attributes & FILE_ATTRIBUTE_DIRECTORY.0 != 0 {
+            folders += 1;
+        } else {
+            files += 1;
+        }
+        if folders + files >= MOST {
             break;
         }
     }
-    Some(n)
+    Some((folders, files))
 }

@@ -9,6 +9,11 @@ The code in brackets is the commit it was built from.
 - **Pictures of photos and videos come more quietly:** a plain grey tile stands in their place until they are there, instead of the bright icon of a program, and they fade in, also while the step into the folder still runs. If there is no picture, the icon fades in.
 - **More pictures at the same time,** also while scrolling. The box with figures (F12) says how many processors the PC has and how many pictures are made at a time.
 - **What the mouse is on** gets lighter and darker little by little: files, sidebar, bars and menus. With "Movement" off, while scrolling and in contrast themes it is there at once, as before.
+- **Right-click menu:** once you have chosen the programs that are shown directly, Comet adds none by itself any more. The page in the settings asks for all programs when it is opened, instead of learning them one by one, and those without a
+  picture or a name, such as Microsoft Defender, can be chosen too. Apps that take long to answer come into the open menu a little later instead of being left out, without moving the row under the mouse.
+- **Share** opens the window of Windows for sharing. Until now nothing happened.
+- **Compressing is quicker:** photos, videos and archives are already as small as they get, so they are only stored. "Smallest" still tries with everything. 7-Zip is no longer slowed down by Windows to save power.
+- **Details of a folder** say how many folders and how many files are in it, and the type is always there. **Ctrl with a double click** opens a folder in a new tab, like the middle button.
 
 ## 0.8.6: a right-click menu of our own, and in place of Windows Explorer (fa17f2e)
 

@@ -269,6 +269,9 @@ impl App {
         let Some(page) = self.settings.as_ref().map(|s| s.places.page) else {
             return;
         };
+        if page == Page::Menu {
+            self.learn_programs();
+        }
         let (rows, intro) = (self.rows(page), intro(page));
         let Some(s) = &mut self.settings else { return };
         let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
@@ -676,13 +679,17 @@ impl App {
                 self.choose(|c| c.recent = !c.recent);
                 self.ask_recent();
             }
-            What::Directly => self.choose(|c| programs::show_directly(&mut c.programs, n)),
+            What::Directly => self.choose(|c| {
+                c.programs_chosen = true;
+                programs::show_directly(&mut c.programs, n);
+            }),
             What::Program(i) => {
                 let to = match n {
                     0 => i.checked_sub(1),
                     1 => Some(i + 1).filter(|&to| to < self.choices.programs.len()),
                     _ => None,
                 };
+                self.choose(|c| c.programs_chosen = true);
                 self.choose(|c| match (to, c.programs.get_mut(i)) {
                     (Some(to), _) => c.programs.swap(i, to),
                     (None, Some(p)) if n == 2 => p.direct = !p.direct,

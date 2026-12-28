@@ -39,6 +39,11 @@ pub fn terminated(s: &OsStr) -> Vec<u16> {
 
 /// Windows 11 may run a process without a window on its slow processors to save power. Not this one, for which someone waits.
 pub fn at_full_speed() {
+    full_speed(unsafe { GetCurrentProcess() });
+}
+
+/// The same for another process.
+pub fn full_speed(process: HANDLE) {
     let state = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -46,7 +51,7 @@ pub fn at_full_speed() {
     };
     unsafe {
         let _ = SetProcessInformation(
-            GetCurrentProcess(),
+            process,
             ProcessPowerThrottling,
             (&raw const state).cast(),
             size_of_val(&state) as u32,

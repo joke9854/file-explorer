@@ -473,18 +473,24 @@ impl Menu {
         self.place.contains(x, y).then(|| (0, self.hit(x, y)))
     }
 
-    /// Gives a menu that is open other entries, because they came later. What was chosen stays chosen, and so does the place of
-    /// the menu, unless it has to move to be seen.
+    /// Gives a menu that is open other entries, because they came later. What was chosen stays chosen, and so does the
+    /// place of what was chosen, as far as the window has room: otherwise a click would be for another entry.
     pub fn renew(&mut self, rows: Vec<Row>, text: f32, key: f32, window: Rect) {
         let old = self.chosen.and_then(|i| self.rows.get(i)?.act());
         let was = self.place;
+        let before = self.chosen.and_then(|i| self.rows_at().get(i).copied());
         let new = Menu::sized(rows, text, key, window);
         self.rows = new.rows;
         let width = new.place.w.max(was.w);
         self.place = rect(was.x, was.y, width, new.place.h);
         self.place.x = was.x.min(window.w - width - MENU_GAP).max(MENU_GAP);
-        self.place.y = was.y.min(window.h - MENU_GAP - self.place.h).max(MENU_GAP);
         self.chosen = old.and_then(|act| self.rows.iter().position(|r| r.act() == Some(act)));
+        let now = self.chosen.and_then(|i| self.rows_at().get(i).copied());
+        let moved = before
+            .zip(now)
+            .map_or(0.0, |(before, now)| now.y - before.y);
+        let lowest = window.h - MENU_GAP - self.place.h;
+        self.place.y = (was.y - moved).min(lowest).max(MENU_GAP);
         self.scroll_by(0.0);
     }
 }
@@ -627,13 +633,21 @@ mod tests {
         let window = rect(0.0, 0.0, 900.0, 900.0);
         let mut rows = some();
         rows.truncate(6);
-        let mut m = Menu::at(10.0, 10.0, rows, 100.0, 0.0, window);
+        let mut m = Menu::at(10.0, 300.0, rows, 100.0, 0.0, window);
         m.chosen = Some(5);
+        let before = m.rows_at()[5];
         let mut more = some();
         more.insert(4, Row::new(Act::NewTab, "New", ""));
         m.renew(more, 120.0, 0.0, window);
         assert_eq!(m.act(), Some(Act::Sub(Sub::Programs)));
-        assert_eq!((m.place.x, m.place.y), (10.0, 10.0));
+        // It is still under the mouse, and the menu begins higher up instead.
+        let now = m.rows_at()[m.chosen.unwrap()];
+        assert_eq!((m.place.x, now.y), (10.0, before.y));
+        assert!(m.place.y < 300.0);
+        m.chosen = None;
+        let was = m.place.y;
+        m.renew(some(), 120.0, 0.0, window);
+        assert_eq!(m.place.y, was);
         m.renew(vec![Row::Line], 0.0, 0.0, window);
         assert_eq!((m.chosen, m.act()), (None, None));
     }

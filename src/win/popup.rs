@@ -346,7 +346,6 @@ impl App {
         let file = one && !items[0].folder;
         let in_folder = matches!(asked.here, Location::Folder(_));
         let below = asked.below || !in_folder;
-        let known = |k: Known| !asked.made || asked.known.contains(&k);
         let files = items.iter().all(|i| !i.folder);
         let own = |own, text: &'static str, key| Row::new(Act::Own(own), text, key);
         let share = Row::new(Act::Known(Known::Share), menus::SHARE.now(), "");
@@ -354,7 +353,7 @@ impl App {
             own(Own::Cut, common::CUT.now(), "Ctrl+X").only_if(in_folder),
             own(Own::Copy, common::COPY.now(), "Ctrl+C"),
             own(Own::Rename, common::RENAME.now(), "F2").only_if(in_folder && one),
-            share.only_if(files && known(Known::Share)),
+            share.only_if(files),
             own(Own::Delete, common::DELETE.now(), keys::DELETE.now()).only_if(in_folder),
         ];
         rows = rows.into_iter().map(Row::as_picture).collect();
@@ -667,6 +666,7 @@ impl App {
                     self.toggle_favourite(wide(item.path.as_os_str()), item.folder);
                 }
             }
+            Act::Known(Known::Share) => self.share(asked),
             Act::Theirs(_) | Act::Known(_) | Act::Whole => self.menu_runs(act, asked, shift),
             _ => {}
         }

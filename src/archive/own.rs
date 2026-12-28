@@ -228,9 +228,12 @@ impl Pack<'_> {
                 out.add_directory(item.name.as_str(), how).map_err(wrong)?;
                 continue;
             }
-            let how = how
-                .compression_method(CompressionMethod::Deflated)
-                .compression_level(Some(level));
+            let how = match self.level != Level::Smallest && super::is_small(&item.name) {
+                true => how.compression_method(CompressionMethod::Stored),
+                false => how
+                    .compression_method(CompressionMethod::Deflated)
+                    .compression_level(Some(level)),
+            };
             let from = (self.open)(i)?;
             out.start_file(item.name.as_str(), how).map_err(wrong)?;
             let mut fault = None;

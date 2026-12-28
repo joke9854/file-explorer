@@ -15,6 +15,7 @@ use windows::Win32::Globalization::{CP_ACP, MULTI_BYTE_TO_WIDE_CHAR_FLAGS, Multi
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use super::counts;
 use super::icons::{Picture, What};
 use super::pane::Message;
 use super::render::{self, Hit, InPreview, PreviewScene};
@@ -532,6 +533,7 @@ impl App {
             Location::Drives => Kind::Computer,
             _ => Kind::Folder,
         };
+        let drives = *pane.here() == Location::Drives;
         let title = match drive {
             Some(d) => d.title(),
             None => pane.label(),
@@ -541,8 +543,10 @@ impl App {
             facts: Facts::new(kind),
             free: drive.map_or(String::new(), |d| d.free_of()),
             contains: Some(match pane.view.full().len() {
-                1 => words::common::ONE_ITEM.now().into(),
-                n => words::common::ITEMS.with(format::grouped(n)),
+                // Drives are no folders.
+                1 if drives => words::common::ONE_ITEM.now().into(),
+                n if drives => words::common::ITEMS.with(format::grouped(n)),
+                n => counts::told((pane.view.folders, n - pane.view.folders)),
             }),
             folder: None,
             here: true,

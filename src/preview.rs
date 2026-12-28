@@ -79,8 +79,9 @@ const BOTTOM: f32 = 20.0;
 const GAP: f32 = 12.0;
 /// The name in the pane, for a line of it.
 pub const TITLE_LINE: f32 = 19.0;
-/// The part of a fact before its value, with the space between them.
+/// The part of a fact before its value, with the space between them. It is wider where a longer word needs it.
 pub const LABEL: f32 = 94.0;
+pub const LABEL_GAP: f32 = 12.0;
 /// A picture is never higher than this.
 const HIGHEST: f32 = 400.0;
 /// Nor does a name with many lines leave less than this for it.
