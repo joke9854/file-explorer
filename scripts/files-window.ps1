@@ -14,6 +14,9 @@ New-Item -ItemType Junction "$play\folder\link" -Target $around | Out-Null
 $aroundBefore = Look $around
 
 $settings = "$root\settings\settings.txt"
+# The clicks below are for tiles with much space between them.
+New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
+"file-explorer settings 1`nlook grid name up first`nspace wide`n" | Set-Content $settings -NoNewline
 Start-Sized "`"$play`""
 Expect 'play' 'start'
 $all = Look $play

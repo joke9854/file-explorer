@@ -29,6 +29,7 @@ pub mod messages;
 pub mod motion;
 pub mod moves;
 pub mod names;
+pub mod number;
 pub mod outcome;
 pub mod path;
 pub mod picture;

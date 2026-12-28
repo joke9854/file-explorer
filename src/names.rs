@@ -181,6 +181,39 @@ pub fn rows(name: &[u16], clusters: &[Cluster], max_width: f32) -> Vec<std::ops:
     out
 }
 
+/// How many lines the longest name of a folder needs, so that not more are kept free.
+pub struct Needs {
+    width: f32,
+    most: usize,
+    pub lines: usize,
+}
+
+impl Needs {
+    pub fn new(width: f32, most: usize) -> Needs {
+        Needs {
+            width,
+            most,
+            lines: 1,
+        }
+    }
+
+    /// Whether no other name can change it.
+    pub fn is_full(&self) -> bool {
+        self.lines >= self.most
+    }
+
+    pub fn add(&mut self, name: &[u16], clusters: &[Cluster], besides: usize) {
+        let whole: f32 = clusters.iter().map(|c| c.width).sum();
+        // All lines but the last are filled to a part at least, so most names need not be split to know this.
+        let full = self.lines.saturating_sub(1 + besides) as f32;
+        if self.is_full() || whole <= self.width * (1.0 + full * MIN_FILL) && self.lines > besides {
+            return;
+        }
+        let wrapped = wrap(name, clusters, self.width, self.most, 0.0);
+        self.lines = (wrapped.lines + besides).clamp(self.lines, self.most);
+    }
+}
+
 fn shorten(text: &Text, from: usize, max: f32, ellipsis: f32, out: &mut Vec<u16>) {
     let n = text.count();
     let mut tail = n;
@@ -222,6 +255,45 @@ mod tests {
             );
         }
         v
+    }
+
+    #[test]
+    fn the_longest_name_says_how_many_lines_are_kept() {
+        let all = [
+            "a.txt",
+            "short.txt",
+            "exactly 16.jpeg1",
+            "Meeting notes a.docx",
+            "aBcDeFgHiJkLmNoPqRsTuVw",
+            "IMG_20261222_184530_HDR_edited.jpg",
+            "Meeting notes about the kitchen and all the rest of the house.docx",
+        ];
+        let clusters = |name: &str| {
+            vec![
+                Cluster {
+                    units: 1,
+                    width: 1.0
+                };
+                name.len()
+            ]
+        };
+        for most in 1..6 {
+            for width in [6.0, 10.0, 16.0, 24.0] {
+                let mut needs = Needs::new(width, most);
+                let mut longest = 1;
+                for name in all {
+                    let units: Vec<u16> = name.encode_utf16().collect();
+                    needs.add(&units, &clusters(name), 0);
+                    longest = longest.max(lines(name, width, 99).len());
+                    assert_eq!(needs.lines, longest.min(most), "{name} {width} {most}");
+                    // The same when it is the first one that is looked at.
+                    let mut alone = Needs::new(width, most);
+                    alone.add(&units, &clusters(name), 1);
+                    let own = lines(name, width, 99).len() + 1;
+                    assert_eq!(alone.lines, own.min(most), "{name} {width} {most}");
+                }
+            }
+        }
     }
 
     #[test]

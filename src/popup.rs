@@ -7,6 +7,7 @@ use crate::frame::rect;
 use crate::grid::Rect;
 use crate::listing::{Column, Dirs};
 use crate::menu::Own;
+use crate::number::Number;
 use crate::programs::Known;
 use crate::sidebar::Part;
 
@@ -52,6 +53,8 @@ pub enum Act {
     Archive(Archive),
     /// The page of the settings about other programs.
     Programs,
+    /// Where the size of pictures applies.
+    Size(SizeFor),
     /// The list or the grid.
     View(bool),
     /// Opens another menu beside this one.
@@ -84,6 +87,15 @@ impl Act {
                 | Act::Whole
         )
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizeFor {
+    /// All folders inside this one too.
+    Inside,
+    All,
+    /// This folder gives up its own.
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +141,8 @@ pub enum Row {
     Line,
     /// Words above the entries that belong together.
     Title(String),
+    /// Where `Menu::number` is typed, with words before it.
+    Number(String),
 }
 
 impl Row {
@@ -169,6 +183,7 @@ impl Row {
         match self {
             Row::Line => 9.0,
             Row::Title(_) => 26.0,
+            Row::Number(_) => 40.0,
             Row::Entry { small: true, .. } => SMALL_HIGH,
             Row::Entry { .. } => 30.0,
         }
@@ -212,7 +227,11 @@ pub struct Menu {
     pub scroll: f32,
     /// The one that was opened from an entry of this one.
     pub inner: Option<(Sub, Box<Menu>)>,
+    pub number: Option<Number>,
 }
+
+/// The field for a number in a menu.
+pub const NUMBER: (f32, f32) = (56.0, 28.0);
 
 const MENU_PAD: f32 = 4.0;
 const MENU_LEAST: f32 = 200.0;
@@ -243,6 +262,7 @@ impl Menu {
             place: rect(0.0, 0.0, w, 0.0),
             scroll: 0.0,
             inner: None,
+            number: None,
         };
         menu.place.h = menu.full().min(window.h - 2.0 * MENU_GAP).max(0.0);
         menu

@@ -3,7 +3,7 @@
 
 use crate::frame::{BAR_PAD, BUTTON, Frame, rect};
 use crate::grid::Rect;
-pub use crate::popup::{Act, CHECK, CHECK_GAP, Menu, ROW_PAD, Row, Sub};
+pub use crate::popup::{Act, CHECK, CHECK_GAP, Menu, NUMBER, ROW_PAD, Row, SizeFor, Sub};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {

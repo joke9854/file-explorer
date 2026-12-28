@@ -47,6 +47,10 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
         self.slots.get(key).map(|s| &s.value)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.slots.keys()
+    }
+
     pub fn len(&self) -> usize {
         self.slots.len()
     }

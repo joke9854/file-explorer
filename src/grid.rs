@@ -7,28 +7,133 @@ use std::rc::Rc;
 
 use crate::groups::Parts;
 
-/// Icons in the grid come in these sizes, one for all folders.
-pub const ICONS: [f32; 11] = [
-    48.0, 60.0, 72.0, 84.0, 96.0, 112.0, 128.0, 152.0, 176.0, 216.0, 256.0,
+/// How high pictures are in the grid and in the list. Any whole number will do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Sizes {
+    pub grid: u32,
+    pub list: u32,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Sizes { grid: 48, list: 24 }
+    }
+}
+
+impl Sizes {
+    pub fn of(&self, list: bool) -> u32 {
+        if list { self.list } else { self.grid }
+    }
+
+    /// The same with another size for one of them.
+    pub fn with(self, list: bool, size: u32) -> Sizes {
+        let size = size.clamp(least(list), most(list));
+        match list {
+            true => Sizes { list: size, ..self },
+            false => Sizes { grid: size, ..self },
+        }
+    }
+}
+
+/// Single numbers would take too long with the wheel and with keys, so those go from one of these to the next.
+const GRID_STOPS: &[u32] = &[
+    48, 60, 72, 84, 96, 112, 128, 152, 176, 216, 256, 320, 384, 448, 512,
 ];
-/// The list has sizes of its own: how high the pictures are, and the rows.
-pub const LIST_SIZES: [(f32, f32); 5] = [
-    (16.0, 28.0),
-    (24.0, 34.0),
-    (32.0, 42.0),
-    (44.0, 54.0),
-    (60.0, 70.0),
-];
-pub const USUAL_LIST: usize = 1;
+const LIST_STOPS: &[u32] = &[16, 24, 32, 44, 60, 76, 96];
+
+fn stops(list: bool) -> &'static [u32] {
+    if list { LIST_STOPS } else { GRID_STOPS }
+}
+
+pub fn least(list: bool) -> u32 {
+    stops(list)[0]
+}
+
+pub fn most(list: bool) -> u32 {
+    stops(list)[stops(list).len() - 1]
+}
+
+/// The smallest size but one that the wheel stops at.
+pub fn second(list: bool) -> u32 {
+    stops(list)[1]
+}
+
+/// The size so many stops further, upwards or downwards.
+pub fn stop_after(list: bool, size: u32, by: i32) -> u32 {
+    let all = stops(list);
+    let above = all.partition_point(|&s| s <= size) as i32;
+    let below = all.partition_point(|&s| s < size) as i32;
+    let at = if by > 0 { above + by - 1 } else { below + by };
+    match by {
+        0 => size,
+        _ => all[at.clamp(0, all.len() as i32 - 1) as usize],
+    }
+}
+
+/// Where a size is on a slider, from 0 to 1. Each step on it makes pictures larger by the same share.
+pub fn part_of_slider(list: bool, size: u32) -> f32 {
+    let (least, most) = (least(list) as f32, most(list) as f32);
+    ((size as f32 / least).ln() / (most / least).ln()).clamp(0.0, 1.0)
+}
+
+pub fn size_at(list: bool, part: f32) -> u32 {
+    let (least, most) = (least(list) as f32, most(list) as f32);
+    (least * (most / least).powf(part.clamp(0.0, 1.0))).round() as u32
+}
+
+/// Pictures in the list have a little room above and below.
+const ROW_MORE: f32 = 10.0;
+const LEAST_ROW: f32 = 28.0;
 /// The room for a picture there, by its height, so that all names begin at the same place.
 const LIST_BOX: f32 = 1.35;
-/// Tiles are never narrower than this, for the names. They get wider to fill the rows.
-const TILE_WIDTH: f32 = 104.0;
-/// Between the edge of a tile and what is in it, and between its picture and the name.
-const TILE_PAD: f32 = 8.0;
-pub const ART_GAP: f32 = 7.0;
-const TILE_BOTTOM: f32 = 9.0;
-pub const ICON_TOP: f32 = 12.0;
+/// How much space there is between items.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Space {
+    Wide,
+    Normal,
+    #[default]
+    Compact,
+}
+
+/// What that means.
+struct Room {
+    /// Tiles are never narrower than this, for the names.
+    least: f32,
+    /// How wide they are for a size: so many times that, and so much more.
+    times: f32,
+    more: f32,
+    /// Between the edge of a tile and what is in it, and between its picture and the name.
+    side: f32,
+    above: f32,
+    gap: f32,
+    below: f32,
+    /// How much lower the rows of the list are.
+    lower: f32,
+}
+
+/// Unless there is much space, tiles get only so much wider to fill the rows, and the rest stays at the right.
+const WIDER: f32 = 1.06;
+
+impl Space {
+    fn room(self) -> Room {
+        let (least, times, more, [side, above, gap, below], lower) = match self {
+            Space::Wide => (104.0, 1.4, 14.0, [8.0, 12.0, 7.0, 9.0], 0.0),
+            Space::Normal => (94.0, 1.34, 10.0, [5.0, 7.0, 5.0, 5.0], 2.0),
+            Space::Compact => (84.0, 1.34, 4.0, [2.0, 4.0, 4.0, 2.0], 6.0),
+        };
+        Room {
+            least,
+            times,
+            more,
+            side,
+            above,
+            gap,
+            below,
+            lower,
+        }
+    }
+}
+
 /// The free space between tiles.
 const GAP: f32 = 2.0;
 /// The usual size of names and columns, and how many lines a name has.
@@ -36,14 +141,29 @@ pub const USUAL_TEXT: f32 = 12.0;
 pub const USUAL_LINES: usize = 3;
 
 thread_local! {
-    /// What was chosen for these two. Everything about the window happens in one thread.
-    static CHOSEN: Cell<(f32, usize)> = const { Cell::new((USUAL_TEXT, USUAL_LINES)) };
+    /// What was chosen for these three. Everything about the window happens in one thread.
+    static CHOSEN: Cell<(f32, usize, Space)> =
+        const { Cell::new((USUAL_TEXT, USUAL_LINES, Space::Wide)) };
 }
 
-/// Chooses how large names are and on how many lines. Returns whether each of them is new.
-pub fn choose_text(size: f32, lines: usize) -> (bool, bool) {
-    let was = CHOSEN.replace((size, lines));
-    (was.0 != size, was.1 != lines)
+/// Chooses how large names are, on how many lines, and the space between items. Returns whether the first is new, and
+/// whether one of the others is.
+pub fn choose_text(size: f32, lines: usize, space: Space) -> (bool, bool) {
+    let was = CHOSEN.replace((size, lines, space));
+    (was.0 != size, (was.1, was.2) != (lines, space))
+}
+
+fn space() -> Room {
+    CHOSEN.get().2.room()
+}
+
+fn is_wide() -> bool {
+    CHOSEN.get().2 == Space::Wide
+}
+
+/// Above the picture in a tile.
+pub fn icon_top() -> f32 {
+    space().above
 }
 
 /// Of names and columns.
@@ -109,12 +229,7 @@ pub fn list_row() -> f32 {
 
 /// Rows of results have the folder below the name.
 fn tall_row() -> f32 {
-    list_row() + line_height() - 2.0
-}
-
-/// How many sizes there are in the list or in the grid.
-pub fn sizes(list: bool) -> usize {
-    if list { LIST_SIZES.len() } else { ICONS.len() }
+    list_row() + line_height() - 2.0 - space().lower
 }
 
 pub const LIST_MARGIN: f32 = 8.0;
@@ -142,10 +257,8 @@ impl Rect {
 pub struct Grid {
     /// One item per row, over the full width.
     pub list: bool,
-    /// Which of the sizes the icons in the grid have. Kept while the list is shown.
-    pub level: usize,
-    /// The same for the list, one of `LIST_SIZES`.
-    pub list_level: usize,
+    /// Of both, whichever is shown.
+    pub sizes: Sizes,
     pub count: usize,
     /// Where the second and the third group of items start. Each group starts on a new row.
     pub groups: [usize; 2],
@@ -161,9 +274,25 @@ pub struct Grid {
     pub parts: Option<Rc<Parts>>,
     /// Whether there is a hint in place of the favourites.
     pub hint: bool,
+    /// How many lines the longest name in the folder needs. 0 while that is not known.
+    pub lines: usize,
 }
 
 impl Grid {
+    /// How many lines are kept free for names.
+    pub fn name_lines(&self) -> usize {
+        match self.lines {
+            0 => max_lines(),
+            _ if is_wide() => max_lines(),
+            lines => lines.min(max_lines()),
+        }
+    }
+
+    /// Whether that depends on the names.
+    pub fn asks_lines(&self) -> bool {
+        !is_wide() && !self.list && !self.cards
+    }
+
     /// Whether there is one item in each row.
     pub fn rows_only(&self) -> bool {
         self.list && !self.cards
@@ -174,12 +303,13 @@ impl Grid {
         if self.cards {
             CARD_HEIGHT + (2.0 * grown()).round().max(0.0)
         } else if self.list {
-            let row = LIST_SIZES[self.list_level].1 + (2.0 * grown()).round();
+            let row = (self.list_icon() + ROW_MORE).max(LEAST_ROW) - space().lower;
+            let row = row + (2.0 * grown()).round();
             if self.below { row.max(tall_row()) } else { row }
         } else {
             // The name, and the folder of a result.
-            let lines = max_lines() + self.below as usize;
-            self.text_top() + lines as f32 * line_height() + TILE_BOTTOM
+            let lines = self.name_lines() + self.below as usize;
+            self.text_top() + lines as f32 * line_height() + space().below
         }
     }
 
@@ -198,12 +328,12 @@ impl Grid {
 
     /// The size of icons in the grid.
     pub fn icon(&self) -> f32 {
-        ICONS[self.level]
+        self.sizes.grid as f32
     }
 
     /// How high pictures in the list are.
     pub fn list_icon(&self) -> f32 {
-        LIST_SIZES[self.list_level].0
+        self.sizes.list as f32
     }
 
     /// How wide the room for them is.
@@ -211,35 +341,35 @@ impl Grid {
         (self.list_icon() * LIST_BOX).round()
     }
 
-    /// The size that is chosen for what is shown now, as a number among `sizes`.
-    pub fn size(&self) -> usize {
-        if self.list {
-            self.list_level
-        } else {
-            self.level
-        }
+    /// The size that is chosen for what is shown now.
+    pub fn size(&self) -> u32 {
+        self.sizes.of(self.list)
     }
 
     fn least_width(&self) -> f32 {
         if self.cards {
             CARD_WIDTH
         } else {
-            TILE_WIDTH.max((self.icon() * 1.4 + 14.0).round())
+            let room = space();
+            (room.least).max((self.icon() * room.times + room.more).round())
         }
     }
 
     /// How wide a picture may be when it is `icon` high. It depends on that alone, so that pictures need not be
     /// made again for every width of the window.
     pub fn art_width(&self) -> f32 {
-        self.least_width() - 2.0 * TILE_PAD
+        self.least_width() - 2.0 * space().side
     }
 
     /// Whole units, so that all tiles are equal and their edges sharp.
     fn tile_width(&self) -> f32 {
         let columns = self.columns() as f32;
-        ((self.room() + self.gap()) / columns - self.gap())
-            .floor()
-            .max(20.0)
+        let share = (self.room() + self.gap()) / columns - self.gap();
+        let most = match self.cards || is_wide() {
+            true => share,
+            false => share.min(self.least_width() * WIDER),
+        };
+        most.floor().max(20.0)
     }
 
     fn left(&self) -> f32 {
@@ -256,12 +386,12 @@ impl Grid {
         if self.cards {
             return (self.tile_width() - 2.0 * CARD_PAD - CARD_BOX - 11.0).max(10.0);
         }
-        self.tile_width() - 2.0 * TILE_PAD
+        self.tile_width() - 2.0 * space().side
     }
 
     /// Where the name starts in a tile.
     pub fn text_top(&self) -> f32 {
-        ICON_TOP + self.icon() + ART_GAP
+        icon_top() + self.icon() + space().gap
     }
 
     /// Above the first item.
@@ -596,48 +726,60 @@ impl Grid {
     }
 }
 
-/// The size nearest to this one.
-pub fn nearest_level(icon: f32) -> usize {
-    nearest(ICONS, icon)
-}
-
-pub fn nearest_list_level(icon: f32) -> usize {
-    nearest(LIST_SIZES.map(|s| s.0), icon)
-}
-
-fn nearest<const N: usize>(all: [f32; N], icon: f32) -> usize {
-    let far = |i: &usize| (all[*i] - icon).abs();
-    let nearest = (0..N).min_by(|a, b| far(a).total_cmp(&far(b)));
-    nearest.unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn tiles_of_every_size() {
-        for level in 0..ICONS.len() {
+        for grid in 48..=512 {
             for width in [100.0, 777.0] {
                 let g = Grid {
-                    level,
+                    sizes: Sizes { grid, list: 24 },
                     width,
                     count: 1000,
                     height: 600.0,
                     ..Grid::default()
                 };
-                assert_eq!(nearest_level(g.icon()), level);
                 let r = g.tile(20, 1000.0);
                 assert!((r.w >= g.icon() + 14.0 || g.columns() == 1) && r.w >= g.text_width());
                 assert!(g.columns() == 1 || g.tile(1, 0.0).x >= g.tile(0, 0.0).x + r.w);
                 let v = g.visible(1000.0);
-                assert!(v.contains(&g.hit(g.tile(v.start, 1000.0).x + 1.0, 4.0, 1000.0).unwrap()));
+                // Between two rows there is nothing.
+                let hit = g.hit(g.tile(v.start, 1000.0).x + 1.0, 4.0, 1000.0);
+                assert!(hit.is_none_or(|i| v.contains(&i)));
             }
         }
+    }
+
+    #[test]
+    fn every_size_has_a_place_on_the_slider() {
+        for list in [false, true] {
+            for size in least(list)..=most(list) {
+                assert_eq!(size_at(list, part_of_slider(list, size)), size);
+            }
+            let all: Vec<_> = stops(list).to_vec();
+            assert!(all.windows(2).all(|w| stop_after(list, w[0], 1) == w[1]));
+            assert!(all.windows(2).all(|w| stop_after(list, w[1], -1) == w[0]));
+        }
         assert_eq!(
-            (nearest_level(0.0), nearest_level(1e9)),
-            (0, ICONS.len() - 1)
+            (stop_after(false, 100, 1), stop_after(false, 100, -1)),
+            (112, 96)
         );
+        assert_eq!(
+            (stop_after(false, 100, -9), stop_after(false, 100, 99)),
+            (48, 512)
+        );
+        let rows = [16, 24, 32, 44, 60].map(|list| {
+            let sizes = Sizes { grid: 48, list };
+            Grid {
+                list: true,
+                sizes,
+                ..Grid::default()
+            }
+            .row_height()
+        });
+        assert_eq!(rows, [28.0, 34.0, 42.0, 54.0, 70.0]);
     }
 
     #[test]
@@ -661,7 +803,7 @@ mod tests {
         );
         g.groups = [7, 7];
         assert_eq!(all(&g, x, 20.0..g.row_top(7) + 20.0), [0, 1, 5, 6, 7, 8]);
-        g.list = true;
+        (g.list, g.sizes.list) = (true, 16);
         assert_eq!(all(&g, 15.0..16.0, 5.0..70.0), [0, 1, 2]);
         g.count = 2;
         g.groups = [0, 0];
@@ -864,10 +1006,10 @@ mod tests {
     #[test]
     fn tiles_fill_the_rows() {
         for width in [500.0, 777.0, 1100.0] {
-            for level in 0..ICONS.len() {
+            for grid in [48, 60, 113, 256, 512] {
                 let g = Grid {
                     count: 100,
-                    level,
+                    sizes: Sizes { grid, list: 24 },
                     width,
                     height: 600.0,
                     ..Grid::default()
@@ -925,7 +1067,7 @@ mod tests {
                     height: 400.0,
                     count: start,
                     list,
-                    level: 3,
+                    sizes: Sizes { grid: 84, list: 24 },
                     parts: Some(Rc::new(Parts::new(all.clone()))),
                     ..Grid::default()
                 };
@@ -974,5 +1116,51 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn space_between_items() {
+        let grid = |list, lines| Grid {
+            list,
+            lines,
+            count: 100,
+            width: 960.0,
+            height: 600.0,
+            ..Grid::default()
+        };
+        // Columns, width of a tile, height for one line and for three, and rows of the list.
+        let seen = [Space::Wide, Space::Normal, Space::Compact].map(|space| {
+            choose_text(USUAL_TEXT, USUAL_LINES, space);
+            let g = grid(false, 1);
+            let rows = [24, 16].map(|list| {
+                let sizes = Sizes { grid: 48, list };
+                Grid {
+                    sizes,
+                    ..grid(true, 1)
+                }
+                .row_height()
+            });
+            let last = g.tile(g.columns() - 1, 0.0);
+            assert!(last.x + last.w <= g.width);
+            assert_eq!(g.hit(last.x + last.w + 40.0, last.y + 9.0, 0.0), None);
+            (
+                (g.columns(), last.w, g.text_width()),
+                (
+                    g.row_height(),
+                    grid(false, 9).row_height(),
+                    grid(false, 0).row_height(),
+                ),
+                rows,
+            )
+        });
+        choose_text(USUAL_TEXT, USUAL_LINES, Space::Wide);
+        assert_eq!(
+            seen,
+            [
+                ((8, 117.0, 101.0), (124.0, 124.0, 124.0), [34.0, 28.0]),
+                ((9, 99.0, 89.0), (81.0, 113.0, 113.0), [32.0, 26.0]),
+                ((11, 84.0, 80.0), (74.0, 106.0, 106.0), [28.0, 22.0]),
+            ]
+        );
     }
 }

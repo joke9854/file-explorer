@@ -21,8 +21,8 @@ impl App {
         let look = self.look_of(here);
         let pane = &mut self.tabs.now.panes[p];
         pane.will_look(look);
-        pane.view
-            .set_levels(self.choices.level, self.choices.list_level);
+        let sizes = self.owns.sizes(pane.here(), self.choices.sizes);
+        pane.view.set_sizes(sizes);
     }
 
     /// Takes something else from the settings, and shows it at once.
@@ -93,7 +93,8 @@ impl App {
 
     /// Takes the size of names and how many lines they have.
     pub fn new_text_size(&mut self) {
-        let (size, lines) = (TEXTS[self.choices.text], self.choices.lines);
+        let c = &self.choices;
+        let (size, lines, space) = (TEXTS[c.text], c.lines, c.space);
         let tops: Vec<_> = self
             .tabs
             .now
@@ -101,7 +102,7 @@ impl App {
             .iter()
             .map(|p| p.view.top_item())
             .collect();
-        let (new_size, new_lines) = grid::choose_text(size, lines);
+        let (new_size, new_lines) = grid::choose_text(size, lines, space);
         if !new_size && !new_lines {
             return;
         }
@@ -127,7 +128,7 @@ impl App {
     pub fn reset_owns(&mut self) {
         let before = std::mem::take(&mut self.owns);
         self.follow_choices();
-        self.notify_kept(words::view::ALL_FOLLOW.now(), Kept::Owns(before));
+        self.notify_kept(words::view::ALL_FOLLOW.now(), Kept::Owns(before, None));
     }
 
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.
@@ -136,11 +137,10 @@ impl App {
         let active = self.tabs.now.active;
         for p in 0..self.tabs.now.panes.len() {
             let look = self.look_of(self.tabs.now.panes[p].here());
+            let sizes = (self.owns).sizes(self.tabs.now.panes[p].here(), self.choices.sizes);
             let pane = &mut self.tabs.now.panes[p];
             let turned = pane.look_now(look, &self.post);
-            let sized = pane
-                .view
-                .set_levels(self.choices.level, self.choices.list_level);
+            let sized = pane.view.set_sizes(sizes);
             if turned && p == active {
                 self.selection_changed(p, false);
             } else if turned || sized {
@@ -181,7 +181,7 @@ impl App {
         let before = self.owns.clone();
         if self.owns.give_up(self.tabs.now.pane().here()) {
             self.follow_choices();
-            self.notify_kept(words::view::FOLLOWS.now(), Kept::Owns(before));
+            self.notify_kept(words::view::FOLLOWS.now(), Kept::Owns(before, None));
         }
     }
 }

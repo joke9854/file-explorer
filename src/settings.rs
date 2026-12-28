@@ -2,8 +2,9 @@
 //! about and what happens with them is in `win/settings.rs`.
 
 use crate::frame::rect;
-use crate::grid::{Rect, bar_text, grown, line_height};
+use crate::grid::{self, Rect, bar_text, grown, line_height};
 use crate::in_place::Switch;
+use crate::number::Number;
 
 pub const SIZE: (f32, f32) = (740.0, 520.0);
 pub const TITLE: f32 = 36.0;
@@ -37,6 +38,11 @@ pub const SWITCH: (f32, f32) = (40.0, 20.0);
 const STEP: f32 = 28.0;
 const STEP_GAP: f32 = 10.0;
 pub const PICKER: f32 = 32.0;
+/// The slider for a size, how far the middle of its knob stays from the ends, and the field beside it.
+const SLIDER: f32 = 150.0;
+const KNOB: f32 = 8.0;
+const SLIDER_GAP: f32 = 12.0;
+const NUMBER: f32 = 56.0;
 /// Beside the word in a picker, and for its arrow.
 pub const PICKER_PAD: f32 = 10.0;
 pub const PICKER_ARROW: f32 = 22.0;
@@ -84,7 +90,10 @@ pub enum What {
     Movement,
     Language,
     Lines,
-    Pictures,
+    /// How large pictures are in all folders, in the list or in the grid.
+    Pictures(bool),
+    /// Between items.
+    Space,
     Hidden,
     /// How folders are drawn, and the icons of places.
     Folders,
@@ -157,6 +166,13 @@ pub enum Control {
     Button {
         word: String,
         usable: bool,
+    },
+    /// How large pictures are, with a slider and a field. Its choice is the size.
+    Size {
+        list: bool,
+        size: u32,
+        /// While it is being typed.
+        typed: Option<Number>,
     },
 }
 
@@ -232,6 +248,8 @@ pub enum Key {
     /// Enter or the space bar.
     Press,
     Escape,
+    Digit(u8),
+    Back,
 }
 
 /// What a key or a click asks for.
@@ -239,7 +257,7 @@ pub enum Key {
 pub enum Ask {
     Nothing,
     Close,
-    /// A choice in a row, or 0 for a switch or a button.
+    /// A choice in a row, or 0 for a switch or a button. For a size it is the size.
     Take(What, usize),
 }
 
@@ -248,6 +266,8 @@ pub struct Window {
     pub page: Page,
     pub focus: Focus,
     pub open: Option<Open>,
+    /// A size that is being typed.
+    pub typed: Option<(What, Number)>,
     pub scroll: f32,
     pub size: (f32, f32),
     pub rows: Vec<Row>,
@@ -272,6 +292,11 @@ pub(crate) fn lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Ve
         }
     }
     out
+}
+
+/// Where the middle of the knob is on the slider for a size.
+pub fn knob(slider: Rect, list: bool, size: u32) -> f32 {
+    slider.x + KNOB + grid::part_of_slider(list, size) * (slider.w - 2.0 * KNOB)
 }
 
 impl Control {
@@ -328,6 +353,7 @@ impl Control {
             Control::Cards { .. } => (0.0, 0.0, vec![]),
             Control::Switch(_) => (SWITCH.0, SWITCH.1, vec![]),
             Control::Ordered { .. } => (2.0 * STEP + STEP_GAP + SWITCH.0, STEP, vec![]),
+            Control::Size { .. } => (SLIDER + SLIDER_GAP + NUMBER, PICKER, vec![]),
             Control::Button { word: w, .. } => (word(w) + 28.0, PICKER, vec![]),
         }
     }
@@ -366,7 +392,14 @@ fn cards(
 
 impl Window {
     /// Takes the rows as they are now. The keys stay with the one they are at, also when there are others above it.
-    pub fn take_rows(&mut self, rows: Vec<Row>) {
+    pub fn take_rows(&mut self, mut rows: Vec<Row>) {
+        if let Some((what, number)) = &self.typed {
+            for row in rows.iter_mut().filter(|r| r.what == *what) {
+                if let Control::Size { typed, .. } = &mut row.control {
+                    *typed = Some(number.clone());
+                }
+            }
+        }
         if let Focus::Row(i) = self.focus {
             let was = self.rows.get(i).map(|r| r.what);
             let same = |r: &Row| Some(r.what) == was;
@@ -466,6 +499,10 @@ impl Window {
                         SWITCH.0,
                         SWITCH.1,
                     ),
+                ],
+                Control::Size { .. } => vec![
+                    rect(control.x, control.y, SLIDER, ch),
+                    rect(control.x + control.w - NUMBER, control.y, NUMBER, ch),
                 ],
                 _ => vec![control],
             };
@@ -593,8 +630,37 @@ impl Window {
             self.page = page;
             self.scroll = 0.0;
         }
-        self.open = None;
+        (self.open, self.typed) = (None, None);
         self.focus = Focus::Pages;
+    }
+
+    /// The size at a place on the slider of a row.
+    pub fn slide(&self, row: usize, x: f32) -> Ask {
+        let (Some(r), Some(p)) = (self.rows.get(row), self.placed.get(row)) else {
+            return Ask::Nothing;
+        };
+        let Control::Size { list, .. } = r.control else {
+            return Ask::Nothing;
+        };
+        let s = p.parts[0];
+        let part = (x - s.x - KNOB) / (s.w - 2.0 * KNOB);
+        Ask::Take(r.what, grid::size_at(list, part) as usize)
+    }
+
+    pub fn is_slider(&self, row: usize) -> bool {
+        let row = self.rows.get(row).map(|r| &r.control);
+        matches!(row, Some(Control::Size { .. }))
+    }
+
+    /// Takes what was typed, when the keys go elsewhere.
+    pub fn typing_ends(&mut self) -> Ask {
+        match self.typed.take() {
+            Some((what, number)) => match number.typed() {
+                Some(size) => Ask::Take(what, size as usize),
+                None => Ask::Nothing,
+            },
+            None => Ask::Nothing,
+        }
     }
 
     pub fn click(&mut self, hit: Option<Hit>) -> Ask {
@@ -631,6 +697,12 @@ impl Window {
                 Ask::Nothing
             }
             Control::Button { usable: false, .. } => Ask::Nothing,
+            // The slider follows the mouse by itself.
+            Control::Size { .. } if part == 0 => Ask::Nothing,
+            Control::Size { size, .. } => {
+                self.typed = Some((r.what, Number::new(*size)));
+                Ask::Nothing
+            }
             Control::Ordered { up: false, .. } if part == 0 => Ask::Nothing,
             Control::Ordered { down: false, .. } if part == 1 => Ask::Nothing,
             _ => Ask::Take(r.what, part),
@@ -651,13 +723,58 @@ impl Window {
                     return Ask::Take(self.rows[row].what, chosen);
                 }
                 Key::Escape | Key::Tab | Key::TabBack => self.open = None,
-                Key::Left | Key::Right => {}
+                Key::Left | Key::Right | Key::Digit(_) | Key::Back => {}
             }
             return Ask::Nothing;
+        }
+        if self.typed.is_some() {
+            match key {
+                Key::Escape => {
+                    self.typed = None;
+                    return Ask::Nothing;
+                }
+                Key::Press => return self.typing_ends(),
+                Key::Tab | Key::TabBack => {
+                    let ask = self.typing_ends();
+                    self.next(key == Key::TabBack);
+                    return ask;
+                }
+                Key::Digit(_) | Key::Back => {}
+                // The size goes on from what was typed.
+                _ => {
+                    if let Ask::Take(what, size) = self.typing_ends() {
+                        return Ask::Take(what, size);
+                    }
+                }
+            }
         }
         match (key, self.focus) {
             (Key::Escape, _) => return Ask::Close,
             (Key::Tab | Key::TabBack, _) => self.next(key == Key::TabBack),
+            (_, Focus::Row(row))
+                if let Control::Size { list, size, .. } = self.rows[row].control =>
+            {
+                let what = self.rows[row].what;
+                let to = match key {
+                    Key::Left | Key::Down => size - 1,
+                    Key::Right | Key::Up => size + 1,
+                    Key::First => grid::least(list),
+                    Key::Last => grid::most(list),
+                    Key::Press => return self.press(row, 1),
+                    _ => {
+                        let typed = self.typed.get_or_insert((what, Number::new(size)));
+                        match key {
+                            Key::Digit(digit) => typed.1.digit(digit),
+                            _ => typed.1.back(),
+                        }
+                        return Ask::Nothing;
+                    }
+                };
+                if (grid::least(list)..=grid::most(list)).contains(&to) {
+                    return Ask::Take(what, to as usize);
+                }
+            }
+            (Key::Digit(_) | Key::Back, _) => {}
             (Key::Up | Key::Down | Key::First | Key::Last, Focus::Pages) => {
                 let at = PAGES.iter().position(|&p| p == self.page).unwrap_or(0);
                 let last = PAGES.len() - 1;

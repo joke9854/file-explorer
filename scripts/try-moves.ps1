@@ -8,7 +8,7 @@ Remove-Item $settings
 Start-App "`"$views`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 # The buttons for grid and list are at the right end of the line at the bottom.
-function List { Click ((Width) - 138) ((Height) - 16) }
+function List { Click ((Width) - 172) ((Height) - 16) }
 List
 Shot 'view-list'
 List

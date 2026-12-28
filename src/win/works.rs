@@ -15,6 +15,7 @@ use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, shell};
 use file_explorer::choices::Owns;
+use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
 use file_explorer::listing::{self, Location, os_string, wide};
@@ -91,8 +92,8 @@ struct Expected {
 
 /// What a message can bring back, besides files.
 pub enum Kept {
-    /// What the folders had of their own.
-    Owns(Owns),
+    /// What the folders had of their own, and the sizes for all others if those were changed too.
+    Owns(Owns, Option<Sizes>),
     /// The order of the sidebar.
     Side(Before),
 }
@@ -242,8 +243,10 @@ impl App {
                 return self.cancel_archive(false);
             }
             match self.works.kept.take() {
-                Some(Kept::Owns(owns)) => {
+                Some(Kept::Owns(owns, sizes)) => {
                     self.owns = owns;
+                    self.choices.sizes = sizes.unwrap_or(self.choices.sizes);
+                    self.settings_changed();
                     self.notice_ends();
                     return self.follow_choices();
                 }

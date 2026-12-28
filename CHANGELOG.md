@@ -15,7 +15,7 @@ The code in brackets is the commit it was built from.
 - **Compressing is quicker:** photos, videos and archives are already as small as they get, so they are only stored. "Smallest" still tries with everything. 7-Zip is no longer slowed down by Windows to save power.
 - **Details of a folder** say how many folders and how many files are in it, and the type is always there. **Ctrl with a double click** opens a folder in a new tab, like the middle button.
 
-## 0.8.6: a right-click menu of our own, and in place of Windows Explorer (fa17f2e)
+## 0.8.6 (fa17f2e): a right-click menu of our own, and in place of Windows Explorer
 
 - **The right mouse button opens a menu of our own** that is there at once, in the look of the rest: cut, copy, rename, share and delete as pictures at the top, then open, open in a new tab or in the other pane,
   open with, copy as path, favourites and properties. On an empty place it has new, paste, undo, order, groups, the view and refresh.

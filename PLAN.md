@@ -502,7 +502,7 @@ How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For
 
 - **Where:** the card, the preview of a selected folder and of the open one, and below it the five largest things in it. The bars there stay an option, off by default. The list shows none yet.
 - **While it counts:** a small ring and "2.56 GB so far", as the design has it. It stops at once when nobody looks any more, and before a drive is let go.
-- **How:** by one worker of low priority, that never holds up thumbnails, scrolling or copying. What was counted is kept for a while, with a limit, and is thrown away when something in the folder changes, as far as that is told.
+- **How:** by one worker of low priority, that never holds up thumbnails, scrolling or copying. What was counted is kept for a short while, with a limit. It is thrown away at once when Comet itself changes something there. Changes deep inside by other programs are not noticed: only the open folder is watched, because an open handle on others would keep them from being renamed. So it is counted again when it is looked at after that while, and until then the old number stays, with the ring.
 - **What counts** (proposed by the hub, the person may still change it): everything that takes space, hidden files too, because the number would be wrong otherwise. Links to other folders do not count, what is only online counts as nothing and is never fetched. What may not be read is left out, and the number then says "at least".
 - **A switch in Settings,** on by default. A whole drive is never counted, since Windows knows its space already.
 

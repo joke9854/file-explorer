@@ -497,11 +497,8 @@ impl Renderer {
         }
         let facts = pane.view.items.facts(i);
         let grid = &pane.view.grid;
-        let small = if grid.list {
-            grid.list_level == 0
-        } else {
-            grid.level == 0
-        };
+        // Up to the next stop they are too small for what is in them.
+        let small = grid.size() < file_explorer::grid::second(grid.list);
         let here = facts.kind == listing::Kind::Folder && !small && !grid.cards;
         let path = super::path_in(&pane.shown.1, &pane.view.items.path(i));
         let key = Key {

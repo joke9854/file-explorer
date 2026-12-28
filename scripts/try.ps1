@@ -493,12 +493,12 @@ Shot 'five-lines'
 Set-Row 'Files' 1 @('{LEFT}')
 # Hidden files, and an order of its own for one folder, while all others follow the settings.
 GoTo "$root\sorted" 'sorted'
-Set-Row 'Files' 3 @('{ENTER}')
+Set-Row 'Files' 2 @('{ENTER}')
 Start-Sleep 1
 Shot 'hidden-files'
 Send '^h'
 Send '%4'
-Set-Row 'Order' 4 @('{RIGHT}', '{RIGHT}') 'settings-order'
+Set-Row 'Order' 7 @('{RIGHT}', '{RIGHT}') 'settings-order'
 Set-Row 'Order' 1 @('{RIGHT}')
 Shot 'own-order'
 GoTo "$names" 'names'
@@ -515,7 +515,7 @@ Check (@($now -match '^own .*sorted').Count -eq 1) 'the folder with an order of 
 Start-App "`"$root\sorted`""
 Send '{HOME}'
 Send '^d'
-Set-Row 'Order' 6 @('{ENTER}')
+Set-Row 'Order' 9 @('{ENTER}')
 Start-Sleep 1
 Send '{HOME}'
 Send '^d'
@@ -1616,15 +1616,77 @@ GoTo $names 'names'
 Point 270 200
 Start-Sleep 1.6
 Shot 'look-card'
-Click ((Width) - 129) ((Height) - 14)
+Click ((Width) - 163) ((Height) - 14)
 Shot 'look-list'
-Click ((Width) - 157) ((Height) - 14)
-Drag ((Width) - 97) ((Height) - 14) @(@(((Width) - 70), ((Height) - 14)), @(((Width) - 30), ((Height) - 14)))
+Click ((Width) - 191) ((Height) - 14)
+Drag ((Width) - 131) ((Height) - 14) @(@(((Width) - 104), ((Height) - 14)), @(((Width) - 64), ((Height) - 14)))
 Start-Sleep 1
 Shot 'look-large'
 Stop-App 'after the buttons'
-Check (Select-String -Path $settings -Pattern '^pictures (1[5-9]\d|2\d\d)$') 'the slider makes the pictures larger'
+Check (Select-String -Path $settings -Pattern '^sized [34]\d\d - .*names$') 'the slider makes the pictures of this folder larger, to any number'
+Check (Select-String -Path $settings -Pattern '^pictures 48$') 'and of no other'
 Check (Select-String -Path $settings -Pattern '^preview open') 'the keys opened the preview'
+
+# The size of pictures: typed in the menu beside the slider, for the folders inside too, and taken back; the space between items.
+Remove-Item $settings
+New-Item -ItemType Directory "$root/sizes/one/two", "$root/spaces" | Out-Null
+foreach ($n in 'TEST_0.8.5.md', 'IMG_20261224.jpg', 'IMG_1234.JPG', 'DSC00042.JPG', 'Screenshot.png', 'Fattura 12.pdf', 'README.md', 'notes.txt', 'WMWMWM.txt', 'Cargo.toml') { [IO.File]::WriteAllText("$root/spaces/$n", $n) }
+Start-App "`"$root\sizes`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+function Size-Menu { Click ((Width) - 28) ((Height) - 14); Start-Sleep -Milliseconds 400 }
+Size-Menu
+Send '113'
+Shot 'size-menu'
+Send '{ENTER}'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^sized 113 - .*sizes$') 'a size can be typed'
+Size-Menu
+Send '300'
+Send '{DOWN}'
+Send '{ENTER}'
+Start-Sleep 1
+Shot 'size-question'
+Send '{ENTER}'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^below-size 300 - .*sizes$') 'and used for the folders inside too'
+GoTo "$root\sizes\one\two" 'two'
+Size-Menu
+Send '{DOWN}'
+Send '{DOWN}'
+Send '{DOWN}'
+Send '{ENTER}'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^sized settings - .*two$') 'one of those can follow the settings again'
+Size-Menu
+Send '72'
+Send '{DOWN}'
+Send '{DOWN}'
+Send '{ENTER}'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^pictures 72$') 'a size can be used for all folders'
+Check (-not (Select-String -Path $settings -Pattern '^(sized|below-size) ')) 'and then none has its own'
+Size-Menu
+Send '48'
+Send '{DOWN}'
+Send '{DOWN}'
+Send '{ENTER}'
+GoTo "$root\spaces" 'spaces'
+[Native.Mouse]::SetCursorPos(900, 650) | Out-Null
+Shot 'space-compact'
+Set-Row 'Order' 4 @('{LEFT}') 'settings-sizes'
+Shot 'space-normal'
+Set-Row 'Order' 4 @('{LEFT}')
+Shot 'space-wide'
+Set-Row 'Order' 4 @('{RIGHT}')
+Set-Row 'Order' 4 @('{RIGHT}')
+Set-Row 'Order' 2 @('5', '1', '2', '{ENTER}')
+Start-Sleep 2
+Shot 'size-largest'
+Set-Row 'Order' 2 @('{HOME}')
+Send '^g'
+Shot 'space-compact-list'
+Stop-App 'after sizes and spaces'
+Check (Select-String -Path $settings -Pattern '^space compact$') 'the space is written down'
 
 # The length of a video on its thumbnail, and what the details tell about videos and pictures.
 $wrong = [Collections.Generic.List[string]]::new()
@@ -1769,6 +1831,8 @@ Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" 
 Remove-Item env:FILE_EXPLORER_TEST_SLOW_FIRST
 Check ("$report" -match 'moves: a folder: [\d.]+ % of the size .* and ([\d.]+) % at least' -and [double]$Matches[1] -gt 1.5) "the beginning of the step into a folder is seen: $($Matches[1]) %"
 # Typing in the box with 50,000 files, and then a few or all of 100,000 files in 2,211 folders.
+# The slider for the size of pictures, where every row moves, and the time and memory that the largest size takes.
+foreach ($folder in 'big', 'more') { Bench "bench-sizes-$folder" "$root/$folder" '--sizes' }
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'
 Bench 'bench-find-all' "$root/deep" '--find *'

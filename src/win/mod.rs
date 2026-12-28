@@ -30,6 +30,7 @@ mod photos;
 mod popup;
 mod preview;
 mod progress;
+mod pulling;
 mod recent;
 mod renaming;
 mod render;
@@ -40,6 +41,7 @@ mod seven;
 mod shell;
 mod shown;
 mod side;
+mod sizing;
 mod store;
 mod system;
 mod thumbs;
@@ -428,6 +430,8 @@ struct App {
     typed_at: Instant,
     /// Small steps of a touchpad with Ctrl, until they make a whole one.
     zoom_rest: i32,
+    /// When the size of pictures changed, until it rests.
+    sized: Option<Instant>,
 
     stats: Stats,
     bench: Option<Bench>,
@@ -470,6 +474,8 @@ struct Bench {
     clicks: Option<(usize, Instant)>,
     /// Only when scrolling through new photos is what is measured.
     rolling: Option<rolling::Rolling>,
+    /// Only when changing the size of pictures is what is measured.
+    pulling: Option<pulling::Pulling>,
     /// Only when movement is what is measured.
     moves: Option<moving::bench::Bench>,
 }
@@ -544,6 +550,8 @@ struct Options {
     /// Measure smooth scrolling as well.
     glide: bool,
     scroll: bool,
+    /// Pull the slider for the size of pictures.
+    sizes: bool,
     /// Measure how tabs, folders and the preview move as well.
     moves: bool,
     /// Measure the preview pane, with the files in the folder.
@@ -631,6 +639,8 @@ pub fn run() {
             options.glide = true;
         } else if a == "--scroll" {
             options.scroll = true;
+        } else if a == "--sizes" {
+            options.sizes = true;
         } else if a == "--moves" {
             options.moves = true;
         } else {
@@ -808,6 +818,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             period: 1.0 / 60.0,
             typed_at: Instant::now(),
             zoom_rest: 0,
+            sized: None,
             stats: Stats::default(),
             bench: options.bench.map(|output| Bench {
                 output,
@@ -831,6 +842,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 preview: options.preview.then(preview::bench::Bench::new),
                 moves: options.moves.then(Default::default),
                 rolling: options.scroll.then(Default::default),
+                pulling: options.sizes.then(Default::default),
                 clicks: options.glide.then(|| (60, Instant::now())),
             }),
         };
@@ -1235,6 +1247,7 @@ impl App {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_INSIDES) };
                 self.redraw();
             }
+            WM_TIMER if wp.0 == sizing::TIMER_SIZED => self.size_rests(),
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == moving::TIMER_SEEN => self.moves_seen(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
@@ -1367,7 +1380,7 @@ impl App {
                 self.grab = None;
                 self.drag = None;
                 self.divider_drag = None;
-                self.controls.sliding = false;
+                self.controls.sliding = None;
                 self.side_lost();
                 self.preview_drag_ends();
                 self.press_ends(false);
@@ -2597,7 +2610,7 @@ impl App {
         if self.tab_drag.is_some() {
             return self.drag_tab(x);
         }
-        if self.controls.sliding {
+        if self.controls.sliding.is_some() {
             return self.slide(x);
         }
         if self.form.as_ref().is_some_and(|f| f.form.selecting) {
@@ -2724,8 +2737,7 @@ impl App {
                 self.side_down(hit, x, y);
             }
             Some(Hit::Slider) => {
-                self.controls.sliding = true;
-                self.slide(x);
+                self.slider_down(x);
                 unsafe { SetCapture(self.hwnd) };
             }
             Some(Hit::Title(Part::Tab(i))) => self.tab_down(i, x),
@@ -2826,7 +2838,7 @@ impl App {
             || self.form.as_ref().is_some_and(|f| f.form.selecting);
         let dragging = self.tab_drag.take().is_some()
             || self.divider_drag.take().is_some()
-            || std::mem::take(&mut self.controls.sliding);
+            || self.controls.sliding.take().is_some();
         if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
@@ -2926,12 +2938,12 @@ impl App {
     /// Makes the pictures of a pane larger or smaller, keeping the item `at` in place.
     fn zoom(&mut self, p: usize, by: i32, at: Option<usize>) {
         self.hide_tip();
-        let view = &mut self.tabs.now.panes[p].view;
-        if view.zoom(by, at) {
-            (self.choices.level, self.choices.list_level) = (view.grid.level, view.grid.list_level);
-            self.measure_selection(p);
-            self.follow_choices();
-        }
+        let grid = &self.tabs.now.panes[p].view.grid;
+        self.size_folder(
+            p,
+            file_explorer::grid::stop_after(grid.list, grid.size(), by),
+            at,
+        );
     }
 
     fn zoom_wheel(&mut self, delta: i16, screen: POINT) {
@@ -3481,6 +3493,14 @@ impl App {
         let mut strip = self.strip();
         strip.scroll_by(0.0);
         self.tabs_scroll = strip.scroll;
+        // Rows must not get another height under the mouse while something is held or typed there.
+        let busy = self.grab.is_some()
+            || self.drag.is_some()
+            || self.framing.is_some()
+            || self.renaming.is_some()
+            || self.dragging.press.is_some()
+            || self.controls.sliding.is_some()
+            || self.scrolling;
         for p in 0..self.tabs.now.panes.len() {
             let items = self.area(p).items;
             if items.w == 0.0 && self.frame().one_hidden() {
@@ -3488,6 +3508,11 @@ impl App {
             }
             let pane = &mut self.tabs.now.panes[p];
             pane.view.resize(items.w, items.h);
+            if let Some(r) = &mut self.renderer {
+                (pane.view).fit_lines(busy || pane.view.moving(), |v| {
+                    r.lines_needed(v, &self.sidebar)
+                });
+            }
             // Names in the list are cut elsewhere when the window gets wider.
             let mut r = self.renderer.as_mut();
             if let Some(r) = &mut r {
@@ -3616,7 +3641,7 @@ impl App {
             && self.drag.is_none()
             && self.tab_drag.is_none()
             && self.divider_drag.is_none()
-            && !self.controls.sliding
+            && self.controls.sliding.is_none()
             && self.framing.is_none()
             && !self.preview.dragging()
             && !self.side_dragging()
@@ -3790,6 +3815,7 @@ impl App {
             measures: &self.measures,
         };
         let gliding = self.gliding() || self.bench_scrolls();
+        let resizing = self.resizing();
         let Some(renderer) = &mut self.renderer else {
             return Ok(false);
         };
@@ -3800,6 +3826,7 @@ impl App {
             };
         };
         renderer.resize(size, dpi)?;
+        renderer.resizing = resizing;
         let changed = self.moving.changed.replace(false);
         if changed || !self.moving.moves.going() {
             self.moving.came.set(false);
@@ -4156,6 +4183,7 @@ impl App {
             && b.frames.len() == BENCH_FRAMES
         {
             if self.bench_rolls()
+                || self.bench_pulls()
                 || self.bench_photos()
                 || self.bench_glides()
                 || self.bench_moves()
@@ -4278,7 +4306,7 @@ impl App {
             return true;
         }
         b.report = report;
-        if b.photos.is_some() || b.clicks.is_some() || b.moves.is_some() {
+        if b.photos.is_some() || b.clicks.is_some() || b.moves.is_some() || b.pulling.is_some() {
             for p in 0..self.tabs.now.panes.len() {
                 self.activate(p);
                 self.switch_view();

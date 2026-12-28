@@ -16,7 +16,7 @@ use super::{App, Tab, held, look, system};
 use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
 use file_explorer::favourites;
 use file_explorer::format;
-use file_explorer::grid::{self, Rect};
+use file_explorer::grid::Rect;
 use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
 use file_explorer::preview;
@@ -54,7 +54,7 @@ pub struct Controls {
     /// There are files to paste.
     pub can_paste: bool,
     /// The size of the pictures is being dragged.
-    pub sliding: bool,
+    pub sliding: Option<super::sizing::Pull>,
     pub tip: Option<Tip>,
     pub card: Option<Card>,
     /// When the menu, the message and the question appeared, for as long as they do.
@@ -319,6 +319,9 @@ impl App {
                 if frame.slider().is_some_and(|s| s.contains(x, y)) {
                     return Some(Hit::Slider);
                 }
+                if frame.size_box().is_some_and(|s| s.contains(x, y)) {
+                    return Some(Hit::Size);
+                }
             }
             return (x < 110.0).then_some(Hit::Counts);
         }
@@ -402,6 +405,7 @@ impl App {
             Hit::SideEdge => frame.side_edge()?,
             Hit::View(list) => frame.views()[list as usize],
             Hit::Slider => frame.slider()?,
+            Hit::Size => frame.size_box()?,
             Hit::Pane(p, On::Close) => self.area(p).cross(),
             Hit::Pane(p, On::Heading(k)) => {
                 let (view, area) = (&self.tabs.now.panes[p].view, self.area(p).items);
@@ -495,6 +499,7 @@ impl App {
                     self.view_again();
                 }
             }
+            Hit::Size => self.open_sizes(),
             Hit::Preview(on) => self.preview_click(on),
             Hit::Pane(p, On::Close) => {
                 // The other one is the one that stays.
@@ -591,6 +596,12 @@ impl App {
     /// Entries that are about the folder or the selection have to find the same when they are used.
     pub fn remember_about(&mut self) {
         self.controls.menu_for = Some(self.about());
+    }
+
+    /// Whether the open menu still is about the folder that is shown.
+    pub fn menu_is_right(&self) -> bool {
+        let was = self.controls.menu_for.as_ref();
+        was.is_some_and(|was| was.place == *self.tabs.now.pane().here())
     }
 
     /// Lets something appear softly, unless animations are turned off in Windows.
@@ -737,6 +748,8 @@ impl App {
             return self.open_beside(depth, i, false);
         }
         let asked = self.menus.asked.take();
+        let number = self.controls.menu.as_ref().and_then(|m| m.number.as_ref());
+        let typed = number.and_then(|n| n.typed());
         self.close_menu();
         if act.is_fixed() {
             if let Some(asked) = asked {
@@ -751,7 +764,7 @@ impl App {
             Act::Programs => Some(true),
             _ => was.map(|was| match act {
                 Act::Favourite => was == now,
-                Act::NewFolder | Act::SelectAll | Act::LikeAll => {
+                Act::NewFolder | Act::SelectAll | Act::LikeAll | Act::Size(_) => {
                     was.place == now.place && was.results == now.results
                 }
                 _ => true,
@@ -784,6 +797,7 @@ impl App {
             Act::Preview => self.toggle_preview(),
             Act::Settings => self.open_settings(),
             Act::Programs => self.open_programs(),
+            Act::Size(what) => self.use_size(what, typed),
             Act::View(list) => {
                 if self.tabs.now.pane().view.grid.list != list {
                     self.switch_view();
@@ -817,7 +831,7 @@ impl App {
             Some(Hit::Side(_)) => Group::Side,
             Some(Hit::SideEdge) => Group::Edge,
             Some(Hit::Pane(_, On::Heading(_))) => Group::Headings,
-            Some(Hit::View(_) | Hit::Slider) => Group::Status,
+            Some(Hit::View(_) | Hit::Slider | Hit::Size) => Group::Status,
             _ => Group::Files,
         }
     }
@@ -871,7 +885,7 @@ impl App {
             Group::Status => {
                 let mut out = vec![Hit::View(false), Hit::View(true)];
                 if self.frame().slider().is_some() {
-                    out.push(Hit::Slider);
+                    out.extend([Hit::Slider, Hit::Size]);
                 }
                 out
             }
@@ -1015,9 +1029,7 @@ impl App {
         }
         match key {
             VK_LEFT | VK_RIGHT if focus == Hit::Slider => {
-                let level = self.tabs.now.pane().view.grid.size() as i32;
-                let to = level + if key == VK_LEFT { -1 } else { 1 };
-                self.set_level(to.max(0) as usize);
+                self.step_size(if key == VK_LEFT { -1 } else { 1 });
             }
             VK_LEFT | VK_RIGHT if focus == Hit::SideEdge => self.side_step(key == VK_RIGHT),
             VK_HOME | VK_END if focus == Hit::SideEdge => self.side_end(key == VK_END),
@@ -1049,6 +1061,7 @@ impl App {
                     Hit::Tool(Tool::Dual | Tool::Preview)
                     | Hit::View(_)
                     | Hit::Slider
+                    | Hit::Size
                     | Hit::Pane(_, On::Heading(_)) => {}
                     _ => self.controls.focus = None,
                 }
@@ -1062,25 +1075,6 @@ impl App {
             }
         }
         true
-    }
-
-    // The size of pictures --------------------------------------------------
-
-    pub fn set_level(&mut self, level: usize) {
-        let list = self.tabs.now.pane().view.grid.list;
-        let level = level.min(grid::sizes(list) - 1);
-        self.choose(|c| match list {
-            true => c.list_level = level,
-            false => c.level = level,
-        });
-    }
-
-    /// Follows the mouse on the slider.
-    pub fn slide(&mut self, x: f32) {
-        let sizes = grid::sizes(self.tabs.now.pane().view.grid.list);
-        if let Some(level) = self.frame().level_at(x, sizes) {
-            self.set_level(level);
-        }
     }
 
     // Tips ------------------------------------------------------------------
@@ -1125,7 +1119,7 @@ impl App {
             || self.drag.is_some()
             || self.grab.is_some()
             || self.framing.is_some()
-            || self.controls.sliding
+            || self.controls.sliding.is_some()
             || self.controls.menu.is_some() && !matches!(self.hover, Some(Hit::Entry(..)))
             || self.renaming.is_some()
             || self.preview.dragging()
@@ -1166,6 +1160,7 @@ impl App {
             Hit::View(false) => (words::common::GRID.now(), "Ctrl+G"),
             Hit::View(true) => (words::common::LIST.now(), "Ctrl+G"),
             Hit::Slider => (words::controls::PICTURES.now(), "Ctrl++"),
+            Hit::Size => (words::controls::SIZE_MENU.now(), ""),
             Hit::Tool(tool) => match tool {
                 Tool::New => (
                     words::common::NEW_FOLDER.now(),

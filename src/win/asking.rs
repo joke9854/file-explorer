@@ -25,13 +25,41 @@ const COUNT_FOR: u32 = 300;
 
 const AS: [Text; 2] = [words::view::AS_GRID, words::view::AS_LIST];
 
+/// The title of the question; what it says about one folder, many and all of them, what is said when there is nothing to do,
+/// and when it is done for one, many and all; and how the thing is called.
+fn said(what: choices::Inside) -> (Text, [Text; 7], String) {
+    use words::view::*;
+    match what {
+        choices::Inside::List(list) => (
+            TITLE,
+            [
+                ONE, MANY, ALL_INSIDE, ALREADY, DONE_ONE, DONE_MANY, DONE_ALL,
+            ],
+            AS[list as usize].now().into(),
+        ),
+        choices::Inside::Size(_, size) => (
+            SIZE_TITLE,
+            [
+                SIZE_ONE,
+                SIZE_MANY,
+                SIZE_ALL_INSIDE,
+                SIZE_ALREADY,
+                SIZE_DONE_ONE,
+                SIZE_DONE_MANY,
+                SIZE_DONE_ALL,
+            ],
+            size.to_string(),
+        ),
+    }
+}
+
 /// Which counting something belongs to. Its worker stops when this becomes true.
 pub type Ticket = Arc<AtomicBool>;
 
 /// What the question is about.
 struct About {
     place: Location,
-    list: bool,
+    what: choices::Inside,
     /// How often the person had pressed something when it was asked for.
     pressed: u64,
 }
@@ -76,11 +104,16 @@ impl App {
         if pane.shows_results() || pane.loading || place == Location::Home {
             return;
         }
-        let list = pane.view.grid.list;
+        self.ask_inside(choices::Inside::List(pane.view.grid.list));
+    }
+
+    /// Asks whether all folders inside this one shall have this too.
+    pub fn ask_inside(&mut self, what: choices::Inside) {
+        let place = self.tabs.now.pane().here().clone();
         self.stop_asking();
         let about = About {
             place: place.clone(),
-            list,
+            what,
             pressed: self.works.pressed,
         };
         // Everything on this PC is too much to count.
@@ -90,7 +123,7 @@ impl App {
         let stop = Arc::new(AtomicBool::new(false));
         self.asking.counts = Some((about, stop.clone()));
         unsafe { SetTimer(Some(self.hwnd), TIMER_COUNT, COUNT_FOR, None) };
-        let (views, settings) = (self.owns.views(), self.choices.look.list);
+        let (views, settings) = (self.owns.views(), self.choices.clone());
         let (post, hidden) = (self.post.clone(), self.show_hidden);
         std::thread::spawn(move || {
             let disk = search::Disk::new(&folder, hidden);
@@ -100,7 +133,12 @@ impl App {
             }
             let mut other = |path: &[u16]| {
                 let path = [&root[..], path].join(&(b'\\' as u16));
-                views.list(&path, settings) != list
+                match what {
+                    choices::Inside::List(list) => views.list(&path, settings.look.list) != list,
+                    choices::Inside::Size(list, size) => {
+                        views.size(&path, list, settings.sizes.of(list)) != size
+                    }
+                }
             };
             let inside = below::count(&disk, &|| stop.load(Relaxed), &mut other);
             post.send(News::Inside(stop, inside));
@@ -138,8 +176,8 @@ impl App {
         match inside {
             Some(Inside { folders: 0, .. }) => self.notify(words::view::NONE.with(name)),
             Some(Inside { concerned: 0, .. }) => {
-                let how = AS[about.list as usize].now();
-                self.notify(words::view::ALREADY.fill(&[&name, &how]));
+                let (_, texts, how) = said(about.what);
+                self.notify(texts[3].fill(&[&name, &how]));
             }
             inside => self.ask_about(about, inside.map(|i| i.concerned)),
         }
@@ -147,16 +185,17 @@ impl App {
 
     fn ask_about(&mut self, about: About, number: Option<usize>) {
         let name = path::label(&about.place);
+        let (title, texts, how) = said(about.what);
         let text = match number {
-            Some(1) => words::view::ONE.fill(&[&1, &name]),
-            Some(n) => words::view::MANY.fill(&[&grouped(n), &name]),
-            None => words::view::ALL_INSIDE.with(name),
+            Some(1) => texts[0].fill(&[&1, &name]),
+            Some(n) => texts[1].fill(&[&grouped(n), &name]),
+            None => texts[2].with(name),
         };
         self.hide_tip();
         self.close_menu();
         self.notice_ends();
         self.asking.question = Some(Question {
-            title: words::view::TITLE.with(AS[about.list as usize].now()),
+            title: title.with(how),
             text,
             about,
             number,
@@ -189,15 +228,15 @@ impl App {
         if choices::key(&about.place).is_none() {
             return;
         }
-        self.owns.keep_below(&about.place, about.list);
+        self.owns.keep_below(&about.place, about.what);
         self.follow_choices();
-        let how = AS[about.list as usize].now();
+        let (_, texts, how) = said(about.what);
         let text = match number {
-            Some(1) => words::view::DONE_ONE.fill(&[&1, &how]),
-            Some(n) => words::view::DONE_MANY.fill(&[&grouped(n), &how]),
-            None => words::view::DONE_ALL.with(how),
+            Some(1) => texts[4].fill(&[&1, &how]),
+            Some(n) => texts[5].fill(&[&grouped(n), &how]),
+            None => texts[6].with(how),
         };
-        self.notify_kept(&text, Kept::Owns(before));
+        self.notify_kept(&text, Kept::Owns(before, None));
     }
 
     /// Takes what is typed and pressed while there is a question. `None` leaves it to the rest of the window.
