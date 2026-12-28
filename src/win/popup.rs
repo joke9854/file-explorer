@@ -617,7 +617,8 @@ impl App {
             }
         }
         if !changed {
-            return;
+            // A picture may have come.
+            return self.redraw();
         }
         let (x, y) = self.mouse;
         if matches!(self.hover, Some(Hit::Entry(..) | Hit::Menu)) {
