@@ -345,7 +345,7 @@ impl App {
 
     /// What of the menu or the message in the corner is at a place. They lie above everything else.
     pub fn hit_above(&self, x: f32, y: f32) -> Option<Hit> {
-        if let Some(hit) = self.hit_question(x, y) {
+        if let Some(hit) = self.hit_question(x, y).or_else(|| self.hit_form(x, y)) {
             return Some(hit);
         }
         if let Some(menu) = &self.controls.menu
@@ -354,7 +354,7 @@ impl App {
             return Some(i.map_or(Hit::Menu, |i| Hit::Entry(depth, i)));
         }
         let (all, button) = self.renderer.as_ref()?.notice_places?;
-        self.works.notice()?;
+        self.notice()?;
         // The number is that of the message that was drawn, which is the one the person sees.
         if let Some((_, id)) = button.filter(|b| b.0.contains(x, y)) {
             return Some(Hit::NoticeButton(id));
@@ -513,6 +513,7 @@ impl App {
             Hit::Title(Part::Tab(i)) => self.show_tab(i),
             Hit::Title(Part::Cross(i)) => self.close_tab(i),
             Hit::Answer(yes) => self.answer(yes),
+            Hit::Form(part) => self.form_click(part),
             Hit::NoticeButton(id) => self.undo_only(id),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}

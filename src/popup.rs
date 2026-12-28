@@ -1,6 +1,7 @@
 //! Menus: what is in them and where. A menu can open another one beside it, and shows a part of itself when the window is
 //! too low for all of it. All sizes are in 1/96 inch units.
 
+use crate::archive::Kind;
 use crate::bar::Tool;
 use crate::frame::rect;
 use crate::grid::Rect;
@@ -47,6 +48,8 @@ pub enum Act {
     Pin,
     /// An entry of Windows that has a row of its own here.
     Known(Known),
+    /// Compresses or extracts.
+    Archive(Archive),
     /// The page of the settings about other programs.
     Programs,
     /// The list or the grid.
@@ -76,6 +79,7 @@ impl Act {
                 | Act::CopyPath
                 | Act::Pin
                 | Act::Known(_)
+                | Act::Archive(_)
                 | Act::Theirs(_)
                 | Act::Whole
         )
@@ -83,7 +87,21 @@ impl Act {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Archive {
+    Pack(Kind),
+    /// With name and strength.
+    PackMore,
+    /// Everything goes where the archive is, or into a new folder there.
+    Here,
+    Own,
+    UnpackMore,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sub {
+    /// Compressing, or extracting.
+    Pack,
+    Unpack,
     New,
     Sort,
     Group,

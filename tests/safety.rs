@@ -1,5 +1,6 @@
 //! Only one place in the program may change the files of the person: `src/win/files.rs`. This looks
-//! through the source, so that nobody adds a second one without noticing.
+//! through the source, so that nobody adds a second one without noticing. `src/win/archiver.rs` writes new files, but only
+//! in a folder that it has made itself, and only with the calls that are listed here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,31 @@ const CHANGES: [&str; 32] = [
     "STGM_WRITE",
 ];
 
+/// All that `win/archiver.rs` does with files, line by line. Whoever changes this list has to look whether it still
+/// stays in its folder. `path` is its own folder there or the place of a new file below it.
+const WORK: &[&str] = &[
+    "use std::fs::{self, File, OpenOptions};",
+    "use std::os::windows::fs::{MetadataExt, OpenOptionsExt};",
+    "SetFileAttributesW,",
+    "fn alone() -> OpenOptions {",
+    "let mut how = OpenOptions::new();",
+    "fs::create_dir(&path).map_err(own::unwritten)?;",
+    "unsafe { SetFileAttributesW(&hidden, FILE_ATTRIBUTE_HIDDEN) }",
+    "fs::create_dir(path.join(OUT))?;",
+    "let _ = fs::remove_file(path.join(talk::MARK));",
+    "let _ = fs::remove_dir(&path);",
+    "let emptied = fs::remove_dir_all(path.join(OUT));",
+    "if emptied && (fs::remove_dir_all(path).is_ok() || !path.exists()) {",
+    "let _ = fs::remove_dir(&path);",
+    "fs::create_dir(self.to.join(path)).map_err(own::unwritten)",
+    "let file = File::create_new(&path).map_err(own::unwritten)?;",
+    "let _ = fs::write(beside(&path, ZONE), zone);",
+    "fs::create_dir(&to).map_err(own::unwritten)?;",
+    "let _ = fs::remove_dir_all(&to);",
+    "let out = File::create_new(to).map_err(own::unwritten)?;",
+    "fs::write(&list, text).map_err(own::unwritten)?;",
+];
+
 fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
@@ -69,17 +95,19 @@ fn only_one_place_changes_files() {
     assert!(all.len() > 30, "the source was not found");
     let mut found_there = 0;
     let mut entries_run = 0;
+    let mut in_work = Vec::new();
     for path in all {
         let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
         let name = name.replace('\\', "/");
         // The tests of that place only work in folders of their own.
-        if name == "win/files/tests.rs" {
+        if ["win/files/tests.rs", "win/archiver/tests.rs"].contains(&name.as_str()) {
             continue;
         }
         for line in code(&path) {
             let changes = CHANGES.iter().any(|c| line.contains(c));
             match name.as_str() {
                 "win/files.rs" => found_there += usize::from(changes),
+                "win/archiver.rs" if changes => in_work.push(line.clone()),
                 // The settings of the program itself, and the report of a measurement.
                 "win/store.rs" => {}
                 // What the person chose in the right-click menu, and only if it is none of our own entries.
@@ -94,6 +122,7 @@ fn only_one_place_changes_files() {
         }
     }
     assert!(found_there > 0, "this test no longer finds anything");
+    assert_eq!(in_work, WORK, "what it does with files has changed");
     assert_eq!(entries_run, 1, "one place runs entries of the menu");
     // There, our own entries are sorted out right before.
     let maker = code(&src.join("win/menu/maker.rs")).join(" ");
@@ -181,6 +210,10 @@ fn texts_for_the_person_are_in_one_place() {
         "CurrentBuild",
         "Directory",
         "Drive",
+        "Path",
+        "Can't allocate",
+        "Unsupported Method",
+        "ZoneId=",
     ];
     // The box with figures.
     const FIGURES: [&str; 2] = ["Version {}", "Last folder on screen"];

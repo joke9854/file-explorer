@@ -165,6 +165,37 @@ pub fn report(path: &Path, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
+// Unfinished archives -------------------------------------------------------
+
+/// Notes the working folder of an archive that is being made or extracted, until it is gone again. So after a power cut it is
+/// known at the next start. Without a settings file nothing is noted.
+pub fn note_work(work: &Path) -> Option<PathBuf> {
+    let name = work.file_name()?.to_str()?.trim_start_matches('.');
+    let note = CRASHES.get()?.with_file_name(format!("{NOTE}{name}.txt"));
+    replace(&note, work.to_str()?).ok()?;
+    Some(note)
+}
+
+const NOTE: &str = "unfinished-";
+
+/// The working folder is gone.
+pub fn work_is_gone(note: &Path) {
+    let _ = std::fs::remove_file(note);
+}
+
+/// The notes that are there, with the folders that they are about.
+pub fn noted_works() -> Vec<(PathBuf, PathBuf)> {
+    let folder = CRASHES.get().and_then(|p| p.parent());
+    let entries = folder.and_then(|f| std::fs::read_dir(f).ok());
+    let notes = entries.into_iter().flatten().flatten().map(|e| e.path());
+    let ours = |p: &PathBuf| {
+        let name = p.file_name().and_then(|n| n.to_str());
+        name.is_some_and(|n| n.starts_with(NOTE) && n.ends_with(".txt"))
+    };
+    let both = |note: PathBuf| Some((note.clone(), read(&note)?.into()));
+    notes.filter(ours).filter_map(both).collect()
+}
+
 pub fn read(path: &Path) -> Option<String> {
     let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= LARGEST);
     small.then(|| std::fs::read_to_string(path).ok()).flatten()

@@ -213,6 +213,31 @@ impl Renderer {
         Ok(())
     }
 
+    /// Darkens the window below a question. Returns its place.
+    pub(super) fn veil(&self, scene: &Scene) -> Rect {
+        let all = Rect {
+            w: scene.frame.width,
+            h: scene.frame.height,
+            ..Rect::default()
+        };
+        let dark = if self.theme.light { 27 } else { 53 };
+        self.fill(all, theme::veil(0, dark));
+        all
+    }
+
+    /// The part of a question with its buttons.
+    pub(super) fn sheet_foot(&self, sheet: Rect, foot: Rect) {
+        let t = self.theme;
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(foot), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.round(sheet, 8.0, t.side);
+        self.fill(Rect { h: 1.0, ..foot }, t.line);
+        unsafe { self.context.PopAxisAlignedClip() };
+        self.outline_round(sheet, 8.0, t.menu_line);
+    }
+
     /// A question in the middle, over the rest of the window, which is dark meanwhile.
     pub fn question(&mut self, scene: &Scene) -> Result<()> {
         const WIDEST: f32 = 460.0;
@@ -223,12 +248,7 @@ impl Renderer {
             return Ok(());
         };
         let t = self.theme;
-        let all = Rect {
-            w: scene.frame.width,
-            h: scene.frame.height,
-            ..Rect::default()
-        };
-        self.fill(all, theme::veil(0, if t.light { 27 } else { 53 }));
+        let all = self.veil(scene);
         let w = (all.w - 28.0).min(WIDEST);
         let most = w - 2.0 * PAD.0;
         let (heading, notice) = (self.fonts.heading.clone(), self.fonts.notice.clone());
@@ -252,14 +272,7 @@ impl Renderer {
             h: foot,
             ..r
         };
-        unsafe {
-            self.context
-                .PushAxisAlignedClip(&d2d(below), D2D1_ANTIALIAS_MODE_ALIASED);
-        }
-        self.round(r, 8.0, t.side);
-        self.fill(Rect { h: 1.0, ..below }, t.line);
-        unsafe { self.context.PopAxisAlignedClip() };
-        self.outline_round(r, 8.0, t.menu_line);
+        self.sheet_foot(r, below);
         let (x, y) = (r.x + PAD.0, r.y + PAD.1);
         self.layout(&title, x, y, t.text);
         self.layout(&text, x, y + title_h + 14.0, t.dim);

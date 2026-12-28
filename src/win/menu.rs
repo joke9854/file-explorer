@@ -64,7 +64,7 @@ pub struct Asked {
     pub here: Location,
     /// The items are results of a search or in folders further down.
     pub below: bool,
-    pane: u64,
+    pub pane: u64,
     at: POINT,
     more: bool,
     /// The menu of Windows is wanted, or the simple one.

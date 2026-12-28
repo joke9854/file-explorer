@@ -10,6 +10,7 @@ use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockR
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
+use super::archives::CANCEL;
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, shell};
@@ -133,6 +134,18 @@ impl Works {
         })
     }
 
+    /// The number of the latest operation.
+    pub fn last_id(&self) -> u64 {
+        self.last
+    }
+
+    /// This operation is the end of something that was asked for earlier, in this pane.
+    pub fn asked_before(&mut self, id: u64, pane: u64, pressed: u64) {
+        if let Some(r) = self.running.iter_mut().find(|r| r.id == id) {
+            (r.pane, r.pressed) = (pane, pressed);
+        }
+    }
+
     /// Remembers which step an operation is about.
     fn goes_back(&mut self, id: u64, of: u64, failed: u32) {
         if let Some(r) = self.running.iter_mut().find(|r| r.id == id) {
@@ -202,6 +215,12 @@ impl App {
     /// The button in the message on screen, and the number of the operation it undoes. It is only there while undoing
     /// would be for that one and no other.
     pub fn notice_button(&self) -> Option<(&'static str, u64)> {
+        if self.works.notice().is_none() {
+            return self
+                .archives
+                .text()
+                .map(|_| (words::common::CANCEL.now(), CANCEL));
+        }
         if self.works.kept.is_some() {
             return Some((words::common::UNDO.now(), KEPT));
         }
@@ -211,9 +230,17 @@ impl App {
             .then_some((words::common::UNDO.now(), about))
     }
 
+    /// What the person is told at the moment, or how far an archive is.
+    pub fn notice(&self) -> Option<&str> {
+        self.works.notice().or(self.archives.text())
+    }
+
     /// Undoes this operation, or nothing.
     pub fn undo_only(&mut self, id: u64) {
         if self.notice_button().is_some_and(|b| b.1 == id) {
+            if id == CANCEL {
+                return self.cancel_archive(false);
+            }
             match self.works.kept.take() {
                 Some(Kept::Owns(owns)) => {
                     self.owns = owns;
@@ -265,7 +292,7 @@ impl App {
 
     /// Whether the window may close. While files are being changed, it does so afterwards.
     pub fn may_close(&mut self) -> bool {
-        if self.works.running.is_empty() {
+        if self.works.running.is_empty() && self.archives.is_idle() {
             return true;
         }
         self.works.closing = true;
@@ -275,7 +302,7 @@ impl App {
 
     /// Whether Windows may shut down now. It then shows the person what it is waiting for.
     pub fn may_shut_down(&self) -> bool {
-        let idle = self.works.running.is_empty();
+        let idle = self.works.running.is_empty() && self.archives.is_idle();
         if !idle {
             let _ = unsafe {
                 ShutdownBlockReasonCreate(self.hwnd, &HSTRING::from(words::works::SHUTDOWN.now()))
@@ -410,6 +437,10 @@ impl App {
         // Files that still wait to be pasted.
         if self.cancel_pasting() {
             return self.notify(words::works::CANCELLED.now());
+        }
+        // An archive that is not finished, if that was the last thing.
+        if self.archive_is_last() {
+            return self.cancel_archive(true);
         }
         let works = &mut self.works;
         // What comes after undoing something is not known before that is done.
@@ -611,6 +642,7 @@ impl App {
             self.works.about = (running.way == Way::New).then_some(id);
         }
         self.follow(&done.changes);
+        self.archive_placed(id, &done.changes);
         let mut names = Vec::new();
         if let Some(pane) = self.asked_by(running.pane).map(|p| &self.tabs.now.panes[p])
             && let Location::Folder(here) = pane.here()
@@ -640,13 +672,17 @@ impl App {
         }
         if idle {
             let _ = unsafe { ShutdownBlockReasonDestroy(self.hwnd) };
-            if self.works.closing {
-                let nothing = Default::default();
-                let _ =
-                    unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, nothing, Default::default()) };
-            }
+            self.close_if_wanted();
         }
         self.redraw();
+    }
+
+    /// The window was to close as soon as nothing goes on any more.
+    pub fn close_if_wanted(&mut self) {
+        if self.works.closing && self.works.running.is_empty() && self.archives.is_idle() {
+            let nothing = Default::default();
+            let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, nothing, Default::default()) };
+        }
     }
 
     /// Selects the new items once they are in the list.

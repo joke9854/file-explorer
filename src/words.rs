@@ -106,6 +106,8 @@ pub mod common {
         DELETE = "Delete", "Elimina";
         RENAME = "Rename", "Rinomina";
         UNDO = "Undo", "Annulla";
+        CANCEL = "Cancel", "Annulla";
+        QUOTED = "“{}”", "“{}”";
         REFRESH = "Refresh", "Aggiorna";
         SETTINGS = "Settings", "Impostazioni";
         TWO_PANES = "Two panes", "Due riquadri";
@@ -471,6 +473,85 @@ pub mod works {
     }
 }
 
+/// Compressing and extracting.
+pub mod archives {
+    use super::Text;
+    words! {
+        COMPRESS_TO = "Compress to", "Comprimi in";
+        COMPRESS = "Compress", "Comprimi";
+        EXTRACT = "Extract", "Estrai";
+        ZIP = "ZIP file", "File ZIP";
+        SEVEN = "7z file", "File 7z";
+        TAR = "TAR file", "File TAR";
+        HERE = "Extract here", "Estrai qui";
+        OWN = "Extract to “{}”", "Estrai in “{}”";
+        EACH = "Extract each to its own folder", "Estrai ognuno nella sua cartella";
+        MORE = "More options…", "Altre opzioni…";
+        // The window with options.
+        COMPRESS_WHAT = "Compress {}", "Comprimi {}";
+        EXTRACT_WHAT = "Extract {}", "Estrai {}";
+        FORMAT = "Format", "Formato";
+        STRENGTH = "Compression", "Compressione";
+        FASTEST = "Fastest", "Più veloce";
+        NORMAL = "Normal", "Normale";
+        SMALLEST = "Smallest", "Più piccolo";
+        ZIP_ABOUT = "Opens everywhere.", "Si apre ovunque.";
+        SEVEN_ABOUT = "Usually smaller. Others need a program such as 7-Zip to open it.",
+            "Di solito più piccolo. Per aprirlo serve un programma come 7-Zip.";
+        TAR_ABOUT = "Only puts everything into one file, without making it smaller.",
+            "Riunisce tutto in un solo file, senza renderlo più piccolo.";
+        LONGER = "This strength takes longer, sometimes many times as long, and often saves only little.",
+            "Questo livello richiede più tempo, a volte molte volte tanto, e spesso fa risparmiare poco.";
+        EXTRACT_TO = "Extract to", "Estrai in";
+        THIS_FOLDER = "The folder it is in now", "La cartella in cui si trova";
+        IN_FOLDER = "Put the files in a new folder", "Metti i file in una nuova cartella";
+        AFTERWARDS = "Show the files when finished", "Mostra i file alla fine";
+        // While it goes on.
+        PACKS = "Compressing to “{}”. Esc cancels it.", "Compressione in “{}”. Esc la annulla.";
+        PACKS_AT = "Compressing to “{}”: {} %. Esc cancels it.", "Compressione in “{}”: {} %. Esc la annulla.";
+        UNPACKS = "Extracting {}. Esc cancels it.", "Estrazione di {}. Esc la annulla.";
+        UNPACKS_AT = "Extracting {}: {} %. Esc cancels it.", "Estrazione di {}: {} %. Esc la annulla.";
+        UNPACKS_SIZE = "Extracting {}: {} so far. Esc cancels it.", "Estrazione di {}: finora {}. Esc la annulla.";
+        CANCELLED = "Cancelled. Nothing was changed.", "Annullato. Non è stato cambiato niente.";
+        // Afterwards.
+        PACKED = "{} compressed to “{}”.", "Compressione di {} in “{}” completata.";
+        UNPACKED = "{} extracted to “{}”.", "Estrazione di {} in “{}” completata.";
+        LINK_LEFT = "1 link to somewhere else was left out.", "Un collegamento a un altro posto non è stato incluso.";
+        LINKS_LEFT = "{} links to somewhere else were left out.", "{} collegamenti ad altri posti non sono stati inclusi.";
+        OUTSIDE_ONE = "1 item was left out, because its path leads out of the folder.",
+            "Un elemento è stato saltato, perché il suo percorso porta fuori dalla cartella.";
+        OUTSIDE = "{} items were left out, because their paths lead out of the folder.",
+            "{} elementi sono stati saltati, perché i loro percorsi portano fuori dalla cartella.";
+        RENAMED_ONE = "1 name was changed: Windows cannot have it, or it is there twice.",
+            "Un nome è stato cambiato: Windows non lo ammette, o c’è due volte.";
+        RENAMED = "{} names were changed: Windows cannot have them, or they are there twice.",
+            "{} nomi sono stati cambiati: Windows non li ammette, o ci sono due volte.";
+        // What does not work.
+        NOT_THIS = "“{}” was not extracted. {}", "“{}” non è stato estratto. {}";
+        DAMAGED = "“{}” is damaged, or it is no archive.", "“{}” è danneggiato, o non è un archivio.";
+        PASSWORD = "“{}” has a password. Comet cannot open it. 7-Zip can.", "“{}” ha una password. Comet non può aprirlo. 7-Zip sì.";
+        NO_ROOM = "There is not enough free space on this drive.", "Su questa unità non c’è abbastanza spazio libero.";
+        NEEDS_SEVEN = "7-Zip is needed for “{}”, and it is not installed.", "Per “{}” serve 7-Zip, che non è installato.";
+        UNKNOWN = "“{}” is made in a way that 7-Zip does not know.", "“{}” è fatto in un modo che 7-Zip non conosce.";
+        MEMORY = "“{}” needs more memory than this may take.", "“{}” richiede più memoria di quella consentita.";
+        UNREAD_ONE = "“{}” cannot be read. Another program may be using it.", "Impossibile leggere “{}”. Forse lo sta usando un altro programma.";
+        UNREAD = "“{}” and other files, {} in all, cannot be read. Another program may be using them.",
+            "Impossibile leggere “{}” e altri file, {} in tutto. Forse li sta usando un altro programma.";
+        CHANGED = "“{}” has changed meanwhile.", "“{}” nel frattempo è cambiato.";
+        BAD_NAME = "“{}” has a name that cannot be in an archive.", "“{}” ha un nome che non può stare in un archivio.";
+        TWINS = "Several of these are called “{}”, in different folders. Please compress them separately.",
+            "Più elementi si chiamano “{}”, in cartelle diverse. Comprimili separatamente.";
+        DENIED = "Windows does not allow writing in this folder.", "Windows non permette di scrivere in questa cartella.";
+        EMPTY = "There is nothing in it.", "Non contiene niente.";
+        ENDED = "The process for it ended.", "Il processo che se ne occupava si è chiuso.";
+        NOTHING = "Nothing was changed.", "Non è stato cambiato niente.";
+        NOT_ON_DRIVES = "Drives cannot be compressed as a whole.", "Le unità non si possono comprimere per intero.";
+        LEFT_OVER = "What was left of something unfinished could not be removed: {}",
+            "Non è stato possibile rimuovere i resti di un’operazione non finita: {}";
+        BUSY = "Files are still being compressed or extracted.", "Alcuni file sono ancora in fase di compressione o estrazione.";
+    }
+}
+
 /// Dragging. `%1` is filled in by Windows with the name of the folder.
 pub mod dragging {
     use super::Text;
@@ -659,6 +740,7 @@ mod tests {
             files::ALL,
             works::ALL,
             menus::ALL,
+            archives::ALL,
             dragging::ALL,
             names::ALL,
             outcome::ALL,

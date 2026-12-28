@@ -1,6 +1,8 @@
 //! The window: input, loading folders, and deciding when to draw.
 
 mod ahead;
+mod archiver;
+mod archives;
 mod asking;
 mod choose;
 mod choosing;
@@ -13,6 +15,7 @@ mod dropping;
 mod emblem;
 mod files;
 mod folder;
+mod forms;
 mod grouping;
 mod helper;
 mod icons;
@@ -32,6 +35,7 @@ mod renaming;
 mod render;
 mod search;
 mod settings;
+mod seven;
 mod shell;
 mod shown;
 mod side;
@@ -209,6 +213,10 @@ enum News {
     Wallpaper(wallpaper::Which),
     /// A task that changes files is finished.
     Done(u64, files::Done),
+    /// From the process for this archive.
+    Archive(u64, file_explorer::archive::talk::Say),
+    /// Whether 7-Zip is installed.
+    Seven(bool),
     /// Files are ready to be dragged, or this one was not found.
     Lifted(u64, std::result::Result<dropping::Load, PathBuf>),
     /// The subfolders of a folder over which files are held.
@@ -343,6 +351,8 @@ struct App {
     /// What folders have of their own instead.
     owns: Owns,
     asking: asking::Asking,
+    archives: archives::Archives,
+    form: Option<forms::Open>,
     moving: moving::Moving,
     wall: Wall,
     /// The window for them, while it is open.
@@ -568,6 +578,12 @@ pub fn run() {
     {
         return photos::run();
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == archiver::ARCHIVER)
+    {
+        return archiver::run();
+    }
     if std::env::args_os().nth(1).is_some_and(|a| a == TO_WAIT) {
         let mut rest = std::env::args_os().skip(2);
         let named = rest.next().is_some_and(|a| a == "--settings");
@@ -721,6 +737,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             first_page: None,
             owns: session.owns,
             asking: Default::default(),
+            archives: Default::default(),
+            form: None,
             moving: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
@@ -851,6 +869,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         dropping::register(hwnd);
         if !measuring {
             in_place::at_start(options.reason == Reason::WinE, other_settings);
+            with_app(|app| archives::at_start(app.post.clone()));
             if let Some(folder) = for_folder {
                 with_app(|app| app.shown = shown::Shown::new(folder, app.post.clone()));
             }
@@ -1006,6 +1025,9 @@ impl App {
         if matches!(msg, WM_KEYDOWN) {
             self.repeated = lp.0 & 1 << 30 != 0;
         }
+        if let Some(done) = self.form_input(msg, wp) {
+            return Some(done);
+        }
         if let Some(done) = self.question_input(msg, wp) {
             return Some(done);
         }
@@ -1117,6 +1139,7 @@ impl App {
                     _ if self.preview.dragging_edge() || self.side_dragging_edge() => IDC_SIZEWE,
                     Some(Hit::Preview(InPreview::Contents)) if self.preview.is_text() => IDC_IBEAM,
                     Some(Hit::Path) if self.edit.is_some() => IDC_IBEAM,
+                    Some(Hit::Form(part)) if self.over_form_name(part) => IDC_IBEAM,
                     Some(Hit::Search) if !self.frame().search_is_button() => IDC_IBEAM,
                     _ if self.over_renaming(self.mouse.0, self.mouse.1) => IDC_IBEAM,
                     Some(Hit::Pane(_, On::Folder(_))) => IDC_HAND,
@@ -1126,7 +1149,10 @@ impl App {
                 return Some(LRESULT(1));
             }
             WM_TIMER if wp.0 == TIMER_CARET => {
-                if let Some(e) = &mut self.edit {
+                if let Some(open) = &mut self.form {
+                    open.form.caret = !open.form.caret;
+                    self.redraw();
+                } else if let Some(e) = &mut self.edit {
                     e.caret = !e.caret;
                     self.redraw();
                 } else if let Some(r) = &mut self.renaming {
@@ -1194,6 +1220,7 @@ impl App {
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
+            WM_TIMER if wp.0 == archives::TIMER_ARCHIVE => self.archive_late(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
             WM_TIMER if wp.0 == TIMER_MENU => self.menu_late(),
             WM_TIMER if wp.0 == TIMER_FRAME => self.frame_timed(),
@@ -1218,7 +1245,7 @@ impl App {
                 if self.pressed.is_some_and(|h| self.click_for(h).is_some())
                     || matches!(
                         self.pressed,
-                        Some(Hit::Entry(..) | Hit::NoticeButton(_) | Hit::Answer(_))
+                        Some(Hit::Entry(..) | Hit::NoticeButton(_) | Hit::Answer(_) | Hit::Form(_))
                     )
                 {
                     self.pressed = None;
@@ -1245,11 +1272,22 @@ impl App {
                         Hit::Entry(..)
                             | Hit::NoticeButton(_)
                             | Hit::Answer(_)
+                            | Hit::Form(_)
                             | Hit::Pane(_, On::StateButton)
                     )
                 ) && self.hit(x, y) != self.last_down;
                 match self.hit(x, y) {
                     _ if gone => self.pressed = None,
+                    // Twice on the name selects all of it. Elsewhere there, twice is no more than once.
+                    Some(Hit::Form(part)) => {
+                        if self.form_down(part, x)
+                            && let Some(field) = self.form_field()
+                        {
+                            field.select_all();
+                        }
+                        self.pressed = None;
+                        self.stop_selecting();
+                    }
                     _ if self.over_renaming(x, y) => self.renaming_key(VK_A, true),
                     Some(Hit::Path) if self.edit.is_some() => self.edit_key(VK_A, true),
                     Some(Hit::Search) if self.typing.is_some() => {
@@ -1820,6 +1858,8 @@ impl App {
                 }
             }
             News::Done(id, done) => self.done(id, done),
+            News::Archive(id, say) => self.archive_says(id, say),
+            News::Seven(there) => self.seven_is(there),
             News::Lifted(ticket, load) => self.lifted(ticket, load),
             News::Below(ticket, names) => self.below(ticket, names),
             News::Menu(id, tell) => self.menu_tells(id, tell),
@@ -2517,6 +2557,9 @@ impl App {
         if self.controls.sliding {
             return self.slide(x);
         }
+        if self.form.as_ref().is_some_and(|f| f.form.selecting) {
+            return self.form_mouse(x, true);
+        }
         if self.edit.as_ref().is_some_and(|e| e.selecting) {
             self.edit_mouse(x, true);
             return;
@@ -2555,6 +2598,13 @@ impl App {
         self.hide_tip();
         self.controls.keys = false;
         self.controls.focus = None;
+        if let Some(Hit::Form(part)) = hit {
+            self.pressed = hit;
+            if self.form_down(part, x) {
+                unsafe { SetCapture(self.hwnd) };
+            }
+            return self.redraw();
+        }
         if matches!(
             hit,
             Some(
@@ -2729,7 +2779,8 @@ impl App {
         self.press_ends(true);
         let selecting = self.edit.as_ref().is_some_and(|e| e.selecting)
             || self.renaming.as_ref().is_some_and(|r| r.selecting)
-            || self.typing.as_ref().is_some_and(|t| t.selecting);
+            || self.typing.as_ref().is_some_and(|t| t.selecting)
+            || self.form.as_ref().is_some_and(|f| f.form.selecting);
         let dragging = self.tab_drag.take().is_some()
             || self.divider_drag.take().is_some()
             || std::mem::take(&mut self.controls.sliding);
@@ -2905,6 +2956,9 @@ impl App {
 
     /// The mouse no longer selects text.
     fn stop_selecting(&mut self) {
+        if let Some(open) = &mut self.form {
+            open.form.selecting = false;
+        }
         if let Some(e) = &mut self.edit {
             e.selecting = false;
         }
@@ -3512,6 +3566,7 @@ impl App {
         }
         self.fit();
         self.sync_preview();
+        self.arrange_form();
         // The page may have moved, or the items on it, while the mouse stayed.
         if self.grab.is_none()
             && self.drag.is_none()
@@ -3670,9 +3725,15 @@ impl App {
             tip: self.controls.tip_scene(),
             card: self.controls.card_scene(),
             appeared: self.controls.appeared(),
-            notice: self.works.notice().map(|n| (n, self.notice_button())),
+            notice: (self.works.notice().or(self.archives.text()))
+                .map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
             question: self.asking.scene(),
+            form: self.form.as_ref().map(|open| render::FormScene {
+                form: &open.form,
+                keys: self.controls.keys,
+                pressed: self.pressed.is_some(),
+            }),
             moves: &self.moving.moves,
             closed: self.moving.closed.as_ref(),
             measures: &self.measures,

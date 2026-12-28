@@ -2,6 +2,7 @@
 
 mod art;
 mod chrome;
+mod forms;
 mod preview;
 mod settings;
 mod works;
@@ -58,6 +59,7 @@ pub use chrome::{
 };
 use file_explorer::moves::{Files, LIFTS, Moves, Pose};
 use file_explorer::words::{self, Text};
+pub use forms::FormScene;
 pub use preview::{InPreview, PreviewScene};
 pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
@@ -88,6 +90,8 @@ pub enum Hit {
     Refresh,
     /// A button of the question on screen, and everything around these.
     Answer(bool),
+    /// The same for the options for compressing and extracting.
+    Form(file_explorer::form::Part),
     Question,
     /// A part of the path.
     Part(usize),
@@ -232,6 +236,7 @@ pub struct Scene<'a> {
     pub closed: Option<&'a (String, TabIcon, f32, f32)>,
     pub appeared: [f32; 3],
     pub question: Option<QuestionScene<'a>>,
+    pub form: Option<FormScene<'a>>,
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
     pub measures: &'a Measures,
@@ -562,8 +567,8 @@ pub struct Renderer {
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
     laid_out: RefCell<HashMap<(u16, Size), Option<IDWriteTextLayout>>>,
-    /// How far the text in the path bar and in the search is scrolled.
-    edit_scroll: [f32; 2],
+    /// How far the text in the path bar, in the search and in a form is scrolled.
+    edit_scroll: [f32; 3],
     /// Where the button of a pane without files was drawn.
     pub state_buttons: [Option<Rect>; 2],
     /// Where the message in the corner was drawn, and its button.
@@ -722,7 +727,7 @@ impl Renderer {
                 fading: false,
                 took: [0.0; 3],
                 laid_out: Default::default(),
-                edit_scroll: [0.0; 2],
+                edit_scroll: [0.0; 3],
                 state_buttons: [None; 2],
                 answers: None,
                 notice_places: None,
@@ -1779,6 +1784,7 @@ impl Renderer {
             let tip = self.card(scene).and(self.tip(scene));
             let said = said.and(self.held(scene));
             let said = said.and(self.appearing(question_seen, 0.0, |r| r.question(scene)));
+            let said = said.and(self.appearing(question_seen, 0.0, |r| r.form(scene)));
             if let Some(stats) = scene.stats {
                 self.figures(stats, &scene.frame)?;
             }

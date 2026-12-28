@@ -1,5 +1,6 @@
 //! Everything that does not need Windows lives here, so it can be tested on any system.
 
+pub mod archive;
 pub mod art;
 pub mod bar;
 pub mod below;
@@ -9,6 +10,7 @@ pub mod crash;
 pub mod favourites;
 pub mod field;
 pub mod folders;
+pub mod form;
 pub mod format;
 pub mod frame;
 pub mod grid;

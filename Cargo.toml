@@ -7,6 +7,13 @@ publish = false
 [lib]
 name = "file_explorer"
 
+# Archives without 7-Zip. Both work on streams and never touch a file themselves. Versions at least two weeks old when added.
+[dependencies]
+zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2"] }
+crc32fast = "=1.5.6"
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+tar = { version = "=0.4.47", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 # Part of `windows`, whose macro for implementing COM interfaces wants it by name. Keep both at the same version.
 windows-core = "0.101"

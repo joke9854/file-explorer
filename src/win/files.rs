@@ -27,6 +27,7 @@ use super::clipboard;
 use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
+use file_explorer::archive::{names, talk};
 use file_explorer::guard::{self, Protected};
 use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
@@ -54,8 +55,31 @@ pub enum Task {
     Paste(PathBuf, clipboard::Seen),
     Rename(Item, Vec<u16>),
     NewFolder(PathBuf),
+    /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
+    Place(Vec<Placed>, PathBuf, Told),
     /// Undoes something, or does it again.
     Back(Step),
+}
+
+/// Something finished in the working folder of `archiver.rs`.
+#[derive(Clone, Debug)]
+pub enum Placed {
+    /// This gets this name, or the next one that is free.
+    Named(Item, String),
+    /// Everything in this folder.
+    Inside(PathBuf),
+}
+
+/// What to tell the person when that has worked.
+#[derive(Clone, Debug)]
+pub struct Told {
+    /// With what it was about and where it went.
+    pub text: Text,
+    pub what: String,
+    /// Where it went. Without it, that is the name that the first item got.
+    pub to: Option<String>,
+    /// What else there is to say.
+    pub more: String,
 }
 
 impl Task {
@@ -235,6 +259,7 @@ pub fn ready(task: Task, waits: bool) -> Ready {
         Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
         Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
         Task::Paste(to, _) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+        Task::Place(_, to, _) if waits => (&[][..], Some(to)),
         _ => (&[][..], None),
     };
     let ids = items.iter().map(|i| id_of(&i.path)).collect();
@@ -266,6 +291,7 @@ impl Ready {
             Task::Given(..) => Err(words::files::NOT_DONE.now().into()),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
+            Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
         });
@@ -278,6 +304,7 @@ impl Ready {
             Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
             Task::Paste(to, _) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
+            Task::Place(_, to, _) => (&[][..], Some(to)),
             _ => return Ok(()),
         };
         check_same(items, &self.ids)?;
@@ -349,6 +376,11 @@ fn id_of(path: &Path) -> Option<Id> {
         // Some servers answer with zeros, which would make all files look the same.
         id.filter(|id| id.file != 0)
     }
+}
+
+/// The same as text, to write down.
+pub fn number_of(path: &Path) -> Option<String> {
+    id_of(path).map(|id| format!("{:016x}-{:032x}", id.volume, id.file))
 }
 
 fn is_folder(m: &Metadata) -> bool {
@@ -1213,6 +1245,75 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     }
     let change = |(from, to)| (moving.then_some(from), Some(to));
     done.changes = results.into_iter().map(change).collect();
+    Ok(done)
+}
+
+/// Whether something lies in a working folder of ours, in the part for what is finished.
+fn is_finished(path: &Path) -> bool {
+    let mut above = path.ancestors().skip(1);
+    let out = above.find(|a| a.file_name().is_some_and(|n| n == talk::OUT));
+    let work = out.and_then(|o| o.parent()?.file_name()?.to_str());
+    work.is_some_and(talk::is_work)
+}
+
+/// Gives finished things their place. They only ever get names that are free, so nothing is replaced and nothing is asked.
+fn place(all: &[Placed], to: &Path, told: &Told, desk: &Desk) -> Outcome {
+    if !to.is_dir() || !guard::exact(&wide(to.as_os_str())) {
+        return Err(words::files::NO_FOLDER.now().into());
+    }
+    let mut wanted = Vec::new();
+    for one in all {
+        match one {
+            Placed::Named(item, name) => wanted.push((item.clone(), name.clone())),
+            Placed::Inside(folder) => {
+                let entries = std::fs::read_dir(folder).map_err(|e| said(e.into()))?;
+                for entry in entries {
+                    let path = entry.map_err(|e| said(e.into()))?.path();
+                    let folder = path.symlink_metadata().is_ok_and(|m| is_folder(&m));
+                    let name = name_of(&path);
+                    wanted.push((Item { path, folder }, name));
+                }
+            }
+        }
+    }
+    let mut chosen = HashSet::new();
+    for (item, name) in &mut wanted {
+        look(item)?;
+        if !is_finished(&item.path) {
+            return Err(words::files::NOT_DONE.now().into());
+        }
+        let taken = |n: &str| exists(&to.join(n)) || chosen.contains(&folded(Path::new(n)));
+        *name = names::free(name, item.folder, taken);
+        chosen.insert(folded(Path::new(name)));
+    }
+    let given: Vec<&Path> = wanted.iter().map(|(i, _)| i.path.as_path()).collect();
+    // Should someone take one of the names in this very moment, Windows adds a number to ours.
+    let flags = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS | FOF_NOCONFIRMMKDIR;
+    let report = perform(desk, flags, &given, |op| {
+        let folder = bind(to)?;
+        for (item, name) in &wanted {
+            let name = HSTRING::from(name);
+            unsafe { op.MoveItem(&bind(&item.path)?, &folder, &name, None) }.map_err(said)?;
+        }
+        Ok(())
+    })?;
+    let there = report.done().into_iter().filter_map(|d| d.1);
+    let there: Vec<PathBuf> = there.filter(|to| exists(to)).collect();
+    let mut done = Done::default();
+    let Some(first) = there.first() else {
+        return Err(report
+            .message(Verb::Moved, 0, wanted.len())
+            .unwrap_or_else(|| words::files::NOT_DONE.now().into()));
+    };
+    done.message = report
+        .message(Verb::Moved, there.len(), wanted.len())
+        .or_else(|| {
+            let to = told.to.clone().unwrap_or_else(|| name_of(first));
+            let text = told.text.fill(&[&told.what, &to]);
+            Some(format!("{text} {}", told.more).trim_end().to_owned())
+        });
+    done.undo_by(made(there.iter().map(PathBuf::as_path), New::Copies));
+    done.changes = there.into_iter().map(|to| (None, Some(to))).collect();
     Ok(done)
 }
 

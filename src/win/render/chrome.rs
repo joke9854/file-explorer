@@ -7,7 +7,7 @@ use file_explorer::choices::Icons;
 use file_explorer::frame::rect;
 use file_explorer::lift::{self, Lift};
 use file_explorer::menu::Own;
-use file_explorer::popup::Sub;
+use file_explorer::popup::{Archive, Sub};
 use file_explorer::programs::Known;
 use file_explorer::sidebar::{DriveKind, Mark, Section, TITLE_ABOVE};
 use file_explorer::words;
@@ -73,6 +73,9 @@ pub mod glyph {
     pub const EJECT: u16 = 0xF847;
     pub const CANCEL: u16 = 0xE711;
     pub const MOUSE: u16 = 0xE962;
+    pub const ARCHIVE: u16 = 0xF012;
+    pub const MOVE_TO: u16 = 0xE8DE;
+    pub const OPTIONS: u16 = 0xE9E9;
 }
 
 /// The sizes of those pictures.
@@ -194,6 +197,12 @@ fn act_glyph(act: Act) -> Option<u16> {
             Known::Share => glyph::SHARE,
             Known::Properties => glyph::INFO,
         },
+        Act::Archive(what) => match what {
+            Archive::Pack(_) => glyph::ARCHIVE,
+            Archive::Here => glyph::FOLDER_OPEN,
+            Archive::Own => glyph::NEW_FOLDER,
+            Archive::PackMore | Archive::UnpackMore => glyph::OPTIONS,
+        },
         Act::OpenPlace | Act::ShowIn => glyph::FOLDER_OPEN,
         Act::OpenTab => glyph::WINDOW,
         Act::CopyPath => glyph::LINK,
@@ -204,6 +213,8 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::NewTab => glyph::ADD,
         Act::CloseTab(_) => glyph::CANCEL,
         Act::Sub(sub) => match sub {
+            Sub::Pack => glyph::ARCHIVE,
+            Sub::Unpack => glyph::MOVE_TO,
             Sub::New => glyph::ADD,
             Sub::Sort => glyph::SORT,
             Sub::OpenWith => glyph::PROGRAMS,
@@ -579,7 +590,7 @@ impl Renderer {
     }
 
     /// A box to type in. In use it has a line in the accent colour around it.
-    fn field(&self, r: Rect, hot: bool, used: bool) {
+    pub(super) fn field(&self, r: Rect, hot: bool, used: bool) {
         let t = &self.theme;
         self.round(r, ROUND, if hot && !used { t.hover_field } else { t.field });
         self.outline_round(r, ROUND, if used { t.accent } else { t.field_line });

@@ -210,7 +210,14 @@ impl Renderer {
     }
 
     /// A control. `hot` is the part below the mouse.
-    fn control(&mut self, c: &Control, r: Rect, parts: &[Rect], hot: Option<usize>, pressed: bool) {
+    pub(super) fn control(
+        &mut self,
+        c: &Control,
+        r: Rect,
+        parts: &[Rect],
+        hot: Option<usize>,
+        pressed: bool,
+    ) {
         let t = self.theme;
         let hover = mix_hover(&t, pressed);
         match c {
@@ -361,22 +368,35 @@ impl Renderer {
 
     /// The choices of the picker that is open.
     fn settings_list(&self, scene: &SettingsScene) {
-        let (t, w) = (self.theme, scene.window);
+        let w = scene.window;
         let (Some(open), Some(list)) = (w.open, w.list()) else {
             return;
         };
         let Control::Picker { words, on } = &w.rows[open.row].control else {
             return;
         };
+        let entries: Vec<Rect> = (0..words.len()).map(|n| w.entry(n)).collect();
+        self.choices(words, *on, Some(open.chosen), list, &entries);
+    }
+
+    /// The list of a picker. `marked` is the one below the mouse or the keys.
+    pub(super) fn choices(
+        &self,
+        words: &[String],
+        on: usize,
+        marked: Option<usize>,
+        list: Rect,
+        entries: &[Rect],
+    ) {
+        let t = self.theme;
         self.sheet(list, 7.0);
-        for (n, word) in words.iter().enumerate() {
-            let r = w.entry(n);
+        for (n, (word, &r)) in words.iter().zip(entries).enumerate() {
             let mut rgb = t.text;
-            if open.chosen == n {
+            if marked == Some(n) {
                 self.round(r, 4.0, t.hover_menu);
                 rgb = t.on_hover;
             }
-            if n == *on {
+            if n == on {
                 let at = (r.x + 15.0, r.y + r.h / 2.0);
                 self.glyph(glyph::CHECK, Size::Small, at, rgb);
             }

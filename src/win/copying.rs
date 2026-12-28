@@ -73,6 +73,9 @@ impl App {
 
     /// The text that gets the keys now.
     fn field(&mut self) -> Option<&mut Field> {
+        if self.form.is_some() {
+            return self.form_field();
+        }
         if let Some(r) = &mut self.renaming {
             return Some(&mut r.field);
         }
@@ -94,6 +97,9 @@ impl App {
         let before = field.text().to_vec();
         field.insert(text);
         let other = field.text() != before;
+        if self.form.is_some() {
+            return self.form_typed();
+        }
         if self.renaming.is_some() {
             self.renaming_typed();
         } else if let Some(e) = &mut self.edit {

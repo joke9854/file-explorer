@@ -262,7 +262,7 @@ pub struct Window {
 }
 
 /// Splits words over lines that are at most so wide.
-fn lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
+pub(crate) fn lines(text: &str, width: f32, measure: &dyn Fn(&str) -> f32) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         let longer = out.last().map(|l| format!("{l} {word}"));

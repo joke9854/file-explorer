@@ -16,15 +16,16 @@ use super::controls::Fresh;
 use super::files::Item;
 use super::menu::Asked;
 use super::render::Hit;
-use super::{App, shell};
+use super::{App, archives, shell};
+use file_explorer::archive::{self, KINDS, Kind};
 use file_explorer::favourites;
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Location, last_part, wide};
 use file_explorer::menu::Own;
-use file_explorer::popup::{Act, Menu, Row, Sub};
+use file_explorer::popup::{Act, Archive, Menu, Row, Sub};
 use file_explorer::programs::{self, Known, NEW, OPEN_WITH, Offer};
-use file_explorer::words::{common, controls, groups, keys, menus};
+use file_explorer::words::{archives as texts, common, controls, groups, keys, menus};
 
 /// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
 pub const TIMER_BESIDE: usize = 30;
@@ -329,6 +330,8 @@ impl App {
         let mut p = at;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
+        // Someone may have installed it just now.
+        archives::ask_seven(self.post.clone());
         let rows = match &self.menus.asked {
             Some(asked) if asked.inside.is_none() => self.item_rows(asked),
             _ => self.place_rows(),
@@ -402,7 +405,49 @@ impl App {
             rows.push(Row::new(Act::Pin, text.now(), "Ctrl+D"));
         }
         rows.push(Row::Line);
+        // Drives have no folder that they are in.
+        if in_folder && items.iter().all(|i| i.path.parent().is_some()) {
+            let (sub, text) = match archives::are_archives(items) {
+                true => (Sub::Unpack, texts::EXTRACT),
+                false => (Sub::Pack, texts::COMPRESS_TO),
+            };
+            rows.push(Row::new(Act::Sub(sub), text.now(), ""));
+            rows.push(Row::Line);
+        }
         self.program_rows(asked, &mut rows);
+        rows
+    }
+
+    /// Ways to compress, or where to extract to.
+    fn archive_rows(&self, sub: Sub) -> Vec<Row> {
+        let row = |what, text: &str| Row::new(Act::Archive(what), text, "");
+        let mut rows = Vec::new();
+        let more = if sub == Sub::Pack {
+            for kind in KINDS {
+                let text = match kind {
+                    Kind::Zip => texts::ZIP,
+                    Kind::SevenZip if !self.archives.seven => continue,
+                    Kind::SevenZip => texts::SEVEN,
+                    Kind::Tar => texts::TAR,
+                };
+                rows.push(row(Archive::Pack(kind), text.now()));
+            }
+            Archive::PackMore
+        } else {
+            let items = self.menus.asked.as_ref().map_or(&[][..], |a| &a.items);
+            let own = match items {
+                [one] => {
+                    let name = one.path.file_name().unwrap_or_default().to_string_lossy();
+                    texts::OWN.with(short(archive::base(&name)))
+                }
+                _ => texts::EACH.now().into(),
+            };
+            rows.push(row(Archive::Here, texts::HERE.now()));
+            rows.push(row(Archive::Own, &own));
+            Archive::UnpackMore
+        };
+        rows.push(Row::Line);
+        rows.push(row(more, texts::MORE.now()));
         rows
     }
 
@@ -461,6 +506,7 @@ impl App {
         match sub {
             Sub::Sort => return self.sort_rows(),
             Sub::Group => return self.group_rows(),
+            Sub::Pack | Sub::Unpack => return self.archive_rows(sub),
             Sub::New | Sub::OpenWith | Sub::Programs | Sub::Theirs(_) => {}
         }
         let number = match sub {
@@ -604,6 +650,17 @@ impl App {
                     });
                 }
             }
+            Act::Archive(what) => {
+                self.works.pressed += 1;
+                let (items, pane) = (asked.items, asked.pane);
+                match what {
+                    Archive::Pack(kind) => self.pack_there(items, kind, pane),
+                    Archive::Here => self.unpack_there(items, false, false, pane),
+                    Archive::Own => self.unpack_there(items, true, false, pane),
+                    Archive::PackMore => self.pack_form(items, pane),
+                    Archive::UnpackMore => self.unpack_form(items, pane),
+                }
+            }
             Act::CopyPath => self.copy_paths(asked.paths()),
             Act::Pin => {
                 if let Some(item) = asked.items.first() {
@@ -705,6 +762,15 @@ impl App {
         }
         self.menus.asked = Some(Asked::about(place, item));
         rows
+    }
+}
+
+/// A name that does not make the menu wider than the others do.
+fn short(name: &str) -> String {
+    const MOST: usize = 28;
+    match name.char_indices().nth(MOST) {
+        Some((at, _)) => format!("{}…", name[..at].trim_end()),
+        None => name.into(),
     }
 }
 
