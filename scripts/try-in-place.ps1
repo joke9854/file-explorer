@@ -188,6 +188,8 @@ public static class InPlace {
     Check ($used -gt 0 -and $used -lt 10MB) "waiting takes $([Math]::Round($used / 1MB, 1)) MB"
     Comes 'a click beside the clock' 'Home' { [Native.Mouse]::PostMessageW((Waiting), 0x8001, 0, 0x400) | Out-Null }
     Stop-App 'opened beside the clock'
+    # A real click lets this process come to the front, a message does not.
+    [Native.Mouse]::SetForegroundWindow((Waiting)) | Out-Null
     $middle = 400 + (400 -shl 16)
     [Native.Mouse]::PostMessageW((Waiting), 0x8001, $middle, 0x7B) | Out-Null
     Start-Sleep 1
@@ -212,7 +214,7 @@ public static class InPlace {
     Check (@($explorer.Windows() | ForEach-Object { $_.LocationName }) -contains 'shown here' -and (Windows-Now).Count -eq 0) 'folders open in Windows Explorer again'
     @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
     Remove-Item 'HKCU:\Software\Classes\Drive\shell\other' -Recurse
-    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Drive\shell' '(default)'
+    reg delete 'HKCU\Software\Classes\Drive\shell' /ve /f | Out-Null
     # Windows that Windows started had the usual settings, which were not there before.
     if (-not $usual) { Remove-Item "$env:LOCALAPPDATA/Comet" -Recurse -ErrorAction Ignore }
 }

@@ -644,6 +644,10 @@ How the page Windows is built (0.8.6, third part, built before the second):
 - **Unlike the plan, there is not one program for all windows.** What waits beside the clock is a small process of its own (`src/win/waiting.rs`) that opens windows as before. So a waiting program keeps nothing of a window in memory, and a crash
   of one window does not take others along. The price is that it does not make windows open faster.
 - **Tests** use a key of their own (`FILE_EXPLORER_TEST_REGISTRY`). What Windows does with the entries is only tried on GitHub's machines, in the real places, with the registry compared before and after (`scripts/try-in-place.ps1`).
+- **Seen on Windows** (456f50a, 28 December 2026): a folder, a drive, Win+E and a click beside the clock open our window after 101 to 110 ms. "Show in folder" answers after 288 ms with a new window and 8 ms in an open one, with the right file selected.
+  The process beside the clock takes 1.5 MB of its own, with 4 threads. After switching off, the registry was the same as before, line by line, with the entry of another program that had been there.
+- **Not tested:** Windows 11 on the test PC (GitHub has Windows Server 2025 with the same build number), starting with Windows after signing in, and what happens when the program is deleted without switching off first. Folders then
+  do not open until it is switched off or the entries are removed, which the question before switching on says.
 
 How 0.8.5 is built:
 
