@@ -40,7 +40,7 @@ Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --fold
 Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
 Start-Sleep 1
 Shot 'in-place-on'
-foreach ($i in 1..5) { Send '{TAB}' }
+foreach ($i in 1..4) { Send '{TAB}' }
 Shot 'in-place-on-below'
 # Turning off what waits beside the clock turns off starting with Windows as well.
 Send ' '
@@ -80,6 +80,7 @@ $exe = "$later/comet.exe"
 Start-App "`"$names`""
 Until 'after it was moved, one start corrects its place' { (Command $key) -like '*later place*' }
 Open-Page 2
+Start-Sleep 1
 Send ' '
 Until 'and everything can be put back from there' { (Registry $key).Count -eq 0 }
 Close-Page
@@ -145,10 +146,7 @@ public static class InPlace {
     Comes 'a folder' 'shown here' { Start-Process $shown }
     Stop-App 'opened by Windows'
     $drive = (Get-Item $root).Root.FullName
-    $app = $main
-    GoTo $drive "$(Title)" 2>$null
-    $label = Title
-    Comes 'a drive' $label { Start-Process $drive }
+    Comes 'a drive' $drive.TrimEnd('\') { Start-Process $drive }
     Stop-App 'opened for a drive'
     $time = $null
     Comes '"Show in folder"' 'shown here' { $script:time = [InPlace]::Select("$shown\pear.txt") }

@@ -365,6 +365,20 @@ fn cards(
 }
 
 impl Window {
+    /// Takes the rows as they are now. The keys stay with the one they are at, also when there are others above it.
+    pub fn take_rows(&mut self, rows: Vec<Row>) {
+        if let Focus::Row(i) = self.focus {
+            let was = self.rows.get(i).map(|r| r.what);
+            let same = |r: &Row| Some(r.what) == was;
+            // In a list that was ordered anew, the place counts: see `moved`.
+            let program = matches!(was, Some(What::Program(_)));
+            if !program && !rows.get(i).is_some_and(same) {
+                self.focus = rows.iter().position(same).map_or(Focus::Pages, Focus::Row);
+            }
+        }
+        self.rows = rows;
+    }
+
     /// Finds the places of everything on the page, from the corner of the window.
     pub fn arrange(&mut self, pages: &[&str], m: &Measure) {
         let widest = pages.iter().map(|p| (m.bar)(p).ceil()).fold(0.0, f32::max);
@@ -776,6 +790,18 @@ mod tests {
         w.moved(0, 1);
         assert_eq!(w.key(Key::Up), Ask::Take(What::Program(1), 0));
         assert_eq!(w.key(Key::Press), Ask::Take(What::Program(1), 2));
+    }
+
+    #[test]
+    fn the_keys_stay_with_their_row() {
+        let on = || Control::Switch(true);
+        let mut w = window((740.0, 520.0), 7.0);
+        w.rows = vec![row(What::ThisCopy, on()), row(What::Recent, on())];
+        w.focus = Focus::Row(1);
+        w.take_rows(vec![row(What::Recent, on()), row(What::Start, on())]);
+        assert_eq!(w.focus, Focus::Row(0));
+        w.take_rows(vec![row(What::Start, on())]);
+        assert_eq!(w.focus, Focus::Pages);
     }
 
     fn row(what: What, control: Control) -> Row {

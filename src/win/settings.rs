@@ -274,8 +274,9 @@ impl App {
         let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
         let (w, h) = size_of_client(s.hwnd);
         s.places.size = (w as f32 * 96.0 / dpi, h as f32 * 96.0 / dpi);
-        (s.places.rows, s.places.intro) = (rows, intro.into());
         let was = s.places.focused();
+        s.places.take_rows(rows);
+        s.places.intro = intro.into();
         s.renderer
             .arrange_settings(&mut s.places, &NAMES.map(Text::now));
         s.places.keep(was);
