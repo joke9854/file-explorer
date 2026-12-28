@@ -151,7 +151,7 @@ function Scale($on, $dpi) {
     [Native.Mouse]::MoveWindow((Window), 4, 4, 1000, 700, $true) | Out-Null
     Start-Sleep 1
 }
-function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'file-explorer.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }
+function Makers { @(Get-CimInstance Win32_Process -Filter "Name = 'comet.exe'" | Where-Object { $_.CommandLine -like '*--menu-helper*' }) }
 function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
 function Copied { ([Windows.Forms.Clipboard]::GetFileDropList() | Split-Path -Leaf) -join ',' }
 

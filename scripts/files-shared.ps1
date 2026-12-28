@@ -23,7 +23,7 @@ function Button($flag) {
         [Native.Under]::GetCursorPos([ref]$p) | Out-Null
         [Native.Under]::GetWindowThreadProcessId([Native.Under]::WindowFromPoint($p), [ref]$under) | Out-Null
         $name = (Get-Process -Id $under -ErrorAction Ignore).ProcessName
-        if ($name -ne 'file-explorer' -and $under -ne $pulse.partner) { Shot 'beside'; throw "A click at $($p -band 0xFFFFFFFFL), $($p -shr 32) would be on '$name'" }
+        if ($name -ne 'comet' -and $under -ne $pulse.partner) { Shot 'beside'; throw "A click at $($p -band 0xFFFFFFFFL), $($p -shr 32) would be on '$name'" }
     }
     [Native.Mouse]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero)
 }

@@ -18,7 +18,7 @@ use windows::core::{Error, HSTRING, Result, w};
 
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
-use super::{App, SETTINGS, held, look, point, title, with_app};
+use super::{App, SETTINGS, emblem, held, look, point, title, with_app};
 use file_explorer::choices::{ACCENTS, Accent, GROUPS, LINES, Speaks, TEXTS, Theme, Wheel};
 use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
@@ -28,7 +28,7 @@ use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
 use file_explorer::words::groups::{GROUP_BY, NONE, WHY};
 use file_explorer::words::settings::*;
-use file_explorer::words::{Language, Text, common};
+use file_explorer::words::{self, Language, Text, common};
 
 /// How far a click of the wheel moves a page here.
 const WHEEL: f32 = 60.0;
@@ -92,7 +92,7 @@ fn create(main: HWND) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             Default::default(),
             class.lpszClassName,
-            &HSTRING::from(common::SETTINGS.now()),
+            &HSTRING::from(words::titled(common::SETTINGS.now())),
             WS_POPUP | WS_CAPTION | WS_SYSMENU,
             place.x,
             place.y,
@@ -133,6 +133,7 @@ extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     unsafe {
         match msg {
             WM_ERASEBKGND => return LRESULT(1),
+            WM_GETICON => return emblem::asked(hwnd, wp, lp),
             // All of it is ours, also where Windows would put a title.
             WM_NCCALCSIZE if wp.0 != 0 => return LRESULT(0),
             WM_NCHITTEST => {
@@ -219,7 +220,12 @@ impl App {
     pub fn settings_words(&mut self) {
         if let Some(s) = &mut self.settings {
             s.renderer.new_text_size();
-            let _ = unsafe { SetWindowTextW(s.hwnd, &HSTRING::from(common::SETTINGS.now())) };
+            let _ = unsafe {
+                SetWindowTextW(
+                    s.hwnd,
+                    &HSTRING::from(words::titled(common::SETTINGS.now())),
+                )
+            };
             s.redraw();
         }
     }

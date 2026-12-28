@@ -33,7 +33,10 @@ foreach ($name in @('before', 'now', 'before again', 'now again') + @(if ($older
     $from = if ($name -eq 'before that') { 'older/target' } elseif ($name -like 'before*') { 'old/target' } else { 'target' }
     $programs[$name] = "$PWD/compare/$($name -replace ' ', '-')/file-explorer.exe"
     New-Item -ItemType Directory (Split-Path $programs[$name]) -Force | Out-Null
-    Copy-Item "$from/release/file-explorer.exe" $programs[$name]
+    # Before 0.8.5 the program had another name.
+    $made = "$from/release/comet.exe"
+    if (-not (Test-Path $made)) { $made = "$from/release/file-explorer.exe" }
+    Copy-Item $made $programs[$name]
 }
 $names = @('before', 'now', 'before again', 'now again')
 function Middle($values) { ($values | Sort-Object)[[int][Math]::Floor($values.Count / 2)] }

@@ -2,6 +2,7 @@
 
 use super::chrome::{ROUND, Size, glyph};
 use super::*;
+use crate::win::emblem;
 use file_explorer::settings::{self as places, Control, Focus, Hit, PAGES, Page, TITLE, Window};
 
 fn page_glyph(page: Page) -> u16 {
@@ -62,7 +63,22 @@ impl Renderer {
         };
         self.fill(bar, t.behind);
         let rgb = if scene.focused { t.text } else { t.dim };
-        self.glyph(glyph::SETTINGS, Size::Usual, (22.0, TITLE / 2.0), rgb);
+        let side = self.snap(16.0);
+        let icon = Rect {
+            x: self.snap(22.0 - side / 2.0),
+            y: self.snap((TITLE - side) / 2.0),
+            w: side,
+            h: side,
+        };
+        let picture = emblem::picture((side * self.dpi / 96.0).round() as u32);
+        match self.bitmap(picture.as_ref()) {
+            Ok(Some(bitmap)) => unsafe {
+                let how = D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+                self.context
+                    .DrawBitmap(&bitmap, Some(&d2d(icon)), 1.0, how, None, None);
+            },
+            _ => self.glyph(glyph::SETTINGS, Size::Usual, (22.0, TITLE / 2.0), rgb),
+        }
         let text = Rect {
             x: 40.0,
             w: 300.0,

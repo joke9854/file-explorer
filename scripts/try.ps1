@@ -1,7 +1,7 @@
 # Runs the built program against test folders, checks that each feature works, takes pictures
 # and measures it. Where the program went is read from the title of its window.
 $ErrorActionPreference = 'Stop'
-$exe = 'target/release/file-explorer.exe'
+$exe = 'target/release/comet.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-try-$PID"
 $names = "$root/names"
 $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
@@ -562,7 +562,7 @@ foreach ($theme in 'frosted-dark', 'frosted-light') {
     "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`ntheme $theme`n" | Set-Content $settings -NoNewline
     Start-App "`"$names`""
     Send 'quart'
-    foreach ($i in 1..60) { if (@(Get-Process file-explorer).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
+    foreach ($i in 1..60) { if (@(Get-Process comet).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
     Start-Sleep 1
     Shot "look-$theme"
     # In the middle of the first tab's bar at the left, and far to the right.
@@ -606,7 +606,7 @@ foreach ($kind in 'model', 'bright', 'colourful', 'white') {
         "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden no`nstart home`ntheme $theme`n" | Set-Content $settings -NoNewline
         Start-App "`"$names`""
         Send 'quart'
-        foreach ($i in 1..60) { if (@(Get-Process file-explorer).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
+        foreach ($i in 1..60) { if (@(Get-Process comet).Count -eq 1) { break }; Start-Sleep -Milliseconds 100 }
         Start-Sleep 1
         Shot "wall-$kind-$theme"
         Stop-App "after $theme on $kind"
@@ -869,7 +869,7 @@ Send '{DOWN}'
 Send '{ENTER}'
 Start-Sleep -Milliseconds 500
 $app.Refresh()
-Check ($app.MainWindowTitle -like 'bad*name') 'a name that is not valid text'
+Check ($app.MainWindowTitle -like 'bad*name - Comet') 'a name that is not valid text'
 Send '%{LEFT}'
 Send '{ESC}'
 foreach ($words in 'secret', 'elsewhere') {
@@ -1082,7 +1082,7 @@ Follows 'after the scrollbar'
 Stop-App 'after scrolling'
 
 # The processes that the program started for one purpose.
-function Others($which) { Get-CimInstance Win32_Process -Filter "Name='file-explorer.exe' AND ParentProcessId=$($app.Id)" | Where-Object CommandLine -Match $which }
+function Others($which) { Get-CimInstance Win32_Process -Filter "Name='comet.exe' AND ParentProcessId=$($app.Id)" | Where-Object CommandLine -Match $which }
 Remove-Item $settings
 $photosBefore = Get-ChildItem $photos | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 Start-App "`"$photos`""
@@ -1147,7 +1147,7 @@ GoTo $photos 'photos'
 Check (Seen $colours.landscape) 'thumbnails come back after their memory was given back'
 Stop-App 'after thumbnails'
 Start-Sleep 1
-Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the process for photos ends with the window'
+Check (-not (Get-Process comet -ErrorAction Ignore)) 'the process for photos ends with the window'
 # When that process crashes or hangs, Windows makes the thumbnails in the usual way.
 foreach ($way in 'photos', 'photos-hang', 'photos-full') {
     $new = "$root/new $way"
@@ -1377,7 +1377,7 @@ Shot 'pane-wide'
 Stop-App 'with a document in the pane'
 Check (Select-String -Path $settings -Pattern '^preview open \d+$') 'that the pane is open and its width are remembered'
 Start-Sleep 1
-Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the helper ends with the window'
+Check (-not (Get-Process comet -ErrorAction Ignore)) 'the helper ends with the window'
 Start-App ''
 [Native.Mouse]::SetCursorPos(400, 680) | Out-Null
 Check ((Helpers) -eq 0) 'no helper runs while nothing is selected'
@@ -1465,7 +1465,7 @@ Send '%p'
 Check ((InPane $left) -and (Helpers) -eq 1) 'a helper to be left behind'
 Stop-Process -Id $app.Id -Force
 Start-Sleep 1
-Check (-not (Get-Process file-explorer -ErrorAction Ignore)) 'the helper ends also when the window is ended from outside'
+Check (-not (Get-Process comet -ErrorAction Ignore)) 'the helper ends also when the window is ended from outside'
 
 # A crash leaves a note beside the settings, without names of files.
 $notes = "$root/settings/crashes.txt"
@@ -1766,7 +1766,7 @@ if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongSt
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
-if ($usual -ne (Test-Path "$env:LOCALAPPDATA/file-explorer")) { throw 'The usual settings file was touched' }
+if ($usual -ne ((Test-Path "$env:LOCALAPPDATA/Comet") -or (Test-Path "$env:LOCALAPPDATA/file-explorer"))) { throw 'The usual settings file was touched' }
 # Deleting all those files can take minutes.
 $pulse.at = [DateTime]::MaxValue
 # First the junction alone, so that what it leads to is left as it is. Then the long paths, which

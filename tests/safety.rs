@@ -118,7 +118,6 @@ fn texts_for_the_person_are_in_one_place() {
         "Thumbnails that failed",
         "Gliding: ",
         "Moving: ",
-        "File explorer",
         "Ctrl+",
         "Alt+",
         "Esc",

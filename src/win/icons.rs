@@ -653,7 +653,7 @@ fn stock(id: SHSTOCKICONID, px: u32) -> Option<Picture> {
 }
 
 /// Takes over the icon.
-fn from_icon(icon: HICON) -> Option<Picture> {
+pub fn from_icon(icon: HICON) -> Option<Picture> {
     if icon.is_invalid() {
         return None;
     }

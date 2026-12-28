@@ -10,6 +10,7 @@ mod copying;
 mod counts;
 mod dragging;
 mod dropping;
+mod emblem;
 mod files;
 mod folder;
 mod grouping;
@@ -558,23 +559,23 @@ pub fn run() {
     let start = start.map(Location::Folder);
     if let Err(e) = start_window(start, options) {
         let text = HSTRING::from(words::pane::NO_WINDOW.with(e));
-        unsafe { MessageBoxW(None, &text, w!("File explorer"), MB_ICONERROR) };
+        unsafe { MessageBoxW(None, &text, &HSTRING::from(words::NAME), MB_ICONERROR) };
     }
 }
 
 fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     // Measuring always starts the same way and leaves nothing behind.
     let measuring = options.bench.is_some();
-    let path = match options.settings {
-        Some(path) => Some(path),
-        None if measuring => None,
-        None => store::usual_path(),
+    let (path, before) = match options.settings {
+        Some(path) => (Some(path), None),
+        None if measuring => (None, None),
+        None => (store::usual_path(), store::path_before()),
     };
     if let Some(path) = path.as_ref().filter(|_| !measuring) {
         store::note_crashes(path);
     }
     store::crash_for_a_test("window");
-    let (store, session) = path.map(Store::open).unzip();
+    let (store, session) = path.map(|path| Store::open(path, before)).unzip();
     let session = session.unwrap_or_default();
     unsafe {
         follow_scaling();
@@ -597,7 +598,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         let hwnd = CreateWindowExW(
             Default::default(),
             class.lpszClassName,
-            w!("File explorer"),
+            &HSTRING::from(words::NAME),
             WS_OVERLAPPEDWINDOW,
             x,
             y,
@@ -844,6 +845,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
+            WM_GETICON => return emblem::asked(hwnd, wp, lp),
             WM_NCCALCSIZE => return title::client_area(hwnd, wp, lp),
             WM_GETMINMAXINFO => {
                 title::smallest(hwnd, lp);
@@ -1464,7 +1466,7 @@ impl App {
         }
         self.parts = path::parts(self.tabs.now.pane().here());
         self.part_widths.clear();
-        let title = self.tabs.now.pane().label();
+        let title = words::titled(&self.tabs.now.pane().label());
         let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(title)) };
     }
 

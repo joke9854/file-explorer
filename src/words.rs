@@ -75,6 +75,14 @@ pub fn is(text: Text, typed: &str) -> bool {
     [text.en, text.it].iter().any(|t| t.to_lowercase() == typed)
 }
 
+/// What the program is called, in every language.
+pub const NAME: &str = "Comet";
+
+/// The title of a window, as the taskbar shows it.
+pub fn titled(what: &str) -> String {
+    format!("{what} - {NAME}")
+}
+
 macro_rules! words {
     ($($(#[$about:meta])* $name:ident = $en:literal, $it:literal;)*) => {
         $($(#[$about])* pub const $name: Text = Text { en: $en, it: $it };)*

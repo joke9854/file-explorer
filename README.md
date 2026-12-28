@@ -1,4 +1,4 @@
-# file-explorer
+# Comet
 
 A light, fast file explorer for Windows, written in Rust. Early work in progress: see the [plan](PLAN.md)
 and [what changed in each version](CHANGELOG.md).
@@ -9,8 +9,8 @@ place in the code only, `src/win/files.rs`. Besides that, the app writes only it
 
 ## Try it
 
-Open the newest green build under [Actions](../../actions), download `file-explorer-<version>` at the bottom
-of its page, unzip it and run `file-explorer.exe`. Nothing needs installing.
+Open the newest green build under [Actions](../../actions), download `comet-<version>` at the bottom
+of its page, unzip it and run `comet.exe`. Nothing needs installing.
 Windows may warn that the publisher is unknown, because the program is not signed.
 
 | Key | Does |
@@ -66,12 +66,12 @@ one character, and "quotes" keep words together. Hidden files are only searched 
 Resting the mouse on a folder in tiles of 72 or larger lets up to three of its pictures look out. Resting it on a file for a second shows its whole name, its size and its date; resting it on a button says what that does.
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
 The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own order or view.
-The window, view, sorting, size of the tiles, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\file-explorer\settings.txt`; delete that file to start afresh.
+The window, view, sorting, size of the tiles, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\Comet\settings.txt`; delete that file to start afresh.
 
 ## For development
 
 - `cargo run --release` on Windows. `cargo test` works on any system.
-- `file-explorer.exe --bench report.txt C:\some\folder` scrolls through a folder, in the grid and then in the list, and writes down what it measured.
+- `comet.exe --bench report.txt C:\some\folder` scrolls through a folder, in the grid and then in the list, and writes down what it measured.
   `--photos` measures thumbnails as well: how fast they appear, and the memory during and after.
   `--find <words>` measures searching for those words instead, in the folder and below it.
   `--preview` measures the preview pane instead, with every file of the folder in turn.

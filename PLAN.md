@@ -495,6 +495,10 @@ The icon is in `design/icon/`: `comet.ico` with ten sizes, and the drawings, of 
 - **Nothing kept gets lost.** Settings, pinned folders and tabs are now in `%LOCALAPPDATA%\Comet`. When there are none yet, those of `file-explorer` are read, and the old folder is left alone, so that
   an older version still works. With a test, also for a damaged old file.
 
+How it is built: the package is `comet`, and only the library keeps the name `file_explorer`. The settings file still begins with "file-explorer settings 1", so that nothing about its format changes.
+The icon is resource number 1, put in by `build.rs`; Windows asks each window for it with the scaling (`win/emblem.rs`). Titles are "<folder> - Comet". Settings in the old folder count only while there is no file
+in the new one: a damaged new file means a usual start and not older settings.
+
 Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` and the model; Glint's ways are in `docs/features.md`.
 
 - **Nothing gets lost.** The entries of other programs still come from the helper process, under "More programs" and, for those the person chose, directly. Our menu opens at once and never waits

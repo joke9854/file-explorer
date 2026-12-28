@@ -10,6 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use file_explorer::crash;
 use file_explorer::favourites::{self, Favourite};
 use file_explorer::session::Session;
+use file_explorer::words;
 
 /// Far more than hundreds of tabs need; anything larger is not ours.
 const LARGEST: u64 = 4 << 20;
@@ -32,14 +33,25 @@ struct Written {
 
 pub fn usual_path() -> Option<PathBuf> {
     let base = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty())?;
+    Some(PathBuf::from(base).join(words::NAME).join("settings.txt"))
+}
+
+/// Where versions before 0.8.5 kept them, when the program had no name of its own. This is only read.
+pub fn path_before() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").filter(|p| !p.is_empty())?;
     Some(PathBuf::from(base).join(r"file-explorer\settings.txt"))
 }
 
 impl Store {
-    /// Reads the file, which happens before there is a window that could be held up.
-    pub fn open(path: PathBuf) -> (Store, Session) {
+    /// Reads the file, which happens before there is a window that could be held up. Without one, that of an older version counts,
+    /// and stays as it is.
+    pub fn open(path: PathBuf, before: Option<PathBuf>) -> (Store, Session) {
         let text = read(&path);
-        let session = text.as_deref().map(Session::read).unwrap_or_default();
+        // Only if there is none at all: one that cannot be read now has something newer in it.
+        let none = matches!(path.try_exists(), Ok(false));
+        let older = before.filter(|_| none).and_then(|b| read(&b));
+        let known = text.as_deref().or(older.as_deref());
+        let session = known.map(Session::read).unwrap_or_default();
         let written = Written {
             count: 0,
             favourites: session.favourites.clone(),
@@ -167,4 +179,64 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&new);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OLD: &str =
+        "file-explorer settings 1\nhidden yes\nstart tabs\nfavourite folder C:\\kept\n";
+
+    /// Two places in a new folder, and what the older one has in it.
+    fn places(name: &str, old: Option<&[u8]>) -> (PathBuf, PathBuf) {
+        let folder = format!("comet-test-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        let (new, before) = (
+            folder.join("Comet/settings.txt"),
+            folder.join("old/settings.txt"),
+        );
+        std::fs::create_dir_all(before.parent().unwrap()).unwrap();
+        if let Some(old) = old {
+            std::fs::write(&before, old).unwrap();
+        }
+        (new, before)
+    }
+
+    #[test]
+    fn what_an_older_version_kept_is_taken_over_once() {
+        let (new, before) = places("taken", Some(OLD.as_bytes()));
+        let (mut store, mut session) = Store::open(new.clone(), Some(before.clone()));
+        assert!(session.show_hidden && session.restore && session.favourites.len() == 1);
+        assert!(!new.exists(), "nothing is written by reading");
+        store.save_now(&session);
+        let first = std::fs::read_to_string(&new).unwrap();
+        assert!(first.contains(r"C:\kept"));
+        // From now on only the new one counts.
+        session.show_hidden = false;
+        store.save_now(&session);
+        std::fs::write(&before, OLD.replace("kept", "other")).unwrap();
+        let (_, again) = Store::open(new, Some(before.clone()));
+        assert!(!again.show_hidden && again.favourites == session.favourites);
+        let old = std::fs::read_to_string(&before).unwrap();
+        assert_eq!(old, OLD.replace("kept", "other"));
+    }
+
+    #[test]
+    fn damaged_or_missing_ones_mean_a_usual_start() {
+        let usual = Session::default().write();
+        for (name, old) in [("none", None), ("damaged", Some(&[0xFF, 0, 7, 200][..]))] {
+            let (new, before) = places(name, old);
+            let (mut store, session) = Store::open(new.clone(), Some(before.clone()));
+            assert_eq!(session.write(), usual);
+            store.save_now(&session);
+            assert!(new.exists());
+            assert_eq!(std::fs::read(&before).ok().as_deref(), old);
+        }
+        // One of ours that is damaged is not replaced by older things.
+        let (new, before) = places("ours", Some(OLD.as_bytes()));
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "nonsense").unwrap();
+        assert_eq!(Store::open(new, Some(before)).1.write(), usual);
+    }
 }

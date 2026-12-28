@@ -36,7 +36,7 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
     param($pulse)
     while (([DateTime]::UtcNow - $pulse.at).TotalSeconds -lt 90) { Start-Sleep 1 }
     Write-Host "Wrong: hung after '$($pulse.step)'"
-    foreach ($p in Get-Process file-explorer -ErrorAction Ignore) {
+    foreach ($p in Get-Process comet -ErrorAction Ignore) {
         $threads = $p.Threads | ForEach-Object { "$($_.Id):$($_.ThreadState)/$(if ($_.ThreadState -eq 'Wait') { $_.WaitReason })/$([int]$_.TotalProcessorTime.TotalMilliseconds)ms" }
         Write-Host "Wrong: program answers: $($p.Responding), used $([int]$p.TotalProcessorTime.TotalMilliseconds) ms, threads $($threads -join ' ')"
     }
@@ -45,7 +45,7 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
     $picture.Save("$($pulse.out)/hung.png")
     # Whatever is left would keep this from ending.
-    Get-Process file-explorer -ErrorAction Ignore | Stop-Process -Force
+    Get-Process comet -ErrorAction Ignore | Stop-Process -Force
     if ($pulse.partner) { Stop-Process -Id $pulse.partner -Force }
     [Environment]::Exit(1)
 } | Out-Null
@@ -88,7 +88,9 @@ function Window { $windows[$app.Id] }
 function Title {
     $text = [Text.StringBuilder]::new(300)
     [Native.Mouse]::GetWindowTextW((Window), $text, 300) | Out-Null
-    "$text"
+    # Every window ends with the name of the program, which is left out here.
+    if ("$text" -notlike '* - Comet') { return "without the name of the program: $text" }
+    "$text".Substring(0, $text.Length - 8)
 }
 function Expect($title, $what) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
@@ -103,7 +105,7 @@ function Expect($title, $what) {
 }
 
 $settings = "$root/settings/settings.txt"
-$usual = Test-Path "$env:LOCALAPPDATA/file-explorer"
+$usual = (Test-Path "$env:LOCALAPPDATA/Comet") -or (Test-Path "$env:LOCALAPPDATA/file-explorer")
 function Start-App($more) {
     $script:app = Start-Process $exe "--settings `"$settings`" $more" -PassThru
     foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }

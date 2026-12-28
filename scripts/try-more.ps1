@@ -104,7 +104,7 @@ Send '^,'
 Start-Sleep 1
 $text = [Text.StringBuilder]::new(100)
 [Native.Mouse]::GetWindowTextW((Settings), $text, 100) | Out-Null
-Check ("$text" -eq 'Impostazioni') "the settings are in Italian: $text"
+Check ("$text" -eq 'Impostazioni - Comet') "the settings are in Italian: $text"
 foreach ($n in 1..5) { Shot "italian-settings-$n"; Send '{DOWN}' }
 Send '{ESC}'
 Start-Sleep 1
@@ -206,6 +206,33 @@ Send '{F12}'
 Shot 'next-picture'
 Send '{F12}'
 Stop-App 'after the next picture'
+# Settings of a version without a name are taken over, and stay as they are. The usual places are in a folder of this test meanwhile.
+$local = $env:LOCALAPPDATA
+$env:LOCALAPPDATA = New-Folder 'local'
+New-Item -ItemType Directory "$env:LOCALAPPDATA/file-explorer" | Out-Null
+$old = "$env:LOCALAPPDATA/file-explorer/settings.txt"
+$own = "$env:LOCALAPPDATA/Comet/settings.txt"
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nhidden yes`nstart tabs`nshown 0`nfavourite folder $names`ntab 0.5 0`npane grid name up - - - - $((Get-Item $names).FullName)`n" | Set-Content $old -NoNewline
+$was = Get-Content $old -Raw
+$app = Start-Process $exe -PassThru
+foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $app.Refresh(); if ($app.MainWindowHandle -ne 0) { break } }
+$windows[$app.Id] = $app.MainWindowHandle
+Expect 'names' 'the tab of an older version is there again'
+Shot 'taken-over'
+Stop-App 'after taking over'
+$now = @(Get-Content $own)
+Check (@($now -match '^favourite .*names$').Count -eq 1 -and @($now -match '^hidden yes$').Count -eq 1) 'so are its favourites and choices'
+Check ((Get-Content $old -Raw) -eq $was) 'and the old file is as it was'
+Check (@(Get-ChildItem $env:LOCALAPPDATA -Recurse -File).Count -eq 2) 'nothing else was written'
+$env:LOCALAPPDATA = $local
+# What Windows shows of the program: its name, its version and its icon.
+$about = (Get-Item $exe).VersionInfo
+Check ($about.ProductName -eq 'Comet' -and $about.FileDescription -eq 'Comet' -and $about.OriginalFilename -eq 'comet.exe') "the properties name it: $($about.ProductName), $($about.OriginalFilename)"
+$icon = [Drawing.Icon]::ExtractAssociatedIcon((Get-Item $exe).FullName).ToBitmap()
+$icon.Save("$PWD/out/icon.png")
+$orange = 0
+foreach ($x in 0..($icon.Width - 1)) { foreach ($y in 0..($icon.Height - 1)) { $c = $icon.GetPixel($x, $y); if ($c.A -gt 200 -and $c.R -gt 180 -and $c.R - $c.B -gt 80) { $orange++ } } }
+Check ($orange -gt 150) "the program has its icon: $orange points of its colours"
 $settingsBefore | Set-Content $settings -NoNewline
 $wrongMore = $wrong
 $wrong = $null

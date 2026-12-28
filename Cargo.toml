@@ -1,8 +1,11 @@
 [package]
-name = "file-explorer"
-version = "0.8.4"
+name = "comet"
+version = "0.8.5"
 edition = "2024"
 publish = false
+
+[lib]
+name = "file_explorer"
 
 [target.'cfg(windows)'.dependencies]
 # Part of `windows`, whose macro for implementing COM interfaces wants it by name. Keep both at the same version.

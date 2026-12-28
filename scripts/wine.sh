@@ -14,7 +14,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=${WINE_WORK:-/tmp/file-explorer-wine}
-exe=$PWD/target/x86_64-pc-windows-gnu/release/file-explorer.exe
+exe=$PWD/target/x86_64-pc-windows-gnu/release/comet.exe
 mkdir -p "$work/home"
 # Wine crashes at start with some variables cloud containers set, so it gets a clean environment.
 clean() {
@@ -51,7 +51,7 @@ start)
     echo $! >"$work/pid"
     for _ in $(seq 40); do
         sleep 0.25
-        window=$(clean xdotool search --onlyvisible --name "^$title\$" 2>/dev/null | tail -1) || true
+        window=$(clean xdotool search --onlyvisible --name "^$title - Comet\$" 2>/dev/null | tail -1) || true
         [ -n "$window" ] && break
     done
     [ -n "$window" ] || { echo "no window appeared, see $work/run.log"; exit 1; }
