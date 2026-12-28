@@ -1,5 +1,5 @@
 # Finds out what the tar.exe of Windows can do, before anything is built on it. It checks nothing of ours and never fails.
-# Runs only when a commit message contains [archives]. Everything happens in a new temporary folder.
+# Runs only when a commit message contains [look archives]. Everything happens in a new temporary folder.
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $tar = "$env:SystemRoot\System32\tar.exe"
@@ -169,6 +169,8 @@ $held.Dispose()
 Tar '-a', '-cf', "$root\missing.zip", './plain.txt', './not there.txt' $odd | Out-Null
 Say "  left behind: $((Get-Item "$root\missing.zip" -ErrorAction Ignore).Length) bytes"
 
+# The slow parts are known since 8f046f8; the notes are in PLAN.md.
+if ($env:SLOW) {
 Part 'Strength, time and memory'
 $big = "$root\big"
 New-Item -ItemType Directory $big | Out-Null
@@ -218,6 +220,7 @@ foreach ($kind in 'zip', '7z') {
     Remove-Item "$root\huge.$kind" -ErrorAction Ignore
 }
 Remove-Item $huge -Recurse
+}
 
 Part 'Taking out what is there already'
 Tar '-a', '-cf', "$root\simple.zip", './plain.txt', "./perché è così.txt", './Una cartella' $from | Out-Null

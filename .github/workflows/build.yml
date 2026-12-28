@@ -15,19 +15,28 @@ permissions:
   contents: read
 
 jobs:
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu] or [look archives menu].
+  # Nothing is built or tested then.
+  look:
+    if: contains(github.event.head_commit.message, '[look ')
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - if: contains(github.event.head_commit.message, 'menu]')
+        shell: pwsh
+        run: ./scripts/menu-entries.ps1
+      - if: contains(github.event.head_commit.message, '[look archives')
+        shell: pwsh
+        run: ./scripts/archives.ps1
+
   windows:
+    if: ${{ !contains(github.event.head_commit.message, '[look ') }}
     runs-on: windows-latest
     # Usually 25 minutes, and with all comparisons an hour. Some of these machines are much slower.
     timeout-minutes: ${{ contains(github.event.head_commit.message, '[compare') && 100 || 45 }}
     steps:
       - uses: actions/checkout@v7
-      # Only to learn what Windows can do, when the commit message asks for it.
-      - name: What tar.exe can do
-        if: contains(github.event.head_commit.message, '[archives]')
-        shell: pwsh
-        timeout-minutes: 15
-        continue-on-error: true
-        run: ./scripts/archives.ps1
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       # Those that change files have a job of their own below.
