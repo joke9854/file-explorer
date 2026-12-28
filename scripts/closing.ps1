@@ -11,18 +11,27 @@ $root = Join-Path ([IO.Path]::GetTempPath()) "closing-$([Guid]::NewGuid().ToStri
 New-Item -ItemType Directory "$root/views/one/deep", "$root/settings", out -Force | Out-Null
 . "$PSScriptRoot/window.ps1"
 function List { Click ((Width) - 138) ((Height) - 16) }
-# Neither place, only the folder, and counting as well.
-foreach ($way in 'views', 'folder', 'counting', 'counting', 'counting') {
-    foreach ($i in 1..8) {
-        Remove-Item $settings -ErrorAction Ignore
-        Start-App "`"$root\views`""
-        [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
-        if ($way -ne 'views') { GoTo $env:SystemRoot 'Windows' | Out-Null }
-        if ($way -eq 'counting') { List; List; Start-Sleep -Milliseconds 600; Send '{ESC}' }
-        $began = [Diagnostics.Stopwatch]::StartNew()
-        Close
-        if (-not $app.WaitForExit(2000)) { "${way} ${i}: slow"; Stuck }
-        if (-not $app.WaitForExit(60000)) { $app.Kill(); 'It never ended' }
-        "$way ${i}: ended after $($began.ElapsedMilliseconds) ms"
-    }
+# Exactly what was done then. Without the first half, and without counting, 40 of 40 ended within 80 ms.
+foreach ($i in 1..25) {
+    Remove-Item $settings -ErrorAction Ignore
+    Start-App "`"$root\views`""
+    [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+    List
+    List
+    Start-Sleep -Milliseconds 600
+    Send '{ENTER}'
+    Start-Sleep -Milliseconds 400
+    Click ((Width) - 60) ((Height) - 65)
+    Send '{HOME}'
+    Send '{ENTER}'
+    GoTo $env:SystemRoot 'Windows' | Out-Null
+    List
+    List
+    Start-Sleep -Milliseconds 600
+    Send '{ESC}'
+    $began = [Diagnostics.Stopwatch]::StartNew()
+    Close
+    if (-not $app.WaitForExit(2000)) { "${i}: slow"; Stuck }
+    if (-not $app.WaitForExit(60000)) { $app.Kill(); 'It never ended' }
+    "${i}: ended after $($began.ElapsedMilliseconds) ms"
 }
