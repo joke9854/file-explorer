@@ -577,6 +577,12 @@ impl App {
     /// Something has come for the open menu.
     pub fn renew_menu(&mut self) {
         let window = self.whole_window();
+        // The keys may have chosen something since the mouse moved. Then a mouse that rests must not choose.
+        let by_mouse = match self.hover {
+            Some(Hit::Entry(depth, i)) => self.menu_at(depth).is_some_and(|m| m.chosen == Some(i)),
+            _ => false,
+        };
+        let mut changed = false;
         for depth in 0.. {
             let Some(menu) = self.menu_at(depth) else {
                 break;
@@ -602,6 +608,7 @@ impl App {
                 return;
             };
             menu.renew(rows, text, key, window);
+            changed = true;
             // Only what lies somewhere else now can be taken for something else.
             let now = menu.rows_at();
             let stays = |i: usize| now.get(i) == was.get(i) && menu.rows.get(i) == before.get(i);
@@ -609,10 +616,15 @@ impl App {
                 self.controls.menu_moved = Some(Instant::now());
             }
         }
+        if !changed {
+            return;
+        }
         let (x, y) = self.mouse;
         if matches!(self.hover, Some(Hit::Entry(..) | Hit::Menu)) {
             self.hover = self.hit(x, y);
-            self.menu_hovered();
+            if by_mouse {
+                self.menu_hovered();
+            }
         }
         self.redraw();
     }

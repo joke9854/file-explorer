@@ -340,9 +340,11 @@ Send '%{LEFT}'
 Expect 'play' 'back again'
 
 Right 'folder' 'for choosing with keys'
-# The pictures at the top are one step.
+# The pictures at the top are one step. What programs say later must not take away what is chosen, with the mouse beside it.
 Press 0x28
 Press 0x28
+Start-Sleep 2
+Shot 'menu-chosen-with-keys'
 Press 0x0D
 Expect 'folder' 'the entry below the pictures, chosen with the keyboard'
 Send '%{LEFT}'
