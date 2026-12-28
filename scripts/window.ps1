@@ -40,6 +40,8 @@ Start-ThreadJob -StreamingHost $Host -ArgumentList $pulse {
         $threads = $p.Threads | ForEach-Object { "$($_.Id):$($_.ThreadState)/$(if ($_.ThreadState -eq 'Wait') { $_.WaitReason })/$([int]$_.TotalProcessorTime.TotalMilliseconds)ms" }
         Write-Host "Wrong: program answers: $($p.Responding), used $([int]$p.TotalProcessorTime.TotalMilliseconds) ms, threads $($threads -join ' ')"
     }
+    $look = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+    if (Test-Path $look) { foreach ($p in Get-Process comet -ErrorAction Ignore) { & $look -pv -p $p.Id -c '~*k 30; q' | Select-Object -Last 200 | Write-Host } }
     $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $picture = [Drawing.Bitmap]::new($screen.Width, $screen.Height)
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
