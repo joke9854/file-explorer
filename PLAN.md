@@ -508,7 +508,7 @@ Our own right-click menu in 0.8.6. How it looks and what is in it: `DESIGN.md` a
   It runs as a process of its own that can be stopped, with progress. It is a file operation like the others: it goes through `src/win/files.rs`, has undo and never overwrites. A new archive gets
   its name only when it is complete, and a stopped one leaves nothing behind. Extracting goes into a new folder first, and no entry can get out of it, whatever its name says. Never on
   files that are only online. Passwords are not part of it.
-- **Sharing** opens the window of Windows for it. "Share with" lists only what can be known without waiting.
+- **Sharing** opens the window of Windows for it. "Share with" was to list only what can be known without waiting, which is nothing, so it is left out.
 - **The page "Right-click menu" in Settings** chooses the programs that are shown directly, and their order.
 - **Tests on real files only on copies made for that,** as in milestone 7. The safety rules of milestone 7 apply.
 
@@ -595,6 +595,22 @@ Rules for the archive part:
 
 What Windows puts into the menu (`scripts/menu-entries.ps1`, 28 December 2026): the first one takes 0.26 to 0.5 seconds, later ones 14 to 230 ms. `properties`, `openas` ("Open with"), `Windows.ModernShare` and `copyaspath` have names that
 are the same in every language. Menus in it are filled when they open; "Cast to Device" took 347 ms, "New" 131, so each is asked for only when it is opened.
+
+How our own menu is built (0.8.6, first of three parts):
+
+- **Rows, places and keys** are in `src/popup.rs` with tests, for the menus of the toolbar too; `win/popup.rs` joins them to the window and has what is in the right-click menus. One menu can have others beside it.
+- **It opens at once, with what we know ourselves.** The helper process makes the menu of Windows meanwhile and sends it as a list: title, picture, number, and the name that is the same in every language. Direct programs are
+  filled in when they come. A click within 350 ms after rows have moved does not count, so nobody hits an entry that has just come under the mouse.
+- **An entry of another program is run by its number,** in the process that made the list, and only there. If that process ends before, nothing is done and a message says so: a new process could mean something else by the
+  same number. Before anything runs, the helper still sorts out our own entries as in 0.7.3, and `tests/safety.rs` looks for that.
+- **Menus in the menu** (Open with, New, 7-Zip) are asked for only when they are opened, since "Cast to Device" alone took 347 ms.
+- **What is shown directly** is in the settings file (`program direct` or `program more`). The first three programs that appear are shown directly to begin with. Names of files in titles ("Add to photos.zip") are
+  replaced before they are written down.
+- **The menu of Windows** is the last row, and what comes when the helper fails is the simple menu as before. In that one, "Open" on a file only moved the keys and did not open it, since 0.7.3; it does now.
+- **Not as in the design:** "Share with" is left out, because its list cannot be had without waiting; the button for sharing opens the window of Windows. The page in the settings shows programs without their icons.
+  Tags, compressing and extracting are not in the menu yet.
+- **Ctrl+Shift+C** copies the path, as in File Explorer. Before, it did the same as Ctrl+C.
+- **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
 How 0.8.5 is built:
 

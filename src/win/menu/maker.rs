@@ -633,10 +633,16 @@ fn line(menu: HMENU, i: i32) -> Option<Line> {
         number: info.wID,
         inner: (!info.hSubMenu.is_invalid()).then_some(info.hSubMenu),
         title,
-        picture: found.flatten().map(|p| Pixels {
-            width: p.width,
-            height: p.height,
-            bytes: p.pixels,
+        picture: found.flatten().map(|mut p| {
+            // Old programs do not say how solid their points are, and then all would be invisible.
+            if p.pixels.chunks_exact(4).all(|c| c[3] == 0) {
+                p.pixels.chunks_exact_mut(4).for_each(|c| c[3] = 255);
+            }
+            Pixels {
+                width: p.width,
+                height: p.height,
+                bytes: p.pixels,
+            }
         }),
         grey: info.fState.0 & MFS_GRAYED.0 != 0,
         ticked: info.fState.0 & MFS_CHECKED.0 != 0,

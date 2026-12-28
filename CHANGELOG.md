@@ -3,6 +3,16 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.6: a right-click menu of our own
+
+- **The right mouse button opens a menu of our own** that is there at once, in the look of the rest: cut, copy, rename, share and delete as pictures at the top, then open, open in a new tab or in the other pane,
+  open with, copy as path, favourites and properties. On an empty place it has new, paste, undo, order, groups, the view and refresh.
+- **Nothing is lost:** entries of other programs come a moment later. The first three are shown directly, all others are under "More programs", and the last entry opens the complete menu of Windows as before.
+- **Settings, page "Right-click menu":** which programs are shown directly, and in which order.
+- **Tabs, the path and the places in the sidebar** have a menu too.
+- **Ctrl+Shift+C** copies the path of what is selected.
+- **Mended:** in the simple menu that appears when the one of Windows does not answer, "Open" on a file did nothing.
+
 ## 0.8.5 (ced7742): Comet, folders with pictures, and the sidebar
 
 - **The program is called Comet** and has an icon of its own: a folder that leans forward. The file is `comet.exe` now, and the name is in the titles of the windows.

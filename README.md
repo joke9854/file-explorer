@@ -28,6 +28,8 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | F2 | Rename in place: Enter is done, Esc cancels, F2 again marks the extension too |
 | Ctrl+Shift+N | New folder |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs |
+| Right mouse button, Shift+F10 or the menu key | A menu for files, an empty place, tabs, the path and the sidebar; its last entry opens that of Windows |
+| Ctrl+Shift+C | Copy the path of what is selected |
 | Ctrl+Z, Ctrl+Y | Undo what this window did, do it again |
 | Ctrl+F, or the field at the right of the path | Search: typing shows only what matches in this folder |
 | Enter in the search box, or the button "Subfolders" | Search in all subfolders too |

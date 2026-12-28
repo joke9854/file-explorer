@@ -3442,6 +3442,7 @@ impl App {
         self.new_drawings();
         let result = self.draw_what(Some((size, dpi)), None);
         self.preview_drawn();
+        self.tell_menu();
         if self.stats.startup.is_none() && !self.tabs.now.loading() {
             self.stats.startup = Some(system::since_launch());
         }

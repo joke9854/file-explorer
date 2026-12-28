@@ -5,9 +5,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, KillTimer, SetTimer, SetWindowTextW, WINDOW_STYLE, WS_EX_TOOLWINDOW,
+};
+use windows::core::{HSTRING, w};
 
 use super::controls::Fresh;
 use super::files::Item;
@@ -70,6 +73,65 @@ impl App {
             self.redraw();
         }
         open
+    }
+
+    /// Tells the tests on Windows what is in the open menus and where on the screen, as the title of a window that is never
+    /// seen. Only when they ask for it.
+    pub fn tell_menu(&mut self) {
+        if !self.controls.menu_told.0 {
+            return;
+        }
+        let (scale, mut corner) = (self.dpi() / 96.0, POINT::default());
+        let _ = unsafe { ClientToScreen(self.hwnd, &mut corner) };
+        let at = |v: f32, from: i32| from + (v * scale).round() as i32;
+        let mut text = String::new();
+        let mut next = self.controls.menu.as_ref();
+        while let Some(menu) = next {
+            let p = menu.place;
+            let (x, y) = (at(p.x, corner.x), at(p.y, corner.y));
+            let (w, h) = (at(p.w, 0), at(p.h, 0));
+            text += &format!("menu\t{x}\t{y}\t{w}\t{h}\n");
+            let shown = menu.shown();
+            for (row, r) in menu.rows.iter().zip(menu.rows_at()) {
+                let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                if let Row::Entry { text: name, .. } = row
+                    && shown.contains(x, y)
+                {
+                    let can = if row.act().is_some() { "can" } else { "off" };
+                    let (x, y) = (at(x, corner.x), at(y, corner.y));
+                    text += &format!("{can}\t{x}\t{y}\t{name}\n");
+                }
+            }
+            next = menu.inner.as_ref().map(|i| &*i.1);
+        }
+        if self.controls.menu_told.1 == text {
+            return;
+        }
+        let title = HSTRING::from(&text);
+        self.controls.menu_told.1 = text;
+        unsafe {
+            if self.controls.menu_told.2.is_none() {
+                let style = WINDOW_STYLE::default();
+                let made = CreateWindowExW(
+                    WS_EX_TOOLWINDOW,
+                    w!("STATIC"),
+                    &title,
+                    style,
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(self.hwnd),
+                    None,
+                    None,
+                    None,
+                );
+                self.controls.menu_told.2 = made.ok();
+            }
+            if let Some(window) = self.controls.menu_told.2 {
+                let _ = SetWindowTextW(window, &title);
+            }
+        }
     }
 
     // Those beside others ---------------------------------------------------

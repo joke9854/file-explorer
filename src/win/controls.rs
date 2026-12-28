@@ -45,6 +45,8 @@ pub struct Controls {
     menu_for: Option<About>,
     /// When entries came to lie somewhere else while it was open.
     pub menu_moved: Option<Instant>,
+    /// Whether tests want to know what is in it, what they were told last, and where.
+    pub menu_told: (bool, String, Option<windows::Win32::Foundation::HWND>),
     /// What the keys are at, when they are not in the files.
     pub focus: Option<Hit>,
     /// Whether an arrow key was used after the last click.
@@ -109,6 +111,11 @@ impl Controls {
         Controls {
             look: look::read(),
             can_paste: something_to_paste(),
+            menu_told: (
+                std::env::var_os("FILE_EXPLORER_TEST_MENU").is_some_and(|v| v == "1"),
+                String::new(),
+                None,
+            ),
             ..Controls::default()
         }
     }

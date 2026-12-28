@@ -105,7 +105,7 @@ Start-Sleep 1
 $text = [Text.StringBuilder]::new(100)
 [Native.Mouse]::GetWindowTextW((Settings), $text, 100) | Out-Null
 Check ("$text" -eq 'Impostazioni - Comet') "the settings are in Italian: $text"
-foreach ($n in 1..5) { Shot "italian-settings-$n"; Send '{DOWN}' }
+foreach ($n in 1..6) { Shot "italian-settings-$n"; Send '{DOWN}' }
 Send '{ESC}'
 Start-Sleep 1
 Send '%{HOME}'

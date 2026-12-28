@@ -368,7 +368,7 @@ Check (@($now -match '^own list .*second').Count -eq 1) 'and the view that one o
 
 # The settings are a window of their own, used here with the keys alone: the arrows choose a page, Tab goes from row to row.
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
-$pages = 'Look', 'Files', 'Order', 'Start', 'Mouse'
+$pages = 'Look', 'Files', 'Order', 'Start', 'Menu', 'Mouse'
 function Set-Row($page, $row, $keys, $picture) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     Send '^,'
@@ -376,7 +376,7 @@ function Set-Row($page, $row, $keys, $picture) {
     while (((Settings) -eq 0 -or [Native.Mouse]::GetForegroundWindow() -ne (Settings)) -and $clock.ElapsedMilliseconds -lt 3000) { Start-Sleep -Milliseconds 20 }
     Check ((Settings) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (Settings)) "the settings open within $($clock.ElapsedMilliseconds) ms, page $page"
     Send '{HOME}'
-    foreach ($i in 1..4) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
+    foreach ($i in 1..5) { if ($pages[$i - 1] -eq $page) { break }; Send '{DOWN}' }
     foreach ($i in 1..$row) { Send '{TAB}' }
     foreach ($key in $keys) { Send $key }
     if ($picture) { Shot $picture }
