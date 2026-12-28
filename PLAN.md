@@ -581,8 +581,9 @@ What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archive
 
 **`archiveint.dll`, the library of Windows below `tar.exe`, is not used either** (probe c6c5ae0): writing kept every name, but reading joined letters and accents that are apart in the archive, without a word. 10 of 16 names were the same, in every format and with every option.
 
-**Decided by the person on 28 December 2026: 7-Zip if it is installed, and otherwise the crates `zip` and `tar` built in.** Whether 7z without 7-Zip is worth `sevenz-rust2` (0.4 MB, much memory) is still open; until then 7z is not offered without 7-Zip, and
-on a .7z or .rar "Extract" says that 7-Zip is needed. A third way would be one more arm in `unpack_one` and `Work::pack` of `src/win/archiver.rs`.
+**Decided by the person on 28 December 2026: 7-Zip if it is installed, and otherwise the crates `zip` and `tar` built in.** The person also decided that day that 7z files may need 7-Zip, which is on
+their PC, so `sevenz-rust2` (0.4 MB, much memory) is not added and those two are the only new crates. Without 7-Zip, 7z is not offered, and on a .7z or .rar "Extract" says that 7-Zip is needed. The person only ever sees the way with 7-Zip, so
+`FILE_EXPLORER_TEST_NO_7ZIP=1`, which only tests set, has `scripts/files-archives.ps1` and the tests of `src/win/archiver.rs` go through everything without it as well.
 
 7-Zip on real Windows (`scripts/seven-zip.ps1`, version 26.06, c732765), compared with .NET:
 
