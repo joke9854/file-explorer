@@ -789,6 +789,33 @@ Check ((Look "$other\many") -eq $manyBefore -and (Look $many) -eq $manyBefore) '
 Check (-not (Test-Path "$other\later.txt")) 'what waited is done before it closes'
 Check ((Test-Path "$other\spared.txt") -and (Test-Path "$other\undone.txt")) 'what was cancelled is not done'
 
+# A large folder is counted in the preview while it is renamed and deleted. That must not wait or fail.
+$counted = "$root\counted"
+New-Item -ItemType Directory "$counted\many" | Out-Null
+foreach ($n in 1..3000) { New-Item -ItemType Directory "$counted\many\part $n" | Out-Null; [IO.File]::WriteAllText("$counted\many\part $n\x.txt", 'x') }
+$settingsHere = Get-Content $settings -Raw
+"file-explorer settings 1`npreview open`n" | Set-Content $settings -NoNewline
+Start-Sized "`"$counted`""
+Send '{HOME}'
+In $counted
+Send '{F2}'
+Send 'few'
+Send '{ENTER}'
+Until { (Test-Path "$counted\few") -and -not (Test-Path "$counted\many") } 'a folder is renamed while it is counted' 5
+Start-Sleep 1
+Send '^z'
+Until { Test-Path "$counted\many" } 'and gets its name back' 5
+Start-Sleep 1
+Send '{HOME}'
+Start-Sleep -Milliseconds 300
+In $counted
+Send '{DEL}'
+Until { -not (Test-Path "$counted\many") } 'and is deleted while it is counted' 60
+Until { @(Dialogs).Count -eq 0 } 'and no window stays'
+Shot 'files-counted'
+Stop-App 'after changing what is counted'
+$settingsHere | Set-Content $settings -NoNewline
+
 # A drive that is taken away in the middle of moving something to it.
 $crashes = @()
 # Windows' window crashed the program when it got another key after the answer, so all of these are tried.

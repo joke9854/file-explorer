@@ -50,6 +50,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Middle click | On a folder, open it in a new tab, like Ctrl with a double click; on a tab, close it |
 | Ctrl+P, or the button with two halves | One or two panes |
 | Alt+P, or the button at the right end of the row | Show or hide the preview of the selected item |
+| Rest the mouse on a folder, or select it with the preview open | How large it is, counted at that moment; the settings, page "Files", turn it off |
 | Alt+Page Up/Down, or the mouse wheel over the preview | Scroll in the preview |
 | Space, or the button below it | Play or pause a video or a sound in the preview |
 | Ctrl+C while text is marked in the preview | Copy that text |
@@ -83,7 +84,7 @@ The window, view, sorting, size of the pictures, sidebar, favourites, tabs and p
 - `comet.exe --bench report.txt C:\some\folder` scrolls through a folder, in the grid and then in the list, and writes down what it measured.
   `--photos` measures thumbnails as well: how fast they appear, and the memory during and after.
   `--find <words>` measures searching for those words instead, in the folder and below it.
-  `--preview` measures the preview pane instead, with every file of the folder in turn.
+  `--preview` measures the preview pane instead, with every file of the folder in turn. `--weigh` only counts the folder and says how long that took.
   `--no-icons` leaves out Windows' icons, to see what they cost; `--list` starts in the list.
   `--moves` measures as well how tabs, a folder inside this one and the preview move when they are opened and closed.
   With `--settings <file>` it measures the tabs and panes in that file (if it says `start tabs`), which also works without `--bench`, to keep the usual file out of it.

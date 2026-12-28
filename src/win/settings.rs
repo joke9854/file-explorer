@@ -545,6 +545,12 @@ impl App {
                         parts(&["2", "3", "5"].map(Text::same), place(&LINES, c.lines)),
                     ),
                     row(
+                        What::Weigh,
+                        words::sizes::SWITCH,
+                        Some(words::sizes::WHY),
+                        Control::Switch(c.weigh),
+                    ),
+                    row(
                         What::Hidden,
                         common::HIDDEN_FILES,
                         None,
@@ -680,6 +686,12 @@ impl App {
                     None,
                     Control::Switch(self.preview.open),
                 ),
+                row(
+                    What::Bars,
+                    words::sizes::BARS,
+                    Some(words::sizes::BARS_WHY),
+                    Control::Switch(c.bars),
+                ),
             ],
         }
     }
@@ -708,6 +720,8 @@ impl App {
             What::Folders => self.choose(|c| c.folders = FOLDERS[n].0),
             What::Places => self.choose(|c| c.places = PLACES[n].0),
             What::Hidden => self.switch_hidden(),
+            What::Weigh => return self.switch_weigh(),
+            What::Bars => self.choose(|c| c.bars = !c.bars),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
             What::Direction => self.choose(|c| c.look.order.descending = n == 1),

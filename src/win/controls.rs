@@ -2,6 +2,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 use std::time::Instant;
 
 use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
@@ -88,6 +89,9 @@ pub struct Card {
     name: Vec<u16>,
     facts: Vec<(&'static str, String)>,
     how: Option<(&'static str, &'static str)>,
+    /// The folder whose size it tells.
+    pub weighs: Option<PathBuf>,
+    ring: bool,
     at: (f32, f32),
 }
 
@@ -142,6 +146,8 @@ impl Controls {
             name: &c.name,
             facts: &c.facts,
             how: c.how,
+            ring: c.ring,
+            weighs: c.weighs.is_some(),
             at: c.at,
         })
     }
@@ -673,6 +679,7 @@ impl App {
             Row::Line,
             Row::new(Act::Hidden, words::common::HIDDEN_FILES.now(), "Ctrl+H")
                 .checked(self.show_hidden),
+            Row::new(Act::Weigh, words::sizes::SWITCH.now(), "").checked(self.choices.weigh),
             Row::new(Act::Dual, words::common::TWO_PANES.now(), "Ctrl+P")
                 .checked(self.tabs.now.panes.len() > 1),
             Row::new(Act::Preview, words::common::PREVIEW.now(), "Alt+P")
@@ -793,6 +800,7 @@ impl App {
             Act::SelectAll => self.select_all(),
             Act::Refresh => self.refresh(),
             Act::Hidden => self.switch_hidden(),
+            Act::Weigh => self.switch_weigh(),
             Act::Dual => self.switch_dual(),
             Act::Preview => self.toggle_preview(),
             Act::Settings => self.open_settings(),
@@ -1200,7 +1208,10 @@ impl App {
         let folder = item
             .clone()
             .filter(|(kind, _)| !kind.is_file() && *kind != Kind::Drive);
-        let contains = folder.and_then(|(_, path)| self.count(&path));
+        let folder = folder.map(|(_, path)| path);
+        let contains = folder.as_ref().and_then(|path| self.count(path));
+        let weighs = folder.filter(|path| self.can_weigh(path));
+        let weight = weighs.as_ref().and_then(|path| self.weight_of(path));
         let file = item.filter(|(kind, _)| kind.is_file());
         let measured = file.and_then(|(_, path)| {
             let facts = self.tabs.now.panes[p].view.items.facts(i);
@@ -1249,6 +1260,11 @@ impl App {
         if let Some(contains) = contains {
             out.push((words::controls::CONTAINS.now(), contains));
         }
+        let ring = weight.as_ref().is_some_and(|w| w.ring);
+        let weighs = weighs.filter(|_| weight.is_some());
+        if let Some(weight) = weight {
+            out.push((words::common::SIZE.now(), weight.text));
+        }
         if facts.modified != 0 {
             out.push((words::common::CHANGED.now(), system::date(facts.modified)));
         }
@@ -1271,6 +1287,8 @@ impl App {
             name,
             facts: out,
             how,
+            weighs,
+            ring,
             at,
         })
     }

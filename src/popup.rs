@@ -30,6 +30,8 @@ pub enum Act {
     SelectAll,
     Refresh,
     Hidden,
+    /// Whether folders are counted.
+    Weigh,
     Dual,
     Preview,
     Settings,

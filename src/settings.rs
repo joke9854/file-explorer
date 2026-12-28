@@ -94,6 +94,8 @@ pub enum What {
     Pictures(bool),
     /// Between items.
     Space,
+    /// Whether folders are counted.
+    Weigh,
     Hidden,
     /// How folders are drawn, and the icons of places.
     Folders,
@@ -115,6 +117,8 @@ pub enum What {
     ThisCopy,
     Wheel,
     Preview,
+    /// Below the largest things in a folder.
+    Bars,
 }
 
 /// What is shown in cards.

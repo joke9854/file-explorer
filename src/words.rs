@@ -247,6 +247,22 @@ pub mod groups {
     }
 }
 
+/// How large folders are.
+pub mod sizes {
+    use super::Text;
+    words! {
+        SO_FAR = "{} so far", "{} finora";
+        /// Some of it may not be read.
+        AT_LEAST = "at least {}", "almeno {}";
+        LARGEST = "What takes the most space", "Cosa occupa più spazio";
+        SWITCH = "Folder sizes", "Dimensioni delle cartelle";
+        WHY = "Adds up what is in a folder when you select it or rest the mouse on it, while the disk has nothing else to do.",
+            "Somma il contenuto di una cartella quando la selezioni o ci fermi sopra il mouse, mentre il disco non ha altro da fare.";
+        BARS = "Size bars in the preview", "Barre delle dimensioni nell’anteprima";
+        BARS_WHY = "Compares what is under “What takes the most space” with the largest one.", "Confronta gli elementi in “Cosa occupa più spazio” con il più grande.";
+    }
+}
+
 /// The pane with the preview.
 pub mod preview {
     use super::Text;

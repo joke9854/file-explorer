@@ -116,11 +116,19 @@ pub struct TipScene<'a> {
 }
 
 /// What is known about the file below the mouse.
+/// How large the ring is that turns, and how much room it takes before a text.
+const RING: f32 = 12.0;
+pub(super) const RING_ROOM: f32 = 18.0;
+
 pub struct CardScene<'a> {
     pub name: &'a [u16],
     pub facts: &'a [(&'static str, String)],
     /// What else can be done, and with what.
     pub how: Option<(&'static str, &'static str)>,
+    /// The size is still being counted.
+    pub ring: bool,
+    /// It will change its size, for which there is room from the beginning.
+    pub weighs: bool,
     pub at: (f32, f32),
 }
 
@@ -178,6 +186,7 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::SelectAll => glyph::SELECT_ALL,
         Act::Refresh => glyph::REFRESH,
         Act::Hidden => glyph::HIDDEN,
+        Act::Weigh => glyph::DRIVE,
         Act::Settings | Act::Programs => glyph::SETTINGS,
         Act::Own(own) => match own {
             Own::Open => glyph::OPEN,
@@ -1400,6 +1409,28 @@ impl Renderer {
         Ok(())
     }
 
+    /// Turns while something is being counted. `y` is its middle.
+    pub(super) fn turning(&self, x: f32, y: f32) {
+        const STEPS: usize = 12;
+        let now = std::time::SystemTime::UNIX_EPOCH.elapsed();
+        let round = if self.calm { 2400 } else { 1000 };
+        let turn = now.map_or(0.0, |t| (t.as_millis() % round) as f32 / round as f32);
+        let middle = (x + RING / 2.0, y);
+        let radius = RING / 2.0 - 1.0;
+        let arc = |from: f32, part: f32, steps: usize| {
+            let at = |i| {
+                let angle = (from + part * i as f32 / steps as f32) * std::f32::consts::TAU;
+                (
+                    middle.0 + radius * angle.sin(),
+                    middle.1 - radius * angle.cos(),
+                )
+            };
+            (0..=steps).map(at).collect::<Vec<_>>()
+        };
+        self.stroke(&arc(0.0, 1.0, 3 * STEPS), self.theme.menu_line, 1.7);
+        self.stroke(&arc(turn, 0.25, STEPS), self.theme.accent, 1.7);
+    }
+
     /// What is known about a file, near the mouse.
     pub(super) fn card(&mut self, scene: &Scene) -> Result<()> {
         const PAD: f32 = 13.0;
@@ -1413,7 +1444,13 @@ impl Renderer {
         let width = |r: &Self, s: &str| r.text_width_in(s, &r.fonts.cells).ceil() + 1.0;
         let label = card.facts.iter().map(|f| width(self, f.0));
         let label = label.fold(0.0, f32::max) + 14.0;
+        // While a folder is counted, the card keeps its width.
+        let counted = card.weighs.then(|| {
+            let widest = words::sizes::SO_FAR.with(format::bytes(888 << 20));
+            label + RING_ROOM + width(self, &widest)
+        });
         let facts = card.facts.iter().map(|f| label + width(self, &f.1));
+        let facts = facts.chain(counted);
         let facts = facts.fold(0.0, f32::max);
         let how = card.how.map(|(does, with)| {
             let (does, with) = (width(self, does), width(self, with));
@@ -1469,7 +1506,12 @@ impl Renderer {
                 h: row,
             };
             self.text(what, &self.fonts.cells, line(0.0, label), t.dim);
-            let room = line(label, inner - label + 1.0);
+            let mut room = line(label, inner - label + 1.0);
+            if card.ring && *what == words::common::SIZE.now() {
+                self.turning(room.x, room.y + row / 2.0);
+                room.x += RING_ROOM;
+                room.w -= RING_ROOM;
+            }
             self.text(value, &self.fonts.cells, room, t.text);
             y += row;
         }

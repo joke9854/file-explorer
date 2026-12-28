@@ -13,7 +13,7 @@ use windows::core::HSTRING;
 use super::archives::CANCEL;
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
-use super::{App, News, TIMER_NOTICE, clipboard, progress, shell};
+use super::{App, News, TIMER_NOTICE, clipboard, progress, shell, weights};
 use file_explorer::choices::Owns;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
@@ -547,6 +547,11 @@ impl App {
         Start::Worker { go, sources }
     }
 
+    /// Whether files are being changed or packed at this moment.
+    pub fn files_change(&self) -> bool {
+        !self.works.running.is_empty() || !self.archives.is_idle()
+    }
+
     /// The turn of an operation has come.
     fn begin(&mut self, id: u64, start: Start) {
         match start {
@@ -569,6 +574,7 @@ impl App {
     fn let_go_of(&mut self, sources: &[Vec<u16>]) -> Vec<LetGo> {
         let mut waits: Vec<LetGo> = Vec::new();
         self.counts.stop();
+        waits.push(Box::new(self.weights.let_go(weights::LETS_GO)));
         self.ahead.stop();
         self.next_let_go();
         let about = |path: &Path| {
@@ -638,6 +644,7 @@ impl App {
             loader.resume();
         }
         self.preview_resume();
+        self.weights.resume();
         let worked = !done.changes.is_empty();
         let shown = self.renaming_ends(id, message.as_deref(), worked);
         if let Some(message) = message.filter(|_| !shown) {
@@ -665,6 +672,7 @@ impl App {
         });
         if !done.changes.is_empty() {
             self.counts.forget();
+            self.weights.forget();
             self.refresh_where(super::pane::Pane::unwatched);
             self.drives_asked = None;
             self.ask_drives();

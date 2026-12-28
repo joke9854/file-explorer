@@ -46,16 +46,37 @@ pub struct Disk {
     /// Ends in a backslash.
     root: Vec<u16>,
     show_hidden: bool,
+    /// What is only online has no size.
+    only_here: bool,
 }
 
 impl Disk {
+    /// Tells everything that takes space.
+    pub fn to_weigh(root: &Path) -> Disk {
+        Disk {
+            only_here: true,
+            ..Disk::new(root, true)
+        }
+    }
+
+    /// Whether the folder itself is on this PC. Looking into one that is only online would fetch its list.
+    pub fn is_here(&self) -> bool {
+        let root: Vec<u16> = self.root.iter().copied().chain([0]).collect();
+        let attributes = unsafe { GetFileAttributesW(PCWSTR(root.as_ptr())) };
+        attributes != INVALID_FILE_ATTRIBUTES && !listing::only_online(attributes)
+    }
+
     pub fn new(root: &Path, show_hidden: bool) -> Disk {
         let root: Vec<u16> = root.as_os_str().encode_wide().collect();
         let mut root = without_limit(&root);
         if root.last() != Some(&(b'\\' as u16)) {
             root.push(b'\\' as u16);
         }
-        Disk { root, show_hidden }
+        Disk {
+            root,
+            show_hidden,
+            only_here: false,
+        }
     }
 }
 
@@ -122,12 +143,15 @@ impl Reader for Disk {
             if !itself && (self.show_hidden || !listing::hidden(attributes)) {
                 let both = |high: u32, low: u32| (high as u64) << 32 | low as u64;
                 let time = data.ftLastWriteTime;
-                let facts = listing::facts_from(
+                let mut facts = listing::facts_from(
                     attributes,
                     both(time.dwHighDateTime, time.dwLowDateTime),
                     both(data.nFileSizeHigh, data.nFileSizeLow),
                     name,
                 );
+                if self.only_here && listing::only_online(attributes) {
+                    facts.size = 0;
+                }
                 let below = if facts.kind.is_file() || is_link(attributes, data.dwReserved0) {
                     Below::No
                 } else if listing::only_online(attributes) {

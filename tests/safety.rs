@@ -223,10 +223,11 @@ fn texts_for_the_person_are_in_one_place() {
         "ZoneId=",
     ];
     // The box with figures.
-    const FIGURES: [&str; 4] = [
+    const FIGURES: [&str; 5] = [
         "Version {}",
         "Last folder on screen",
         "Last archive: {by}",
+        "Last folder counted",
         "Programs for the menu",
     ];
     let mut all = Vec::new();

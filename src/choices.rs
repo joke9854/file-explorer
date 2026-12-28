@@ -114,6 +114,10 @@ pub struct Choices {
     pub programs: Vec<Program>,
     /// The person has chosen among them, so nothing is chosen by itself any more.
     pub programs_chosen: bool,
+    /// Folders are counted when someone looks at them.
+    pub weigh: bool,
+    /// A bar below each of the largest things in a folder.
+    pub bars: bool,
 }
 
 impl Default for Choices {
@@ -134,6 +138,8 @@ impl Default for Choices {
             places: Icons::default(),
             programs: Vec::new(),
             programs_chosen: false,
+            weigh: true,
+            bars: false,
         }
     }
 }
@@ -238,7 +244,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -257,6 +263,8 @@ impl Choices {
             word(&FOLDERS, &self.folders),
             word(&PLACES, &self.places),
             word(&SPACES, &self.space),
+            yes(self.weigh),
+            yes(self.bars),
         );
         if self.programs_chosen {
             *out += "programs chosen\n";
@@ -308,6 +316,8 @@ impl Choices {
             "program" => programs::read(&mut self.programs, rest),
             "programs" => self.programs_chosen = rest == "chosen",
             "movement" => self.movement = rest != "no",
+            "weigh" => self.weigh = rest != "no",
+            "bars" => self.bars = rest == "yes",
             _ => {}
         }
     }
@@ -851,7 +861,9 @@ mod tests {
             c.places = icons;
             check(&c);
         }
-        c.recent = true;
+        (c.recent, c.bars) = (true, true);
+        check(&c);
+        c.weigh = false;
         check(&c);
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {

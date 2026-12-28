@@ -310,6 +310,13 @@ impl App {
             }
             None => opened,
         };
+        let opened = match self.weights.last {
+            Some((folders, took)) => format!(
+                "{opened}\nLast folder counted: {folders} folders, {:.1} s",
+                took.as_secs_f64()
+            ),
+            None => opened,
+        };
         if s.refreshes == 0 {
             return format!("Moving: none yet\n{opened}");
         }

@@ -568,6 +568,8 @@ pub struct Renderer {
     leaves: Option<Cutout>,
     pub art: art::Art,
     pub theme: Theme,
+    /// Things turn slowly, for people who want no movement.
+    pub calm: bool,
     write: IDWriteFactory,
     fonts: Fonts,
     size: (u32, u32),
@@ -747,6 +749,7 @@ impl Renderer {
                 preview_now: None,
                 leaves: None,
                 art: Default::default(),
+                calm: false,
                 theme,
                 write,
                 fonts,

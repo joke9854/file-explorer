@@ -50,5 +50,6 @@ pub mod turns;
 pub mod typing;
 pub mod view;
 pub mod walk;
+pub mod weigh;
 pub mod wheel;
 pub mod words;

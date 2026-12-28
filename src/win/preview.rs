@@ -20,6 +20,7 @@ use super::icons::{Picture, What};
 use super::pane::Message;
 use super::render::{self, Hit, InPreview, PreviewScene};
 use super::thumbs::{Thumb, Use, shown_as};
+use super::weights::Told;
 use super::{App, News};
 use file_explorer::format;
 use file_explorer::frame::Frame;
@@ -78,6 +79,8 @@ pub struct Subject {
     pub free: String,
     /// How many things are in it.
     pub contains: Option<String>,
+    /// How large the folder is.
+    pub weight: Option<Told>,
     /// Where it lies, if that is not the folder on screen.
     pub folder: Option<Vec<u16>>,
     /// It is the folder on screen itself, because nothing is selected.
@@ -91,6 +94,14 @@ pub struct Subject {
     pub place: Location,
     /// How its thumbnail is known among the items.
     pub thumb: Thumb,
+}
+
+impl Subject {
+    /// Whether it is one folder.
+    pub fn is_folder(&self) -> bool {
+        let kind = self.facts.kind;
+        self.several.is_none() && !kind.is_file() && !matches!(kind, Kind::Drive | Kind::Computer)
+    }
 }
 
 /// What several selected items have together.
@@ -484,6 +495,7 @@ impl App {
             facts: items.facts(i),
             free: drive.flatten().map_or(String::new(), |d| d.free_of()),
             contains: None,
+            weight: None,
             folder: (pane.shows_results() || kind.pinned())
                 .then(|| listing::folder_of(&listing::wide(path.as_os_str())).to_vec()),
             here: false,
@@ -503,6 +515,7 @@ impl App {
             out.kind = preview::Kind::Plain;
         } else if kind != Kind::Drive && kind != Kind::Computer && !kind.is_file() {
             out.contains = self.count(&out.path);
+            out.weight = self.weight_of(&out.path);
         }
         Some(out)
     }
@@ -548,6 +561,9 @@ impl App {
                 n if drives => words::common::ITEMS.with(format::grouped(n)),
                 n => counts::told((pane.view.folders, n - pane.view.folders)),
             }),
+            weight: (kind == Kind::Folder)
+                .then(|| self.weight_of(&path))
+                .flatten(),
             folder: None,
             here: true,
             several: None,

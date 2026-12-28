@@ -493,7 +493,7 @@ Shot 'five-lines'
 Set-Row 'Files' 1 @('{LEFT}')
 # Hidden files, and an order of its own for one folder, while all others follow the settings.
 GoTo "$root\sorted" 'sorted'
-Set-Row 'Files' 2 @('{ENTER}')
+Set-Row 'Files' 3 @('{ENTER}')
 Start-Sleep 1
 Shot 'hidden-files'
 Send '^h'
@@ -1196,6 +1196,7 @@ Stop-App 'after resting'
 . ./scripts/try-stay.ps1
 . ./scripts/try-more.ps1
 . ./scripts/try-in-place.ps1
+. ./scripts/try-weights.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
 # The preview pane. In this window it is 290 wide, from 694.
@@ -1816,6 +1817,18 @@ New-Item -ItemType Directory "$root/rolled" | Out-Null
 foreach ($n in 1..1200) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/rolled/IMG_20261228_$n.jpg") }
 "${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/rolled").FullName)`nsize 60`n" | Set-Content "$root/rolled.txt"
 Bench 'bench-scroll-photos' '' "--scroll --settings `"$root/rolled.txt`""
+# Photos that are new to Windows, alone and while a large folder is being counted by the disk's other side, in turns.
+foreach ($turn in 1..2) {
+    foreach ($way in 'alone', 'counting') {
+        New-Item -ItemType Directory "$root/busy" | Out-Null
+        foreach ($n in 1..1200) { [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/busy/IMG_2026$turn$($way.Length)_$n.jpg") }
+        "${start}tab 0.5 0`npane grid name up - - - - $((Get-Item "$root/busy").FullName)`nsize 128`n" | Set-Content "$root/busy.txt"
+        $other = if ($way -eq 'counting') { Start-Process $exe "--bench `"$root/other.txt`" --weigh `"$env:SystemRoot`"" -PassThru }
+        Bench "bench-busy-$way-$turn" '' "--photos --settings `"$root/busy.txt`""
+        if ($other) { "it was still counting at the end: $(-not $other.HasExited)"; if (-not $other.HasExited) { $other.Kill(); $other.WaitForExit() } }
+        Remove-Item "$root/busy" -Recurse
+    }
+}
 foreach ($folder in 'big', 'many') {
     Bench "bench-glide-$folder" "$root/$folder" '--glide'
 }
@@ -1865,6 +1878,7 @@ if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
+if ($wrongWeights) { throw "Wrong with the sizes of folders: $($wrongWeights -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }
 if ($usual -ne ((Test-Path "$env:LOCALAPPDATA/Comet") -or (Test-Path "$env:LOCALAPPDATA/file-explorer"))) { throw 'The usual settings file was touched' }

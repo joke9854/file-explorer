@@ -3,7 +3,14 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.7: any size, less space, and quieter pictures
+## 0.8.8: how large folders are
+
+- **The size of a folder** stands in the card when the mouse rests on it, and in the preview when it is selected or open. Below it the preview has what takes the most space: the five largest things in it.
+- **Large folders take a moment.** Until then a small ring turns, beside "2.56 GB so far". Comet counts only what you look at, one folder at a time, and only while the disk has nothing else to do. It stops as soon as you look at something else.
+- **What counts:** everything that takes space, hidden files too, so the number can be larger than what you see. Links to other folders do not count, and what is only online is neither counted nor fetched. If something may not be read, it says "at least". Whole drives are not counted, because Windows knows their space already.
+- **In the settings:** page "Files" turns folder sizes off and on, as does the menu with the three dots. Page "Mouse and preview" has bars that compare the largest things; they are off to begin with.
+
+## 0.8.7 (03b7aa8): any size, less space, and quieter pictures
 
 - **Pictures and icons can have any size:** 48 to 512 in the grid and 16 to 96 in the list. The slider goes to every number, and the size stands beside it. A click on it opens a menu where a number can be typed.
   The size can be used for the folders inside too, or for all folders, and Ctrl+Z takes it back. The settings, page "Order and view", have the sizes for folders without one of their own. Ctrl with the wheel still goes in steps.

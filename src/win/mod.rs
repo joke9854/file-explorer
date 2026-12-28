@@ -48,6 +48,7 @@ mod thumbs;
 mod title;
 mod waiting;
 mod wallpaper;
+mod weights;
 mod works;
 
 use std::cell::RefCell;
@@ -200,6 +201,7 @@ enum News {
     Looked(u64, preview::Look),
     /// How many things are in a folder, if that could be found out.
     Counted(PathBuf, Option<counts::Count>),
+    Weighed(weights::Answer),
     /// The list of the folder that the mouse rests on.
     Ahead(Option<ahead::Read>),
     /// What looks out of a folder.
@@ -412,6 +414,7 @@ struct App {
     picture_came: Instant,
     controls: controls::Controls,
     counts: counts::Counts,
+    weights: weights::Weights,
     ahead: ahead::Ahead,
     measures: measures::Measures,
     mouse: (f32, f32),
@@ -552,6 +555,8 @@ struct Options {
     scroll: bool,
     /// Pull the slider for the size of pictures.
     sizes: bool,
+    /// Only counts a folder and says how long it took.
+    weigh: bool,
     /// Measure how tabs, folders and the preview move as well.
     moves: bool,
     /// Measure the preview pane, with the files in the folder.
@@ -641,6 +646,8 @@ pub fn run() {
             options.scroll = true;
         } else if a == "--sizes" {
             options.sizes = true;
+        } else if a == "--weigh" {
+            options.weigh = true;
         } else if a == "--moves" {
             options.moves = true;
         } else {
@@ -648,6 +655,9 @@ pub fn run() {
         }
     }
     let start = start.and_then(|p| std::path::absolute(p).ok());
+    if let (true, Some(report), Some(folder)) = (options.weigh, &options.bench, &start) {
+        return weights::bench(report, folder);
+    }
     let start = start.map(Location::Folder);
     if let Err(e) = start_window(start, options) {
         let text = HSTRING::from(words::pane::NO_WINDOW.with(e));
@@ -805,6 +815,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             picture_came: Instant::now(),
             controls: controls::Controls::new(),
             counts: Default::default(),
+            weights: Default::default(),
             ahead: Default::default(),
             measures: Default::default(),
             mouse: (-1.0, -1.0),
@@ -1071,6 +1082,8 @@ impl App {
             WM_SIZE => {
                 if wp.0 as u32 != SIZE_MINIMIZED {
                     self.paint();
+                } else {
+                    self.nobody_looks();
                 }
             }
             NEWS => {
@@ -1251,6 +1264,8 @@ impl App {
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == moving::TIMER_SEEN => self.moves_seen(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
+            WM_TIMER if wp.0 == weights::TIMER_RING => self.ring_turns(),
+            WM_TIMER if wp.0 == weights::TIMER_AGAIN => self.weigh_again(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
             WM_TIMER if wp.0 == archives::TIMER_ARCHIVE => self.archive_late(),
             WM_TIMER if wp.0 == TIMER_CLIPBOARD => self.use_clipboard(),
@@ -1894,6 +1909,7 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
+            News::Weighed(answer) => self.weighed(answer),
             News::Insides(inside, found, more) => self.inside_is(inside, found, more),
             News::Ahead(read) => self.read_ahead(read),
             News::Recent(paths) => self.recent_are(paths),
@@ -1973,6 +1989,11 @@ impl App {
         } else {
             self.folder_leaves(p)
         };
+        if loaded.update
+            && let Location::Folder(path) = self.tabs.now.panes[p].here()
+        {
+            self.weights.changed(path);
+        }
         let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
         let opened = matches!(change, Change::Opened { .. });
         self.changed(p, change);
@@ -2330,6 +2351,7 @@ impl App {
         match event {
             DBT_DEVICEQUERYREMOVE if kind == DBT_DEVTYP_HANDLE => {
                 self.ahead.stop();
+                self.weights.let_go(weights::LETS_GO_NOW)();
                 // Someone wants to take out the drive we are showing: do not hold on to it.
                 let handle = unsafe { (*(lp.0 as *const DEV_BROADCAST_HANDLE)).dbch_handle };
                 for p in 0..self.tabs.now.panes.len() {
@@ -2353,6 +2375,7 @@ impl App {
             }
             DBT_DEVICEQUERYREMOVEFAILED if kind == DBT_DEVTYP_HANDLE => {
                 self.preview_resume();
+                self.weights.resume();
                 self.refresh_where(Pane::unwatched);
             }
             DBT_DEVICEARRIVAL | DBT_DEVICEREMOVECOMPLETE => {
@@ -2360,6 +2383,7 @@ impl App {
                     loader.resume();
                 }
                 self.preview_resume();
+                self.weights.resume();
                 self.drives_asked = None;
                 self.ask_drives();
                 self.refresh_where(|p| *p.here() == Location::Drives || p.unwatched());
@@ -2413,6 +2437,7 @@ impl App {
 
     fn refresh(&mut self) {
         self.counts.forget();
+        self.weights.forget();
         self.drives_asked = None;
         self.ask_drives();
         let active = self.tabs.now.active;
@@ -3305,6 +3330,14 @@ impl App {
         true
     }
 
+    fn switch_weigh(&mut self) {
+        self.choose(|c| c.weigh = !c.weigh);
+        self.fill_card();
+        self.save_soon();
+        self.settings_changed();
+        self.redraw();
+    }
+
     fn switch_hidden(&mut self) {
         self.show_hidden = !self.show_hidden;
         self.counts.forget();
@@ -3636,6 +3669,7 @@ impl App {
         }
         self.fit();
         self.sync_preview();
+        self.sync_weights();
         self.arrange_form();
         // The page may have moved, or the items on it, while the mouse stayed.
         if self.grab.is_none()

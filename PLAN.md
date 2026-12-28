@@ -517,6 +517,12 @@ fetches what was never read. Not proven, since it did not happen again while loo
 - **What counts** (proposed by the hub, the person may still change it): everything that takes space, hidden files too, because the number would be wrong otherwise. Links to other folders do not count, what is only online counts as nothing and is never fetched. What may not be read is left out, and the number then says "at least".
 - **A switch in Settings,** on by default. A whole drive is never counted, since Windows knows its space already.
 
+How it is built: `weigh.rs` adds up one folder per step and can stop anywhere, `win/weights.rs` has the worker and what is known. For every picture of the window `sync_weights` says what is looked at, the card first; whatever is not among it is
+dropped. A folder is counted after 0.25 seconds of rest, and the ring comes after 0.5. Results are kept for 60 seconds, 64 at most. When something changes in the open folder, it is counted again after 5 seconds at the earliest, or ten times
+what counting took, so that a folder in which something is always being written is mostly left alone. The thread has the background priority of Windows only while it reads, never while it holds a lock that the window may need.
+Before files are changed or a drive is let go, nothing more is read, and the change waits for the one folder being read, for half a second at most. While files are being changed or packed, nothing is counted.
+`--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. The status line, several selected items and network drives have no folder sizes yet.
+
 **Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:
 
 - Narrower tiles alone do not help photos: they get smaller, not closer. What helps is not to spread what is left of a row over all tiles, and not to keep three lines free where all names are shorter.

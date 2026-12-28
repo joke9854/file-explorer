@@ -10,8 +10,11 @@ use windows::core::{Result, w};
 use super::super::icons::{Picture, Want};
 use super::super::preview::{Contents, Player, Several, Subject};
 use super::super::thumbs::{self, Stamp, Thumb, Use};
+use super::super::weights::Told;
 use super::super::{shell, system};
+use super::chrome::RING_ROOM;
 use super::*;
+use file_explorer::format;
 use file_explorer::picture;
 use file_explorer::preview::{self, Parts, Shape, clock};
 use file_explorer::words;
@@ -20,6 +23,10 @@ use file_explorer::words;
 const FACT_GAP: f32 = 5.0;
 /// A value over more lines than this is cut.
 const FACT_LINES: usize = 3;
+/// Above the list of what takes the most space, and between its rows.
+const LARGEST_ABOVE: f32 = 16.0;
+const LARGEST_GAP: f32 = 7.0;
+const BAR: f32 = 3.0;
 const STILL_PIXELS: u32 = 768;
 /// Of the corners of pictures and frames of videos.
 const ROUNDING: f32 = 8.0;
@@ -67,6 +74,8 @@ pub struct Kept {
     /// How wide the words before them are.
     label: f32,
     facts: Vec<(Fact, f32, Name)>,
+    /// The names of the largest things in a folder, with the width that they are divided for.
+    largest: Vec<(Vec<u16>, f32, Name)>,
     /// For text, with the width of its letters.
     code: Option<(IDWriteTextFormat, f32)>,
     /// The rows on screen.
@@ -80,6 +89,7 @@ impl Kept {
     pub fn forget_text(&mut self) {
         (self.name, self.code) = (None, None);
         self.facts.clear();
+        self.largest.clear();
         self.rows.clear();
     }
 }
@@ -316,9 +326,17 @@ impl Renderer {
                 ..parts.facts
             };
             self.text(label, &self.fonts.cells, line, self.theme.dim);
-            let x = self.snap(parts.facts.x + self.preview.label);
+            let mut x = self.snap(parts.facts.x + self.preview.label);
+            let counting = subject.weight.as_ref().is_some_and(|w| w.ring);
+            if counting && *label == words::common::SIZE.now() {
+                self.turning(x, line.y + line_height() / 2.0);
+                x += RING_ROOM;
+            }
             self.layout(&value.layout, x, line.y, self.theme.text);
             y += value.lines as f32 * line_height() + FACT_GAP;
+        }
+        if let Some(told) = &subject.weight {
+            self.largest(told, parts.facts, y - FACT_GAP, pane.area.y + pane.area.h);
         }
         if let Contents::Plain(Some(why)) = pane.contents {
             let y = parts.facts.y + parts.facts.h + 14.0;
@@ -363,6 +381,76 @@ impl Renderer {
         Ok(())
     }
 
+    /// What takes the most space in a folder, below what is known about it, as far as there is room.
+    fn largest(&mut self, told: &Told, facts: Rect, y: f32, end: f32) {
+        let Some(weight) = told.weight.as_ref().filter(|w| w.largest.len() > 1) else {
+            self.preview.largest.clear();
+            return;
+        };
+        let mut old = std::mem::take(&mut self.preview.largest);
+        let mut line = Rect {
+            y: self.snap(y + LARGEST_ABOVE),
+            h: line_height(),
+            ..facts
+        };
+        if line.y + line.h > end {
+            return;
+        }
+        let heading = words::sizes::LARGEST.now();
+        self.text(heading, &self.fonts.cells, line, self.theme.dim);
+        line.y += line_height() + LARGEST_GAP;
+        let most = weight.largest[0].bytes.max(1) as f32;
+        for part in &weight.largest {
+            let bytes = format::bytes(part.bytes);
+            let bytes = match part.counting {
+                true => words::sizes::SO_FAR.with(bytes),
+                false => bytes,
+            };
+            let wide = self.text_width_in(&bytes, &self.fonts.cells).ceil() + 1.0;
+            let room = (facts.w - wide - 12.0).max(40.0);
+            let kept = old.iter().position(|l| l.0 == part.name && l.1 == room);
+            let name = match kept {
+                Some(n) => old.swap_remove(n),
+                None => {
+                    let format = self.fonts.names.clone();
+                    let Ok(name) = self.wrapped_in(&part.name, room, FACT_LINES, &format) else {
+                        continue;
+                    };
+                    (part.name.clone(), room, name)
+                }
+            };
+            let lines = name.2.lines as f32 * line_height();
+            let bar = if told.bars { BAR + 3.0 } else { 0.0 };
+            if line.y + lines + bar > end {
+                return;
+            }
+            self.layout(&name.2.layout, self.snap(facts.x), line.y, self.theme.text);
+            let right = Rect {
+                x: facts.x + facts.w - wide,
+                w: wide,
+                ..line
+            };
+            self.text(&bytes, &self.fonts.cells, right, self.theme.dim);
+            if told.bars {
+                let bar = Rect {
+                    x: facts.x,
+                    y: self.snap(line.y + lines + 3.0),
+                    w: facts.w,
+                    h: BAR,
+                };
+                self.round(bar, BAR / 2.0, self.theme.line2);
+                let part = (part.bytes as f32 / most).max(0.01);
+                let part = Rect {
+                    w: bar.w * part,
+                    ..bar
+                };
+                self.round(part, BAR / 2.0, self.theme.accent);
+            }
+            line.y = self.snap(line.y + lines + bar + LARGEST_GAP);
+            self.preview.largest.push(name);
+        }
+    }
+
     /// The lines below the name.
     fn known(&mut self, contents: &Contents, subject: &Subject) -> Vec<Fact> {
         let facts = &subject.facts;
@@ -395,6 +483,10 @@ impl Renderer {
         }
         if let Some(contains) = &subject.contains {
             out.push((words::controls::CONTAINS.now(), contains.clone()));
+        }
+        // Its line is there from the start too.
+        if let Some(weight) = &subject.weight {
+            out.push((words::common::SIZE.now(), weight.text.clone()));
         }
         if !subject.free.is_empty() {
             out.push((words::controls::FREE.now(), subject.free.clone()));
