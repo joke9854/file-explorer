@@ -99,6 +99,8 @@ foreach ($k in 'Directory\shell', 'Drive\shell', 'Folder\shell') {
 $e = 'Registry::HKEY_CLASSES_ROOT\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command'
 Say "  Win+E: $((Get-ItemProperty $e -ErrorAction Ignore) | Out-String)"
 
+# What was found out in b90449c is in PLAN.md; these parts run again with $env:ALL.
+if ($env:ALL) {
 Part 'As it is'
 CloseAll
 Routes
@@ -127,6 +129,89 @@ Try-It 'Win+E again' { [Sh]::WinE() }
 Try-It 'explorer.exe alone' { Start-Process explorer.exe }
 Clean
 Try-It 'Win+E, entry gone' { [Sh]::WinE() }
+}
+
+Part 'D: a window that Windows can find, and what it is asked'
+# A window that tells Windows which folder it shows, and writes down everything it is asked for.
+$code = @"
+using System; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text; using System.Windows.Forms;
+[ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+interface IShellWindows {
+    int Count { get; } [return: MarshalAs(UnmanagedType.IDispatch)] object Item(object index); [return: MarshalAs(UnmanagedType.IUnknown)] object _NewEnum();
+    void Register([MarshalAs(UnmanagedType.IDispatch)] object what, int window, int kind, out int cookie);
+    void RegisterPending(int thread, ref object place, ref object root, int kind, out int cookie);
+    void Revoke(int cookie); void OnNavigate(int cookie, ref object place); void OnActivated(int cookie, bool active);
+}
+[ComImport, Guid("6D5140C1-7436-11CE-8034-00AA006009FA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IServiceProvider { [PreserveSig] int QueryService(ref Guid service, ref Guid face, out IntPtr found); }
+[ComImport, Guid("000214E2-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellBrowser {
+    [PreserveSig] int GetWindow(out IntPtr w); [PreserveSig] int ContextSensitiveHelp(bool on); [PreserveSig] int InsertMenusSB(IntPtr a, IntPtr b); [PreserveSig] int SetMenuSB(IntPtr a, IntPtr b, IntPtr c);
+    [PreserveSig] int RemoveMenusSB(IntPtr a); [PreserveSig] int SetStatusTextSB(IntPtr a); [PreserveSig] int EnableModelessSB(bool a); [PreserveSig] int TranslateAcceleratorSB(IntPtr a, ushort b);
+    [PreserveSig] int BrowseObject(IntPtr idl, uint flags); [PreserveSig] int GetViewStateStream(uint a, IntPtr b); [PreserveSig] int GetControlWindow(uint a, out IntPtr b);
+    [PreserveSig] int SendControlMsg(uint a, uint b, IntPtr c, IntPtr d, IntPtr e); [PreserveSig] int QueryActiveShellView([MarshalAs(UnmanagedType.Interface)] out IShellView v);
+}
+[ComImport, Guid("000214E3-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IShellView {
+    [PreserveSig] int GetWindow(out IntPtr w); [PreserveSig] int ContextSensitiveHelp(bool on); [PreserveSig] int TranslateAccelerator(IntPtr m); [PreserveSig] int EnableModeless(bool a); [PreserveSig] int UIActivate(uint a); [PreserveSig] int Refresh();
+    [PreserveSig] int CreateViewWindow(IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e); [PreserveSig] int DestroyViewWindow(); [PreserveSig] int GetCurrentInfo(IntPtr a); [PreserveSig] int AddPropertySheetPages(uint a, IntPtr b, IntPtr c); [PreserveSig] int SaveViewState();
+    [PreserveSig] int SelectItem(IntPtr child, uint flags); [PreserveSig] int GetItemObject(uint a, ref Guid b, out IntPtr c);
+}
+static class Log { public static void Line(string s) { using (var f = new FileStream(@"LOG", FileMode.Append, FileAccess.Write, FileShare.ReadWrite)) { var b = Encoding.UTF8.GetBytes(DateTime.Now.ToString("ss.fff ") + s + "\n"); f.Write(b, 0, b.Length); } } }
+[ComVisible(true), ClassInterface(ClassInterfaceType.AutoDispatch)]
+public class Seen : ICustomQueryInterface, IServiceProvider, IShellBrowser, IShellView {
+    public IntPtr W;
+    const int No = unchecked((int)0x80004001);
+    public CustomQueryInterfaceResult GetInterface(ref Guid g, out IntPtr p) { p = IntPtr.Zero; Log.Line("QI " + g); return CustomQueryInterfaceResult.NotHandled; }
+    int IServiceProvider.QueryService(ref Guid s, ref Guid f, out IntPtr p) { var u = Marshal.GetIUnknownForObject(this); int r = Marshal.QueryInterface(u, ref f, out p); Marshal.Release(u); Log.Line("QueryService " + s + " as " + f + " -> " + r.ToString("x")); return r; }
+    int IShellBrowser.GetWindow(out IntPtr w) { Log.Line("browser GetWindow"); w = W; return 0; } int IShellBrowser.ContextSensitiveHelp(bool on) { return No; } int IShellBrowser.InsertMenusSB(IntPtr a, IntPtr b) { return No; } int IShellBrowser.SetMenuSB(IntPtr a, IntPtr b, IntPtr c) { return No; }
+    int IShellBrowser.RemoveMenusSB(IntPtr a) { return No; } int IShellBrowser.SetStatusTextSB(IntPtr a) { return No; } int IShellBrowser.EnableModelessSB(bool a) { return No; } int IShellBrowser.TranslateAcceleratorSB(IntPtr a, ushort b) { return No; }
+    int IShellBrowser.BrowseObject(IntPtr i, uint f) { Log.Line("BrowseObject " + f); return No; } int IShellBrowser.GetViewStateStream(uint a, IntPtr b) { return No; } int IShellBrowser.GetControlWindow(uint a, out IntPtr b) { Log.Line("GetControlWindow"); b = IntPtr.Zero; return No; }
+    int IShellBrowser.SendControlMsg(uint a, uint b, IntPtr c, IntPtr d, IntPtr e) { return No; } int IShellBrowser.QueryActiveShellView(out IShellView v) { Log.Line("QueryActiveShellView"); v = this; return 0; }
+    int IShellView.GetWindow(out IntPtr w) { Log.Line("view GetWindow"); w = W; return 0; } int IShellView.ContextSensitiveHelp(bool on) { return No; } int IShellView.TranslateAccelerator(IntPtr m) { return No; } int IShellView.EnableModeless(bool a) { return No; } int IShellView.UIActivate(uint a) { Log.Line("UIActivate"); return 0; } int IShellView.Refresh() { return 0; }
+    int IShellView.CreateViewWindow(IntPtr a, IntPtr b, IntPtr c, IntPtr d, IntPtr e) { return No; } int IShellView.DestroyViewWindow() { return No; } int IShellView.GetCurrentInfo(IntPtr a) { return No; } int IShellView.AddPropertySheetPages(uint a, IntPtr b, IntPtr c) { return No; } int IShellView.SaveViewState() { return No; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool SHGetPathFromIDListW(IntPtr i, StringBuilder s);
+    int IShellView.SelectItem(IntPtr c, uint f) { int n = c == IntPtr.Zero ? 0 : (ushort)Marshal.ReadInt16(c); var b = new byte[n]; if (n > 0) Marshal.Copy(c, b, 0, n); var t = new StringBuilder(); foreach (var x in b) t.Append(x >= 32 && x < 127 ? (char)x : (x == 0 ? '\0' : '.')); Log.Line("SelectItem flags 0x" + f.ToString("x") + ", " + n + " bytes: " + t.ToString().Replace("\0", "")); return 0; }
+    int IShellView.GetItemObject(uint a, ref Guid b, out IntPtr c) { Log.Line("GetItemObject " + a + " " + b); c = IntPtr.Zero; return No; }
+}
+static class Program {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string n, IntPtr c, out IntPtr idl, uint i, out uint o);
+    [DllImport("shell32.dll")] static extern uint ILGetSize(IntPtr i);
+    [STAThread] static void Main(string[] a) {
+        string path = a[1].TrimEnd('"'); if (path.EndsWith(":")) path += "\\"; Log.Line("started with " + a[0] + " " + path);
+        var form = new Form { Text = "stand-in", Width = 300, Height = 200 };
+        IShellWindows all = null; int cookie = 0;
+        form.Shown += delegate {
+            try {
+                all = (IShellWindows)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("9BA05972-F6A8-11CF-A442-00A0C90A8F39")));
+                IntPtr idl; uint o; SHParseDisplayName(path, IntPtr.Zero, out idl, 0, out o); var bytes = new byte[ILGetSize(idl)]; Marshal.Copy(idl, bytes, 0, bytes.Length);
+                all.Register(new Seen { W = form.Handle }, form.Handle.ToInt32(), int.Parse(a[0]), out cookie); object where = bytes; all.OnNavigate(cookie, ref where); Log.Line("known to Windows as " + cookie);
+            } catch (Exception e) { Log.Line("failed: " + e); }
+        };
+        var end = new Timer { Interval = 9000 }; end.Tick += delegate { form.Close(); }; end.Start();
+        form.FormClosed += delegate { try { if (all != null) all.Revoke(cookie); Log.Line("gone"); } catch (Exception e) { Log.Line("failed: " + e.Message); } };
+        Application.Run(form);
+    }
+}
+"@.Replace('LOG', $log)
+[IO.File]::WriteAllText("$root\window.cs", $code, [Text.UTF8Encoding]::new($true))
+$window = "$root\window.exe"
+& "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /platform:x64 /target:winexe /r:System.Windows.Forms.dll "/out:$window" "$root\window.cs" | Out-Host
+foreach ($kind in 0, 2) {
+    foreach ($k in 'Directory', 'Drive') { Put "$k\shell\open" "`"$window`" $kind `"%1`""; Set-Item -LiteralPath "$classes\$k\shell" 'open' }
+    foreach ($way in 'not open yet', 'open already') {
+        Remove-Item $log -ErrorAction Ignore
+        if ($way -eq 'open already') { Start-Process $window "$kind `"$folder`""; Start-Sleep 3; [IO.File]::AppendAllText($log, "--- asked now`n") }
+        Say "`n  as a window of the kind ${kind}, ${way}: $([Sh]::Select("$folder\file due.txt"))"
+        Say "  explorer.exe /select: "; Start-Process explorer.exe "/select,`"$folder\file due.txt`""; Start-Sleep 3
+        Say "  windows of Explorer: $((Get-Process explorer).Count) process(es)"
+        Start-Sleep 8
+        if (Test-Path $log) { [IO.File]::ReadAllLines($log) | ForEach-Object { Say "    $_" } }
+        Get-Process window -ErrorAction Ignore | Stop-Process -Force
+        CloseAll
+    }
+    Clean
+}
 
 Part 'Left as it was'
 foreach ($k in 'Directory', 'Drive', 'Folder') { Say "  ${k}: $(Test-Path "$classes\$k")" }
