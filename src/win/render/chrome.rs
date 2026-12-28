@@ -7,6 +7,7 @@ use file_explorer::choices::Icons;
 use file_explorer::frame::rect;
 use file_explorer::lift::{self, Lift};
 use file_explorer::menu::Own;
+use file_explorer::number::Number;
 use file_explorer::popup::{Archive, Sub};
 use file_explorer::programs::Known;
 use file_explorer::sidebar::{DriveKind, Mark, Section, TITLE_ABOVE};
@@ -1080,38 +1081,99 @@ impl Renderer {
             };
             self.glyph(code, Size::Usual, middle(r), rgb);
         }
-        let level = scene.panes.iter().find(|p| p.active);
-        let knob = level.and_then(|p| {
-            let grid = &p.view.grid;
-            scene.frame.knob(grid.size(), grid::sizes(grid.list))
-        });
-        if let (Some(s), Some(x)) = (scene.frame.slider(), knob) {
-            let y = self.snap(s.y + s.h / 2.0);
-            let line = Rect {
-                y: y - 1.0,
-                h: 2.0,
-                ..s
-            };
-            self.round(line, 1.0, t.line2);
-            let half = if scene.hover == Some(Hit::Slider) {
-                7.0
-            } else {
-                6.0
-            };
-            let knob = Rect {
-                x: x - half,
-                y: y - half,
-                w: 2.0 * half,
-                h: 2.0 * half,
-            };
-            self.round(knob, half, t.accent);
+        let Some(grid) = scene.panes.iter().find(|p| p.active).map(|p| &p.view.grid) else {
+            return;
+        };
+        let (list, size) = (grid.list, grid.size());
+        let (Some(s), Some(r)) = (scene.frame.slider(), scene.frame.size_box()) else {
+            return;
+        };
+        if let Some(x) = scene.frame.knob(grid::part_of_slider(list, size)) {
+            self.slider(s, x, scene.hover == Some(Hit::Slider));
         }
+        // The size, which opens a menu.
+        let mut rgb = t.dim;
+        if scene.hover == Some(Hit::Size) {
+            self.round(r, 4.0, t.hover_shell);
+            rgb = t.on_hover;
+        }
+        self.text_middle(&size.to_string(), r, rgb);
+    }
+
+    /// A slider with the middle of its knob at `x`.
+    pub(super) fn slider(&self, s: Rect, x: f32, hot: bool) {
+        let t = &self.theme;
+        let y = self.snap(s.y + s.h / 2.0);
+        let line = Rect {
+            y: y - 1.0,
+            h: 2.0,
+            ..s
+        };
+        self.round(line, 1.0, t.line2);
+        let half = if hot { 7.0 } else { 6.0 };
+        let knob = Rect {
+            x: x - half,
+            y: y - half,
+            w: 2.0 * half,
+            h: 2.0 * half,
+        };
+        self.round(knob, half, t.accent);
+    }
+
+    /// Small text in the middle of a place.
+    fn text_middle(&self, text: &str, r: Rect, rgb: u32) {
+        let w = self.text_width_in(text, &self.fonts.cells);
+        let x = self.snap(r.x + (r.w - w) / 2.0);
+        self.text(text, &self.fonts.cells, Rect { x, w: w + 1.0, ..r }, rgb);
+    }
+
+    /// A field with a number. While it is typed, all of it is marked or the caret stands after it.
+    pub(super) fn number(&self, r: Rect, text: &str, typed: Option<&Number>, hot: bool) {
+        let t = &self.theme;
+        self.field(r, hot, typed.is_some());
+        let shown = typed.map_or(text, Number::text);
+        let w = self.text_width(shown);
+        let at = Rect {
+            x: self.snap(r.x + (r.w - w) / 2.0),
+            w: w + 1.0,
+            ..r
+        };
+        let mark = Rect {
+            y: self.snap(r.y + 6.0),
+            h: r.h - 12.0,
+            ..at
+        };
+        let mut rgb = if hot && typed.is_none() {
+            t.on_hover
+        } else {
+            t.text
+        };
+        match typed {
+            Some(n) if n.whole() => {
+                self.fill(mark, t.accent);
+                rgb = t.on_accent;
+            }
+            Some(_) => self.fill(
+                Rect {
+                    x: at.x + w,
+                    w: 1.0,
+                    ..mark
+                },
+                t.text,
+            ),
+            None => {}
+        }
+        self.text(shown, &self.fonts.bar, at, rgb);
     }
 
     /// How wide a menu has to be for its texts and for its keys.
     pub fn menu_widths(&self, rows: &[Row]) -> (f32, f32) {
         let mut widest = (0.0_f32, 0.0_f32);
         for row in rows {
+            if let Row::Number(text) = row {
+                let w = self.text_width(text).ceil() + bar::NUMBER.0;
+                widest.0 = widest.0.max(w - bar::CHECK_GAP);
+            }
             if let Row::Title(text) = row {
                 // They begin where the pictures of the others are.
                 let w = self.text_width_in(text, &self.fonts.cells).ceil();
@@ -1142,7 +1204,25 @@ impl Renderer {
         }
         for (i, (row, r)) in menu.rows.iter().zip(menu.rows_at()).enumerate() {
             if r.y + r.h > shown.y && r.y < shown.y + shown.h {
-                self.menu_row(row, r, menu.chosen == Some(i));
+                match (row, &menu.number) {
+                    (Row::Number(text), Some(number)) => {
+                        let (w, h) = bar::NUMBER;
+                        let field = Rect {
+                            x: r.x + r.w - w - bar::ROW_PAD,
+                            y: r.y + (r.h - h) / 2.0,
+                            w,
+                            h,
+                        };
+                        let words = Rect {
+                            x: r.x + bar::ROW_PAD,
+                            w: field.x - r.x - bar::ROW_PAD,
+                            ..r
+                        };
+                        self.text(text, &self.fonts.bar, words, self.theme.text);
+                        self.number(field, "", Some(number), false);
+                    }
+                    _ => self.menu_row(row, r, menu.chosen == Some(i)),
+                }
             }
         }
         unsafe { self.context.PopAxisAlignedClip() };
@@ -1172,6 +1252,7 @@ impl Renderer {
     fn menu_row(&self, row: &Row, r: Rect, chosen: bool) {
         let t = &self.theme;
         let (act, text, key, check, enabled, small) = match row {
+            Row::Number(_) => return,
             Row::Line => {
                 let line = Rect {
                     y: self.snap(r.y + r.h / 2.0),

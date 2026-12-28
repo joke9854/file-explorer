@@ -340,6 +340,11 @@ impl Renderer {
                 };
                 self.round(spot, 6.0, knob);
             }
+            Control::Size { list, size, typed } => {
+                let x = places::knob(parts[0], *list, *size);
+                self.slider(parts[0], x, hot == Some(0));
+                self.number(parts[1], &size.to_string(), typed.as_ref(), hot == Some(1));
+            }
             Control::Button { word, usable } => {
                 let hot = hot.is_some() && *usable;
                 if hot {

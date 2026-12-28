@@ -19,14 +19,15 @@ use windows::core::{Error, HSTRING, Result, w};
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, emblem, held, in_place, look, point, title, with_app};
-use file_explorer::choices::{ACCENTS, Accent, GROUPS, Icons, LINES, Speaks, TEXTS, Theme, Wheel};
+use file_explorer::choices::{
+    ACCENTS, Accent, GROUPS, Icons, LINES, SPACES, Speaks, TEXTS, Theme, Wheel,
+};
 use file_explorer::folders::Looks;
-use file_explorer::grid::ICONS;
 use file_explorer::listing::{Column, Dirs};
 use file_explorer::programs;
 use file_explorer::session;
 use file_explorer::settings::{
-    Ask, Control, Hit, Key, Page, Row, SIZE, Samples, What, Window as Places,
+    Ask, Control, Focus, Hit, Key, Page, Row, SIZE, Samples, What, Window as Places,
 };
 use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
@@ -46,6 +47,8 @@ pub struct Settings {
     keys: bool,
     focused: bool,
     tracking: bool,
+    /// The row whose slider is being pulled.
+    sliding: Option<usize>,
 }
 
 /// Opens the window, or brings it to the front. Must not be called while the app is in use, since Windows sends
@@ -224,6 +227,7 @@ impl App {
             keys: false,
             focused: true,
             tracking: false,
+            sliding: None,
         });
         self.ask_recent_kept();
         self.ask_in_place();
@@ -316,15 +320,20 @@ impl App {
             _ => None,
         };
         let s = self.settings.as_mut()?;
+        let x = point(lp).x as f32 * 96.0 / unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
         let ask = match msg {
             WM_ACTIVATE => {
                 s.focused = wp.0 & 0xFFFF != 0;
                 s.places.open = None;
+                let ask = s.places.typing_ends();
                 s.redraw();
                 if s.focused {
                     // Maybe back from the settings of Windows.
                     self.ask_recent_kept();
                     self.ask_in_place();
+                }
+                if let Ask::Take(what, n) = ask {
+                    self.take(what, n);
                 }
                 return None;
             }
@@ -348,7 +357,10 @@ impl App {
                     s.hover = hit;
                     s.redraw();
                 }
-                Ask::Nothing
+                match s.sliding {
+                    Some(row) => s.places.slide(row, x),
+                    None => Ask::Nothing,
+                }
             }
             WM_MOUSELEAVE => {
                 (s.tracking, s.hover) = (false, None);
@@ -358,14 +370,24 @@ impl App {
             WM_LBUTTONDOWN => {
                 unsafe { SetCapture(s.hwnd) };
                 (s.pressed, s.hover, s.keys) = (hit, hit, false);
+                // A click elsewhere takes what was typed. One in the field itself goes on with it.
+                let ask = s.places.typing_ends();
                 if hit.is_none() {
                     s.places.click(None);
                 }
                 s.redraw();
-                Ask::Nothing
+                match hit {
+                    Some(Hit::Row(row, 0)) if s.places.is_slider(row) => {
+                        s.places.focus = Focus::Row(row);
+                        s.sliding = Some(row);
+                        s.places.slide(row, x)
+                    }
+                    _ => ask,
+                }
             }
             WM_LBUTTONUP => {
                 let _ = unsafe { ReleaseCapture() };
+                s.sliding = None;
                 let pressed = s.pressed.take();
                 s.redraw();
                 if pressed.is_some() && pressed == hit {
@@ -375,7 +397,7 @@ impl App {
                 }
             }
             WM_CAPTURECHANGED => {
-                s.pressed = None;
+                (s.pressed, s.sliding) = (None, None);
                 Ask::Nothing
             }
             WM_MOUSEWHEEL => {
@@ -398,6 +420,10 @@ impl App {
                     VK_TAB => Key::Tab,
                     VK_RETURN | VK_SPACE if !again => Key::Press,
                     VK_ESCAPE => Key::Escape,
+                    VK_BACK => Key::Back,
+                    VIRTUAL_KEY(digit @ (0x30..=0x39 | 0x60..=0x69)) if !held(VK_CONTROL) => {
+                        Key::Digit(digit as u8 & 0x0F)
+                    }
                     VK_W if held(VK_CONTROL) => return Some(true),
                     _ => return None,
                 };
@@ -439,6 +465,15 @@ impl App {
             title: title.now().into(),
             text: text.map_or(String::new(), |t| t.now().into()),
             control,
+        };
+        let size = |list, title, text| {
+            let size = c.sizes.of(list);
+            let control = Control::Size {
+                list,
+                size,
+                typed: None,
+            };
+            row(What::Pictures(list), title, text, control)
         };
         match page {
             Page::Look => vec![
@@ -507,16 +542,6 @@ impl App {
                         parts(&["2", "3", "5"].map(Text::same), place(&LINES, c.lines)),
                     ),
                     row(
-                        What::Pictures,
-                        PICTURES,
-                        Some(PICTURES_WHY),
-                        Control::Parts {
-                            words: ICONS.map(|s| s.to_string()).to_vec(),
-                            on: c.level,
-                            wide: true,
-                        },
-                    ),
-                    row(
                         What::Hidden,
                         common::HIDDEN_FILES,
                         None,
@@ -537,6 +562,17 @@ impl App {
                         SHOW_AS,
                         None,
                         parts(&[common::GRID, common::LIST], c.look.list as usize),
+                    ),
+                    size(false, PICTURES, Some(PICTURES_WHY)),
+                    size(true, PICTURES_LIST, None),
+                    row(
+                        What::Space,
+                        SPACE,
+                        None,
+                        parts(
+                            &[SPACE_WIDE, SPACE_NORMAL, SPACE_COMPACT],
+                            place(&SPACES.map(|s| s.0), c.space),
+                        ),
                     ),
                     row(
                         What::OrderBy,
@@ -661,7 +697,11 @@ impl App {
             What::Movement => self.choose(|c| c.movement = !c.movement),
             What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
-            What::Pictures => self.choose(|c| c.level = n),
+            What::Pictures(list) => {
+                self.resized();
+                self.choose(|c| c.sizes = c.sizes.with(list, n as u32));
+            }
+            What::Space => self.choose(|c| c.space = SPACES[n].0),
             What::Folders => self.choose(|c| c.folders = FOLDERS[n].0),
             What::Places => self.choose(|c| c.places = PLACES[n].0),
             What::Hidden => self.switch_hidden(),

@@ -192,7 +192,7 @@ foreach ($i in 1..3) { Send '^{+}' }
 Check (Seen $green 5) 'they are in the list too'
 Shot 'folders-list'
 Stop-App 'after pictures in folders'
-Check (Select-String -Path $settings -Pattern '^rows 60$') 'the list has a size of its own'
+Check (Select-String -Path $settings -Pattern '^sized - 60 .*$') 'this folder has a size of its own in the list'
 Check (Select-String -Path $settings -Pattern '^pictures 128$') 'and that of the grid stays'
 Open-Looks "folders fan`n"
 Check ((Seen $green 5) -and (Seen $blue 5) -and (Seen $red 5)) 'three pictures are fanned out'

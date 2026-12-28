@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use crate::choices::{self, COLUMNS, Choices, Look, Own, Owns};
 use crate::favourites::Favourite;
 use crate::frame::Widths;
-use crate::grid;
 use crate::light::Wallpaper;
 use crate::listing::{Location, Order, os_string, wide};
 use crate::sidebar::{self, Place, Section};
@@ -221,6 +220,8 @@ impl Session {
                 "own" => out.owns.read(rest),
                 "grouped" => out.owns.read_grouped(rest),
                 "below" => out.owns.read_below(rest),
+                "sized" => out.owns.read_sized(rest, false),
+                "below-size" => out.owns.read_sized(rest, true),
                 "wallpaper" => out.wallpaper = Wallpaper::read(rest),
                 "shown" => out.shown = rest.parse().unwrap_or(0),
                 "tab" if out.tabs.len() < MOST_TABS => {
@@ -243,7 +244,7 @@ impl Session {
                         .last()
                         .map_or(0, |t| t.panes.len().saturating_sub(1));
                     if let Some(size) = number(rest, 1.0, 1000.0) {
-                        sizes.push(((tab, pane), grid::nearest_level(size)));
+                        sizes.push(((tab, pane), size.round() as u32));
                     }
                 }
                 _ => {
@@ -280,10 +281,12 @@ impl Session {
 
     /// Before 0.8.1 every pane had an order, a view and a size, and new ones looked like the one used last. So
     /// that nothing looks different, this is what all folders get, and those that are open keep theirs.
-    fn bring_over(&mut self, sizes: &[((usize, usize), usize)]) {
+    fn bring_over(&mut self, sizes: &[((usize, usize), u32)]) {
         let last = self.tabs.get(self.shown).map(|t| (self.shown, t.active));
         let size = sizes.iter().find(|s| Some(s.0) == last);
-        self.choices.level = size.map_or(0, |s| s.1);
+        if let Some((_, size)) = size {
+            self.choices.sizes = self.choices.sizes.with(false, *size);
+        }
         let pane = last.and_then(|(tab, pane)| self.tabs[tab].panes.get(pane));
         let all = pane.map_or(Look::default(), |p| p.look);
         self.choices.look = all;
@@ -475,7 +478,10 @@ mod tests {
                 path: r"C:\Users\a b\Documents".into(),
             }],
             choices: Choices {
-                level: 3,
+                sizes: crate::grid::Sizes {
+                    grid: 113,
+                    list: 17,
+                },
                 recent: true,
                 ..Choices::default()
             },
@@ -485,7 +491,7 @@ mod tests {
                 let place = Location::Folder(r"D:\Foto  è".into());
                 owns.keep(&place, |o| o.list = Some(true));
                 owns.keep(&Location::Drives, |o| o.order = Some((Column::Size, true)));
-                owns.keep_below(&place, false);
+                owns.keep_below(&place, choices::Inside::List(false));
                 owns
             },
             favourites: vec![
@@ -580,7 +586,7 @@ pane list date down - 134 100 76 C:\right
         assert!(right.list && right.order.descending && right.order.by == Column::Date);
         assert_eq!(look(&s, r"C:\never opened"), right);
         assert_eq!(look(&s, r"C:\left"), Look::default());
-        assert_eq!(grid::ICONS[s.choices.level], 128.0);
+        assert_eq!(s.choices.sizes.grid, 128);
         // Only the first time.
         let mut s = Session::read(&s.write());
         assert_eq!((s.owns.len(), look(&s, r"C:\right")), (2, right));

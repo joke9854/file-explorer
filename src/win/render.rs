@@ -122,6 +122,8 @@ pub enum Hit {
     View(bool),
     /// Changes the size of the pictures.
     Slider,
+    /// The size as a number, which opens a menu.
+    Size,
     /// The numbers of folders and files at the bottom.
     Counts,
     /// The message in the corner, and the button in it.
@@ -548,7 +550,11 @@ pub struct Renderer {
     texts: [Texts; 2],
     clusters: Vec<DWRITE_CLUSTER_METRICS>,
     /// `None` for icons that Windows could not give.
+    /// How wide letters are in names: the usual ones, and others.
+    letters: ([Option<f32>; 128], HashMap<char, f32>),
     icons: Cache<Icon, Option<ID2D1Bitmap1>>,
+    /// The size of pictures is changing, so those of another size are scaled and none are asked for.
+    pub resizing: bool,
     thumbs: Cache<Thumb, Ready>,
     /// How many thumbnails were missing on screen in the last frame, and near it as well.
     pub missing: (usize, usize),
@@ -716,7 +722,9 @@ impl Renderer {
                 dpi,
                 texts: Default::default(),
                 clusters: Vec::new(),
+                letters: ([None; 128], HashMap::new()),
                 icons: Cache::new(ICON_LIMIT),
+                resizing: false,
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
                 wants: Vec::new(),
@@ -780,6 +788,7 @@ impl Renderer {
         if let Ok(fonts) = Fonts::new(&self.write) {
             self.fonts = fonts;
         }
+        self.letters = ([None; 128], HashMap::new());
         self.preview.forget_text();
         for p in 0..self.texts.len() {
             self.forget_names(p);
@@ -1075,6 +1084,54 @@ impl Renderer {
             .collect())
     }
 
+    /// How many lines the longest name in a folder needs. The letters are measured one by one and only once each, so that
+    /// this takes no time in a large folder.
+    pub fn lines_needed(&mut self, view: &View, sidebar: &Sidebar) -> usize {
+        let mut needs = names::Needs::new(view.grid.text_width(), grid::max_lines());
+        let mut clusters = Vec::new();
+        for i in 0..view.items.len() {
+            if needs.is_full() {
+                break;
+            }
+            let (name, below) = shown_name(view, sidebar, i);
+            clusters.clear();
+            for unit in char::decode_utf16(name.iter().copied()) {
+                let letter = unit.unwrap_or(char::REPLACEMENT_CHARACTER);
+                clusters.push(Cluster {
+                    units: letter.len_utf16() as u16,
+                    width: self.letter_width(letter),
+                });
+            }
+            needs.add(&name, &clusters, !below.is_empty() as usize);
+        }
+        needs.lines
+    }
+
+    fn letter_width(&mut self, letter: char) -> f32 {
+        /// Of other scripts there are many more than are ever in one folder.
+        const MOST: usize = 5000;
+        let usual = self.letters.0.get(letter as usize).copied();
+        if let Some(width) = usual
+            .flatten()
+            .or_else(|| self.letters.1.get(&letter).copied())
+        {
+            return width;
+        }
+        let mut units = [0; 2];
+        let measured = self.measure(letter.encode_utf16(&mut units));
+        let width = measured.map_or(0.0, |all| all.iter().map(|c| c.width).sum());
+        match self.letters.0.get_mut(letter as usize) {
+            Some(place) => *place = Some(width),
+            None => {
+                if self.letters.1.len() >= MOST {
+                    self.letters.1.clear();
+                }
+                self.letters.1.insert(letter, width);
+            }
+        }
+        width
+    }
+
     /// A name over several lines. `below` gets a line of its own under it.
     fn name_layout(
         &mut self,
@@ -1209,7 +1266,7 @@ impl Renderer {
             self.texts[p].full = Some((i, full));
         }
         let lines = self.texts[p].full.as_ref().map_or(0, |f| f.1.lines);
-        Ok(lines.saturating_sub(grid::max_lines()) as f32 * line_height())
+        Ok(lines.saturating_sub(view.grid.name_lines()) as f32 * line_height())
     }
 
     fn cell(&self, text: &[u16], width: f32) -> Result<IDWriteTextLayout> {
@@ -1285,7 +1342,7 @@ impl Renderer {
         let beside = (at.0 - middle).abs() - AIR;
         let y = at.1 - tile.y;
         if y < grid.text_top() {
-            y >= grid::ICON_TOP - AIR && beside < icon / 2.0
+            y >= grid::icon_top() - AIR && beside < icon / 2.0
         } else {
             beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * line_height() + AIR
         }
@@ -1339,7 +1396,7 @@ impl Renderer {
                     &shown,
                     &below,
                     view.grid.text_width(),
-                    grid::max_lines(),
+                    view.grid.name_lines(),
                 )?
             },
             icon,
@@ -1964,6 +2021,11 @@ impl Renderer {
         match self.icons.get(&icon) {
             Some(ready) => Some(ready.clone()),
             None => {
+                // One of another size is there at once.
+                let other = self.other_icon(&icon);
+                if self.resizing && other.is_some() {
+                    return other;
+                }
                 let path = match (what, folder) {
                     (What::Place(p) | What::Pinned(p), _) => Some(p.clone()),
                     (What::Own(_, name), Some(Location::Folder(p))) => {
@@ -1975,9 +2037,16 @@ impl Renderer {
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
-                None
+                other
             }
         }
+    }
+
+    /// The largest one of the same thing that is there in another size.
+    fn other_icon(&mut self, icon: &Icon) -> Option<Option<ID2D1Bitmap1>> {
+        let same = self.icons.keys().filter(|k| k.what == icon.what);
+        let best = same.max_by_key(|k| k.pixels)?.clone();
+        self.icons.get(&best).cloned()
     }
 
     /// Draws an icon if it is there.
@@ -2059,6 +2128,7 @@ impl Renderer {
             room: self.art_room(&pane.view.grid),
         };
         let ready = self.thumbs.get_mut(&thumb);
+        let ready_has = ready.as_ref().is_some_and(|r| r.picture.is_some());
         let there = ready.is_some_and(|ready| {
             let file = |s: &Stamp| (s.modified, s.size);
             let newer = file(&ready.stamp) > file(&stamp) && ready.stamp.room == stamp.room;
@@ -2073,7 +2143,8 @@ impl Renderer {
             ready.stamp == stamp
         });
         // An older one stays until the new one is there.
-        if !there {
+        let scaled = self.resizing && ready_has;
+        if !there && !scaled {
             self.missing.1 += 1;
             if thumbs::known_type(&ext) == Some(false) {
                 self.covers.push(Cover {
@@ -2151,7 +2222,7 @@ impl Renderer {
             // At the bottom, next to its name.
             Rect {
                 x: tile.x + (tile.w - w) / 2.0,
-                y: tile.y + grid::ICON_TOP + pane.view.grid.icon() - h,
+                y: tile.y + grid::icon_top() + pane.view.grid.icon() - h,
                 w,
                 h,
             }
@@ -2301,7 +2372,7 @@ impl Renderer {
             )
         } else {
             let size = grid.icon();
-            (r.x + (r.w - size) / 2.0, r.y + grid::ICON_TOP, size)
+            (r.x + (r.w - size) / 2.0, r.y + grid::icon_top(), size)
         };
         if let Some(own) = own_icon
             && let Some(Some(_)) = self.find_icon(None, &own, size)
@@ -2687,7 +2758,7 @@ impl Renderer {
             } else {
                 let icon = grid.icon();
                 let w = icon * 0.8;
-                bar(x + (r.w - w) / 2.0, y + grid::ICON_TOP, w, icon, 6.0);
+                bar(x + (r.w - w) / 2.0, y + grid::icon_top(), w, icon, 6.0);
                 let w = r.w * 0.6;
                 bar(x + (r.w - w) / 2.0, y + grid.text_top() + 3.0, w, 10.0, 3.0);
             }
@@ -2918,7 +2989,7 @@ impl Renderer {
         // Last, because it covers the row below.
         let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
         if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
-            let more = lines.saturating_sub(grid::max_lines());
+            let more = lines.saturating_sub(view.grid.name_lines());
             r.h += more as f32 * line_height();
             // Nothing may shine through.
             self.round(r, round, t.solid);

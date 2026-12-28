@@ -32,6 +32,9 @@ function Copied { [Windows.Forms.Clipboard]::Clear(); Send '^c'; ([Windows.Forms
 function Undo($what) { Start-Sleep -Milliseconds 800; Send '^z'; Same $play $all $what; Start-Sleep -Milliseconds 800 }
 
 $settings = "$root\settings\settings.txt"
+# The clicks below are for tiles with much space between them.
+New-Item -ItemType Directory (Split-Path $settings) -Force | Out-Null
+"file-explorer settings 1`nlook grid name up first`nspace wide`n" | Set-Content $settings -NoNewline
 Start-Sized "`"$play`""
 Expect 'play' 'start'
 $all = Look $play

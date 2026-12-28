@@ -171,6 +171,11 @@ pub mod controls {
         CLOSE_TAB = "Close this tab", "Chiudi questa scheda";
         CLOSE_PANE = "Close this pane", "Chiudi questo riquadro";
         PICTURES = "Size of the pictures", "Dimensione delle immagini";
+        SIZE_MENU = "Type a size, or choose where it applies", "Scrivi una dimensione o scegli dove vale";
+        SIZE_RANGE = "Size, {} to {}", "Dimensione, da {} a {}";
+        SIZE_INSIDE = "Use for the folders inside too", "Usa anche per le cartelle all’interno";
+        SIZE_ALL = "Use for all folders", "Usa per tutte le cartelle";
+        SIZE_SETTINGS = "Use the size from settings", "Usa la dimensione delle impostazioni";
         SELECT_ALL = "Select all", "Seleziona tutto";
         PIN = "Add to favourites", "Aggiungi ai preferiti";
         DRAG_SECTION = "Drag to move this section", "Trascina per spostare questa sezione";
@@ -330,6 +335,21 @@ pub mod view {
         DONE_MANY = "{} subfolders now show as {}.", "{} sottocartelle ora sono mostrate come {}.";
         DONE_ALL = "All subfolders now show as {}.", "Tutte le sottocartelle ora sono mostrate come {}.";
         ALL_FOLLOW = "All folders follow the settings again.", "Tutte le cartelle seguono di nuovo le impostazioni.";
+        SIZE_TITLE = "Use the size {} for the subfolders too?", "Usare la dimensione {} anche per le sottocartelle?";
+        /// The number comes before the name in all of these.
+        SIZE_ONE = "This changes {} folder inside “{}”, at every level.", "Cambia {} cartella dentro “{}”, a ogni livello.";
+        SIZE_MANY = "This changes {} folders inside “{}”, at every level.", "Cambia {} cartelle dentro “{}”, a ogni livello.";
+        SIZE_ALL_INSIDE = "This changes all folders inside “{}”, at every level.", "Cambia tutte le cartelle dentro “{}”, a ogni livello.";
+        /// The folder, and the size.
+        SIZE_ALREADY = "The folders inside “{}” already have the size {}.", "Le cartelle dentro “{}” hanno già la dimensione {}.";
+        /// The number, and the size.
+        SIZE_DONE_ONE = "{} subfolder now has the size {}.", "{} sottocartella ora ha la dimensione {}.";
+        SIZE_DONE_MANY = "{} subfolders now have the size {}.", "{} sottocartelle ora hanno la dimensione {}.";
+        SIZE_DONE_ALL = "All subfolders now have the size {}.", "Tutte le sottocartelle ora hanno la dimensione {}.";
+        /// The size, for the grid or for the list.
+        SIZE_GRID_EVERYWHERE = "All folders now have the size {} in the grid.", "Tutte le cartelle ora hanno la dimensione {} nella griglia.";
+        SIZE_LIST_EVERYWHERE = "All folders now have the size {} in the list.", "Tutte le cartelle ora hanno la dimensione {} nell’elenco.";
+        SIZE_FOLLOWS = "The size follows the settings again.", "La dimensione segue di nuovo le impostazioni.";
         FOLLOWS = "Order and view follow the settings again.", "Ordine e vista seguono di nuovo le impostazioni.";
     }
 }
@@ -654,8 +674,8 @@ pub mod settings {
         DIRECTLY = "Programs shown directly", "Programmi mostrati direttamente";
         DIRECTLY_WHY = "A higher number switches on the next ones in the list, a lower one switches off the last.", "Un numero più alto attiva i successivi nell’elenco, uno più basso disattiva gli ultimi.";
         MOUSE = "Mouse and preview", "Mouse e anteprima";
-        ORDER_INTRO = "This applies to every folder. A folder where you change the order, the groups or the view keeps its own.",
-            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine, i gruppi o la vista mantiene i propri.";
+        ORDER_INTRO = "This applies to every folder. A folder where you change the order, the groups, the view or the size keeps its own.",
+            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine, i gruppi, la vista o la dimensione mantiene i propri.";
         THEME = "Theme", "Tema";
         THEME_WHY = "“Same as Windows” changes between dark and light together with Windows.",
             "“Come Windows” passa da scuro a chiaro insieme a Windows.";
@@ -682,7 +702,13 @@ pub mod settings {
         LINES_OF_NAMES = "Lines for a file name in the grid", "Righe per il nome di un file nella griglia";
         LINES_WHY = "A selected file always shows its whole name.", "Un file selezionato mostra sempre il nome intero.";
         PICTURES = "Picture size in the grid", "Dimensione delle immagini nella griglia";
-        PICTURES_WHY = "Also with Ctrl and the wheel, and at the bottom right of the window.", "Anche con Ctrl e la rotellina, e in basso a destra nella finestra.";
+        PICTURES_LIST = "Picture size in the list", "Dimensione delle immagini nell’elenco";
+        PICTURES_WHY = "For folders without a size of their own. You change a single folder at the bottom right of the window, or with Ctrl and the wheel.",
+            "Per le cartelle senza una dimensione propria. Una singola cartella si cambia in basso a destra nella finestra, o con Ctrl e la rotellina.";
+        SPACE = "Space between items", "Spazio tra gli elementi";
+        SPACE_WIDE = "Wide", "Ampio";
+        SPACE_NORMAL = "Normal", "Normale";
+        SPACE_COMPACT = "Compact", "Compatto";
         FOLDER_LOOKS = "Folders", "Cartelle";
         FOLDER_LOOKS_WHY = "The newest pictures directly in a folder. Without pictures, folders are not looked into.", "Le immagini più recenti direttamente in una cartella. Senza immagini, le cartelle non vengono esaminate.";
         LOOK_TOP = "Pictures on top", "Immagini in alto";
@@ -704,7 +730,7 @@ pub mod settings {
         UPWARDS = "A to Z", "A – Z";
         DOWNWARDS = "Z to A", "Z – A";
         FOLDERS_AND_FILES = "Folders and files", "Cartelle e file";
-        RESET_WHAT = "Folders with their own order or view", "Cartelle con ordine o vista propri";
+        RESET_WHAT = "Folders with their own order, view or size", "Cartelle con ordine, vista o dimensione propri";
         RESET = "Reset all", "Reimposta tutte";
         AT_START = "When the program starts", "All’avvio del programma";
         OPEN_HOME = "Open Home", "Apri Home";

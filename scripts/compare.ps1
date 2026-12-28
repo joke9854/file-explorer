@@ -83,7 +83,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Since 0.8.5 a folder shows its newest photos before it is opened, which would make some of them early. Here only opening counts.
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
@@ -229,9 +229,9 @@ $names = @('before', 'now', $(if ($older) { 'before that' } else { 'before again
 1..50000 | ForEach-Object { [IO.File]::Create("$folder/file number $_ with a fairly long name.txt").Dispose() }
 # As it is after the first time: the usual folders are known. Older versions skip those lines.
 $known = foreach ($name in 'Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Videos') { "place $name`t$env:USERPROFILE\$name`n" }
-"file-explorer settings 1`n$(-join $known)" | Set-Content out/known.txt -NoNewline
+"file-explorer settings 1`nspace wide`n$(-join $known)" | Set-Content out/known.txt -NoNewline
 $tab = "tab 0.5 0`npane grid name up - - - - $env:SystemRoot`n"
-"file-explorer settings 1`n$(-join $known)start tabs`nshown 0`n$($tab * 4)" | Set-Content out/tabs.txt -NoNewline
+"file-explorer settings 1`nspace wide`n$(-join $known)start tabs`nshown 0`n$($tab * 4)" | Set-Content out/tabs.txt -NoNewline
 # A frosted theme against the plain one of the version before, which does not know the choice.
 Add-Type -AssemblyName System.Drawing
 $wall = [Drawing.Bitmap]::new(1920, 1080)
@@ -239,9 +239,9 @@ $wall = [Drawing.Bitmap]::new(1920, 1080)
 $wall.Save("$PWD/out/wall.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
 $wall.Dispose()
 $env:FILE_EXPLORER_TEST_WALLPAPER = "$PWD/out/wall.jpg"
-"file-explorer settings 1`n$(-join $known)theme frosted-dark`n" | Set-Content out/frosted.txt -NoNewline
+"file-explorer settings 1`nspace wide`n$(-join $known)theme frosted-dark`n" | Set-Content out/frosted.txt -NoNewline
 # What the coloured icons of places cost. Versions before 0.8.5 have only those in one colour and skip the line.
-"file-explorer settings 1`n$(-join $known)places one`n" | Set-Content out/one.txt -NoNewline
+"file-explorer settings 1`nspace wide`n$(-join $known)places one`n" | Set-Content out/one.txt -NoNewline
 $scenes = [ordered]@{
     '50000 files' = "`"$folder`""; 'a normal start' = "--settings `"$PWD/out/known.txt`""; 'a normal start, icons in one colour' = "--settings `"$PWD/out/one.txt`""; 'a start with four tabs' = "--settings `"$PWD/out/tabs.txt`""
     '50000 files, now frosted' = "--settings `"$PWD/out/frosted.txt`" `"$folder`""

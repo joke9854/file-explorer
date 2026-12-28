@@ -10,7 +10,7 @@ $exe = (Resolve-Path target/release/comet.exe).Path
 $root = Join-Path ([IO.Path]::GetTempPath()) "closing-$([Guid]::NewGuid().ToString('N').Substring(0, 6))"
 New-Item -ItemType Directory "$root/views/one/deep", "$root/settings", out -Force | Out-Null
 . "$PSScriptRoot/window.ps1"
-function List { Click ((Width) - 138) ((Height) - 16) }
+function List { Click ((Width) - 172) ((Height) - 16) }
 # Exactly what was done then. Without the first half, and without counting, 40 of 40 ended within 80 ms.
 foreach ($i in 1..25) {
     Remove-Item $settings -ErrorAction Ignore

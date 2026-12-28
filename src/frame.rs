@@ -64,6 +64,8 @@ const SEARCH: f32 = 250.0;
 const SEARCH_LESS: f32 = 220.0;
 const SEARCH_BUTTON: f32 = 36.0;
 const SLIDER: f32 = 96.0;
+/// Room for three digits beside it, also with larger text.
+const SIZE_BOX: f32 = 36.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Frame {
@@ -358,22 +360,26 @@ impl Frame {
     /// Changes the size of the pictures. Its ends are where the middle of the knob can go.
     pub fn slider(&self) -> Option<Rect> {
         let s = self.status();
-        let x = s.x + s.w - BAR_PAD - 6.0 - SLIDER;
+        let x = s.x + s.w - BAR_PAD - SIZE_BOX - 4.0 - SLIDER;
         (self.width > NARROWEST).then(|| rect(x, s.y + 1.0, SLIDER, s.h - 1.0))
     }
 
-    /// Where the knob is for one of so many sizes.
-    pub fn knob(&self, level: usize, sizes: usize) -> Option<f32> {
+    /// The size as a number, beside the slider. A click on it opens a menu.
+    pub fn size_box(&self) -> Option<Rect> {
         let s = self.slider()?;
-        let part = level as f32 / (sizes - 1).max(1) as f32;
+        Some(rect(s.x + s.w + 4.0, s.y + 2.0, SIZE_BOX, s.h - 5.0))
+    }
+
+    /// Where the knob is, for a part of the slider from 0 to 1.
+    pub fn knob(&self, part: f32) -> Option<f32> {
+        let s = self.slider()?;
         Some(s.x + 6.0 + part * (s.w - 12.0))
     }
 
-    /// The size nearest to a place on the slider.
-    pub fn level_at(&self, x: f32, sizes: usize) -> Option<usize> {
+    /// The part of the slider at a place.
+    pub fn part_at(&self, x: f32) -> Option<f32> {
         let s = self.slider()?;
-        let part = ((x - s.x - 6.0) / (s.w - 12.0)).clamp(0.0, 1.0);
-        Some((part * (sizes - 1) as f32).round() as usize)
+        Some(((x - s.x - 6.0) / (s.w - 12.0)).clamp(0.0, 1.0))
     }
 
     /// Shows the files as a grid or as a list.
@@ -694,14 +700,13 @@ mod tests {
             height: 700.0,
             ..Frame::default()
         };
-        for sizes in [grid::sizes(false), grid::sizes(true)] {
-            for level in 0..sizes {
-                let knob = f.knob(level, sizes).unwrap();
-                assert_eq!(f.level_at(knob, sizes), Some(level));
-            }
-            assert_eq!(f.level_at(0.0, sizes), Some(0));
-            assert_eq!(f.level_at(5000.0, sizes), Some(sizes - 1));
+        for part in [0.0, 0.3, 1.0] {
+            let back = f.part_at(f.knob(part).unwrap()).unwrap();
+            assert!((back - part).abs() < 1e-3);
         }
+        assert_eq!((f.part_at(0.0), f.part_at(5000.0)), (Some(0.0), Some(1.0)));
+        let number = f.size_box().unwrap();
+        assert!(number.x + number.w <= f.width && number.y + number.h <= f.height);
         assert!(f.views()[1].x + f.views()[1].w <= f.slider().unwrap().x);
         assert_eq!(Frame { width: 400.0, ..f }.slider(), None);
     }

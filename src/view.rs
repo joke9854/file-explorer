@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use crate::grid::{Grid, ICONS, LIST_SIZES, sizes};
+use crate::grid::{self, Grid, Sizes, stop_after};
 use crate::groups::{Label, Parts};
 use crate::listing::{Kind, Listing};
 use crate::marks::Marks;
@@ -52,6 +52,18 @@ pub struct View {
     pub shut: Vec<Label>,
     /// Several items that were selected before a click, an arrow key or Esc let go of them.
     lost: Marks,
+    /// Changes with the items.
+    version: u64,
+    /// What the number of lines that are kept free was found out for.
+    fitted: Option<Fitted>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Fitted {
+    version: u64,
+    width: f32,
+    text: f32,
+    most: usize,
 }
 
 /// What is selected, for people to read.
@@ -82,6 +94,8 @@ impl View {
         self.open_for(&items, selected.and_then(|n| items.find(n)));
         self.lost.clear();
         self.grid.extra = 0.0;
+        // Until the names are looked at.
+        self.grid.lines = 0;
         self.take(items);
         self.select(selected.and_then(|n| self.items.find(n)));
         self.lost.clear();
@@ -104,6 +118,7 @@ impl View {
     }
 
     fn take(&mut self, full: Listing) {
+        self.version += 1;
         let any = full.parts().iter().any(|p| self.shut.contains(&p.label));
         let items = match any {
             true => full.folded(&self.shut),
@@ -202,6 +217,41 @@ impl View {
     }
 
     /// The first item on screen, and how much of its row is above the edge.
+    /// Finds out how many lines are kept free for names, if that may be different now. While the files are being moved
+    /// about (`busy`), rows must keep their height. `count` looks at the names.
+    pub fn fit_lines(&mut self, busy: bool, count: impl FnOnce(&View) -> usize) {
+        if !self.grid.asks_lines() {
+            return;
+        }
+        let now = Fitted {
+            version: self.version,
+            width: self.grid.text_width(),
+            text: grid::text_size(),
+            most: grid::max_lines(),
+        };
+        let known = self.grid.lines > 0;
+        if known && (busy || self.fitted == Some(now)) {
+            return;
+        }
+        let mut lines = count(self);
+        // Rows do not get lower only because a file has gone.
+        let same = |f: &Fitted| {
+            Fitted {
+                version: self.version,
+                ..*f
+            } == now
+        };
+        if known && self.fitted.as_ref().is_some_and(same) {
+            lines = lines.max(self.grid.lines);
+        }
+        self.fitted = Some(now);
+        if lines != self.grid.lines {
+            let top = self.top_item();
+            self.grid.lines = lines;
+            self.keep_top(top);
+        }
+    }
+
     pub fn top_item(&self) -> (usize, f64) {
         let first = self.grid.visible(self.scroll).start;
         (first, self.scroll - self.grid.row_top(first))
@@ -282,32 +332,28 @@ impl View {
             return false;
         }
         let list = self.grid.list;
-        let now = self.grid.size() as i32;
-        let new = (now + by).clamp(0, sizes(list) as i32 - 1);
-        if new != now {
-            let new = new as usize;
-            self.reshape(at, |grid| match list {
-                true => grid.list_level = new,
-                false => grid.level = new,
-            });
+        let new = stop_after(list, self.grid.size(), by);
+        self.set_size(new, at)
+    }
+
+    /// The same for any size.
+    pub fn set_size(&mut self, size: u32, at: Option<usize>) -> bool {
+        let sizes = self.grid.sizes.with(self.grid.list, size);
+        let new = sizes != self.grid.sizes;
+        if new {
+            self.reshape(at, |grid| grid.sizes = sizes);
         }
-        new != now
+        new
     }
 
     /// Takes the sizes for the grid and for the list. Returns whether anything on screen changed.
-    pub fn set_levels(&mut self, level: usize, list_level: usize) -> bool {
-        let level = level.min(ICONS.len() - 1);
-        let list_level = list_level.min(LIST_SIZES.len() - 1);
-        let new = match self.grid.list {
-            true => self.grid.list_level != list_level,
-            false => self.grid.level != level,
-        };
-        let change = |grid: &mut Grid| (grid.level, grid.list_level) = (level, list_level);
+    pub fn set_sizes(&mut self, sizes: Sizes) -> bool {
+        let new = self.grid.size() != sizes.of(self.grid.list);
         if new {
-            self.reshape(None, change);
+            self.reshape(None, |grid| grid.sizes = sizes);
         }
         // The other one is for when the view is changed.
-        change(&mut self.grid);
+        self.grid.sizes = sizes;
         new
     }
 
@@ -981,7 +1027,7 @@ mod tests {
         v.jump(v.grid.row_top(500) - 30.0);
         let y = |v: &View| v.grid.tile(502, v.scroll).y;
         let before = y(&v);
-        for _ in 1..ICONS.len() {
+        for _ in 1..15 {
             assert!(v.zoom(1, Some(502)));
             assert!((y(&v) - before).abs() < 0.01);
         }
@@ -989,16 +1035,21 @@ mod tests {
         // The list has sizes of its own, and the other ones stay as they are.
         v.zoom(3, None);
         v.set_list(true);
-        for _ in 1..LIST_SIZES.len() {
+        for _ in 1..6 {
             assert!(v.zoom(1, None));
         }
         assert!(!v.zoom(1, None));
-        assert_eq!((v.grid.level, v.grid.list_level), (3, 4));
-        assert_eq!(v.grid.row_height(), 70.0);
-        assert!(!v.set_levels(5, 4) && v.set_levels(5, 0));
+        let sizes = |grid, list| Sizes { grid, list };
+        assert_eq!(v.grid.sizes, sizes(84, 96));
+        assert_eq!(v.grid.row_height(), 106.0);
+        assert!(!v.set_sizes(sizes(113, 96)) && v.set_sizes(sizes(113, 16)));
         assert_eq!((v.grid.row_height(), v.grid.list_box()), (28.0, 22.0));
         v.set_list(false);
-        assert_eq!(v.grid.size(), 5);
+        assert_eq!(v.grid.size(), 113);
+        // From a number in between to the next stop, and never too far.
+        assert!(v.zoom(1, None) && v.grid.size() == 128);
+        assert!(v.set_size(129, None) && v.zoom(-1, None) && v.grid.size() == 128);
+        assert!(v.set_size(9999, None) && v.grid.size() == 512 && !v.set_size(600, None));
     }
 
     #[test]
@@ -1013,5 +1064,50 @@ mod tests {
         assert!(v.type_ahead(&w("ee"), &[]) && v.selected == Some(3));
         assert!(v.type_ahead(&w("ev"), &[]) && v.selected == Some(4));
         assert!(!v.type_ahead(&w("zz"), &[]) && v.selected == Some(4));
+    }
+
+    #[test]
+    fn pulling_the_slider_keeps_the_file_at_the_top() {
+        let mut v = view(5000);
+        v.resize(960.0, 600.0);
+        v.select(None);
+        v.jump(v.grid.row_top(2400));
+        let top = v.grid.visible(v.scroll).start;
+        for size in (48..=512).chain((48..512).rev()) {
+            v.set_size(size, Some(top));
+            assert!(v.grid.visible(v.scroll).contains(&top), "{size}");
+        }
+        let now = v.grid.visible(v.scroll).start;
+        assert!(now.abs_diff(top) < v.grid.columns(), "{now} {top}");
+    }
+
+    #[test]
+    fn rows_keep_their_height_while_something_is_held() {
+        let mut v = view(5000);
+        grid::choose_text(grid::USUAL_TEXT, grid::USUAL_LINES, grid::Space::Compact);
+        v.resize(960.0, 600.0);
+        v.fit_lines(true, |_| 1);
+        // At first there is no height to be kept.
+        assert_eq!(v.grid.lines, 1);
+        v.jump(v.grid.row_top(1200) + 10.0);
+        let top = v.top_item();
+        v.version += 1;
+        v.fit_lines(true, |_| 2);
+        assert_eq!(v.grid.lines, 1);
+        v.fit_lines(false, |_| 2);
+        assert_eq!((v.grid.lines, v.top_item()), (2, top));
+        // It is known now, and does not get less because a file has gone.
+        v.fit_lines(false, |_| panic!("the names were looked at again"));
+        v.version += 1;
+        v.fit_lines(false, |_| 1);
+        assert_eq!(v.grid.lines, 2);
+        // With another width it does.
+        v.resize(760.0, 600.0);
+        v.fit_lines(false, |_| 1);
+        assert_eq!(v.grid.lines, 1);
+        grid::choose_text(grid::USUAL_TEXT, grid::USUAL_LINES, grid::Space::Wide);
+        v.version += 1;
+        v.fit_lines(false, |_| panic!("they do not matter"));
+        assert_eq!(v.grid.name_lines(), 3);
     }
 }

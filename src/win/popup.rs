@@ -95,6 +95,10 @@ impl App {
             let shown = menu.shown();
             for (row, r) in menu.rows.iter().zip(menu.rows_at()) {
                 let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+                if let (Row::Number(_), Some(n)) = (row, &menu.number) {
+                    let (x, y) = (at(x, corner.x), at(y, corner.y));
+                    text += &format!("number\t{x}\t{y}\t{}\n", n.text());
+                }
                 if let Row::Entry { text: name, .. } = row
                     && shown.contains(x, y)
                 {
@@ -269,6 +273,9 @@ impl App {
     // Keys ------------------------------------------------------------------
 
     pub fn menu_keys(&mut self, key: VIRTUAL_KEY) {
+        if self.number_key(key) {
+            return;
+        }
         let Some(top) = &mut self.controls.menu else {
             return;
         };

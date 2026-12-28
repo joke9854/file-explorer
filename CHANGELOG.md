@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.6: a right-click menu of our own, and in place of Windows Explorer (fa17f2e)
+## 0.8.6 (fa17f2e): a right-click menu of our own, and in place of Windows Explorer
 
 - **The right mouse button opens a menu of our own** that is there at once, in the look of the rest: cut, copy, rename, share and delete as pictures at the top, then open, open in a new tab or in the other pane,
   open with, copy as path, favourites and properties. On an empty place it has new, paste, undo, order, groups, the view and refresh.
