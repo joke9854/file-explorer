@@ -16,7 +16,7 @@ use super::super::insides::{Contents, Inside, Key, Piece, Shown, fill};
 use super::super::measures::Cover;
 use super::super::thumbs::{Stamp, Thumb, Use};
 use super::{FADE, KEPT_FOR, LEAST_THUMB, On, PaneScene, Renderer, chrome, color, d2d};
-use file_explorer::art::{Fill, Place, Shape, Step, Stop, steps};
+use file_explorer::art::{Fill, PLACES, Place, Shape, Step, Stop, steps};
 use file_explorer::cache::Cache;
 use file_explorer::choices::Icons;
 use file_explorer::folders::{BACK, HIGH, Looks, Print, WIDE};
@@ -39,11 +39,22 @@ enum Drawn {
     Back,
     Front(Looks),
     Shut,
-    /// One of the places, in colours for light or dark ground.
-    Full(Place),
-    Lines(Place, bool),
+    /// All places beside each other, in one picture: many small ones of their own made the start slower.
+    Full,
+    /// The same as lines, in colours for light or dark ground.
+    Lines(bool),
     /// What is in the folders of the settings.
     Sample(usize),
+}
+
+impl Drawn {
+    /// So many are in one picture.
+    fn count(self) -> u32 {
+        match self {
+            Drawn::Full | Drawn::Lines(_) => PLACES.len() as u32,
+            _ => 1,
+        }
+    }
 }
 
 /// Three little pictures, 30 by 22.
@@ -293,14 +304,14 @@ impl Renderer {
     fn make(&self, on: &ID2D1DeviceContext, what: Drawn, w: u32, h: u32) -> Result<ID2D1Bitmap1> {
         let (wide, high) = match what {
             Drawn::Back | Drawn::Front(_) | Drawn::Shut => (WIDE, HIGH),
-            Drawn::Full(_) => (20.0, 20.0),
-            Drawn::Lines(..) => (24.0, 24.0),
+            Drawn::Full => (20.0, 20.0),
+            Drawn::Lines(_) => (24.0, 24.0),
             Drawn::Sample(_) => (30.0, 22.0),
         };
         unsafe {
             let bitmap = on.CreateBitmap(
                 D2D_SIZE_U {
-                    width: w,
+                    width: what.count() * w,
                     height: h,
                 },
                 None,
@@ -319,11 +330,29 @@ impl Renderer {
             on.SetTarget(&bitmap);
             on.BeginDraw();
             on.Clear(None);
-            on.SetTransform(&Matrix3x2 {
+            let to = |n: usize| Matrix3x2 {
                 m11: w as f32 / wide,
                 m22: h as f32 / high,
+                m31: n as f32 * w as f32,
                 ..Matrix3x2::identity()
-            });
+            };
+            on.SetTransform(&to(0));
+            // Nothing may reach into the one beside it.
+            let each = |one: &dyn Fn(Place) -> Result<()>| {
+                PLACES.iter().enumerate().try_for_each(|(n, &place)| {
+                    on.SetTransform(&to(n));
+                    let r = D2D_RECT_F {
+                        left: 0.0,
+                        top: 0.0,
+                        right: wide,
+                        bottom: high,
+                    };
+                    on.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
+                    let drawn = one(place);
+                    on.PopAxisAlignedClip();
+                    drawn
+                })
+            };
             let drawn = match what {
                 Drawn::Back => self.shapes(on, BACK),
                 Drawn::Front(look) => self.shapes(on, look.front()),
@@ -331,8 +360,8 @@ impl Renderer {
                     .shapes(on, BACK)
                     .and_then(|_| self.shapes(on, Looks::Shut.front())),
                 Drawn::Sample(n) => self.shapes(on, SAMPLES[n]),
-                Drawn::Full(place) => self.shapes(on, place.full()),
-                Drawn::Lines(place, light) => self.colour_lines(on, place, light),
+                Drawn::Full => each(&|place| self.shapes(on, place.full())),
+                Drawn::Lines(light) => each(&|place| self.colour_lines(on, place, light)),
             };
             let ended = on.EndDraw(None, None);
             on.SetTarget(None);
@@ -371,6 +400,10 @@ impl Renderer {
 
     /// Draws one of them, with whole pixels.
     fn drawing(&mut self, what: Drawn, r: Rect, seen: f32) {
+        self.nth_drawing(what, 0, r, seen);
+    }
+
+    fn nth_drawing(&mut self, what: Drawn, n: usize, r: Rect, seen: f32) {
         let scale = self.dpi / 96.0;
         let px = |v: f32| (v * scale).round().max(1.0) as u32;
         let (w, h) = (px(r.w), px(r.h));
@@ -383,13 +416,19 @@ impl Renderer {
             w: w as f32 / scale,
             h: h as f32 / scale,
         };
+        let from = D2D_RECT_F {
+            left: (n as u32 * w) as f32,
+            top: 0.0,
+            right: ((n as u32 + 1) * w) as f32,
+            bottom: h as f32,
+        };
         unsafe {
             self.context.DrawBitmap(
                 &bitmap,
                 Some(&d2d(to)),
                 seen,
                 D2D1_INTERPOLATION_MODE_LINEAR,
-                None,
+                Some(&from),
                 None,
             );
         }
@@ -421,8 +460,8 @@ impl Renderer {
     ) {
         let what = match style {
             Icons::One => return self.glyph(chrome::glyph_of(place), size, middle, rgb),
-            Icons::Lines => Drawn::Lines(place, self.theme.light),
-            Icons::Full => Drawn::Full(place),
+            Icons::Lines => Drawn::Lines(self.theme.light),
+            Icons::Full => Drawn::Full,
         };
         let side = chrome::GLYPH_SIZES[size as usize];
         let r = Rect {
@@ -431,7 +470,8 @@ impl Renderer {
             w: side,
             h: side,
         };
-        self.drawing(what, r, 1.0);
+        let n = PLACES.iter().position(|&p| p == place).unwrap_or(0);
+        self.nth_drawing(what, n, r, 1.0);
     }
 
     // Folders ---------------------------------------------------------------
