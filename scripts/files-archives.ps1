@@ -176,12 +176,13 @@ Check (-not $app.HasExited) 'the window waits for it'
 Shot 'archives-closing'
 Send '{ESC}'
 Until { $app.HasExited } 'and closes when it is cancelled'
-Clean 'closing'
+# The note about it stays until the next start, since the window was gone before the folder was.
+Until { @([IO.Directory]::GetFileSystemEntries($play, '.comet-*')).Count -eq 0 } 'closing: nothing is left in the folder' 15
 
 # As after a power cut: nobody is left to tidy up, until the next start.
 Start-Sized "`"$play`""
 Expect 'play' 'start for a power cut'
-Start-Sleep 3
+Clean 'the next start'
 Begin 'the fourth one'
 $other = "$play\.comet-0123456789abcdef0123456789abcdef"
 New-Item -ItemType Directory $other | Out-Null
@@ -204,7 +205,8 @@ Check ((Get-Content "$other\precious.txt") -eq 'mine') 'and not one that only ha
 Remove-Item -Recurse -LiteralPath $other
 Check ((Look $play) -eq $all) 'all else is as it was'
 
-# At 125%.
+# At 125%. From here on places are counted in real dots of the screen.
+[Native.Screen]::SetThreadDpiAwarenessContext(-4) | Out-Null
 [Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null
 try {
     Start-Sleep 3

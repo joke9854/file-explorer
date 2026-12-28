@@ -112,10 +112,18 @@ function Start-App($more) {
     $windows[$app.Id] = $app.MainWindowHandle
     Start-Sleep 1
 }
+# What a program that does not end is waiting for.
+function Stuck {
+    $app.Refresh()
+    "Its window is $(if ([Native.Mouse]::IsWindowVisible((Window))) { 'still there' } else { 'gone' }), and it has $($app.Threads.Count) threads:"
+    $app.Threads | ForEach-Object { "  $($_.Id) $($_.ThreadState) $(try { $_.WaitReason } catch { }), $([int]$_.TotalProcessorTime.TotalMilliseconds) ms of work" }
+    $look = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+    if (Test-Path $look) { & $look -pv -p $app.Id -c '~*k 30; q' | Select-Object -Last 400 }
+}
 function Close { [Native.Mouse]::PostMessageW((Window), 0x10, 0, 0) | Out-Null }
 function Stop-App($what) {
     Close
-    if (-not $app.WaitForExit(5000)) { $app.Kill(); throw "It did not close: $what" }
+    if (-not $app.WaitForExit(5000)) { Shot 'stuck'; Stuck | Out-Host; $app.Kill(); throw "It did not close: $what" }
     if ($app.ExitCode -ne 0) {
         # Windows writes down where it crashed.
         Start-Sleep 3

@@ -33,12 +33,12 @@ try {
         cargo test --locked --bin comet -- --nocapture --test-threads=1 win::files 2>&1 | Tee-Object out/files-tests.txt
         if ($LASTEXITCODE) { $wrong.Add('the tests of the module that changes files') }
         # Archives have times without saying where, and this machine is in the one place where that never shows.
-        $zone = (Get-TimeZone).Id
+        $zone = tzutil /g
         try {
             Set-TimeZone 'W. Europe Standard Time'
             cargo test --locked --bin comet -- --nocapture --test-threads=1 win::archiver 2>&1 | Tee-Object out/archives-tests.txt
             if ($LASTEXITCODE) { $wrong.Add('the tests of the process for archives') }
-        } finally { Set-TimeZone $zone }
+        } finally { tzutil /s $zone }
     } else {
         . "$PSScriptRoot/files-$part.ps1"
     }
