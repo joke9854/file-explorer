@@ -577,7 +577,8 @@ fn a_full_drive_is_said_and_left_clean() {
             let other = small.work();
             let said = unpacked(&other, &archive, by_seven).map(|_| ());
             assert_eq!(said, Err(Fault::NoRoom), "{} {by_seven}", archive.display());
-            assert!(free(&small.0).unwrap().0 > 2 << 20, "some is always left");
+            let (left, all) = free(&small.0).unwrap();
+            assert!(left >= kept_free(all), "only {left} is left");
             other.remove();
         }
         work.remove();

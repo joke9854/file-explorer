@@ -109,7 +109,7 @@ pub struct Works {
     redo: Steps<Back>,
     expected: Option<Expected>,
     /// The window closes as soon as nothing is running any more.
-    closing: bool,
+    pub closing: bool,
     notice: Option<String>,
     /// The number of the operation that the message is about, if it can be undone.
     about: Option<u64>,

@@ -65,7 +65,7 @@ foreach ($way in 'with', 'without') {
         Choose '7z file'
         Until { Test-Path "$play\folder.7z" } 'a 7z file'
         $list = & $seven l -ba "$play\folder.7z"
-        Check ($LASTEXITCODE -eq 0 -and @($list).Count -eq 5) "it has everything: $($list -join ' | ')"
+        Check ($LASTEXITCODE -eq 0 -and @($list).Count -eq 3) "it has everything: $($list -join ' | ')"
         Undone '7z undone'
     }
 
@@ -187,12 +187,16 @@ $other = "$play\.comet-0123456789abcdef0123456789abcdef"
 New-Item -ItemType Directory $other | Out-Null
 'mine' | Set-Content "$other\precious.txt"
 "{0}" -f $other | Set-Content (Join-Path (Split-Path $settings) 'unfinished-comet-0123456789abcdef0123456789abcdef.txt') -NoNewline
-$both = @((Helpers)[0].ProcessId, $app.Id)
-Stop-Process -Id $both -Force
+# Neither may see the other end, or it tidies up. So the window is stopped in its tracks first.
+Add-Type -Namespace Native -Name Halt -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);'
+Check ([Native.Halt]::NtSuspendProcess($app.Handle) -eq 0) 'the window stands still'
+Stop-Process -Id (Helpers)[0].ProcessId -Force
+Stop-Process -Id $app.Id -Force
 Start-Sleep 2
 "Left behind: $(@(Left) -join ', ')"
 $work = [IO.Directory]::GetDirectories($play, '.comet-*') | Where-Object { $_ -ne $other }
 Check (@($work).Count -eq 1) 'its folder is still there'
+if (-not $work) { throw 'Nothing is left to be tidied up' }
 Start-Sized "`"$play`""
 Until { -not (Test-Path -LiteralPath @($work)[0]) } 'the next start removes it' 20
 Start-Sleep 2

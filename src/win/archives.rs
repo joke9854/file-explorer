@@ -568,9 +568,11 @@ impl App {
         self.archives_idle();
     }
 
-    /// Esc, while the message says how far it is. Returns whether that was so.
+    /// Esc, while the message says how far it is, or that the window waits for it. Returns whether that was so.
     pub fn archive_cancelled(&mut self) -> bool {
-        let said = self.archives.text.is_some() && self.works.notice().is_none();
+        let said = !self.archives.jobs.is_empty()
+            && (self.works.closing
+                || self.archives.text.is_some() && self.works.notice().is_none());
         if said {
             self.cancel_archive(false);
         }

@@ -182,10 +182,10 @@ impl<'a> Take<'a> {
             (self.told)(self.done)?;
             unasked += n as u64;
             // Others write to the drive too, and nobody knows the size of everything before.
-            if unasked >= 64 << 20 {
+            if unasked >= STEP {
                 unasked = 0;
                 self.sink
-                    .room(if entry.size.is_some() { left } else { 0 }, 1)?;
+                    .room(if entry.size.is_some() { left } else { STEP }, 1)?;
             }
         }
         match entry.crc {
@@ -211,6 +211,9 @@ pub fn damaged(e: std::io::Error) -> Fault {
         None => Fault::Damaged,
     }
 }
+
+/// After so many bytes the room is looked at again. Few enough that a small drive does not get full in between.
+const STEP: u64 = 8 << 20;
 
 #[cfg(test)]
 pub mod tests {
