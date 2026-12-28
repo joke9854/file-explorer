@@ -494,6 +494,8 @@ How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For
 - What a folder has of its own (order, view) gets the size as well, one for the grid and one for the list, in the same place with the same limit. Settings files of 0.8.6 are read: the sizes in them become those for all folders.
 - **While the slider is pulled** the pictures there are get scaled, and new ones are asked for only when it rests. The item that was at the top, or under the mouse, stays where it is. This must stay within a frame in a folder of 50,000 files.
 - **Above 256** Windows has to give its next larger thumbnail (768), which costs memory. The fixed limit for thumbnails stays; measure memory and time at the largest size, on a screen at 125 %, and say so if the upper end has to be lower.
+  Read in the code of 0.8.6, not measured: thumbnails are made as small as their room before they are kept, so memory follows the area of the window, not the size chosen. Icons of files and programs
+  are asked for with at most 256 pixels (`find_icon`), so at 512 and 125 % they are enlarged 2.5 times and look soft. The first look at a folder above 256 can be slow, because Windows has to make the larger thumbnails.
 
 **Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:
 
@@ -639,11 +641,13 @@ How our own menu is built (0.8.6, first of three parts):
   replaced before they are written down.
 - **The menu of Windows** is the last row, and what comes there when the helper fails twice is the simple menu as before. In that one, "Open" on a file only moved the keys and did not open it, since 0.7.3; it does now.
 - **Not as in the design:** "Share with" is left out, because its list cannot be had without waiting; the button for sharing opens the window of Windows. The page in the settings shows programs without their icons.
-  Tags, compressing and extracting are not in the menu yet.
+  Tags are not in the menu yet.
 - **Ctrl+Shift+C** copies the path, as in File Explorer. Before, it did the same as Ctrl+C.
 - **Seen on Windows** (28 December 2026): our menu could be used 22 to 48 ms after the click, where the menu of Windows alone took 260 to 500 the first time.
   bfb0c88 against 0.8.5, taking turns: start, reading, frames, missed refreshes and memory are the same within chance. All file tests passed.
-  **To be looked at again** when the finished 0.8.6 is compared: the slowest single frame of the list with 50,000 files. In two of five comparisons one of the two turns of 0.8.6 had 24.9 and 27.3 ms, against 15.8 to 17.5 before.
+  The slowest single frame of the list looked worse in two of five comparisons then. **It was chance:** in the comparison of the finished 0.8.6 (fa17f2e), 25 of 80 measurements were above 22 ms in 0.8.5 and
+  25 of 80 in 0.8.6, typical 17.0 ms in both. The middle values that the comparison prints jump by a whole refresh there, so look at all values ("all of ...") in the log.
+  The other figures are the same as in 0.8.5 as well: start, reading, frames and memory.
 - **Not tested:** whether the window for sharing appears (it did not within 3 seconds on GitHub, where it may not exist), and entries of programs that GitHub's machines do not have.
 - **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
