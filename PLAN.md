@@ -574,6 +574,19 @@ How 0.8.5 is built:
 - **Icons of places:** `src/art/` holds the paths of `design/prototype/icons.js`, made by a script from it. Arcs become Bezier curves there, because Wine draws them as straight lines.
 - **Sizes in the list** are in `grid.rs` (`LIST_SIZES`) and are kept apart from those of the grid (`rows` in the settings file).
 - **Sidebar:** what can go where is in `src/sidebar.rs` with tests, the mouse, menu and keys in `win/side.rs`. Only what differs from the usual order is kept; a drive that is away keeps its place. Sections for tags come with the tags.
+- **Measured on GitHub** (ced7742 against 5a58b0d, no graphics card, both taking turns, middle of eight):
+
+  | | 0.8.4 | 0.8.5 |
+  |---|---|---|
+  | a normal start: first picture | 37 to 38 ms | 47 to 48 ms |
+  | a start with four tabs | 38 to 39 ms | 46 to 47 ms |
+  | a normal start: memory, grid | 6.4 to 6.5 MB | 8.4 to 8.5 MB |
+  | 50,000 files: memory, grid | 13.9 MB | 15.4 MB |
+  | 50,000 files, frosted: the slowest frame, grid | 4.8 to 5.0 ms | 12.1 to 12.3 ms |
+
+  Typical frames, reading and missed refreshes are the same. The start and the one slow frame are most likely the coloured icons of the sidebar, each of which is drawn once and then kept; this was not measured by itself.
+  Opening a folder of 300 new photos (middle of five, pictures in folders off for 0.8.5, because closed folders would make some early): 802 ms against 792, End 800 against 801 to 806, the same folder again 206 against 202 to 215.
+  The first of 150 folders showed its pictures 477 and 507 ms after the start of the program, in two runs.
 
 How 0.8.4 is built:
 

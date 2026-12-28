@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.5: Comet, folders with pictures, and the sidebar
+## 0.8.5 (ced7742): Comet, folders with pictures, and the sidebar
 
 - **The program is called Comet** and has an icon of its own: a folder that leans forward. The file is `comet.exe` now, and the name is in the titles of the windows.
 - **Your settings, favourites and tabs come along.** They are in `%LOCALAPPDATA%\Comet` from now on. The first start takes them from the folder of the older versions, `file-explorer`, which stays as it is.
