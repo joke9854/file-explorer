@@ -566,7 +566,7 @@ What comes first in 0.8.3, agreed on 27 December 2026 after a comparison with Gl
 6. **The movement into and out of folders** as in `DESIGN.md`, new since 0.8.2. Tabs, preview and groups stay as they are.
 7. **The box with figures** breaks long lines instead of cutting them off.
 
-What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archives.ps1`, version 3.8.9 of Windows build 26100, on GitHub, code page 1252):
+What `tar.exe` can do, for compressing and extracting in 0.8.6 (`scripts/archives.ps1` of 7486218, version 3.8.9 of Windows build 26100, on GitHub, code page 1252):
 
 - **Not good enough: names.** It only takes characters of the code page of the PC. With names in Japanese or Greek or with an emoji it ended with an error, or crashed (C0000005) and left a broken archive, also when it was given only the folder.
   Worse, such characters become `?`, which it takes for a wildcard: asked for `日本語.txt` it packed `@at.txt`. The archive itself cannot have such a name either. Accents of Italian work. A list of names in a file is no way out.
@@ -612,6 +612,7 @@ How our own menu is built (0.8.6, first of three parts):
 - **Ctrl+Shift+C** copies the path, as in File Explorer. Before, it did the same as Ctrl+C.
 - **Seen on Windows** (28 December 2026): our menu could be used 22 to 48 ms after the click, where the menu of Windows alone took 260 to 500 the first time.
   bfb0c88 against 0.8.5, taking turns: start, reading, frames, missed refreshes and memory are the same within chance. All file tests passed.
+  **To be looked at again** when the finished 0.8.6 is compared: the slowest single frame of the list with 50,000 files. In two of five comparisons one of the two turns of 0.8.6 had 24.9 and 27.3 ms, against 15.8 to 17.5 before.
 - **Not tested:** whether the window for sharing appears (it did not within 3 seconds on GitHub, where it may not exist), and entries of programs that GitHub's machines do not have.
 - **For tests** the window tells what is in the open menu as the title of a window nobody sees, only with `FILE_EXPLORER_TEST_MENU=1`.
 
