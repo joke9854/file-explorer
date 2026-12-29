@@ -497,7 +497,8 @@ impl App {
         }
         self.weights.held.take_if(|h| h.elapsed() > HELD);
         let pause = self.weights.held.is_some() || self.files_change();
-        let preview = self.frame().preview().is_some();
+        // Home has no preview, and counting goes on all the same.
+        let preview = self.preview.open;
         let again = self.weights.look(looks, preview, pause, &self.post);
         if let Some(again) = again {
             let after = again.as_millis() as u32 + 50;
