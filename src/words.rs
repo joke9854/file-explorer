@@ -255,6 +255,11 @@ pub mod sizes {
         /// Some of it may not be read.
         AT_LEAST = "at least {}", "almeno {}";
         LARGEST = "What takes the most space", "Cosa occupa più spazio";
+        MORE = "Show more", "Mostra altri";
+        LESS = "Show less", "Mostra meno";
+        HIDDEN_LINE = "Size of hidden files in the preview", "Dimensione dei file nascosti nell’anteprima";
+        HIDDEN_LINE_WHY = "While they are not shown, they are one line without names under “What takes the most space”. The size of the folder always includes them.",
+            "Finché non sono mostrati, sono una sola riga senza nomi in “Cosa occupa più spazio”. La dimensione della cartella li comprende sempre.";
         SWITCH = "Folder sizes", "Dimensioni delle cartelle";
         WHY = "Adds up what is in a folder when you select it or rest the mouse on it, while the disk has nothing else to do.",
             "Somma il contenuto di una cartella quando la selezioni o ci fermi sopra il mouse, mentre il disco non ha altro da fare.";

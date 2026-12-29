@@ -97,6 +97,8 @@ pub enum What {
     /// Whether folders are counted.
     Weigh,
     Hidden,
+    /// Whether those are one line among the largest things while they are not shown.
+    HiddenLine,
     /// How folders are drawn, and the icons of places.
     Folders,
     Places,

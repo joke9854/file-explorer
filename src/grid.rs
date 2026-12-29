@@ -161,6 +161,9 @@ fn is_wide() -> bool {
     CHOSEN.get().2 == Space::Wide
 }
 
+/// How large icons in the grid are, for the size of thumbnails: at most as wide as our folder.
+const ICON_PART: f32 = 0.79;
+
 /// Above the picture in a tile.
 pub fn icon_top() -> f32 {
     space().above
@@ -326,7 +329,12 @@ impl Grid {
         self.row_height() + self.gap()
     }
 
-    /// The size of icons in the grid.
+    /// The size of what is no thumbnail and no folder of ours, in the grid.
+    pub fn small_icon(&self) -> f32 {
+        self.icon() * ICON_PART
+    }
+
+    /// The size of thumbnails in the grid.
     pub fn icon(&self) -> f32 {
         self.sizes.grid as f32
     }

@@ -556,6 +556,12 @@ impl App {
                         None,
                         Control::Switch(self.show_hidden),
                     ),
+                    row(
+                        What::HiddenLine,
+                        words::sizes::HIDDEN_LINE,
+                        Some(words::sizes::HIDDEN_LINE_WHY),
+                        Control::Switch(c.hidden_line),
+                    ),
                 ]
             }
             Page::Order => {
@@ -721,6 +727,7 @@ impl App {
             What::Places => self.choose(|c| c.places = PLACES[n].0),
             What::Hidden => self.switch_hidden(),
             What::Weigh => return self.switch_weigh(),
+            What::HiddenLine => self.choose(|c| c.hidden_line = !c.hidden_line),
             What::Bars => self.choose(|c| c.bars = !c.bars),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),

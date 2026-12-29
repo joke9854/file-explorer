@@ -12,12 +12,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::measures::Which;
 use super::pane::{self, Pane};
-use super::render::{self, Hit, On, StatusScene, TabIcon, TipScene};
+use super::render::{self, Hit, InPreview, On, StatusScene, TabIcon, TipScene};
 use super::{App, Tab, held, look, system};
 use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
 use file_explorer::favourites;
 use file_explorer::format;
-use file_explorer::grid::Rect;
+use file_explorer::grid::{self, Rect};
 use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
 use file_explorer::preview;
@@ -107,6 +107,7 @@ enum Group {
     /// Those of groups of files.
     Headings,
     Files,
+    Preview,
     Status,
 }
 
@@ -409,6 +410,7 @@ impl App {
                 r
             }
             Hit::SideEdge => frame.side_edge()?,
+            Hit::Preview(InPreview::More) => self.more_button()?,
             Hit::View(list) => frame.views()[list as usize],
             Hit::Slider => frame.slider()?,
             Hit::Size => frame.size_box()?,
@@ -839,6 +841,7 @@ impl App {
             Some(Hit::Side(_)) => Group::Side,
             Some(Hit::SideEdge) => Group::Edge,
             Some(Hit::Pane(_, On::Heading(_))) => Group::Headings,
+            Some(Hit::Preview(_)) => Group::Preview,
             Some(Hit::View(_) | Hit::Slider | Hit::Size) => Group::Status,
             _ => Group::Files,
         }
@@ -889,6 +892,10 @@ impl App {
                 (0..count).map(|k| Hit::Pane(p, On::Heading(k))).collect()
             }
             Group::Files => Vec::new(),
+            Group::Preview => {
+                let more = self.more_button().map(|_| Hit::Preview(InPreview::More));
+                more.into_iter().collect()
+            }
             Group::Status if *pane.here() == Location::Home => Vec::new(),
             Group::Status => {
                 let mut out = vec![Hit::View(false), Hit::View(true)];
@@ -902,7 +909,7 @@ impl App {
 
     /// Goes to the next part of the window, or the one before.
     fn next_group(&mut self, back: bool) {
-        const ALL: [Group; 8] = [
+        const ALL: [Group; 9] = [
             Group::Tabs,
             Group::Path,
             Group::Tools,
@@ -910,6 +917,7 @@ impl App {
             Group::Edge,
             Group::Headings,
             Group::Files,
+            Group::Preview,
             Group::Status,
         ];
         let now = Self::group_of(self.controls.focus);
@@ -965,6 +973,9 @@ impl App {
             } else if above > 0.0 {
                 self.scroll_sidebar(-above - 8.0);
             }
+        }
+        if let Hit::Preview(_) = hit {
+            self.reveal_more();
         }
         if let Hit::Title(Part::Tab(i)) = hit {
             let mut strip = self.strip();
@@ -1041,6 +1052,13 @@ impl App {
             }
             VK_LEFT | VK_RIGHT if focus == Hit::SideEdge => self.side_step(key == VK_RIGHT),
             VK_HOME | VK_END if focus == Hit::SideEdge => self.side_end(key == VK_END),
+            VK_UP | VK_DOWN if matches!(focus, Hit::Preview(_)) => {
+                let far = 3.0 * grid::line_height() as f64;
+                self.glide_preview(if key == VK_UP { -far } else { far });
+            }
+            VK_PRIOR | VK_NEXT if matches!(focus, Hit::Preview(_)) => {
+                self.page_preview(key == VK_NEXT);
+            }
             VK_LEFT | VK_UP => self.step_focus(true),
             VK_RIGHT | VK_DOWN => self.step_focus(false),
             VK_HOME | VK_END => {
@@ -1070,6 +1088,7 @@ impl App {
                     | Hit::View(_)
                     | Hit::Slider
                     | Hit::Size
+                    | Hit::Preview(_)
                     | Hit::Pane(_, On::Heading(_)) => {}
                     _ => self.controls.focus = None,
                 }

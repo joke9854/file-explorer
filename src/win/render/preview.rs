@@ -17,16 +17,19 @@ use super::*;
 use file_explorer::format;
 use file_explorer::picture;
 use file_explorer::preview::{self, Parts, Shape, clock};
+use file_explorer::weigh::FEW;
 use file_explorer::words;
 
 /// The size of the larger thumbnails for the pane. Windows has none between 256 and 768, and those of 1280 take too much memory.
 const FACT_GAP: f32 = 5.0;
 /// A value over more lines than this is cut.
 const FACT_LINES: usize = 3;
-/// Above the list of what takes the most space, and between its rows.
-const LARGEST_ABOVE: f32 = 16.0;
+/// Between the rows of what takes the most space.
 const LARGEST_GAP: f32 = 7.0;
 const BAR: f32 = 3.0;
+/// For the arrow in the button below them, and how much higher than its words it is.
+const MORE_ARROW: f32 = 18.0;
+const MORE_HIGHER: f32 = 10.0;
 const STILL_PIXELS: u32 = 768;
 /// Of the corners of pictures and frames of videos.
 const ROUNDING: f32 = 8.0;
@@ -40,6 +43,8 @@ pub enum InPreview {
     Seek,
     Sound,
     Volume,
+    /// Shows more or less of what takes the most space.
+    More,
     /// Its empty places, the name and the facts.
     Nothing,
 }
@@ -74,14 +79,30 @@ pub struct Kept {
     /// How wide the words before them are.
     label: f32,
     facts: Vec<(Fact, f32, Name)>,
-    /// The names of the largest things in a folder, with the width that they are divided for.
-    largest: Vec<(Vec<u16>, f32, Name)>,
+    /// The largest things in a folder.
+    largest: Vec<Large>,
+    /// What the button below them says, and whether all of them are shown.
+    more: Option<(&'static str, bool)>,
     /// For text, with the width of its letters.
     code: Option<(IDWriteTextFormat, f32)>,
     /// The rows on screen.
     rows: HashMap<usize, IDWriteTextLayout>,
     /// The pages near the screen, or the only picture, with their size in real pixels.
     pictures: HashMap<usize, (ID2D1Bitmap1, u32, u32)>,
+}
+
+/// One of the largest things in a folder.
+struct Large {
+    name: Vec<u16>,
+    /// The width that the name is divided for.
+    room: f32,
+    text: Name,
+    bytes: String,
+    wide: f32,
+    /// How long its bar is.
+    part: Option<f32>,
+    /// Below the start of the list.
+    y: f32,
 }
 
 impl Kept {
@@ -335,9 +356,7 @@ impl Renderer {
             self.layout(&value.layout, x, line.y, self.theme.text);
             y += value.lines as f32 * line_height() + FACT_GAP;
         }
-        if let Some(told) = &subject.weight {
-            self.largest(told, parts.facts, y - FACT_GAP, pane.area.y + pane.area.h);
-        }
+        self.largest(pane);
         if let Contents::Plain(Some(why)) = pane.contents {
             let y = parts.facts.y + parts.facts.h + 14.0;
             let r = Rect {
@@ -381,74 +400,132 @@ impl Renderer {
         Ok(())
     }
 
-    /// What takes the most space in a folder, below what is known about it, as far as there is room.
-    fn largest(&mut self, told: &Told, facts: Rect, y: f32, end: f32) {
-        if told.largest.len() < 2 {
-            self.preview.largest.clear();
-            return;
-        }
+    /// Prepares what takes the most space in a folder, all of it if `more`. Returns how high that is, and the size of the button for more or
+    /// less of it.
+    pub fn list_largest(
+        &mut self,
+        told: Option<&Told>,
+        width: f32,
+        more: bool,
+    ) -> (f32, (f32, f32)) {
         let mut old = std::mem::take(&mut self.preview.largest);
-        let mut line = Rect {
-            y: self.snap(y + LARGEST_ABOVE),
-            h: line_height(),
-            ..facts
-        };
-        if line.y + line.h > end {
-            return;
+        self.preview.more = None;
+        let all = told.map_or(Vec::new(), |t| t.largest());
+        if all.is_empty() {
+            return (0.0, (0.0, 0.0));
         }
-        let heading = words::sizes::LARGEST.now();
-        self.text(heading, &self.fonts.cells, line, self.theme.dim);
-        line.y += line_height() + LARGEST_GAP;
-        let most = told.largest[0].bytes.max(1) as f32;
-        for part in &told.largest {
+        let bars = told.is_some_and(|t| t.bars);
+        let most = all[0].bytes.max(1) as f32;
+        let few = if more { all.len() } else { FEW };
+        let mut y = line_height() + LARGEST_GAP;
+        for part in all.iter().take(few) {
             let bytes = format::bytes(part.bytes);
             let bytes = match part.counting {
                 true => words::sizes::SO_FAR.with(bytes),
                 false => bytes,
             };
             let wide = self.text_width_in(&bytes, &self.fonts.cells).ceil() + 1.0;
-            let room = (facts.w - wide - 12.0).max(40.0);
-            let kept = old.iter().position(|l| l.0 == part.name && l.1 == room);
-            let name = match kept {
-                Some(n) => old.swap_remove(n),
+            // In steps, so that names are not divided again with every number.
+            let room = (width - (wide / 16.0).ceil() * 16.0 - 8.0).max(40.0);
+            let kept = old
+                .iter()
+                .position(|l| l.name == part.name && l.room == room);
+            let text = match kept {
+                Some(n) => old.swap_remove(n).text,
                 None => {
                     let format = self.fonts.names.clone();
-                    let Ok(name) = self.wrapped_in(&part.name, room, FACT_LINES, &format) else {
-                        continue;
-                    };
-                    (part.name.clone(), room, name)
+                    match self.wrapped_in(&part.name, room, FACT_LINES, &format) {
+                        Ok(text) => text,
+                        Err(_) => continue,
+                    }
                 }
             };
-            let lines = name.2.lines as f32 * line_height();
-            let bar = if told.bars { BAR + 3.0 } else { 0.0 };
-            if line.y + lines + bar > end {
-                return;
+            let lines = text.lines as f32 * line_height();
+            let part_of = bars.then(|| (part.bytes as f32 / most).max(0.01));
+            self.preview.largest.push(Large {
+                name: part.name.clone(),
+                room,
+                text,
+                bytes,
+                wide,
+                part: part_of,
+                y,
+            });
+            let bar = if bars { BAR + 3.0 } else { 0.0 };
+            y += lines + bar + LARGEST_GAP;
+        }
+        if all.len() <= FEW {
+            return (y, (0.0, 0.0));
+        }
+        let words = match more {
+            true => words::sizes::LESS.now(),
+            false => words::sizes::MORE.now(),
+        };
+        self.preview.more = Some((words, more));
+        let wide = self.text_width_in(words, &self.fonts.cells).ceil() + MORE_ARROW;
+        (y, (wide, line_height() + MORE_HIGHER))
+    }
+
+    /// What takes the most space in a folder, below what is known about it.
+    fn largest(&mut self, pane: &PreviewScene) {
+        let (parts, area) = (pane.parts, pane.area);
+        let list = parts.largest;
+        if list.h <= 0.0 {
+            return;
+        }
+        let heading = Rect {
+            y: self.snap(list.y),
+            h: line_height(),
+            ..list
+        };
+        let words = words::sizes::LARGEST.now();
+        self.text(words, &self.fonts.cells, heading, self.theme.dim);
+        for row in &self.preview.largest {
+            let y = self.snap(list.y + row.y);
+            let lines = row.text.lines as f32 * line_height();
+            if y + lines + 8.0 < area.y || y > area.y + area.h {
+                continue;
             }
-            self.layout(&name.2.layout, self.snap(facts.x), line.y, self.theme.text);
+            self.layout(&row.text.layout, self.snap(list.x), y, self.theme.text);
             let right = Rect {
-                x: facts.x + facts.w - wide,
-                w: wide,
-                ..line
+                x: list.x + list.w - row.wide,
+                y,
+                w: row.wide,
+                h: line_height(),
             };
-            self.text(&bytes, &self.fonts.cells, right, self.theme.dim);
-            if told.bars {
+            self.text(&row.bytes, &self.fonts.cells, right, self.theme.dim);
+            if let Some(part) = row.part {
                 let bar = Rect {
-                    x: facts.x,
-                    y: self.snap(line.y + lines + 3.0),
-                    w: facts.w,
+                    x: list.x,
+                    y: self.snap(y + lines + 3.0),
+                    w: list.w,
                     h: BAR,
                 };
                 self.round(bar, BAR / 2.0, self.theme.line2);
-                let part = (part.bytes as f32 / most).max(0.01);
                 let part = Rect {
                     w: bar.w * part,
                     ..bar
                 };
                 self.round(part, BAR / 2.0, self.theme.accent);
             }
-            line.y = self.snap(line.y + lines + bar + LARGEST_GAP);
-            self.preview.largest.push(name);
         }
+        let Some((words, open)) = self.preview.more else {
+            return;
+        };
+        let r = parts.more;
+        if pane.hover == Some(InPreview::More) {
+            self.hovered(r, 5.0, 1.0, self.theme.text);
+        }
+        let line = Rect {
+            x: r.x + preview::MORE_PAD,
+            y: self.snap(r.y + (r.h - line_height()) / 2.0),
+            w: r.w,
+            h: line_height(),
+        };
+        self.text(words, &self.fonts.cells, line, self.theme.text);
+        let arrow = if open { glyph::UP_SMALL } else { glyph::DOWN };
+        let at = (r.x + r.w - preview::MORE_PAD - 4.0, r.y + r.h / 2.0);
+        self.glyph(arrow, Size::Small, at, self.theme.dim);
     }
 
     /// The lines below the name.
@@ -555,7 +632,7 @@ impl Renderer {
         const HEIGHT: f32 = 142.0;
         const APART: f32 = 46.0;
         let last = several.stack.len().max(1) - 1;
-        for (n, (what, thumb)) in several.stack.iter().enumerate().rev() {
+        for (n, (what, own, thumb)) in several.stack.iter().enumerate().rev() {
             let less = 1.0 - n as f32 * 0.14;
             let x = room.x + room.w / 2.0 + (n as f32 - last as f32 / 2.0) * APART;
             let y = room.y + room.h / 2.0;
@@ -574,7 +651,12 @@ impl Renderer {
             } else {
                 let size = 96.0 * less;
                 let at = (x - size / 2.0, y - size / 2.0);
-                self.icon(Some(&subject.place), what, at.0, at.1, size);
+                let place = Some(&subject.place);
+                let own = own.as_ref().filter(|own| {
+                    let ready = self.find_icon(place, own, size);
+                    ready.is_some_and(|r| r.is_some())
+                });
+                self.icon(place, own.unwrap_or(what), at.0, at.1, size);
             }
         }
     }
@@ -665,7 +747,12 @@ impl Renderer {
         }
         let size = preview::ICON.min(room.w).min(room.h);
         let mut what = subject.what.clone();
-        if what == What::Folder && subject.own.is_none() {
+        if let Some(own) = &subject.own
+            && let Some(Some(_)) = self.find_icon(Some(&subject.place), own, size)
+        {
+            what = own.clone();
+        }
+        if what == What::Folder {
             let r = super::art::folder_at((room.x + room.w / 2.0, room.y + room.h / 2.0), size);
             self.preview_folder(
                 listing::wide(subject.path.as_os_str()),
@@ -673,11 +760,6 @@ impl Renderer {
                 r,
             );
             return Some(r.y + r.h);
-        }
-        if let Some(own) = &subject.own
-            && let Some(Some(_)) = self.find_icon(None, own, size)
-        {
-            what = own.clone();
         }
         let (x, y) = (
             room.x + (room.w - size) / 2.0,

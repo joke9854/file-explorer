@@ -520,6 +520,15 @@ fetches what was never read. Not proven, since it did not happen again while loo
 - **More than five lines:** "Show more" under the list opens up to 100, "Show less" closes them. It stays as chosen while Comet runs. Files are in the list already; with only five lines the smaller ones were left out.
 - **The line "Hidden files"** gets a switch in Settings, on to begin with. Off: the line is not there, the size stays the same.
 
+How 0.8.9 is built:
+
+- **Folders:** `icon_of` says "our folder" for all of them, and one with settings of its own is asked for in the background. `of_folder` in `icons.rs` answers only if the icon has another number in the list of Windows than a plain folder, and also other pixels, because
+  some folders name the usual icon as their own. Until the answer is there, and without one, it is our folder with its pictures.
+- **Icons:** `small_icon` in `grid.rs` is 0.79 of the size, for everything that is neither a thumbnail nor our folder, drives too. `empty_below` finds the lowest row that can be seen, without faint shadows. Windows is asked for just that size. The area for clicks and the mark of shortcuts follow.
+- **Counting:** `Queue` in `weigh.rs` decides what is counted and in which order, with tests. What the preview was about goes on, what only the mouse was on rests for up to 3 minutes. At most 8 wait; those that rest go first, then the oldest. Without a preview pane everything rests.
+- **100 lines** cost at most about 1.2 MB with 64 kept folders, if each has 100 seen and 100 hidden things (about 100 bytes for each). Reckoned, not measured; most folders have far fewer.
+  The preview of a folder scrolls as a whole. The keys have one more stop there, the button.
+
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
 - **Where:** the card, the preview of a selected folder and of the open one, and below it the five largest things in it. The bars there stay an option, off by default. The list shows none yet.
@@ -530,8 +539,8 @@ fetches what was never read. Not proven, since it did not happen again while loo
   Both lists come from the same count, so Ctrl+H changes them at once.
 - **A switch in Settings,** on by default. A whole drive is never counted, since Windows knows its space already.
 
-How it is built: `weigh.rs` adds up one folder per step and can stop anywhere, `win/weights.rs` has the worker and what is known. For every picture of the window `sync_weights` says what is looked at, the card first; whatever is not among it is
-dropped. A folder is counted after 0.25 seconds of rest, and the ring comes after 0.5. Results are kept for 60 seconds, 64 at most. When something changes in the open folder, it is counted again after 5 seconds at the earliest, or ten times
+How it is built: `weigh.rs` adds up one folder per step and can stop anywhere, `win/weights.rs` has the worker and what is known. For every picture of the window `sync_weights` says what is looked at, the card first; whatever was not among it was
+dropped until 0.8.8. A folder is counted after 0.25 seconds of rest, and the ring comes after 0.5. Results are kept for 60 seconds, 64 at most. When something changes in the open folder, it is counted again after 5 seconds at the earliest, or ten times
 what counting took, so that a folder in which something is always being written is mostly left alone. The thread has the background priority of Windows only while it reads, never while it holds a lock that the window may need.
 Before files are changed or a drive is let go, nothing more is read, and the change waits for the one folder being read, for half a second at most. While files are being changed or packed, nothing is counted.
 `--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. 

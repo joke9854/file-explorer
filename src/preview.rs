@@ -93,6 +93,10 @@ const ICON_ROOM: f32 = 130.0;
 const STACK: f32 = 150.0;
 /// The space between the border of a text and its letters.
 const TEXT_PAD: (f32, f32) = (12.0, 10.0);
+/// Above the list of what takes the most space, and above and in the button below it.
+const LIST_ABOVE: f32 = 16.0;
+const MORE_ABOVE: f32 = 2.0;
+pub const MORE_PAD: f32 = 8.0;
 const PLAYER: f32 = 30.0;
 const VOLUME: f32 = 56.0;
 /// Below this width the volume can only be turned off and on.
@@ -105,6 +109,9 @@ pub const PAGE_GAP: f32 = 8.0;
 pub struct Parts {
     pub name: Rect,
     pub facts: Rect,
+    /// What takes the most space in a folder, and the button for more of that. Without height for everything else.
+    pub largest: Rect,
+    pub more: Rect,
     /// The border around a text, with its scrollbar.
     pub frame: Rect,
     /// The most room that a picture can have.
@@ -195,6 +202,38 @@ pub fn parts(pane: Rect, lines: usize, facts: f32, shape: Shape, player: bool) -
         _ => {}
     }
     out
+}
+
+impl Parts {
+    /// Adds the list below the facts, and moves everything up by so much. Returns how high all of it is.
+    pub fn with_list(&mut self, pane: Rect, list: f32, more: (f32, f32), scroll: f32) -> f32 {
+        let f = self.facts;
+        let mut end = f.y + f.h;
+        if list > 0.0 {
+            self.largest = rect(f.x, end + LIST_ABOVE, f.w, list);
+            end = self.largest.y + list;
+        }
+        if more.1 > 0.0 {
+            // Its words begin where the names do.
+            self.more = rect(
+                f.x - MORE_PAD,
+                end + MORE_ABOVE,
+                more.0 + 2.0 * MORE_PAD,
+                more.1,
+            );
+            end = self.more.y + more.1;
+        }
+        for r in [
+            &mut self.name,
+            &mut self.facts,
+            &mut self.contents,
+            &mut self.largest,
+            &mut self.more,
+        ] {
+            r.y -= scroll;
+        }
+        end + BOTTOM - pane.y
+    }
 }
 
 /// How far along a bar the mouse is, from 0 to 1.
@@ -467,6 +506,27 @@ mod tests {
             }
         }
         seen.clone().all(|n| pictures.contains(&(n as u32)))
+    }
+
+    #[test]
+    fn a_folder_scrolls_as_a_whole() {
+        let pane = rect(500.0, 90.0, 260.0, 400.0);
+        let of = |list, more, scroll| {
+            let mut p = parts(pane, 1, 80.0, Shape::Icon, false);
+            let high = p.with_list(pane, list, more, scroll);
+            (p, high)
+        };
+        let (p, high) = of(100.0, (70.0, 26.0), 0.0);
+        assert!(p.largest.y > p.facts.y + p.facts.h && p.more.y >= p.largest.y + 100.0);
+        assert_eq!(high, p.more.y + p.more.h + BOTTOM - pane.y);
+        let (q, same) = of(100.0, (70.0, 26.0), 30.0);
+        assert_eq!(high, same);
+        for (a, b) in [(p.name, q.name), (p.contents, q.contents), (p.more, q.more)] {
+            assert_eq!(a.y - 30.0, b.y);
+        }
+        let (p, high) = of(0.0, (0.0, 0.0), 0.0);
+        assert_eq!((p.largest.h, p.more.h), (0.0, 0.0));
+        assert!(high < pane.h);
     }
 
     #[test]

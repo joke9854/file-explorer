@@ -351,11 +351,21 @@ struct Name {
 }
 
 /// What an item near the screen needs to be drawn.
+/// An icon as Windows made it.
+#[derive(Clone)]
+struct IconPicture {
+    bitmap: ID2D1Bitmap1,
+    /// How much of its height is empty below what can be seen.
+    below: f32,
+}
+
 struct Prepared {
     name: Name,
     icon: What,
     /// A better icon to show as soon as it is there.
     own_icon: Option<What>,
+    /// It was drawn as an icon, which is smaller than a thumbnail in the grid.
+    small: bool,
     /// It was cut, so it looks as if it was half gone.
     cut: bool,
     hidden: bool,
@@ -580,7 +590,7 @@ pub struct Renderer {
     /// `None` for icons that Windows could not give.
     /// How wide letters are in names: the usual ones, and others.
     letters: ([Option<f32>; 128], HashMap<char, f32>),
-    icons: Cache<Icon, Option<ID2D1Bitmap1>>,
+    icons: Cache<Icon, Option<IconPicture>>,
     /// The size of pictures is changing, so those of another size are scaled and none are asked for.
     pub resizing: bool,
     thumbs: Cache<Thumb, Ready>,
@@ -1088,7 +1098,11 @@ impl Renderer {
     pub fn add_icon(&mut self, icon: Icon, picture: Option<&Picture>) -> Result<()> {
         let bitmap = self.bitmap(picture)?;
         let bytes = picture.map_or(0, |p| p.pixels.len());
-        self.icons.insert(icon, bitmap, bytes);
+        let ready = bitmap.zip(picture).map(|(bitmap, picture)| IconPicture {
+            bitmap,
+            below: picture.empty_below(),
+        });
+        self.icons.insert(icon, ready, bytes);
         Ok(())
     }
 
@@ -1408,11 +1422,15 @@ impl Renderer {
         if grid.list {
             return at.0 < tile.x + frame::name_left(grid) + m.width + AIR;
         }
-        let (middle, icon) = (tile.x + tile.w / 2.0, grid.icon());
+        let middle = tile.x + tile.w / 2.0;
+        let icon = match item.small {
+            true => grid.small_icon(),
+            false => grid.icon(),
+        };
         let beside = (at.0 - middle).abs() - AIR;
         let y = at.1 - tile.y;
         if y < grid.text_top() {
-            y >= grid::icon_top() - AIR && beside < icon / 2.0
+            y >= grid::icon_top() + grid.icon() - icon - AIR && beside < icon / 2.0
         } else {
             beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * line_height() + AIR
         }
@@ -1471,6 +1489,7 @@ impl Renderer {
             },
             icon,
             own_icon,
+            small: false,
             cut: match &pane.shown.1 {
                 Location::Folder(folder) if pane.cut.is_some() => {
                     let path = folder.join(listing::os_string(&view.items.path(i)));
@@ -2115,7 +2134,7 @@ impl Renderer {
         folder: Option<&Location>,
         what: &What,
         size: f32,
-    ) -> Option<Option<ID2D1Bitmap1>> {
+    ) -> Option<Option<IconPicture>> {
         let icon = Icon {
             what: what.clone(),
             // Windows has no larger ones.
@@ -2146,7 +2165,7 @@ impl Renderer {
     }
 
     /// The largest one of the same thing that is there in another size.
-    fn other_icon(&mut self, icon: &Icon) -> Option<Option<ID2D1Bitmap1>> {
+    fn other_icon(&mut self, icon: &Icon) -> Option<Option<IconPicture>> {
         let same = self.icons.keys().filter(|k| k.what == icon.what);
         let best = same.max_by_key(|k| k.pixels)?.clone();
         self.icons.get(&best).cloned()
@@ -2179,10 +2198,36 @@ impl Renderer {
             w: size,
             h: size,
         };
+        self.ready_icon(what, ready, r, seen);
+    }
+
+    /// Draws an icon in the grid, which stands on a line with what can be seen of it.
+    fn standing_icon(
+        &mut self,
+        folder: Option<&Location>,
+        what: &What,
+        (middle, line): (f32, f32),
+        size: f32,
+        seen: f32,
+    ) {
+        let Some(ready) = self.find_icon(folder, what, size).filter(|_| seen > 0.0) else {
+            return;
+        };
+        let below = ready.as_ref().map_or(0.0, |r| r.below);
+        let r = Rect {
+            x: self.snap(middle - size / 2.0),
+            y: self.snap(line - size * (1.0 - below)),
+            w: size,
+            h: size,
+        };
+        self.ready_icon(what, ready, r, seen);
+    }
+
+    fn ready_icon(&mut self, what: &What, ready: Option<IconPicture>, r: Rect, seen: f32) {
         match ready {
-            Some(bitmap) => unsafe {
+            Some(ready) => unsafe {
                 self.context.DrawBitmap(
-                    &bitmap,
+                    &ready.bitmap,
                     Some(&d2d(r)),
                     seen,
                     D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
@@ -2508,8 +2553,13 @@ impl Renderer {
             let size = grid.icon();
             (r.x + (r.w - size) / 2.0, r.y + grid::icon_top(), size)
         };
+        // Icons are smaller than thumbnails in the grid, and stand on the line of the folders.
+        let small = match list {
+            true => size,
+            false => self.snap(grid.small_icon()),
+        };
         if let Some(own) = own_icon
-            && let Some(Some(_)) = self.find_icon(None, &own, size)
+            && let Some(Some(_)) = self.find_icon(Some(&pane.shown.1), &own, small)
         {
             what = own;
         }
@@ -2523,13 +2573,19 @@ impl Renderer {
                 ..place
             }
         };
+        let mut is_small = false;
         if self.item_folder(pane, i, &what, folder, seen) {
             // Nothing else belongs on it.
         } else {
             let place = &pane.shown.1;
-            let picture = self.thumb(pane, i, r, seen, |r, seen| {
-                r.icon_seen(Some(place), &what, (x, y), size, seen)
+            let picture = self.thumb(pane, i, r, seen, |r, seen| match list {
+                true => r.icon_seen(Some(place), &what, (x, y), size, seen),
+                false => {
+                    let foot = (x + size / 2.0, y + size);
+                    r.standing_icon(Some(place), &what, foot, small, seen);
+                }
             });
+            is_small = !list && picture.is_none();
             if let Some(at) = picture {
                 let marked = pane.active && pane.view.is_selected(i);
                 self.picture_edge(at, corners(grid), marked);
@@ -2539,7 +2595,11 @@ impl Renderer {
             }
         }
         if is_shortcut(pane.view.items.name(i)) {
-            self.shortcut_mark(x, y, size);
+            let part = if is_small { small } else { size };
+            self.shortcut_mark(x + (size - part) / 2.0, y + size - part, part);
+        }
+        if let Some(item) = self.texts[p].items.get_mut(&i) {
+            item.small = is_small;
         }
         if !list {
             let x = r.x + (r.w - grid.text_width() - 4.0) / 2.0;
@@ -2589,7 +2649,7 @@ impl Renderer {
                 let size = grid::CARD_ICON;
                 let mut what = what;
                 if let Some(own) = own
-                    && let Some(Some(_)) = self.find_icon(None, &own, size)
+                    && let Some(Some(_)) = self.find_icon(Some(&pane.shown.1), &own, size)
                 {
                     what = own;
                 }
@@ -3694,13 +3754,19 @@ pub fn icon_of(
         Kind::Computer => What::Computer,
         Kind::PinnedFolder => What::Folder,
         Kind::PinnedFile | Kind::Recent => What::Type(folded_extension(listing::last_part(name))),
-        _ if facts.own_icon => What::Own(shown.0, items.path(i).into_owned()),
+        // It may only have a name in another language, and then it is a folder like all others.
         Kind::Folder => What::Folder,
+        _ if facts.own_icon => What::Own(shown.0, items.path(i).into_owned()),
         Kind::File => What::Type(folded_extension(name)),
     };
     let own = facts.kind == Kind::PinnedFolder
         || matches!(facts.kind, Kind::PinnedFile | Kind::Recent) && listing::carries_icon(name);
     let own = own.then(|| What::Pinned(PathBuf::from(listing::os_string(name))));
+    let of_folder = facts.kind == Kind::Folder && facts.own_icon;
+    let own = match of_folder {
+        true => Some(What::Own(shown.0, items.path(i).into_owned())),
+        false => own,
+    };
     (icon, own)
 }
 

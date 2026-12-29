@@ -3,6 +3,14 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.9: one look for all folders, and counting that goes on
+
+- **All folders look the same.** Camera Roll, Screenshots, Program Files, Users and others had the yellow folder of Windows, because Windows marks them the same way as folders with an icon of their own. Now only a folder whose icon really is another one keeps it.
+- **Icons of programs and documents are smaller in the grid,** at most as wide as a folder, and stand on the same line. Thumbnails keep their full size, and the list and Home are as before.
+- **Counting goes on.** The size of a folder that you selected or opened is counted to its end, also while you are in another tab or at another folder; what you look at comes first. If the mouse only rested on a folder, counting stops, but goes on from there when you come back within three minutes. When the window is minimised it rests, and goes on afterwards.
+- **"Show more"** below what takes the most space opens up to 100 lines, and "Show less" closes them. The whole preview of a folder can be scrolled. With the keys: Tab goes to the button, Enter presses it, and the arrows and Page up and down scroll.
+- **The line "Hidden files"** can be switched off in the settings, page "Files". The size of the folder stays the same.
+
 ## 0.8.8 (1b4cd55): how large folders are
 
 - **The size of a folder** stands in the card when the mouse rests on it, and in the preview when it is selected or open. Below it the preview has what takes the most space: the five largest things in it.

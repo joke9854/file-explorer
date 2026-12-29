@@ -112,7 +112,7 @@ pub struct Several {
     /// The types by the end of the name, with how many there are; `None` for folders.
     pub types: Vec<(Option<Vec<u16>>, usize)>,
     /// The first few.
-    pub stack: Vec<(What, Thumb)>,
+    pub stack: Vec<(What, Option<What>, Thumb)>,
 }
 
 pub enum Contents {
@@ -183,6 +183,11 @@ pub struct Preview {
     room: (u32, u32),
     pub scroll: Scroller,
     pub parts: Parts,
+    /// Its bar for scrolling, and whether everything in the pane moves with it.
+    bar: Rect,
+    whole: bool,
+    /// All of what takes the most space in folders is shown. Stays while the program runs.
+    more: bool,
     /// What there was to see last, for as long as nothing is known of the next.
     shape: Shape,
     several: Option<Rc<Several>>,
@@ -244,6 +249,9 @@ impl Preview {
             room: (0, 0),
             scroll: Scroller::default(),
             parts: Parts::default(),
+            bar: Rect::default(),
+            whole: false,
+            more: false,
             shape: Shape::Icon,
             several: None,
             drag: None,
@@ -320,12 +328,7 @@ impl Preview {
 
     /// The line in which the handle of the scrollbar moves.
     fn bar(&self) -> Rect {
-        let c = self.parts.contents;
-        Rect {
-            x: c.x + c.w + 2.0,
-            w: 8.0,
-            ..c
-        }
+        self.bar
     }
 
     /// What to draw in `area`.
@@ -589,7 +592,7 @@ impl App {
             let (what, own) = render::icon_of(&pane.shown, &view.items, &self.sidebar, i);
             let path = render::path_in(&pane.shown.1, &view.items.path(i));
             let thumb = Thumb::new(&path, shown_as(view.grid.cards));
-            (own.unwrap_or(what), thumb)
+            (what, own, thumb)
         });
         let stack = stack.collect();
         let mut types: Vec<(Option<Vec<u16>>, usize)> = Vec::new();
@@ -797,6 +800,7 @@ impl App {
 
     /// Finds out where everything in the pane is.
     fn place_preview(&mut self, area: Rect) {
+        let scale = self.dpi() as f64 / 96.0;
         let p = &mut self.preview;
         let Some(subject) = &p.subject else { return };
         let width = area.w - 2.0 * preview::PAD;
@@ -812,6 +816,29 @@ impl App {
         }
         let player = matches!(p.contents, Contents::Player(_));
         p.parts = preview::parts(area, lines, facts, p.shape, player);
+        p.whole = subject.is_folder();
+        let c = if p.whole { area } else { p.parts.contents };
+        p.bar = Rect {
+            x: if p.whole {
+                area.x + area.w - 10.0
+            } else {
+                c.x + c.w + 2.0
+            },
+            w: 8.0,
+            ..c
+        };
+        if p.whole {
+            let (told, more) = (subject.weight.as_ref(), p.more);
+            let (list, button) = match &mut self.renderer {
+                Some(r) => r.list_largest(told, width, more),
+                None => Default::default(),
+            };
+            let high = p.parts.with_list(area, list, button, 0.0);
+            p.scroll.set_room(high as f64, area.h as f64);
+            let by = (p.scroll.at * scale).round() / scale;
+            p.parts.with_list(area, 0.0, (0.0, 0.0), by as f32);
+        }
+        let whole = p.whole;
         let room = p.parts.contents;
         match &mut p.contents {
             Contents::Text(page) => {
@@ -840,6 +867,7 @@ impl App {
                 p.scroll.shift(moved);
                 p.scroll.set_room(doc.pages.height(), room.h as f64);
             }
+            _ if whole => {}
             _ => p.scroll = Scroller::default(),
         }
         self.want_pages();
@@ -1291,6 +1319,7 @@ impl App {
             _ if p.scroll.thumb(p.bar()).is_some() && p.bar().contains(x, y) => {
                 InPreview::Scrollbar
             }
+            _ if parts.more.contains(x, y) => InPreview::More,
             _ if parts.button.contains(x, y) => InPreview::Play,
             _ if parts.sound.contains(x, y) => InPreview::Sound,
             _ if parts.volume.contains(x, y) => InPreview::Volume,
@@ -1410,6 +1439,11 @@ impl App {
             InPreview::Play | InPreview::Contents => {
                 self.play_or_pause();
             }
+            InPreview::More if self.more_button().is_none() => {}
+            InPreview::More => {
+                self.preview.more = !self.preview.more;
+                self.redraw();
+            }
             InPreview::Sound => {
                 // Turned off with the bar, it comes back as loud as it can be.
                 let volume = match self.preview.volume {
@@ -1464,9 +1498,28 @@ impl App {
         if self.frame().preview().is_none() {
             return false;
         }
-        let page = self.preview.parts.contents.h as f64 * 0.9;
+        let page = self.preview.bar().h as f64 * 0.9;
         self.glide_preview(if down { page } else { -page });
         true
+    }
+
+    /// The button for more or less of what takes the most space, if it is there.
+    pub fn more_button(&self) -> Option<Rect> {
+        self.frame().preview()?;
+        Some(self.preview.parts.more).filter(|r| r.h > 0.0 && self.preview.whole)
+    }
+
+    /// Scrolls until that button can be seen.
+    pub fn reveal_more(&mut self) {
+        let (Some(r), Some(area)) = (self.more_button(), self.frame().preview()) else {
+            return;
+        };
+        let below = r.y + r.h + 8.0 - area.y - area.h;
+        let above = r.y - 8.0 - area.y;
+        if below > 0.0 || above < 0.0 {
+            let by = if below > 0.0 { below } else { above };
+            self.preview.scroll.jump_by(by as f64);
+        }
     }
 
     pub fn over_preview(&self, x: f32, y: f32) -> bool {

@@ -1,7 +1,7 @@
 //! Loads icons and thumbnails from Windows in the background.
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
+use std::ffi::{OsStr, c_void};
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -183,6 +183,16 @@ impl Queue {
 type Shared = Arc<(Mutex<Queue>, Condvar)>;
 
 impl Picture {
+    /// How much of the height is empty below what can be seen. A faint shadow does not count.
+    pub fn empty_below(&self) -> f32 {
+        const FAINT: u8 = 40;
+        let row = (self.width as usize * 4).max(4);
+        let rows = self.pixels.chunks_exact(row).rev();
+        let empty = rows.take_while(|r| r.iter().skip(3).step_by(4).all(|&a| a < FAINT));
+        let empty = empty.count() as f32 / self.height.max(1) as f32;
+        if empty < 1.0 { empty } else { 0.0 }
+    }
+
     /// No colour can be stronger than its alpha; some pictures get this wrong and glow.
     pub fn limit_to_alpha(&mut self) {
         for p in self.pixels.as_chunks_mut::<4>().0 {
@@ -594,11 +604,24 @@ fn load(icon: &Icon, path: Option<PathBuf>) -> Option<Picture> {
         }
         // Any folder without settings of its own will do.
         What::Folder => of_path(PathBuf::from(std::env::var_os("SystemRoot")?), px),
-        What::Own(..) | What::Place(_) => of_path(path?, px),
+        What::Own(..) => {
+            let path = path?;
+            match attributes(&path).unwrap_or(0) & FILE_ATTRIBUTE_DIRECTORY.0 {
+                0 => of_path(path, px),
+                _ => of_folder(path, px),
+            }
+        }
+        What::Place(_) => of_path(path?, px),
         What::Pinned(path) => {
             let name = listing::wide(path.as_os_str());
             let own = listing::has_own_icon(attributes(path)?, &name);
-            own.then(|| of_path(path.clone(), px)).flatten()
+            if !own {
+                return None;
+            }
+            match attributes(path)? & FILE_ATTRIBUTE_DIRECTORY.0 {
+                0 => of_path(path.clone(), px),
+                _ => of_folder(path.clone(), px),
+            }
         }
     }
 }
@@ -611,6 +634,44 @@ pub fn plain(folder: bool, name: &[u16], pixels: u32) -> Option<Picture> {
         What::Type(listing::extension(name).to_vec())
     };
     load(&Icon { what, pixels }, None)
+}
+
+/// The icon of a folder that has settings of its own, if it is another one than the usual. Many only have a name in another language, and
+/// some name the usual icon as their own.
+fn of_folder(path: PathBuf, px: u32) -> Option<Picture> {
+    let usual = number(
+        &terminated(OsStr::new("folder")),
+        FILE_ATTRIBUTE_DIRECTORY,
+        true,
+    );
+    let own = number(&terminated(path.as_os_str()), Default::default(), false);
+    if own.is_some() && own == usual {
+        return None;
+    }
+    let picture = of_path(path, px)?;
+    let usual = plain(true, &[], px);
+    let same = usual.is_some_and(|usual| usual.pixels == picture.pixels);
+    (!same).then_some(picture)
+}
+
+/// Which icon in the list of the system belongs to a path. For one that is only `made_up`, Windows does not look at the drive.
+fn number(path: &[u16], attributes: FILE_FLAGS_AND_ATTRIBUTES, made_up: bool) -> Option<i32> {
+    let mut info = SHFILEINFOW::default();
+    let mut flags = SHGFI_SYSICONINDEX;
+    if made_up {
+        flags |= SHGFI_USEFILEATTRIBUTES;
+    }
+    let size = size_of::<SHFILEINFOW>() as u32;
+    let found = unsafe {
+        SHGetFileInfoW(
+            PCWSTR(path.as_ptr()),
+            attributes,
+            Some(&mut info),
+            size,
+            flags,
+        )
+    };
+    (found != 0).then_some(info.iIcon)
 }
 
 fn of_path(path: PathBuf, px: u32) -> Option<Picture> {
@@ -895,6 +956,22 @@ mod tests {
                 let _ = DeleteObject(made.into());
             }
         }
+    }
+
+    #[test]
+    fn icons_stand_on_what_can_be_seen() {
+        let with = |rows: &[u8]| Picture {
+            width: 2,
+            height: rows.len() as u32,
+            pixels: rows
+                .iter()
+                .flat_map(|&a| [0, 0, 0, 0, 9, 9, 9, a])
+                .collect(),
+        };
+        assert_eq!(with(&[255, 255, 255, 255]).empty_below(), 0.0);
+        // A faint shadow below it.
+        assert_eq!(with(&[0, 255, 20, 0]).empty_below(), 0.5);
+        assert_eq!(with(&[0, 0, 0, 0]).empty_below(), 0.0);
     }
 
     #[test]

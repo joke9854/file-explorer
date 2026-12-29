@@ -1564,6 +1564,7 @@ if ($dpi -ne 96) {
     Check ([Native.Screen]::GetDpiForWindow($app.MainWindowHandle) -eq 96) 'back at the usual scaling'
 }
 Stop-App 'after looking at sharpness'
+. ./scripts/try-icons.ps1
 
 # The buttons, menus and tips of the new look, by mouse and by keyboard alone.
 $wrong = $null
@@ -1875,6 +1876,7 @@ if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
+if ($wrongIcons) { throw "Wrong with folders and icons: $($wrongIcons -join '; ')" }
 if ($wrongWeights) { throw "Wrong with the sizes of folders: $($wrongWeights -join '; ')" }
 if ($wrongVideos) { throw "Wrong with slow thumbnails: $($wrongVideos -join '; ')" }
 if ($wrongMoves) { throw "Wrong with views and movement: $($wrongMoves -join '; ')" }

@@ -113,6 +113,53 @@ Uses 'without the preview'
 Check ($uses -lt 40) 'nor without the preview'
 Stop-App 'in the middle of counting'
 
+# What the preview asked for goes on to its end while the person is in another tab.
+Start-App "`"$env:SystemRoot`""
+Point 600 640
+Start-Sleep -Milliseconds 300
+Send '^t'
+Expect 'Home' 'another tab while something is counted'
+$goesOn = $false
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while ($clock.Elapsed.TotalSeconds -lt 90) {
+    $pulse.at = [DateTime]::UtcNow
+    Uses 'in another tab while a folder is counted' 1
+    if ($uses -ge 40) { $goesOn = $true } else { break }
+}
+Check ($goesOn -and $uses -lt 40) "counting goes on in another tab, and ends: after $([int]$clock.Elapsed.TotalSeconds) seconds"
+Send '^w'
+Start-Sleep -Milliseconds 300
+Shot 'weights-back'
+Uses 'back in the tab of the counted folder'
+Check ($uses -lt 40) 'back there, nothing is counted again'
+Stop-App 'after counting in another tab'
+
+# More than five of the largest things, with the keys alone. Closed again, it looks as before.
+$twelve = New-Folder 'twelve'
+foreach ($n in 1..12) { Bytes "$twelve/number $n.bin" (100000 * $n) }
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npreview open`nbars yes`n" | Set-Content $settings -NoNewline
+Start-App "`"$twelve`""
+Point 600 640
+Start-Sleep 2
+Send '{TAB}'
+function Pane-Now($name) {
+    Start-Sleep -Milliseconds 500
+    Shot $name
+    $all = [Drawing.Bitmap]::new("$PWD/out/$name.png")
+    $text = [Text.StringBuilder]::new()
+    foreach ($y in 130..650) { foreach ($x in 706, 720, 740, 800, 900) { [void]$text.Append($all.GetPixel($x, $y).ToArgb()) } }
+    $all.Dispose()
+    "$text"
+}
+$five = Pane-Now 'weights-five'
+Send '{ENTER}'
+$more = Pane-Now 'weights-more'
+Send '{ENTER}'
+$less = Pane-Now 'weights-less'
+Check ($five -ne $more) 'Enter on the button shows more of the largest things'
+Check ($five -eq $less) 'and Enter again shows five'
+Stop-App 'after showing more of the largest things'
+
 # While it is counted, others can rename it, and the number follows what changes.
 $wide = New-Folder 'wide'
 foreach ($n in 1..3000) { New-Item -ItemType Directory "$wide/part $n" | Out-Null; Bytes "$wide/part $n/x.bin" 1000 }
@@ -144,6 +191,16 @@ Shot 'weights-on-with-bars'
 Stop-App 'after switching folder sizes on'
 Check (Select-String -Path $settings -Pattern '^weigh yes$') 'the switch for folder sizes is remembered'
 Check (Select-String -Path $settings -Pattern '^bars yes$') 'and that for the bars'
+# Without the line for hidden files. The size stays.
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npreview open`n" | Set-Content $settings -NoNewline
+Start-App "`"$veiled`""
+Point 600 640
+Start-Sleep 1
+Set-Row 'Files' 4 @('{ENTER}') 'settings-hidden-line'
+Start-Sleep 1
+Shot 'weights-no-line'
+Stop-App 'after switching the line for hidden files off'
+Check (Select-String -Path $settings -Pattern '^hidden-line no$') 'the switch for the line of hidden files is remembered'
 # How long it takes: Windows itself, with low and with usual priority.
 Weigh 'weigh-windows' $env:SystemRoot
 Weigh 'weigh-deep' "$root/deep"

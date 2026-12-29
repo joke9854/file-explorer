@@ -118,6 +118,8 @@ pub struct Choices {
     pub weigh: bool,
     /// A bar below each of the largest things in a folder.
     pub bars: bool,
+    /// While hidden files are not shown, they are one line among those things.
+    pub hidden_line: bool,
 }
 
 impl Default for Choices {
@@ -140,6 +142,7 @@ impl Default for Choices {
             programs_chosen: false,
             weigh: true,
             bars: false,
+            hidden_line: true,
         }
     }
 }
@@ -244,7 +247,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -265,6 +268,7 @@ impl Choices {
             word(&SPACES, &self.space),
             yes(self.weigh),
             yes(self.bars),
+            yes(self.hidden_line),
         );
         if self.programs_chosen {
             *out += "programs chosen\n";
@@ -318,6 +322,7 @@ impl Choices {
             "movement" => self.movement = rest != "no",
             "weigh" => self.weigh = rest != "no",
             "bars" => self.bars = rest == "yes",
+            "hidden-line" => self.hidden_line = rest != "no",
             _ => {}
         }
     }
@@ -863,7 +868,7 @@ mod tests {
         }
         (c.recent, c.bars) = (true, true);
         check(&c);
-        c.weigh = false;
+        (c.weigh, c.hidden_line) = (false, false);
         check(&c);
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {

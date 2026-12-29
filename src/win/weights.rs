@@ -1,5 +1,5 @@
 //! How large folders are, for the one below the mouse, the selected and the open one. One worker counts one folder at a time while
-//! the disk has nothing better to do, and only as long as someone looks.
+//! the disk has nothing better to do. What the preview was about is counted to its end, one after the other.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -12,18 +12,17 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
+use super::render::Hit;
 use super::search::Disk;
 use super::{App, News, Post, store};
 use file_explorer::sidebar::DriveKind;
-use file_explorer::weigh::{self, Part, Step, Weighing, Weight};
+use file_explorer::weigh::{self, Part, Queue, Step, Wanted, Weighing, Weight};
 use file_explorer::{format, words};
 
 pub const TIMER_RING: usize = 34;
 pub const TIMER_AGAIN: usize = 35;
 /// The ring turns this often while someone sees it, in milliseconds.
 const RING: u32 = 33;
-/// Whoever goes through many folders with the keys wants to know nothing about them.
-const RESTS: Duration = Duration::from_millis(250);
 /// A folder that is counted sooner gets no ring.
 const PATIENCE: Duration = Duration::from_millis(500);
 /// How often it is told how far it is.
@@ -44,10 +43,22 @@ pub struct Told {
     pub text: String,
     /// It is being counted, and that takes a while.
     pub ring: bool,
-    /// What takes the most space in it.
-    pub largest: Vec<Part>,
-    /// Whether a bar compares them.
+    pub weight: Option<Arc<Weight>>,
+    /// Whether a bar compares the largest things in it.
     pub bars: bool,
+    /// Whether what is hidden is named, and otherwise whether it is one line.
+    pub named: bool,
+    pub line: bool,
+}
+
+impl Told {
+    /// What takes the most space in it. A single thing is no news.
+    pub fn largest(&self) -> Vec<Part> {
+        let together = self.line.then(|| words::common::HIDDEN_FILES.now());
+        let weight = self.weight.as_ref();
+        let parts = weight.map(|w| w.largest(self.named, together));
+        parts.filter(|p| p.len() > 1).unwrap_or_default()
+    }
 }
 
 struct Known {
@@ -58,24 +69,16 @@ struct Known {
     changed: bool,
 }
 
-/// What a folder is being counted for.
-struct Asked {
-    ticket: u64,
-    path: PathBuf,
-    since: Instant,
-    so_far: Option<Arc<Weight>>,
-}
-
 #[derive(Default)]
 pub struct Weights {
     shared: Arc<Shared>,
     /// `None` for those that cannot be counted.
     known: HashMap<PathBuf, Option<Known>>,
     /// What someone looks at now. What matters most comes first.
-    looks: Vec<PathBuf>,
-    asked: Vec<Asked>,
-    tickets: u64,
+    looks: Vec<(PathBuf, bool)>,
+    asked: Queue,
     /// What the worker was told last.
+    told: Vec<Wanted>,
     paused: bool,
     held: Option<Instant>,
     /// Folders in the last one, and how long it took, for the box with figures.
@@ -104,7 +107,7 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    wanted: Vec<(u64, PathBuf, Instant)>,
+    wanted: Vec<Wanted>,
     paused: bool,
     /// A folder is being read at this moment.
     reading: bool,
@@ -133,25 +136,28 @@ fn work(shared: &Shared, post: &Post) {
         let (ticket, path) = {
             let mut s = shared.lock();
             loop {
-                jobs.retain(|j| s.wanted.iter().any(|w| w.0 == j.ticket));
                 let now = Instant::now();
-                let ready = s.wanted.iter().find(|w| w.2 <= now).cloned();
-                if let Some((ticket, path, _)) = ready.filter(|_| !s.paused) {
+                s.wanted.retain(|w| w.until.is_none_or(|until| until > now));
+                jobs.retain(|j| s.wanted.iter().any(|w| w.ticket == j.ticket));
+                let goes = |w: &&Wanted| w.until.is_none() && w.from <= now;
+                let ready = s.wanted.iter().find(goes).cloned();
+                if let Some(ready) = ready.filter(|_| !s.paused) {
                     shared.stop.store(false, Relaxed);
                     s.reading = true;
-                    break (ticket, path);
+                    break (ready.ticket, ready.path);
                 }
                 if !s.wanted.is_empty() {
                     idle = now;
                 }
-                let next = s.wanted.iter().map(|w| w.2).filter(|&t| t > now).min();
+                let times = s.wanted.iter().map(|w| w.until.unwrap_or(w.from));
+                let next = times.filter(|&t| t > now).min();
                 let until = next.unwrap_or(idle + IDLE);
                 if until <= now && s.wanted.is_empty() {
                     s.alive = false;
                     return;
                 }
-                let most = until.saturating_duration_since(now);
-                let wait = if most.is_zero() { IDLE } else { most };
+                // While everything rests, whoever changes that says so.
+                let wait = until.saturating_duration_since(now);
                 s = shared.wake.wait_timeout(s, wait).unwrap().0;
             }
         };
@@ -184,13 +190,16 @@ fn work(shared: &Shared, post: &Post) {
         };
         priority(THREAD_MODE_BACKGROUND_END);
         job.took += began.elapsed();
+        // What may not be read is left out, but a drive that was taken out has no size.
+        let gone = step == Step::Done && job.weighing.weight().least && !job.disk.is_here();
+        let step = if gone { Step::Failed } else { step };
         let done = matches!(step, Step::Done | Step::Failed);
         {
             let mut s = shared.lock();
             s.reading = false;
             shared.rest.notify_all();
             if done {
-                s.wanted.retain(|w| w.0 != ticket);
+                s.wanted.retain(|w| w.ticket != ticket);
             }
         }
         if done || step == Step::More && job.told.elapsed() > TELLS {
@@ -207,99 +216,103 @@ fn work(shared: &Shared, post: &Post) {
 }
 
 impl Weights {
-    /// Says what someone looks at now. Whatever nobody looks at any more is not counted further. Returns when to ask again,
+    /// Says what someone looks at now, each with whether the preview is about it, and whether there is a preview. Returns when to ask again,
     /// because something is to be counted once more by then.
-    fn look(&mut self, looks: Vec<PathBuf>, pause: bool, post: &Post) -> Option<Duration> {
+    fn look(
+        &mut self,
+        looks: Vec<(PathBuf, bool)>,
+        preview: bool,
+        pause: bool,
+        post: &Post,
+    ) -> Option<Duration> {
         let mut again: Option<Duration> = None;
-        let new = looks != self.looks;
-        let mut ask = Vec::new();
-        for path in &looks {
-            if self.asked.iter().any(|a| a.path == *path) {
+        let now = Instant::now();
+        self.asked.drop_old(now);
+        for (path, _) in &looks {
+            if self.asked.has(path) {
                 continue;
             }
-            let looked = self.looks.contains(path);
-            match self.known.get(path) {
-                None => ask.push(path.clone()),
-                Some(None) => {}
+            let looked = self.looks.iter().any(|l| l.0 == *path);
+            let ask = match self.known.get(path) {
+                None => true,
+                Some(None) => false,
                 Some(Some(k)) if looked && k.changed => {
                     let rests = weigh::rests(k.took).checked_sub(k.at.elapsed());
-                    match rests.filter(|r| !r.is_zero()) {
-                        Some(rests) => again = Some(again.map_or(rests, |a| a.min(rests))),
-                        None => ask.push(path.clone()),
+                    let rests = rests.filter(|r| !r.is_zero());
+                    if let Some(rests) = rests {
+                        again = Some(again.map_or(rests, |a| a.min(rests)));
                     }
+                    rests.is_none()
                 }
-                Some(Some(k)) if !looked && (k.changed || k.at.elapsed() > weigh::FRESH) => {
-                    ask.push(path.clone());
-                }
-                _ => {}
+                Some(Some(k)) => !looked && (k.changed || k.at.elapsed() > weigh::FRESH),
+            };
+            if ask {
+                self.asked.ask(path.clone(), now);
             }
         }
-        let now = Instant::now();
-        let before = self.asked.len();
-        self.asked.retain(|a| looks.contains(&a.path));
-        let changed = new || !ask.is_empty() || before != self.asked.len();
-        for path in ask {
-            self.tickets += 1;
-            self.asked.push(Asked {
-                ticket: self.tickets,
-                path,
-                since: now,
-                so_far: None,
-            });
-        }
+        self.asked.sees(&looks, preview, now);
+        let wanted = self.asked.wanted(&looks);
         self.looks = looks;
-        // The worker needs not be asked for every picture of the window.
-        if !changed && self.paused == pause {
-            return again;
+        self.tell(wanted, pause, post);
+        again
+    }
+
+    /// Tells the worker what to do, unless it knows. It needs not be asked for every picture of the window.
+    fn tell(&mut self, wanted: Vec<Wanted>, pause: bool, post: &Post) {
+        if self.told == wanted && self.paused == pause {
+            return;
         }
-        self.paused = pause;
+        let first = |all: &[Wanted]| all.iter().find(|w| w.until.is_none()).map(|w| w.ticket);
         let mut s = self.shared.lock();
-        let first = s.wanted.first().map(|w| w.0);
-        s.wanted.clear();
-        for path in &self.looks {
-            if let Some(a) = self.asked.iter().find(|a| a.path == *path) {
-                s.wanted.push((a.ticket, a.path.clone(), a.since + RESTS));
-            }
-        }
-        s.paused = pause;
-        if pause || s.wanted.first().map(|w| w.0) != first {
+        if pause || first(&s.wanted) != first(&wanted) {
             self.shared.stop.store(true, Relaxed);
         }
+        (self.told, self.paused) = (wanted.clone(), pause);
+        (s.wanted, s.paused) = (wanted, pause);
         if !s.alive && !s.wanted.is_empty() {
             s.alive = true;
             let (shared, post) = (self.shared.clone(), post.clone());
             std::thread::spawn(move || work(&shared, &post));
         }
         self.shared.wake.notify_all();
-        again
     }
 
-    fn answer(&mut self, answer: Answer) {
+    fn looked_at(&self, path: &Path) -> bool {
+        self.looks.iter().any(|l| l.0 == path)
+    }
+
+    /// Returns whether it is about something that someone looks at.
+    fn answer(&mut self, answer: Answer) -> bool {
         // Nobody wants to know any more, or it was before a change.
-        let Some(at) = self.asked.iter().position(|a| a.ticket == answer.ticket) else {
-            return;
+        let all = &mut self.asked.all;
+        let Some(at) = all.iter().position(|a| a.ticket == answer.ticket) else {
+            return false;
         };
         let weight = answer.weight.map(Arc::new);
         if !answer.done {
-            self.asked[at].so_far = weight;
-            return;
+            all[at].so_far = weight;
+            let path = &self.asked.all[at].path;
+            return self.looked_at(path);
         }
-        let path = self.asked.remove(at).path;
+        let asked = all.remove(at);
+        let seen = self.looked_at(&asked.path);
         self.last = Some((answer.folders, answer.took));
         if self.known.len() >= MOST_KEPT {
-            self.known.retain(|p, _| self.looks.contains(p));
+            let looks = &self.looks;
+            self.known.retain(|p, _| looks.iter().any(|l| l.0 == *p));
         }
         let known = weight.map(|weight| Known {
             weight,
             at: Instant::now(),
             took: answer.took,
-            changed: false,
+            changed: asked.changed,
         });
-        self.known.insert(path, known);
+        self.known.insert(asked.path, known);
+        seen
     }
 
-    fn told(&self, path: &Path, show_hidden: bool) -> Option<Told> {
-        let asked = self.asked.iter().find(|a| a.path == path);
+    fn told(&self, path: &Path) -> Option<Told> {
+        let asked = self.asked.all.iter().find(|a| a.path == path);
         let ring = asked.is_some_and(|a| a.since.elapsed() > PATIENCE);
         let known = match self.known.get(path) {
             // It cannot be read.
@@ -320,18 +333,19 @@ impl Weights {
         Some(Told {
             text,
             ring,
-            largest: weight.map_or(Vec::new(), |w| {
-                w.largest(show_hidden, words::common::HIDDEN_FILES.now())
-            }),
+            weight: weight.cloned(),
             bars: false,
+            named: false,
+            line: false,
         })
     }
 
     /// Everything is counted again when someone looks at it, because the person changed something.
     pub fn forget(&mut self) {
         self.known.clear();
-        self.asked.clear();
+        self.asked.all.clear();
         self.looks.clear();
+        self.told.clear();
         self.shared.lock().wanted.clear();
         self.shared.stop.store(true, Relaxed);
     }
@@ -344,6 +358,9 @@ impl Weights {
             {
                 known.changed = true;
             }
+        }
+        for asked in &mut self.asked.all {
+            asked.changed |= folder.starts_with(&asked.path);
         }
     }
 
@@ -363,6 +380,8 @@ impl Weights {
     /// The drive stays after all, or what was to be changed is.
     pub fn resume(&mut self) {
         self.held = None;
+        // What could not be read may be there again.
+        self.known.retain(|_, known| known.is_some());
     }
 }
 
@@ -412,7 +431,7 @@ pub fn bench(report: &Path, folder: &Path) {
         if turn == 0 {
             for (what, show_hidden) in [("not shown", false), ("shown", true)] {
                 let part = |p: Part| format!("{} {}", String::from_utf16_lossy(&p.name), p.bytes);
-                let parts = weight.largest(show_hidden, words::common::HIDDEN_FILES.now());
+                let parts = weight.largest(show_hidden, Some(words::common::HIDDEN_FILES.now()));
                 let parts: Vec<_> = parts.into_iter().map(part).collect();
                 out += &format!("the most, hidden files {what}: {}\n", parts.join(", "));
             }
@@ -441,24 +460,36 @@ impl App {
 
     pub fn weight_of(&self, path: &Path) -> Option<Told> {
         self.can_weigh(path)
-            .then(|| self.weights.told(path, self.show_hidden))
+            .then(|| self.weights.told(path))
             .flatten()
             .map(|told| Told {
                 bars: self.choices.bars,
+                named: self.show_hidden,
+                line: self.choices.hidden_line,
                 ..told
             })
     }
 
     /// Counts what is on screen and nothing else. Called for every picture of the window.
     pub fn sync_weights(&mut self) {
-        let mut looks = Vec::new();
+        if !self.choices.weigh && !self.weights.asked.all.is_empty() {
+            self.weights.forget();
+        }
+        let mut looks: Vec<(PathBuf, bool)> = Vec::new();
         let card = self.controls.card.as_ref().and_then(|c| c.weighs.clone());
         let beside = self.frame().preview().and(self.preview.subject.as_ref());
-        let beside = beside.filter(|s| s.is_folder()).map(|s| s.path.clone());
-        for path in card.into_iter().chain(beside) {
-            if self.can_weigh(&path) && !looks.contains(&path) {
-                looks.push(path);
+        let beside = beside
+            .filter(|s| s.is_folder())
+            .map(|s| (s.path.clone(), true));
+        for (path, preview) in card.map(|p| (p, false)).into_iter().chain(beside) {
+            if let Some(look) = looks.iter_mut().find(|l| l.0 == path) {
+                look.1 |= preview;
+            } else if self.can_weigh(&path) {
+                looks.push((path, preview));
             }
+        }
+        if matches!(self.controls.focus, Some(Hit::Preview(_))) && self.more_button().is_none() {
+            self.controls.focus = None;
         }
         let calm = !self.choices.movement || self.controls.look.still;
         if let Some(r) = &mut self.renderer {
@@ -466,15 +497,19 @@ impl App {
         }
         self.weights.held.take_if(|h| h.elapsed() > HELD);
         let pause = self.weights.held.is_some() || self.files_change();
-        let again = self.weights.look(looks, pause, &self.post);
+        let preview = self.frame().preview().is_some();
+        let again = self.weights.look(looks, preview, pause, &self.post);
         if let Some(again) = again {
             let after = again.as_millis() as u32 + 50;
             unsafe { SetTimer(Some(self.hwnd), TIMER_AGAIN, after, None) };
         }
-        if !self.weights.asked.is_empty() && !pause {
+        let weights = &self.weights;
+        let asked = weights.asked.all.iter();
+        let seen = asked.filter(|a| weights.looked_at(&a.path));
+        let since = seen.map(|a| a.since.elapsed()).max();
+        if let Some(since) = since.filter(|_| !pause) {
             // Most folders are counted before there is a ring at all.
-            let since = self.weights.asked.iter().map(|a| a.since.elapsed()).max();
-            let first = PATIENCE.saturating_sub(since.unwrap_or_default());
+            let first = PATIENCE.saturating_sub(since);
             let after = RING.max(first.as_millis() as u32 + 1);
             unsafe { SetTimer(Some(self.hwnd), TIMER_RING, after, None) };
         }
@@ -495,12 +530,15 @@ impl App {
 
     /// The window cannot be seen any more.
     pub fn nobody_looks(&mut self) {
-        self.weights.look(Vec::new(), false, &self.post);
+        // Everything goes on from where it is when the window is seen again.
+        let wanted = self.weights.told.clone();
+        self.weights.tell(wanted, true, &self.post);
     }
 
     pub fn weighed(&mut self, answer: Answer) {
-        self.weights.answer(answer);
-        self.fill_card();
-        self.redraw();
+        if self.weights.answer(answer) {
+            self.fill_card();
+            self.redraw();
+        }
     }
 }
