@@ -3,7 +3,8 @@ name: Build
 on:
   push:
     branches: ["**"]
-    # Notes alone need no build.
+    # Notes alone need no build. That also goes for a push whose message asks for [files] or [compare]:
+    # the last push of a version has to change something else as well, or nothing starts and nothing says so.
     paths-ignore: ["**.md"]
 
 # A newer version stops the build of the older one, because machines with Windows are expensive.
