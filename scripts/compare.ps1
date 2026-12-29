@@ -84,7 +84,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Since 0.8.5 a folder shows its newest photos before it is opened, which would make some of them early. Here only opening counts.
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like '*as Glint') { "loading glint`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like '*as Glint') { "loading glint`n" })folders none`n" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }

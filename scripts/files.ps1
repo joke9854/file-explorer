@@ -1,6 +1,6 @@
 # Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, or archives. All of it
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window', 'drag', 'menu', 'archives')] $part)
+param([ValidateSet('module', 'window', 'drag', 'menu', 'archives', 'asking')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/comet.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"
