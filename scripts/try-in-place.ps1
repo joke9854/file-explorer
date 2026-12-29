@@ -106,16 +106,17 @@ public static class InPlace {
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
     }
     [DllImport("shell32.dll")] static extern IntPtr ILFindLastID(IntPtr idl);
-    // Browsers name the folder and give a list of files in it, each of them as a whole path from the desktop on. Others give only the last part.
+    // Edge and Chrome name the folder, with a backslash at its end, and give a list of files in it, each of them as a whole path from the
+    // desktop on. Others give only the last part. What Windows says when it refuses is told as a number below 0.
     public static long SelectIn(string folder, string[] files, bool whole) {
         long took = -1;
         var t = new Thread(() => {
-            IntPtr idl; uint o; if (SHParseDisplayName(folder, IntPtr.Zero, out idl, 0, out o) != 0) return;
+            IntPtr idl; uint o; if (SHParseDisplayName(whole ? folder + "\\" : folder, IntPtr.Zero, out idl, 0, out o) != 0) return;
             var all = new IntPtr[files.Length];
-            for (int i = 0; i < files.Length; i++) { IntPtr one; if (SHParseDisplayName(files[i], IntPtr.Zero, out one, 0, out o) != 0) return; all[i] = whole ? one : ILFindLastID(one); }
+            for (int i = 0; i < files.Length; i++) { IntPtr one; if (SHParseDisplayName(files[i], IntPtr.Zero, out one, 0, out o) != 0) { took = -2; return; } all[i] = whole ? one : ILFindLastID(one); }
             var pinned = GCHandle.Alloc(all, GCHandleType.Pinned);
             var w = System.Diagnostics.Stopwatch.StartNew();
-            if (SHOpenFolderAndSelectItems(idl, (uint)files.Length, pinned.AddrOfPinnedObject(), 0) == 0) took = w.ElapsedMilliseconds;
+            int r = SHOpenFolderAndSelectItems(idl, (uint)files.Length, pinned.AddrOfPinnedObject(), 0); took = r == 0 ? w.ElapsedMilliseconds : r;
             pinned.Free();
         });
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
