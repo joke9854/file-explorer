@@ -1,6 +1,6 @@
 //! What was chosen in the settings, and what a folder has of its own, applied to what is on screen.
 
-use super::works::Kept;
+use super::works::{Joins, Kept};
 use super::{App, look, shell};
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
 use file_explorer::grid;
@@ -128,7 +128,8 @@ impl App {
     pub fn reset_owns(&mut self) {
         let before = std::mem::take(&mut self.owns);
         self.follow_choices();
-        self.notify_kept(words::view::ALL_FOLLOW.now(), Kept::Owns(before, None));
+        let kept = Kept::Owns(self.owns.since(&before), None);
+        self.notify_kept(words::view::ALL_FOLLOW.now(), kept, Joins::Nothing);
     }
 
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.
@@ -154,8 +155,14 @@ impl App {
 
     /// The folder in this pane keeps something of its own from now on.
     pub fn keep(&mut self, p: usize, change: impl FnOnce(&mut Own)) {
+        self.keep_as(p, Joins::Nothing, change);
+    }
+
+    pub fn keep_as(&mut self, p: usize, joins: Joins, change: impl FnOnce(&mut Own)) {
         let here = self.tabs.now.panes[p].here().clone();
+        let before = self.owns.clone();
         self.owns.keep(&here, change);
+        self.remember(Kept::Owns(self.owns.since(&before), None), joins);
         self.follow_choices();
     }
 
@@ -181,7 +188,8 @@ impl App {
         let before = self.owns.clone();
         if self.owns.give_up(self.tabs.now.pane().here()) {
             self.follow_choices();
-            self.notify_kept(words::view::FOLLOWS.now(), Kept::Owns(before, None));
+            let kept = Kept::Owns(self.owns.since(&before), None);
+            self.notify_kept(words::view::FOLLOWS.now(), kept, Joins::Nothing);
         }
     }
 }

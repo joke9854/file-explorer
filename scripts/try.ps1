@@ -1668,6 +1668,31 @@ Send '{ENTER}'
 Start-Sleep 3.5
 Check (Select-String -Path $settings -Pattern '^pictures 72$') 'a size can be used for all folders'
 Check (-not (Select-String -Path $settings -Pattern '^(sized|below-size) ')) 'and then none has its own'
+# All of that goes back step by step, in another folder and long after the message is gone, and can be done again.
+GoTo "$root\sizes" 'sizes'
+Start-Sleep 9
+Send '^z'
+Start-Sleep 3.5
+Check (-not (Select-String -Path $settings -Pattern '^pictures 72$')) 'Ctrl+Z takes back the size for all folders after the message is gone'
+Check (Select-String -Path $settings -Pattern '^sized settings - .*two$') 'and folders have their own again'
+Send '^z'
+Send '^z'
+Start-Sleep 3.5
+Shot 'size-undone'
+Check (-not (Select-String -Path $settings -Pattern '^below-size ')) 'the size for the folders inside goes back'
+Check (Select-String -Path $settings -Pattern '^sized 113 - .*sizes$') 'and that of the outer folder with it'
+Send '^z'
+Start-Sleep 3.5
+Check (-not (Select-String -Path $settings -Pattern '^sized ')) 'and the first one too'
+Send '^y'
+Send '^y'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^below-size 300 - .*sizes$') 'Ctrl+Y does it again'
+Send '^y'
+Send '^y'
+Start-Sleep 3.5
+Check (Select-String -Path $settings -Pattern '^pictures 72$') 'up to the last'
+GoTo "$root\sizes\one\two" 'two'
 Size-Menu
 Send '48'
 Send '{DOWN}'

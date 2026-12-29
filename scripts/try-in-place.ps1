@@ -105,6 +105,21 @@ public static class InPlace {
         });
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
     }
+    [DllImport("shell32.dll")] static extern IntPtr ILFindLastID(IntPtr idl);
+    // Browsers name the folder and give a list of files in it, each of them as a whole path from the desktop on. Others give only the last part.
+    public static long SelectIn(string folder, string[] files, bool whole) {
+        long took = -1;
+        var t = new Thread(() => {
+            IntPtr idl; uint o; if (SHParseDisplayName(folder, IntPtr.Zero, out idl, 0, out o) != 0) return;
+            var all = new IntPtr[files.Length];
+            for (int i = 0; i < files.Length; i++) { IntPtr one; if (SHParseDisplayName(files[i], IntPtr.Zero, out one, 0, out o) != 0) return; all[i] = whole ? one : ILFindLastID(one); }
+            var pinned = GCHandle.Alloc(all, GCHandleType.Pinned);
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            if (SHOpenFolderAndSelectItems(idl, (uint)files.Length, pinned.AddrOfPinnedObject(), 0) == 0) took = w.ElapsedMilliseconds;
+            pinned.Free();
+        });
+        t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
+    }
     public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
 }
 '@
@@ -167,6 +182,32 @@ public static class InPlace {
     $app = $here
     Expect 'names' 'the other window stays where it was'
     Stop-App 'which showed a file and went elsewhere'
+    # All the ways in which programs ask for it, each with a new window and then with the open one.
+    foreach ($whole in $true, $false) {
+        $form = if ($whole) { 'a whole path' } else { 'only the last part' }
+        Comes "a file as $form" 'shown here' { $script:time = [InPlace]::SelectIn($shown, @("$shown\pear.txt"), $whole) }
+        Check ($time -ge 0 -and $time -lt 5000) "the other program gets its answer after $time ms"
+        $is = Selected
+        Check ($is -eq "$shown\pear.txt") "with $form the file is selected in a new window: $is"
+        $time = [InPlace]::SelectIn($shown, @("$shown\plum.txt"), $whole)
+        $is = Selected
+        Check ($is -eq "$shown\plum.txt") "and in an open one: $is, after $time ms"
+        $time = [InPlace]::SelectIn($shown, @("$shown\apple.txt", "$shown\plum.txt"), $whole)
+        $is = Selected
+        Check ($is -eq "$shown\apple.txt, $shown\plum.txt") "and several: $is, after $time ms"
+        # A download that has just come, and one that has just got its name.
+        [IO.File]::WriteAllText("$shown\fresh $whole.txt", 'fresh')
+        $time = [InPlace]::SelectIn($shown, @("$shown\fresh $whole.txt"), $whole)
+        $is = Selected
+        Check ($is -eq "$shown\fresh $whole.txt") "and one that has just come: $is"
+        [IO.File]::WriteAllText("$shown\half $whole.part", 'half')
+        Start-Sleep -Milliseconds 300
+        [IO.File]::Move("$shown\half $whole.part", "$shown\ready $whole.txt")
+        $time = [InPlace]::SelectIn($shown, @("$shown\ready $whole.txt"), $whole)
+        $is = Selected
+        Check ($is -eq "$shown\ready $whole.txt") "and one that was just renamed: $is"
+        Stop-App "which showed files as $form"
+    }
     Comes 'Win+E' 'Home' { [InPlace]::WinE() }
     Until 'it is noted that Win+E works' { (Get-ItemProperty 'HKCU:\Software\Comet').WinE -eq [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild }
     Stop-App 'opened by Win+E'

@@ -14,7 +14,7 @@ use super::archives::CANCEL;
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, shell, weights};
-use file_explorer::choices::Owns;
+use file_explorer::choices::Change;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
@@ -29,6 +29,8 @@ use std::sync::mpsc::{Sender, channel};
 const NOTICE: u32 = 8000;
 /// How long the new items of an operation are looked for in their folder.
 const EXPECTED: Duration = Duration::from_secs(4);
+/// The size of a folder that is changed again within this is one step for Ctrl+Z.
+const AT_ONCE: Duration = Duration::from_secs(1);
 /// Enter opens at most this many files at once.
 const MOST_OPENED: usize = 15;
 
@@ -46,9 +48,39 @@ enum Way {
 struct Back {
     /// The number of that operation.
     of: u64,
-    step: Step,
+    step: What,
     /// How often this has failed.
     failed: u32,
+}
+
+enum What {
+    Files(Step),
+    Look(Look),
+}
+
+/// A change of how things look, which has its place among the operations with files.
+struct Look {
+    kept: Kept,
+    about: Option<About>,
+    /// When it was last added to.
+    at: Instant,
+}
+
+/// The size of pictures in one folder. Changing it again at once, or before all folders in it get it too, is one step.
+#[derive(Clone, PartialEq)]
+pub struct About {
+    pub place: Location,
+    pub list: bool,
+}
+
+/// What a change of how things look belongs to.
+#[derive(Clone, PartialEq)]
+pub enum Joins {
+    Nothing,
+    /// The last step, if that was about the same just now, or with the mouse still pressed.
+    Pulled(About),
+    /// The last step, if that was about this folder.
+    Folder(About),
 }
 
 /// Something that has to be done before an operation, away from the window's thread.
@@ -90,10 +122,10 @@ struct Expected {
     until: Instant,
 }
 
-/// What a message can bring back, besides files.
+/// What can be brought back, besides files.
 pub enum Kept {
-    /// What the folders had of their own, and the sizes for all others if those were changed too.
-    Owns(Owns, Option<Sizes>),
+    /// What folders had of their own, and the sizes for all others if those were changed too.
+    Owns(Change, Option<Sizes>),
     /// The order of the sidebar.
     Side(Before),
 }
@@ -114,12 +146,19 @@ pub struct Works {
     notice: Option<String>,
     /// The number of the operation that the message is about, if it can be undone.
     about: Option<u64>,
-    /// What was before the message on screen, which can bring it back.
-    kept: Option<Kept>,
+    /// The step that the mouse is making while it is pressed.
+    pub pulled: u64,
 }
 
-/// Stands for that in the button of the message. No operation has this number.
-const KEPT: u64 = u64::MAX;
+impl Back {
+    fn look(of: u64, look: Look) -> Back {
+        Back {
+            of,
+            step: What::Look(look),
+            failed: 0,
+        }
+    }
+}
 
 impl Works {
     pub fn can_undo(&self) -> bool {
@@ -133,6 +172,15 @@ impl Works {
             1 => Some(words::works::WAITS_ONE.now()),
             _ => Some(words::works::WAITS_MANY.now()),
         })
+    }
+
+    /// Takes this step out, if it is about how things look.
+    fn take_look(&mut self, id: u64) -> Option<Look> {
+        let is = |b: &Back| b.of == id && matches!(b.step, What::Look(_));
+        match self.undo.take(is)?.step {
+            What::Look(look) => Some(look),
+            What::Files(_) => None,
+        }
     }
 
     /// The number of the latest operation.
@@ -184,6 +232,7 @@ impl Works {
         let items = step.len();
         // What was done meanwhile comes first.
         let later = |b: &Back| !redo && b.of > of;
+        let step = What::Files(step);
         steps.put_back(Back { of, step, failed }, items, later);
         (!declined).then_some(if redo {
             words::works::AGAIN_REDO.now()
@@ -222,9 +271,6 @@ impl App {
                 .text()
                 .map(|_| (words::common::CANCEL.now(), CANCEL));
         }
-        if self.works.kept.is_some() {
-            return Some((words::common::UNDO.now(), KEPT));
-        }
         let about = self.works.about.filter(|_| self.works.notice.is_some())?;
         self.next_undo()
             .is(about)
@@ -241,20 +287,6 @@ impl App {
         if self.notice_button().is_some_and(|b| b.1 == id) {
             if id == CANCEL {
                 return self.cancel_archive(false);
-            }
-            match self.works.kept.take() {
-                Some(Kept::Owns(owns, sizes)) => {
-                    self.owns = owns;
-                    self.choices.sizes = sizes.unwrap_or(self.choices.sizes);
-                    self.settings_changed();
-                    self.notice_ends();
-                    return self.follow_choices();
-                }
-                Some(Kept::Side(before)) => {
-                    self.notice_ends();
-                    return self.arrange_side(|side| side.put_back(before));
-                }
-                None => {}
             }
             self.notice_ends();
             self.undo(false);
@@ -273,21 +305,91 @@ impl App {
             self.appears(Fresh::Notice);
         }
         self.works.notice = Some(text.into());
-        (self.works.about, self.works.kept) = (None, None);
+        self.works.about = None;
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };
         self.redraw();
     }
 
     /// Tells what changed, with a button that brings back what was before.
-    pub fn notify_kept(&mut self, text: &str, before: Kept) {
+    pub fn notify_kept(&mut self, text: &str, before: Kept, joins: Joins) {
+        let id = self.remember(before, joins);
         self.notify(text);
-        self.works.kept = Some(before);
+        self.works.about = id;
+    }
+
+    /// Puts a change of how things look among the steps that can be undone. Returns the number of that step.
+    pub fn remember(&mut self, mut kept: Kept, joins: Joins) -> Option<u64> {
+        if matches!(&kept, Kept::Owns(change, None) if change.is_empty()) {
+            return None;
+        }
+        let latest = self.next_undo().id();
+        let sliding = self.controls.sliding.is_some();
+        let works = &mut self.works;
+        works.redo.clear();
+        works.running.iter_mut().for_each(|r| r.outdated = true);
+        let about = match &joins {
+            Joins::Nothing => None,
+            Joins::Pulled(about) | Joins::Folder(about) => Some(about.clone()),
+        };
+        let last = works.undo.last_mut().filter(|b| latest == Some(b.of));
+        if let Some(Back { of, step, .. }) = last
+            && let What::Look(last) = step
+            && last.about == about
+            && match joins {
+                Joins::Nothing => false,
+                Joins::Pulled(_) if sliding => works.pulled == *of,
+                Joins::Pulled(_) => last.at.elapsed() < AT_ONCE,
+                Joins::Folder(_) => true,
+            }
+            && let Kept::Owns(change, sizes) = &mut kept
+            && let Kept::Owns(earlier, before) = &mut last.kept
+        {
+            change.join(std::mem::take(earlier));
+            let sizes = before.or(*sizes);
+            let of = *of;
+            *last = Look {
+                kept: Kept::Owns(std::mem::take(change), sizes),
+                // All folders in it have the size now, so what comes next is something else.
+                about: about.filter(|_| matches!(joins, Joins::Pulled(_))),
+                at: Instant::now(),
+            };
+            works.pulled = of;
+            return Some(of);
+        }
+        works.last += 1;
+        let of = works.last;
+        let look = Look {
+            kept,
+            about: about.filter(|_| matches!(joins, Joins::Pulled(_))),
+            at: Instant::now(),
+        };
+        works.pulled = of;
+        works.undo.push(Back::look(of, look), 1);
+        Some(of)
+    }
+
+    /// Lets things look as they did. Returns what it takes to change that again.
+    fn bring_back(&mut self, kept: Kept) -> Kept {
+        match kept {
+            Kept::Owns(change, sizes) => {
+                let change = self.owns.put_back(change);
+                let sizes = sizes.map(|s| std::mem::replace(&mut self.choices.sizes, s));
+                self.settings_changed();
+                self.follow_choices();
+                Kept::Owns(change, sizes)
+            }
+            Kept::Side(before) => {
+                let now = self.sidebar.before();
+                self.arrange_side(|side| side.put_back(before));
+                Kept::Side(now)
+            }
+        }
     }
 
     pub fn notice_ends(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_NOTICE) };
         self.works.notice = None;
-        (self.works.about, self.works.kept) = (None, None);
+        self.works.about = None;
         self.redraw();
     }
 
@@ -425,17 +527,22 @@ impl App {
                 return self.notify(words::works::WAIT.now());
             }
             match works.redo.pop() {
-                Some(back) => {
-                    let id = self.start_as(Task::Back(back.step), Way::Redo);
-                    self.works.goes_back(id, back.of, back.failed);
-                }
+                Some(back) => match back.step {
+                    What::Files(step) => {
+                        let id = self.start_as(Task::Back(step), Way::Redo);
+                        self.works.goes_back(id, back.of, back.failed);
+                    }
+                    What::Look(look) => {
+                        let kept = self.bring_back(look.kept);
+                        self.works.last += 1;
+                        let back = Back::look(self.works.last, Look { kept, ..look });
+                        self.works.undo.push(back, 1);
+                        self.notify(words::works::DONE_AGAIN.now());
+                    }
+                },
                 None => self.notify(words::works::NOTHING_TO_REDO.now()),
             }
             return;
-        }
-        // What the message on screen offers to undo came last.
-        if works.kept.is_some() {
-            return self.undo_only(KEPT);
         }
         // Files that still wait to be pasted.
         if self.cancel_pasting() {
@@ -461,6 +568,16 @@ impl App {
         } else if latest == Some(id) && !works.turns.busy() {
             // A new name or folder, which takes only a moment.
             self.notify(words::works::WAIT.now());
+        } else if let Some(look) = works.take_look(id) {
+            let kept = self.bring_back(look.kept);
+            // Another change is another step, however soon it comes.
+            let look = Look {
+                kept,
+                about: None,
+                ..look
+            };
+            self.works.redo.push(Back::look(id, look), 1);
+            self.notify(words::works::UNDONE.now());
         } else {
             let own = self.enter(Way::Undo, false);
             self.add(own, true, Start::Undo(id));
@@ -561,7 +678,10 @@ impl App {
             Start::Undo(of) => match self.works.undo.take(|b| b.of == of) {
                 Some(back) => {
                     self.works.goes_back(id, of, back.failed);
-                    let start = self.worker(id, Task::Back(back.step), false);
+                    let What::Files(step) = back.step else {
+                        return;
+                    };
+                    let start = self.worker(id, Task::Back(step), false);
                     self.begin(id, start);
                 }
                 // It has changed nothing after all.
@@ -625,7 +745,7 @@ impl App {
             };
             let back = Back {
                 of: id,
-                step,
+                step: What::Files(step),
                 failed: 0,
             };
             match running.way {

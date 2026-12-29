@@ -7,7 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use super::App;
 use super::files::Item;
 use super::render::{Hit, SideMoves};
-use super::works::Kept;
+use super::works::{Joins, Kept};
 use file_explorer::bar::{Act, Row};
 use file_explorer::frame::SIDE_LEAST;
 use file_explorer::listing;
@@ -236,7 +236,11 @@ impl App {
         let mut changed = false;
         self.arrange_side(|side| changed = side.put(part, gap));
         if changed {
-            self.notify_kept(&words::SIDE_MOVED.with(name), Kept::Side(before));
+            self.notify_kept(
+                &words::SIDE_MOVED.with(name),
+                Kept::Side(before),
+                Joins::Nothing,
+            );
         }
     }
 
@@ -278,7 +282,7 @@ impl App {
     pub fn side_reset_order(&mut self) {
         let before = self.sidebar.before();
         self.arrange_side(|side| side.order = Default::default());
-        self.notify_kept(words::SIDE_RESET.now(), Kept::Side(before));
+        self.notify_kept(words::SIDE_RESET.now(), Kept::Side(before), Joins::Nothing);
     }
 
     // Its menu --------------------------------------------------------------

@@ -209,6 +209,10 @@ impl<T> Steps<T> {
         self.steps.pop().map(|s| s.0)
     }
 
+    pub fn last_mut(&mut self) -> Option<&mut T> {
+        self.steps.last_mut().map(|s| &mut s.0)
+    }
+
     pub fn last(&self) -> Option<&T> {
         self.steps.last().map(|s| &s.0)
     }

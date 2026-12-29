@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::controls::Fresh;
 use super::render::{Hit, QuestionScene};
-use super::works::Kept;
+use super::works::{self, Joins, Kept};
 use super::{App, News, search};
 use file_explorer::below::{self, Inside};
 use file_explorer::choices;
@@ -236,7 +236,15 @@ impl App {
             Some(n) => texts[5].fill(&[&grouped(n), &how]),
             None => texts[6].with(how),
         };
-        self.notify_kept(&text, Kept::Owns(before, None));
+        // The size of this folder was changed for all in it, so both go back together.
+        let joins = match about.what {
+            choices::Inside::Size(list, _) => Joins::Folder(works::About {
+                place: about.place,
+                list,
+            }),
+            choices::Inside::List(_) => Joins::Nothing,
+        };
+        self.notify_kept(&text, Kept::Owns(self.owns.since(&before), None), joins);
     }
 
     /// Takes what is typed and pressed while there is a question. `None` leaves it to the rest of the window.

@@ -7,7 +7,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::App;
-use super::works::Kept;
+use super::works::{About, Joins, Kept};
 use file_explorer::bar::{Act, Row, SizeFor};
 use file_explorer::choices::{self, Inside, Size};
 use file_explorer::grid;
@@ -56,7 +56,9 @@ impl App {
             let size = pane.view.grid.size();
             self.resized();
             self.measure_selection(p);
-            self.keep(p, |own| own.sizes[list as usize] = Size::Is(size));
+            let place = self.tabs.now.panes[p].here().clone();
+            let joins = Joins::Pulled(About { place, list });
+            self.keep_as(p, joins, |own| own.sizes[list as usize] = Size::Is(size));
         }
     }
 
@@ -72,6 +74,8 @@ impl App {
         let top = view.selected.filter(|i| visible.contains(i));
         let top = top.unwrap_or(visible.start);
         self.controls.sliding = Some(Pull { top });
+        // No step has this number, so that a new one begins.
+        self.works.pulled = 0;
         self.slide(x);
     }
 
@@ -141,12 +145,13 @@ impl App {
     /// An entry was chosen. What was typed before counts too.
     pub fn use_size(&mut self, what: SizeFor, typed: Option<u32>) {
         let p = self.tabs.now.active;
-        let before = (self.owns.clone(), self.choices.sizes);
         if let Some(size) = typed.filter(|_| what != SizeFor::Settings) {
             self.size_folder(p, size, None);
         }
         let pane = self.tabs.now.pane();
         let (list, size) = (pane.view.grid.list, pane.view.grid.size());
+        let place = pane.here().clone();
+        let before = (self.owns.clone(), self.choices.sizes);
         match what {
             SizeFor::Inside => self.ask_inside(Inside::Size(list, size)),
             SizeFor::All => {
@@ -158,13 +163,15 @@ impl App {
                     true => said::SIZE_LIST_EVERYWHERE,
                     false => said::SIZE_GRID_EVERYWHERE,
                 };
-                self.notify_kept(&text.with(size), Kept::Owns(before.0, Some(before.1)));
+                let kept = Kept::Owns(self.owns.since(&before.0), Some(before.1));
+                let joins = Joins::Folder(About { place, list });
+                self.notify_kept(&text.with(size), kept, joins);
             }
             SizeFor::Settings => {
-                let here = self.tabs.now.pane().here().clone();
-                if self.owns.give_up_size(&here, list) {
+                if self.owns.give_up_size(&place, list) {
                     self.follow_choices();
-                    self.notify_kept(said::SIZE_FOLLOWS.now(), Kept::Owns(before.0, None));
+                    let kept = Kept::Owns(self.owns.since(&before.0), None);
+                    self.notify_kept(said::SIZE_FOLLOWS.now(), kept, Joins::Nothing);
                 }
             }
         }

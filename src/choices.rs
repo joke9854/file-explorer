@@ -444,6 +444,29 @@ pub struct Owns {
     below: Vec<(Vec<u16>, Below)>,
 }
 
+/// What folders had of their own before something was changed, which can bring it back. Only those that it is about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change {
+    own: Vec<(Vec<u16>, Own)>,
+    below: Vec<(Vec<u16>, Below)>,
+}
+
+impl Change {
+    pub fn is_empty(&self) -> bool {
+        self.own.is_empty() && self.below.is_empty()
+    }
+
+    /// Lets it go back to before an `earlier` one too.
+    pub fn join(&mut self, earlier: Change) {
+        fn all<T>(now: &mut Vec<(Vec<u16>, T)>, earlier: Vec<(Vec<u16>, T)>) {
+            now.retain(|n| !earlier.iter().any(|e| guard::same(&e.0, &n.0)));
+            now.extend(earlier);
+        }
+        all(&mut self.own, earlier.own);
+        all(&mut self.below, earlier.below);
+    }
+}
+
 /// The view of every folder, for looking up many of them.
 pub struct Views {
     own: HashMap<Vec<u16>, Own>,
@@ -510,6 +533,57 @@ impl Owns {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// What it takes to go back to how it was `before`.
+    pub fn since(&self, before: &Owns) -> Change {
+        /// Those that are other ones in `before`, or are not there.
+        fn differ<T: Copy + Default + PartialEq>(
+            now: &[(Vec<u16>, T)],
+            before: &[(Vec<u16>, T)],
+        ) -> Vec<(Vec<u16>, T)> {
+            let of = |all: &[(Vec<u16>, T)]| -> HashMap<Vec<u16>, T> {
+                all.iter().map(|o| (guard::folded(&o.0), o.1)).collect()
+            };
+            let (is, was) = (of(now), of(before));
+            let mut out = Vec::new();
+            for (path, what) in before {
+                let now = is.get(&guard::folded(path)).copied().unwrap_or_default();
+                if now != *what {
+                    out.push((path.clone(), *what));
+                }
+            }
+            for (path, what) in now {
+                if *what != T::default() && !was.contains_key(&guard::folded(path)) {
+                    out.push((path.clone(), T::default()));
+                }
+            }
+            out
+        }
+        Change {
+            own: differ(&self.own, &before.own),
+            below: differ(&self.below, &before.below),
+        }
+    }
+
+    /// Goes back. Returns what it takes to change it again.
+    pub fn put_back(&mut self, change: Change) -> Change {
+        fn all<T: Copy + Default>(now: &mut Vec<(Vec<u16>, T)>, change: Vec<(Vec<u16>, T)>) {
+            for (path, what) in change {
+                match now.iter_mut().find(|n| guard::same(&n.0, &path)) {
+                    Some(n) => n.1 = what,
+                    None => now.push((path, what)),
+                }
+            }
+        }
+        let before = self.clone();
+        all(&mut self.own, change.own);
+        all(&mut self.below, change.below);
+        self.tidy();
+        self.own.drain(..self.own.len().saturating_sub(MOST));
+        let over = self.below.len().saturating_sub(MOST_BELOW);
+        self.below.drain(..over);
+        self.since(&before)
     }
 
     pub fn views(&self) -> Views {
@@ -810,6 +884,39 @@ mod tests {
 
     fn folder(path: &str) -> Location {
         Location::Folder(path.into())
+    }
+
+    #[test]
+    fn what_was_changed_can_be_brought_back() {
+        let at = |p: &str| Location::Folder(p.into());
+        let size = |n| move |own: &mut Own| own.sizes[0] = Size::Is(n);
+        let mut owns = Owns::default();
+        owns.keep(&at(r"C:\a"), size(60));
+        owns.keep(&at(r"C:\a\b"), size(200));
+        owns.keep(&at(r"C:\c"), |own| own.list = Some(true));
+        let start = owns.clone();
+        // The size of a folder, and then the same for all folders in it.
+        owns.keep(&at(r"C:\a"), size(96));
+        let first = owns.since(&start);
+        let middle = owns.clone();
+        owns.keep_below(&at(r"C:\A"), Inside::Size(false, 96));
+        let mut both = owns.since(&middle);
+        assert!(!first.is_empty() && !both.is_empty());
+        both.join(first);
+        let end = owns.clone();
+        // Opening a folder changes only which one goes first when there are too many.
+        owns.open(&at(r"C:\c"));
+        assert!(owns.since(&end).is_empty());
+        let again = owns.put_back(both);
+        assert!(owns.since(&start).is_empty() && start.since(&owns).is_empty());
+        assert_eq!(owns.sizes(&at(r"C:\a"), Sizes::default()).grid, 60);
+        let back = owns.put_back(again);
+        assert!(owns.since(&end).is_empty());
+        // What came meanwhile elsewhere stays.
+        owns.keep(&at(r"C:\d"), size(70));
+        owns.put_back(back);
+        assert_eq!(owns.sizes(&at(r"C:\d"), Sizes::default()).grid, 70);
+        assert_eq!(owns.sizes(&at(r"C:\a\b"), Sizes::default()).grid, 200);
     }
 
     #[test]

@@ -37,6 +37,21 @@ Start-Sleep 1
 Send '^z'
 Same $play $all 'and back'
 Start-Sleep 1
+# A change of the size has its place among the operations with files.
+Send 'banana'
+In $play
+Send '{DEL}'
+Until { -not (Test-Path "$play\banana.txt") } 'a file goes away before the size changes'
+Start-Sleep 1
+Send '^{+}'
+Send '^{+}'
+Start-Sleep 2
+Send '^z'
+Start-Sleep 1
+Check (-not (Test-Path "$play\banana.txt")) 'Ctrl+Z takes the size back first'
+Send '^z'
+Same $play $all 'and then brings the file back'
+Start-Sleep 1
 Send '{ESC}'
 Send '{HOME}'
 Send '+{RIGHT}'
