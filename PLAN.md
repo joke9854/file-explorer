@@ -526,8 +526,8 @@ From the trial of 0.8.7 (29 December 2026; all else works), also in 0.8.9:
 - **Ctrl+Z does not bring the size back.** The old state is only in `works.kept`, which goes with the message on screen (8 seconds, or the next message). So Ctrl+Z after that does nothing, or takes back an older operation with files. A change of
   size, order, view or sidebar goes into the history of Ctrl+Z like everything else and keeps its place in it, also after the message is gone and after going into another folder. Undoing a size for the folders inside brings back all of them and the
   outer folder too. Ctrl+Y does it again. Nothing of it is kept after Comet is closed.
-- **"Show in folder" opens Comet, but the file is not selected.** Cause not proven. What stands out: both scripts call `SHOpenFolderAndSelectItems` only with the file itself and a count of 0. Browsers, as the hub remembers it, give the folder, a count of 1 and the
-  whole ID list of the file. Then `SelectItem` may be given a whole list instead of the last part, and `file_in` puts the folder in front of it a second time. First show it on GitHub's Windows: folder and 1 file with a whole list, with only the last part,
+- **"Show in folder" opens Comet, but the file is not selected.** Cause not proven. What stands out: both scripts call `SHOpenFolderAndSelectItems` only with the file itself and a count of 0. The person used Edge. Chromium, on which it is built (`chrome/browser/platform_util_win.cc`), gives the folder, a count of 1 and the
+  whole ID list of the file, from the desktop on; if Windows answers "file not found", it only opens the folder with `ShellExecute`. Then `SelectItem` may be given a whole list instead of the last part, and `file_in` puts the folder in front of it a second time. First show it on GitHub's Windows: folder and 1 file with a whole list, with only the last part,
   and several files; each with a new window, an open one, and with the process beside the clock. Then repair it. Also try a file that is only a moment old, and one that has another name shortly before, as downloads do: if it is not in the list yet, select
   it when it comes, within a few seconds, unless the person did something meanwhile.
 
@@ -680,7 +680,7 @@ How many videos were missing in each version was not written down, only that 0.8
 thumbnails kept went from 1,006 to 0, memory from 38.3 to 16.8 MB, graphics from 54.0 to 12.8 MB. Moving: 6 of 312 refreshes missed, the longest 53 ms. 104 mkv and 26 mp4 could not be
 read (A0040002), which 0.8.4 is to repair. Not tried: slow scrolling (step 3) and ejecting a stick (step 10).
 
-0.8.4 and 0.8.5 were tried together on 28 December 2026 and approved; 0.8.5 is the main version. All videos of the media test have their pictures. Two things were not good enough: scrolling through many new photos, and the movement, which is fine but looks better in Glint.
+0.8.4 and 0.8.5 were tried together on 28 December 2026 and approved. 0.8.6, 0.8.7 and 0.8.8 were tried until 29 December 2026; since then 0.8.8 (1b4cd55) is the main version. All videos of the media test have their pictures. Two things were not good enough: scrolling through many new photos, and the movement, which is fine but looks better in Glint.
 Recordings of the same folders in 0.8.5, Glint and File Pilot (laptop, 60 Hz, 37 frames a second) showed why, and 0.8.7 is to repair it:
 
 - **The step into a folder loses its beginning.** Once the new folder can be read, 0.9 % of the zoom is left in Comet and 2.7 % in Glint (median of 24 openings each), 1 % or less in 14 of 24 and in none. Curve, time and size are the same.
