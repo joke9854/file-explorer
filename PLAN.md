@@ -515,13 +515,16 @@ fetches what was never read. Not proven, since it did not happen again while loo
 - **While it counts:** a small ring and "2.56 GB so far", as the design has it. It stops at once when nobody looks any more, and before a drive is let go.
 - **How:** by one worker of low priority, that never holds up thumbnails, scrolling or copying. What was counted is kept for a short while, with a limit. It is thrown away at once when Comet itself changes something there. Changes deep inside by other programs are not noticed: only the open folder is watched, because an open handle on others would keep them from being renamed. So it is counted again when it is looked at after that while, and until then the old number stays, with the ring.
 - **What counts** (proposed by the hub, the person may still change it): everything that takes space, hidden files too, because the number would be wrong otherwise. Links to other folders do not count, what is only online counts as nothing and is never fetched. What may not be read is left out, and the number then says "at least".
+- **Hidden things are not named** while hidden files are not shown (hub, 29 December 2026). Those directly in the folder are one line together, "Hidden files", with their sum, at its place among the five. What is hidden deeper inside belongs to the folder that it is in.
+  Both lists come from the same count, so Ctrl+H changes them at once.
 - **A switch in Settings,** on by default. A whole drive is never counted, since Windows knows its space already.
 
 How it is built: `weigh.rs` adds up one folder per step and can stop anywhere, `win/weights.rs` has the worker and what is known. For every picture of the window `sync_weights` says what is looked at, the card first; whatever is not among it is
 dropped. A folder is counted after 0.25 seconds of rest, and the ring comes after 0.5. Results are kept for 60 seconds, 64 at most. When something changes in the open folder, it is counted again after 5 seconds at the earliest, or ten times
 what counting took, so that a folder in which something is always being written is mostly left alone. The thread has the background priority of Windows only while it reads, never while it holds a lock that the window may need.
 Before files are changed or a drive is let go, nothing more is read, and the change waits for the one folder being read, for half a second at most. While files are being changed or packed, nothing is counted.
-`--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. The status line, several selected items and network drives have no folder sizes yet.
+`--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. 
+**For later** (left out of 0.8.8, accepted by the hub): folder sizes in the status line, for several selected items, and on network drives.
 
 Measured on GitHub's Windows machines, which have no graphics card (0.8.8, 28 December 2026):
 

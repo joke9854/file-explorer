@@ -32,6 +32,20 @@ function Weigh($name, $folder) {
 Weigh 'weigh-open' $weighed
 $right = 3000000 + 70000 + 900000 + 5000 + 200 + 11 + 400000
 Check ($weighed_as -match " $right bytes " -and $weighed_as -notmatch 'may not be read') "a folder has exactly $right bytes"
+# What is hidden is not named unless hidden files are shown, only its sum: in between here, and larger than all others below.
+Check ($weighed_as -match 'files not shown: first 3070000, second 900000, closed 400000, Hidden files 5200, plain.bin 11\s') 'hidden things are one part together'
+Check ($weighed_as -match 'files shown: first 3070000, second 900000, closed 400000, hidden 5000, secret.bin 200\s') 'and have their names while hidden files are shown'
+$veiled = New-Folder 'veiled'
+New-Item -ItemType Directory "$veiled/cache", "$veiled/seen" | Out-Null
+Bytes "$veiled/cache/g.bin" 6000000
+Bytes "$veiled/pages.bin" 2000000
+Bytes "$veiled/seen/h.bin" 7000000
+Bytes "$veiled/note.bin" 300000
+[IO.File]::SetAttributes("$veiled/cache", 'Hidden, Directory')
+[IO.File]::SetAttributes("$veiled/pages.bin", 'Hidden')
+Weigh 'weigh-veiled' $veiled
+Check ($weighed_as -match 'files not shown: Hidden files 8000000, seen 7000000, note.bin 300000\s') 'also when they are the most'
+Check ($weighed_as -match 'files shown: seen 7000000, cache 6000000, pages.bin 2000000, note.bin 300000\s') 'and one by one while they are shown'
 icacls "$weighed\closed" /deny "$($env:USERNAME):(RX)" | Out-Null
 try {
     Weigh 'weigh-closed' $weighed
@@ -57,6 +71,20 @@ try {
 $env:FILE_EXPLORER_TEST_LANGUAGE = $null
 Remove-Item env:FILE_EXPLORER_TEST_LANGUAGE -ErrorAction Ignore
 $env:FILE_EXPLORER_LOOK = 'dark'
+
+# Ctrl+H changes the list at once.
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npreview open`nbars yes`n" | Set-Content $settings -NoNewline
+Start-App "`"$veiled`""
+Point 600 640
+Start-Sleep 2
+Shot 'weights-hidden-off'
+Send '^h'
+Start-Sleep -Milliseconds 300
+Shot 'weights-hidden-on'
+Send '^h'
+Start-Sleep -Milliseconds 300
+Shot 'weights-hidden-off-again'
+Stop-App 'after showing hidden files beside folder sizes'
 
 # A large folder: the ring turns, and everything rests when nobody looks or when it is done.
 function Uses($what, $seconds = 3) {

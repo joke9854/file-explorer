@@ -383,10 +383,10 @@ impl Renderer {
 
     /// What takes the most space in a folder, below what is known about it, as far as there is room.
     fn largest(&mut self, told: &Told, facts: Rect, y: f32, end: f32) {
-        let Some(weight) = told.weight.as_ref().filter(|w| w.largest.len() > 1) else {
+        if told.largest.len() < 2 {
             self.preview.largest.clear();
             return;
-        };
+        }
         let mut old = std::mem::take(&mut self.preview.largest);
         let mut line = Rect {
             y: self.snap(y + LARGEST_ABOVE),
@@ -399,8 +399,8 @@ impl Renderer {
         let heading = words::sizes::LARGEST.now();
         self.text(heading, &self.fonts.cells, line, self.theme.dim);
         line.y += line_height() + LARGEST_GAP;
-        let most = weight.largest[0].bytes.max(1) as f32;
-        for part in &weight.largest {
+        let most = told.largest[0].bytes.max(1) as f32;
+        for part in &told.largest {
             let bytes = format::bytes(part.bytes);
             let bytes = match part.counting {
                 true => words::sizes::SO_FAR.with(bytes),

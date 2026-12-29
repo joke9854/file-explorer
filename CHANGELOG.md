@@ -3,11 +3,11 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.8 (ded6d6e): how large folders are
+## 0.8.8: how large folders are
 
 - **The size of a folder** stands in the card when the mouse rests on it, and in the preview when it is selected or open. Below it the preview has what takes the most space: the five largest things in it.
 - **Large folders take a moment.** Until then a small ring turns, beside "2.56 GB so far". Comet counts only what you look at, one folder at a time, and only while the disk has nothing else to do. It stops as soon as you look at something else.
-- **What counts:** everything that takes space, hidden files too, so the number can be larger than what you see. Links to other folders do not count, and what is only online is neither counted nor fetched. If something may not be read, it says "at least". Whole drives are not counted, because Windows knows their space already.
+- **What counts:** everything that takes space, hidden files too, so the number can be larger than what you see. While hidden files are not shown, they are not named either: those directly in the folder are one line together, "Hidden files". Links to other folders do not count, and what is only online is neither counted nor fetched. If something may not be read, it says "at least". Whole drives are not counted, because Windows knows their space already.
 - **In the settings:** page "Files" turns folder sizes off and on, as does the menu with the three dots. Page "Mouse and preview" has bars that compare the largest things; they are off to begin with.
 
 ## 0.8.7 (03b7aa8): any size, less space, and quieter pictures

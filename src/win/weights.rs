@@ -15,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::search::Disk;
 use super::{App, News, Post, store};
 use file_explorer::sidebar::DriveKind;
-use file_explorer::weigh::{self, Step, Weighing, Weight};
+use file_explorer::weigh::{self, Part, Step, Weighing, Weight};
 use file_explorer::{format, words};
 
 pub const TIMER_RING: usize = 34;
@@ -44,8 +44,9 @@ pub struct Told {
     pub text: String,
     /// It is being counted, and that takes a while.
     pub ring: bool,
-    pub weight: Option<Arc<Weight>>,
-    /// Whether a bar compares the largest things in it.
+    /// What takes the most space in it.
+    pub largest: Vec<Part>,
+    /// Whether a bar compares them.
     pub bars: bool,
 }
 
@@ -297,7 +298,7 @@ impl Weights {
         self.known.insert(path, known);
     }
 
-    fn told(&self, path: &Path) -> Option<Told> {
+    fn told(&self, path: &Path, show_hidden: bool) -> Option<Told> {
         let asked = self.asked.iter().find(|a| a.path == path);
         let ring = asked.is_some_and(|a| a.since.elapsed() > PATIENCE);
         let known = match self.known.get(path) {
@@ -319,7 +320,9 @@ impl Weights {
         Some(Told {
             text,
             ring,
-            weight: weight.cloned(),
+            largest: weight.map_or(Vec::new(), |w| {
+                w.largest(show_hidden, words::common::HIDDEN_FILES.now())
+            }),
             bars: false,
         })
     }
@@ -406,6 +409,14 @@ pub fn bench(report: &Path, folder: &Path) {
                 ""
             },
         );
+        if turn == 0 {
+            for (what, show_hidden) in [("not shown", false), ("shown", true)] {
+                let part = |p: Part| format!("{} {}", String::from_utf16_lossy(&p.name), p.bytes);
+                let parts = weight.largest(show_hidden, words::common::HIDDEN_FILES.now());
+                let parts: Vec<_> = parts.into_iter().map(part).collect();
+                out += &format!("the most, hidden files {what}: {}\n", parts.join(", "));
+            }
+        }
     }
     store::report(report, &out);
 }
@@ -430,7 +441,7 @@ impl App {
 
     pub fn weight_of(&self, path: &Path) -> Option<Told> {
         self.can_weigh(path)
-            .then(|| self.weights.told(path))
+            .then(|| self.weights.told(path, self.show_hidden))
             .flatten()
             .map(|told| Told {
                 bars: self.choices.bars,
