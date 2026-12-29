@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows] or [look close].
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close] or [look shown].
   # Nothing is built or tested then. [packing] measures compressing, beside the usual tests.
   look:
     if: contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[packing]')
@@ -38,6 +38,14 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look close') }}
         shell: pwsh
         run: ./scripts/closing.ps1
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look shown') }}
+        shell: pwsh
+        run: ./scripts/shown.ps1
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look shown') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: shown
+          path: out/
 
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') }}

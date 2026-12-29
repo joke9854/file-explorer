@@ -120,6 +120,8 @@ foreach ($n in 1..12) { Bytes "$twelve/number $n.bin" (100000 * $n) }
 Start-App "`"$twelve`""
 Point 600 640
 GoTo $env:SystemRoot 'Windows'
+# A folder that was left at once is not counted.
+Start-Sleep -Milliseconds 600
 Send '^t'
 Expect 'Home' 'another tab while something is counted'
 $goesOn = $false
