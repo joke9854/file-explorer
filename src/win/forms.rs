@@ -204,6 +204,7 @@ impl App {
                 }
             }
             Ask::Over(yes) => {
+                self.goes(Fresh::Question);
                 if let Some(open) = self.form.take().filter(|_| yes) {
                     self.form_done(open);
                 }

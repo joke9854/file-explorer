@@ -392,6 +392,9 @@ impl App {
 
     pub fn notice_ends(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_NOTICE) };
+        if self.works.notice.is_some() {
+            self.goes(Fresh::Notice);
+        }
         self.works.notice = None;
         self.works.about = None;
         self.redraw();
@@ -934,6 +937,7 @@ impl App {
             }
         }
         let mut again = Vec::new();
+        let rows = self.rows_before(0..self.tabs.now.panes.len());
         for (p, pane) in self.tabs.now.panes.iter_mut().enumerate() {
             let here = pane.here().clone();
             pane.history.follow(place);
@@ -972,6 +976,7 @@ impl App {
                 self.measure_selection(p);
             }
         }
+        self.rows_settle(rows);
         self.sidebar_changed();
     }
 

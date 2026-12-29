@@ -211,12 +211,17 @@ impl App {
             stop.store(true, Relaxed);
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_COUNT) };
         }
-        if self.asking.question.take().is_some() {
+        if self.asking.question.is_some() {
+            self.goes(Fresh::Question);
+            self.asking.question = None;
             self.redraw();
         }
     }
 
     pub fn answer(&mut self, yes: bool) {
+        if self.asking.question.is_some() {
+            self.goes(Fresh::Question);
+        }
         let Some(Question { about, number, .. }) = self.asking.question.take() else {
             return;
         };

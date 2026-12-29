@@ -717,7 +717,20 @@ pub mod settings {
         VERY_LARGE = "Very large", "Molto grande";
         LARGEST = "Largest", "Massimo";
         MOVEMENT = "Movement", "Movimento";
-        MOVEMENT_WHY = "When you change tabs, go into a folder or open the preview.", "Quando cambi scheda, entri in una cartella o apri l’anteprima.";
+        MOVEMENT_WHY = "When you change tabs, go into a folder or open the preview. With Glint also when you change the view or the size, and under the mouse.",
+            "Quando cambi scheda, entri in una cartella o apri l’anteprima. Con Glint anche quando cambi vista o dimensione, e sotto il mouse.";
+        MOVES_NOT = "Off", "Spento";
+        AS_COMET = "Comet", "Comet";
+        AS_GLINT = "Glint", "Glint";
+        TEMPO = "Kind of movement", "Tipo di movimento";
+        TEMPO_WHY = "“Springy” goes a little past its place and comes back.", "“Elastico” va un po’ oltre il suo posto e torna indietro.";
+        QUICK = "Quick", "Veloce";
+        USUAL = "Usual", "Normale";
+        SLOW = "Slow", "Lento";
+        SPRINGY = "Springy", "Elastico";
+        LOADING = "Loading pictures", "Caricamento delle immagini";
+        LOADING_WHY = "Comet shows a quiet grey tile until the picture is there. Glint shows the icon until then, and takes first what Windows has ready.",
+            "Comet mostra un riquadro grigio finché l’immagine non c’è. Glint mostra l’icona fino ad allora, e prende prima ciò che Windows ha già pronto.";
         MOVEMENT_OFF = "Animations are turned off in Windows, so nothing moves here either.",
             "In Windows le animazioni sono disattivate, quindi anche qui non si muove niente.";
         LANGUAGE = "Language", "Lingua";

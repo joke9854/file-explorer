@@ -75,6 +75,36 @@ impl Wheel {
     }
 }
 
+/// How tabs, folders and the preview move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Movement {
+    Off,
+    #[default]
+    Comet,
+    /// As in Glint, to compare.
+    Glint,
+}
+
+/// The kind of movement as in Glint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tempo {
+    Quick,
+    #[default]
+    Usual,
+    Slow,
+    /// Goes a little past its place and back.
+    Springy,
+}
+
+/// How thumbnails are loaded.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Loading {
+    #[default]
+    Comet,
+    /// As in Glint, to compare.
+    Glint,
+}
+
 /// The sizes for names and facts. What is pressed or typed in is always 1 larger.
 pub const TEXTS: [f32; 7] = [11.0, 12.0, 12.5, 13.0, 13.5, 14.0, 15.0];
 const USUAL_TEXT: usize = 1;
@@ -105,7 +135,9 @@ pub struct Choices {
     pub recent: bool,
     pub wheel: Wheel,
     /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
-    pub movement: bool,
+    pub movement: Movement,
+    pub tempo: Tempo,
+    pub loading: Loading,
     pub speaks: Speaks,
     /// How folders are drawn.
     pub folders: Looks,
@@ -134,7 +166,9 @@ impl Default for Choices {
             look: Look::default(),
             recent: false,
             wheel: Wheel::default(),
-            movement: true,
+            movement: Movement::default(),
+            tempo: Tempo::default(),
+            loading: Loading::default(),
             speaks: Speaks::Windows,
             folders: Looks::default(),
             places: Icons::default(),
@@ -179,6 +213,19 @@ const WHEELS: [(Wheel, &str); 4] = [
     (Wheel::Long, "long"),
     (Wheel::Windows, "windows"),
 ];
+/// Versions before 0.8.10 only look for "no".
+const MOVEMENTS: [(Movement, &str); 3] = [
+    (Movement::Off, "no"),
+    (Movement::Comet, "yes"),
+    (Movement::Glint, "glint"),
+];
+const TEMPOS: [(Tempo, &str); 4] = [
+    (Tempo::Quick, "quick"),
+    (Tempo::Usual, "usual"),
+    (Tempo::Slow, "slow"),
+    (Tempo::Springy, "springy"),
+];
+const LOADINGS: [(Loading, &str); 2] = [(Loading::Comet, "comet"), (Loading::Glint, "glint")];
 const FOLDERS: [(Looks, &str); 4] = [
     (Looks::Top, "top"),
     (Looks::Fan, "fan"),
@@ -247,7 +294,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\ntempo {}\nloading {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -259,7 +306,7 @@ impl Choices {
             word(&DIRS, &dirs),
             yes(self.recent),
             word(&WHEELS, &self.wheel),
-            yes(self.movement),
+            word(&MOVEMENTS, &self.movement),
             word(&SPEAKS, &self.speaks),
             word(&GROUPS, &group),
             self.sizes.list,
@@ -269,6 +316,8 @@ impl Choices {
             yes(self.weigh),
             yes(self.bars),
             yes(self.hidden_line),
+            word(&TEMPOS, &self.tempo),
+            word(&LOADINGS, &self.loading),
         );
         if self.programs_chosen {
             *out += "programs chosen\n";
@@ -319,7 +368,9 @@ impl Choices {
             "peek" if rest == "no" => self.folders = Looks::Shut,
             "program" => programs::read(&mut self.programs, rest),
             "programs" => self.programs_chosen = rest == "chosen",
-            "movement" => self.movement = rest != "no",
+            "movement" => self.movement = meant(&MOVEMENTS, rest).unwrap_or(self.movement),
+            "tempo" => self.tempo = meant(&TEMPOS, rest).unwrap_or(self.tempo),
+            "loading" => self.loading = meant(&LOADINGS, rest).unwrap_or(self.loading),
             "weigh" => self.weigh = rest != "no",
             "bars" => self.bars = rest == "yes",
             "hidden-line" => self.hidden_line = rest != "no",
@@ -947,6 +998,18 @@ mod tests {
         }
         for wheel in WHEELS {
             c.wheel = wheel.0;
+            check(&c);
+        }
+        for (movement, _) in MOVEMENTS {
+            c.movement = movement;
+            check(&c);
+        }
+        for (tempo, _) in TEMPOS {
+            c.tempo = tempo;
+            check(&c);
+        }
+        for (loading, _) in LOADINGS {
+            c.loading = loading;
             check(&c);
         }
         for text in 0..TEXTS.len() {

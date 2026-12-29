@@ -47,11 +47,13 @@ impl App {
 
     /// The folder in this pane has this size from now on. The file `at` keeps its place.
     pub fn size_folder(&mut self, p: usize, size: u32, at: Option<usize>) {
-        let pane = &mut self.tabs.now.panes[p];
+        let pane = &self.tabs.now.panes[p];
         if choices::key(pane.here()).is_none() {
             return;
         }
         let list = pane.view.grid.list;
+        let before = self.size_leaves(p, size);
+        let pane = &mut self.tabs.now.panes[p];
         if pane.view.set_size(size, at) {
             let size = pane.view.grid.size();
             self.resized();
@@ -59,6 +61,7 @@ impl App {
             let place = self.tabs.now.panes[p].here().clone();
             let joins = Joins::Pulled(About { place, list });
             self.keep_as(p, joins, |own| own.sizes[list as usize] = Size::Is(size));
+            self.size_comes(p, before);
         }
     }
 

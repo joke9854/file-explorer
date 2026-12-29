@@ -11,12 +11,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::measures::Which;
+use super::moving::slowly;
 use super::pane::{self, Pane};
-use super::render::{self, Hit, InPreview, On, StatusScene, TabIcon, TipScene};
+use super::render::{self, Hit, InPreview, On, Seen, StatusScene, TabIcon, TipScene};
 use super::{App, Tab, held, look, system};
 use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
+use file_explorer::choices::Tempo;
 use file_explorer::favourites;
 use file_explorer::format;
+use file_explorer::glints;
 use file_explorer::grid::{self, Rect};
 use file_explorer::listing::{self, Column, Dirs, Kind, Location, Order};
 use file_explorer::path;
@@ -58,8 +61,8 @@ pub struct Controls {
     pub sliding: Option<super::sizing::Pull>,
     pub tip: Option<Tip>,
     pub card: Option<Card>,
-    /// When the menu, the message and the question appeared, for as long as they do.
-    appeared: [Option<Instant>; 3],
+    /// When the menu, the message, the question and the card appeared, for as long as they do.
+    appeared: [Option<Instant>; 4],
 }
 
 /// The place in the active pane, and what the entry about favourites is for.
@@ -71,11 +74,13 @@ struct About {
 }
 
 /// What appears softly.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fresh {
     Menu,
     Notice,
     Question,
+    /// Only in Glint's way.
+    Card,
 }
 
 pub struct Tip {
@@ -125,12 +130,48 @@ impl Controls {
         }
     }
 
-    /// How far the menu and the message have appeared, from 0 to 1.
-    pub fn appeared(&self) -> [f32; 3] {
+    /// How far each of them has appeared. A message rises to its place, and a menu comes down to it.
+    pub fn appeared(&self, tempo: Option<Tempo>) -> [Seen; 4] {
+        if let Some(tempo) = tempo {
+            let slowly = tempo.times() * slowly();
+            let lasts = [glints::BASE, glints::FAST, glints::SLOW, glints::FAST];
+            let mut n = 0;
+            return self.appeared.map(|since| {
+                n += 1;
+                let Some(since) = since else {
+                    return Seen::ALL;
+                };
+                let passed = since.elapsed().as_secs_f64() + glints::HEAD_START;
+                let part = passed / (lasts[n - 1] * slowly);
+                if part >= 1.0 {
+                    return Seen::ALL;
+                }
+                let (scale, solid, left) = glints::arrives(tempo, part);
+                // The menu and the question grow, the other two rise a little.
+                match n - 1 {
+                    k if k == Fresh::Menu as usize || k == Fresh::Question as usize => Seen {
+                        scale,
+                        solid,
+                        beside: 0.0,
+                    },
+                    _ => Seen {
+                        scale: 1.0,
+                        solid,
+                        beside: glints::BELOW * left,
+                    },
+                }
+            });
+        }
+        let mut from = [-4.0, 4.0, 0.0, 0.0].into_iter();
         self.appeared.map(|since| {
             let part = since.map_or(1.0, |t| t.elapsed().as_secs_f32() / APPEARS_IN);
             // Fast at first, then slower.
-            1.0 - (1.0 - part.min(1.0)).powi(2)
+            let solid = 1.0 - (1.0 - part.min(1.0)).powi(2);
+            Seen {
+                scale: 1.0,
+                solid,
+                beside: from.next().unwrap_or_default() * (1.0 - solid),
+            }
         })
     }
 
@@ -614,7 +655,11 @@ impl App {
 
     /// Lets something appear softly, unless animations are turned off in Windows.
     pub fn appears(&mut self, what: Fresh) {
-        if !self.controls.look.still {
+        if self.glints().is_some() {
+            // It is drawn as often as the screen shows something new.
+            self.controls.appeared[what as usize] = Some(Instant::now());
+            self.redraw();
+        } else if !self.controls.look.still && what != Fresh::Card {
             self.controls.appeared[what as usize] = Some(Instant::now());
             unsafe { SetTimer(Some(self.hwnd), TIMER_APPEAR, 15, None) };
         }
@@ -624,7 +669,7 @@ impl App {
         for since in &mut self.controls.appeared {
             *since = since.filter(|t| t.elapsed().as_secs_f32() < APPEARS_IN);
         }
-        if self.controls.appeared == [None; 3] {
+        if self.controls.appeared == [None; 4] {
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_APPEAR) };
         }
         self.redraw();
@@ -1156,6 +1201,7 @@ impl App {
         let Some(hit) = self.hover else { return };
         if let Hit::Pane(p, On::Item(i)) = hit {
             self.controls.card = self.card(p, i, (x, y));
+            self.appears(Fresh::Card);
         } else if self.tip_of(hit) {
         } else if let Some(text) = self.tip_text(hit) {
             self.controls.tip = Some(Tip {

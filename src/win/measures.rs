@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::App;
-use super::icons::Picture;
+use super::icons::{Origin, Picture};
 use super::preview::Link;
 use super::thumbs::{Stamp, Thumb};
 use file_explorer::listing::wide;
@@ -205,7 +205,7 @@ impl App {
                 self.fill_card();
             }
             // One without a picture keeps its icon, and is not tried again.
-            Job::Cover(cover) => self.thumb_is(cover.thumb, cover.stamp, picture),
+            Job::Cover(cover) => self.thumb_is(cover.thumb, cover.stamp, picture, Origin::Made),
         }
         self.measure_next();
         self.redraw();

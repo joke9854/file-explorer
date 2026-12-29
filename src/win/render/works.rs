@@ -220,9 +220,23 @@ impl Renderer {
             h: scene.frame.height,
             ..Rect::default()
         };
-        let dark = if self.theme.light { 27 } else { 53 };
-        self.fill(all, theme::veil(0, dark));
+        if !self.unveiled {
+            self.veiled(scene, 1.0);
+        }
         all
+    }
+
+    /// Darkens the window as far as the question can be seen.
+    pub(super) fn veiled(&self, scene: &Scene, seen: f32) {
+        let all = Rect {
+            w: scene.frame.width,
+            h: scene.frame.height,
+            ..Rect::default()
+        };
+        let dark = if self.theme.light { 27 } else { 53 };
+        unsafe { self.brush.SetOpacity(seen) };
+        self.fill(all, theme::veil(0, dark));
+        unsafe { self.brush.SetOpacity(1.0) };
     }
 
     /// The part of a question with its buttons.

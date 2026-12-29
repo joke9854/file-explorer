@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::render::Hit;
 use super::search::Disk;
 use super::{App, News, Post, store};
+use file_explorer::choices::Movement;
 use file_explorer::frame::PREVIEW;
 use file_explorer::sidebar::DriveKind;
 use file_explorer::weigh::{self, Part, Queue, Step, Wanted, Weighing, Weight};
@@ -492,7 +493,7 @@ impl App {
         if matches!(self.controls.focus, Some(Hit::Preview(_))) && self.more_button().is_none() {
             self.controls.focus = None;
         }
-        let calm = !self.choices.movement || self.controls.look.still;
+        let calm = self.choices.movement == Movement::Off || self.controls.look.still;
         if let Some(r) = &mut self.renderer {
             r.calm = calm;
         }

@@ -251,6 +251,8 @@ pub enum Effort {
     Make,
     /// Make it although it failed before. Windows remembers that, and would not even try.
     MakeAgain,
+    /// Take a smaller one that it has, because none can be made in the right size.
+    Smaller,
 }
 
 /// Windows' cache, opened when it is needed first. Every worker has its own.
@@ -296,7 +298,7 @@ impl Source {
 
     /// Asks for the thumbnail of a file.
     pub fn load(&mut self, path: &Path, room: (u32, u32), effort: Effort) -> Found {
-        let make = effort != Effort::Look;
+        let make = matches!(effort, Effort::Make | Effort::MakeAgain);
         let Some(attributes) = attributes(path) else {
             return Found::Never(ERROR_FILE_NOT_FOUND.into());
         };
@@ -331,7 +333,7 @@ impl Source {
         effort: Effort,
     ) -> Result<Picture> {
         let (how, make) = match effort {
-            Effort::Look => (WTS_INCACHEONLY, false),
+            Effort::Look | Effort::Smaller => (WTS_INCACHEONLY, false),
             Effort::Make => (WTS_EXTRACT, true),
             Effort::MakeAgain => (WTS_FORCEEXTRACTION, true),
         };
@@ -339,7 +341,8 @@ impl Source {
         // still better than an icon.
         let size = size_for(room);
         let sizes = [size, LEAST, SMALL];
-        let sizes = if online { &sizes[..] } else { &sizes[..1] };
+        let smaller = online || effort == Effort::Smaller;
+        let sizes = if smaller { &sizes[..] } else { &sizes[..1] };
         let item = shell::item(path)?;
         let cache = self.cache().ok_or(NO_STORE)?;
         let (mut found, see_through, _large) = unsafe {
@@ -348,7 +351,7 @@ impl Source {
                 let mut flags = WTS_CACHEFLAGS::default();
                 cache.GetThumbnail(&item, size, how, Some(&mut shared), Some(&mut flags), None)?;
                 // A smaller one than asked for would be blurred, and a better one can be made.
-                let poor = flags.contains(WTS_LOWQUALITY) && !make && !online;
+                let poor = flags.contains(WTS_LOWQUALITY) && !make && !smaller;
                 shared.filter(|_| !poor).ok_or(Error::from(NOTHING_CAME))
             };
             let mut found = get(&sizes[0], how);

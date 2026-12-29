@@ -8,9 +8,10 @@ mod settings;
 mod works;
 
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::mem::ManuallyDrop;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,17 +28,21 @@ use windows::core::{BOOL, Interface, PCWSTR, Result, w};
 use windows_numerics::{Matrix3x2, Vector2};
 
 use super::clipboard::Cut;
+use super::controls::Fresh;
 use super::dragging::HeldScene;
-use super::icons::{Icon, Picture, Want, What};
+use super::icons::{Icon, Near, Picture, Want, What};
 use super::measures::{Cover, Measures, Which};
+use super::moving::slowly;
 use super::thumbs::{self, Stamp, Thumb};
 use super::{shell, system};
 use file_explorer::art::Place;
 use file_explorer::bar::{self, Tool};
 use file_explorer::cache::Cache;
+use file_explorer::choices::{Loading, Tempo};
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
+use file_explorer::glints::{self, Row, Settle};
 use file_explorer::glow::Glow;
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
@@ -54,10 +59,10 @@ use file_explorer::tabs::{Part, Strip, TAB, TITLE};
 use file_explorer::theme::{self, Theme};
 use file_explorer::view::View;
 
-use chrome::Size;
 pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
+use chrome::{Size, middle};
 use file_explorer::moves::{Files, LIFTS, Moves, Pose};
 use file_explorer::words::{self, Text};
 pub use forms::FormScene;
@@ -255,7 +260,7 @@ pub struct Scene<'a> {
     pub moves: &'a Moves,
     /// The tab that was just closed, with its left edge and its width.
     pub closed: Option<&'a (String, TabIcon, f32, f32)>,
-    pub appeared: [f32; 3],
+    pub appeared: [Seen; 4],
     pub question: Option<QuestionScene<'a>>,
     pub form: Option<FormScene<'a>>,
     /// While files are held over the window.
@@ -395,6 +400,14 @@ pub fn path_in(place: &Location, path: &[u16]) -> PathBuf {
     }
 }
 
+/// Which way a page goes: in which folder, how many files, columns and pixels, and whether down.
+#[derive(Default)]
+struct Head {
+    context: (u64, usize, usize, (u32, u32)),
+    scroll: f64,
+    down: Option<bool>,
+}
+
 /// A thumbnail that is ready.
 struct Ready {
     stamp: Stamp,
@@ -422,7 +435,45 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 #[derive(Clone, Copy, Debug)]
 pub enum Taken {
     Files(usize),
+    /// Those of all panes.
+    Tab,
+    /// The same as of one pane, with the ground below them, so that they can lie over each other.
+    Rows(usize),
     Preview,
+    /// A menu, a message, a question or the card, on its way out.
+    Sheet(Fresh),
+}
+
+/// How something is drawn that appears: how large, how solid, and how far below its place.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    pub scale: f32,
+    pub solid: f32,
+    pub beside: f32,
+}
+
+impl Seen {
+    pub const ALL: Seen = Seen {
+        scale: 1.0,
+        solid: 1.0,
+        beside: 0.0,
+    };
+}
+
+/// The picture of something that went, and since when. A question had darkened the window.
+struct Gone {
+    what: Fresh,
+    picture: Cutout,
+    since: Instant,
+    veil: bool,
+}
+
+/// Which files were selected in the last picture of a pane, and which of them only since a moment ago.
+#[derive(Default)]
+struct Chosen {
+    of: Option<(u64, usize, Option<Order>)>,
+    before: Vec<(usize, bool)>,
+    fresh: Vec<(usize, Instant)>,
 }
 
 /// A picture of a part of the window, and which part.
@@ -596,6 +647,10 @@ pub struct Renderer {
     thumbs: Cache<Thumb, Ready>,
     /// How many thumbnails were missing on screen in the last frame, and near it as well.
     pub missing: (usize, usize),
+    /// It is not known yet whether some of the files have any.
+    pub unsure: bool,
+    /// In whose way they are loaded.
+    pub loading: Loading,
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
     /// The videos whose length it did not know.
@@ -606,11 +661,22 @@ pub struct Renderer {
     ahead: HashMap<Thumb, u64>,
     /// Where each pane was scrolled to, and whether it moved up last.
     headed: [(f64, bool); 2],
+    /// The same in Glint's way: also in which folder that was, with how many files and how many beside each other, and nowhere before
+    /// something moved there.
+    heads: [Head; 2],
     fading: bool,
     /// The light of what the mouse is on, of buttons inside of it, and what the numbers of files were about then.
     glow: Glow<Hit>,
     glow_inside: Glow<Hit>,
     glow_in: [Option<(u64, usize, Option<Order>)>; 2],
+    /// What went away a moment ago, in Glint's way.
+    gone: Vec<Gone>,
+    /// Where the menu, the message, the question and the card were drawn last, and what was drawn just now.
+    sheets: [Option<Rect>; 4],
+    sheet_at: Cell<Option<Rect>>,
+    /// The window is darkened on its own at the moment.
+    unveiled: bool,
+    chosen: [Chosen; 2],
     /// How long the parts of the last frame took, in milliseconds: the files, the bars, and sending it all to the graphics card.
     pub took: [f64; 3],
     /// The pictures of buttons and places, laid out once: a few dozen, in the sizes there are.
@@ -682,6 +748,17 @@ fn device() -> Result<ID3D11Device> {
     create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_: windows::core::Error| create(D3D_DRIVER_TYPE_WARP))
 }
 
+/// Where the picture of a file is in its tile or row.
+fn picture_in(grid: &Grid, r: Rect) -> Rect {
+    if grid.list {
+        let size = grid.list_icon();
+        let x = r.x + frame::CELL_PAD + (grid.list_box() - size) / 2.0;
+        return rect(x, r.y + (r.h - size) / 2.0, size, size);
+    }
+    let size = grid.icon();
+    rect(r.x + (r.w - size) / 2.0, r.y + grid::icon_top(), size, size)
+}
+
 impl Renderer {
     pub fn new(hwnd: HWND, size: (u32, u32), dpi: f32, theme: Theme) -> Result<Self> {
         unsafe {
@@ -742,8 +819,6 @@ impl Renderer {
 
             let fonts = Fonts::new(&write)?;
 
-            let slowed = std::env::var("FILE_EXPLORER_TEST_SLOW_MOVES");
-            let slowed = slowed.ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
             let renderer = Renderer {
                 menu_pictures: HashMap::new(),
                 context,
@@ -772,15 +847,23 @@ impl Renderer {
                 resizing: false,
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
+                unsure: false,
+                loading: Loading::default(),
                 wants: Vec::new(),
                 unmeasured: Vec::new(),
                 covers: Vec::new(),
                 ahead: HashMap::new(),
                 headed: Default::default(),
+                heads: Default::default(),
                 fading: false,
-                glow: Glow::slowed(slowed),
-                glow_inside: Glow::slowed(slowed),
+                glow: Glow::default(),
+                glow_inside: Glow::default(),
                 glow_in: Default::default(),
+                gone: Vec::new(),
+                sheets: Default::default(),
+                sheet_at: Cell::new(None),
+                unveiled: false,
+                chosen: Default::default(),
                 took: [0.0; 3],
                 laid_out: Default::default(),
                 edit_scroll: [0.0; 3],
@@ -1621,9 +1704,36 @@ impl Renderer {
     }
 
     /// Draws something as far as it has appeared, a little beside its place until it is there.
-    fn appearing<T>(&mut self, seen: f32, from: f32, draw: impl FnOnce(&mut Self) -> T) -> T {
-        if seen >= 1.0 {
-            return draw(self);
+    fn appearing<T>(&mut self, scene: &Scene, what: Fresh, draw: impl FnOnce(&mut Self) -> T) -> T {
+        self.sheet_at.set(None);
+        let seen = scene.appeared[what as usize];
+        let out = if seen.solid >= 1.0 && seen.scale == 1.0 {
+            draw(self)
+        } else {
+            self.half_there(scene, what, seen, draw)
+        };
+        self.sheets[what as usize] = self.sheet_at.take();
+        out
+    }
+
+    fn half_there<T>(
+        &mut self,
+        scene: &Scene,
+        what: Fresh,
+        seen: Seen,
+        draw: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let glints = scene.moves.tempo().is_some();
+        self.fading |= glints;
+        let around = match (what, scene.menu) {
+            // From the corner that it hangs from.
+            (Fresh::Menu, Some(menu)) => (menu.place.x, menu.place.y),
+            _ => (scene.frame.width / 2.0, scene.frame.height / 2.0),
+        };
+        let asks = scene.question.is_some() || scene.form.is_some();
+        if glints && what == Fresh::Question && asks {
+            self.veiled(scene, seen.solid);
+            self.unveiled = true;
         }
         let everywhere = D2D_RECT_F {
             left: -1e6,
@@ -1635,18 +1745,76 @@ impl Renderer {
             contentBounds: everywhere,
             maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
             maskTransform: Matrix3x2::identity(),
-            opacity: seen,
+            opacity: seen.solid,
             ..Default::default()
         };
         unsafe {
             self.context.SetTransform(&Matrix3x2 {
-                m32: from * (1.0 - seen),
+                m11: seen.scale,
+                m22: seen.scale,
+                m31: around.0 * (1.0 - seen.scale),
+                m32: around.1 * (1.0 - seen.scale) + seen.beside,
                 ..Matrix3x2::identity()
             });
             self.context.PushLayer(&layer, None);
             let out = draw(self);
             self.context.PopLayer();
             self.context.SetTransform(&Matrix3x2::identity());
+            self.unveiled = false;
+            out
+        }
+    }
+
+    /// What went away a moment ago gets smaller and fades.
+    fn going(&mut self, scene: &Scene) {
+        let Some(tempo) = scene.moves.tempo() else {
+            self.gone.clear();
+            return;
+        };
+        let lasts = glints::LEAVE * tempo.times() * slowly();
+        let part = |g: &Gone| (g.since.elapsed().as_secs_f64() + glints::HEAD_START) / lasts;
+        let there = |what: Fresh| match what {
+            Fresh::Menu => scene.menu.is_some(),
+            Fresh::Notice => scene.notice.is_some(),
+            Fresh::Question => scene.question.is_some() || scene.form.is_some(),
+            Fresh::Card => scene.card.is_some(),
+        };
+        self.gone.retain(|g| part(g) < 1.0 && !there(g.what));
+        let everywhere = rect(0.0, 0.0, scene.frame.width, scene.frame.height);
+        for g in &self.gone {
+            let (scale, solid) = glints::departs(part(g));
+            if g.veil {
+                self.veiled(scene, solid);
+            }
+            let pose = Pose {
+                scale,
+                around: middle(g.picture.1),
+                beside: (0.0, 0.0),
+                solid,
+            };
+            self.put(&g.picture, &pose, everywhere);
+        }
+        self.fading |= !self.gone.is_empty();
+    }
+
+    /// Draws something in another size around a point.
+    fn grown<T>(&mut self, scale: f32, around: (f32, f32), draw: impl FnOnce(&mut Self) -> T) -> T {
+        if scale == 1.0 {
+            return draw(self);
+        }
+        let mut was = Matrix3x2::identity();
+        unsafe {
+            self.context.GetTransform(&mut was);
+            let larger = Matrix3x2 {
+                m11: scale,
+                m22: scale,
+                m31: around.0 * (1.0 - scale),
+                m32: around.1 * (1.0 - scale),
+                ..Matrix3x2::identity()
+            };
+            self.context.SetTransform(&(larger * was));
+            let out = draw(self);
+            self.context.SetTransform(&was);
             out
         }
     }
@@ -1679,7 +1847,12 @@ impl Renderer {
         let across = ((part.x + part.w) * scale).ceil() - x;
         let down = ((part.y + part.h) * scale).ceil() - y;
         let place = rect(x / scale, y / scale, across / scale, down / scale);
-        let bitmap = match spare.filter(|s| s.1 == place) {
+        let mode = match bare {
+            true => D2D1_ALPHA_MODE_PREMULTIPLIED,
+            false => D2D1_ALPHA_MODE_IGNORE,
+        };
+        let fits = |s: &Cutout| s.1 == place && unsafe { s.0.GetPixelFormat() }.alphaMode == mode;
+        let bitmap = match spare.filter(fits) {
             Some((bitmap, _)) => bitmap,
             None => unsafe {
                 self.context.CreateBitmap(
@@ -1692,10 +1865,7 @@ impl Renderer {
                     &D2D1_BITMAP_PROPERTIES1 {
                         pixelFormat: D2D1_PIXEL_FORMAT {
                             format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                            alphaMode: match bare {
-                                true => D2D1_ALPHA_MODE_PREMULTIPLIED,
-                                false => D2D1_ALPHA_MODE_IGNORE,
-                            },
+                            alphaMode: mode,
                         },
                         dpiX: self.dpi,
                         dpiY: self.dpi,
@@ -1753,24 +1923,212 @@ impl Renderer {
         }
     }
 
+    /// Draws a part of a picture somewhere else, or in another size.
+    fn piece(&self, cutout: &Cutout, part: Rect, to: Rect) {
+        let (bitmap, place) = cutout;
+        let same = part.w == to.w && part.h == to.h;
+        let whole = |r: Rect| match same {
+            true => Rect {
+                x: self.snap(r.x),
+                y: self.snap(r.y),
+                ..r
+            },
+            false => r,
+        };
+        let (part, to) = (whole(part), whole(to));
+        let from = Rect {
+            x: part.x - place.x,
+            y: part.y - place.y,
+            ..part
+        };
+        if part.w > 0.0 && part.h > 0.0 {
+            let how = D2D1_INTERPOLATION_MODE_LINEAR;
+            let (from, to) = (d2d(from), d2d(to));
+            unsafe {
+                self.context
+                    .DrawBitmap(bitmap, Some(&to), 1.0, how, Some(&from), None)
+            };
+        }
+    }
+
+    /// What of a pane stays where it is while its files move: all above them and beside them.
+    fn around_files(&self, now: &Cutout, pane: &PaneScene) {
+        let (room, area) = (Self::files_of(pane), pane.area.items);
+        let above = Rect {
+            h: area.y - room.y,
+            ..room
+        };
+        self.piece(now, above, above);
+        let grid = &pane.view.grid;
+        let left = if grid.rows_only() {
+            grid.tile(0, 0.0).x
+        } else {
+            0.0
+        };
+        for (x, end) in [(0.0, left), (grid.width, area.w)] {
+            let beside = Rect {
+                x: area.x + x,
+                w: end - x,
+                ..area
+            };
+            self.piece(now, beside, beside);
+        }
+    }
+
+    /// The files on their way between list and grid: each cell with its picture, from where that was to where it is.
+    fn flying(&self, now: &Cutout, pane: &PaneScene, part: f32) {
+        self.around_files(now, pane);
+        let Some((old, scroll, from)) = pane.was else {
+            return;
+        };
+        let (grid, area) = (&pane.view.grid, pane.area.items);
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(area), D2D1_ANTIALIAS_MODE_ALIASED)
+        };
+        let within = |r: Rect, area: &Rect| Rect {
+            x: r.x + area.x,
+            y: r.y + area.y,
+            ..r
+        };
+        for k in grid.heads_visible(pane.view.scroll) {
+            let head = within(grid.head(k, pane.view.scroll), &area);
+            self.piece(now, head, head);
+        }
+        for i in grid.visible(pane.view.scroll) {
+            let cell = within(grid.tile(i, pane.view.scroll), &area);
+            let was = within(old.tile(i, *scroll), from);
+            let pose = glints::flown(picture_in(old, was), picture_in(grid, cell), part, area.h);
+            self.piece(now, cell, pose.place(cell));
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+    }
+
+    /// Rows on their way to their places, because a few files came or went.
+    fn settling(&self, now: &Cutout, pane: &PaneScene, rows: &Settle, left: f32) {
+        self.around_files(now, pane);
+        let (grid, area) = (&pane.view.grid, pane.area.items);
+        let across = grid.tile(0, 0.0);
+        let row = |y: f32, h: f32| Rect {
+            x: area.x + across.x,
+            y: area.y + y,
+            w: across.w,
+            h,
+        };
+        let place = |i: usize| grid.tile(i, pane.view.scroll).y;
+        let h = grid.row_height();
+        let inside = |y: f32| y + h > 0.0 && y < area.h;
+        unsafe {
+            self.context
+                .PushAxisAlignedClip(&d2d(area), D2D1_ANTIALIAS_MODE_ALIASED)
+        };
+        if let Some(before) = &self.leaves {
+            for (was, y, seen) in rows.gone(left) {
+                self.piece(before, row(was, seen), row(y, seen));
+            }
+        }
+        let near = || rows.rows().take_while(|&i| i < grid.count);
+        for i in near() {
+            if let Some(Row::Between(from, to)) = rows.row(i, left) {
+                self.piece(now, row(from, to - from), row(from, to - from));
+            }
+        }
+        for i in near() {
+            let Some(Row::Off(off)) = rows.row(i, left) else {
+                continue;
+            };
+            let y = place(i);
+            // One that leaves the screen is only in the picture from before.
+            if inside(y) {
+                self.piece(now, row(y, h), row(y + off, h));
+            } else if let (Some(before), Some(was)) = (&self.leaves, rows.was(i))
+                && inside(was)
+            {
+                self.piece(before, row(was, h), row(y + off, h));
+            }
+        }
+        unsafe { self.context.PopAxisAlignedClip() };
+    }
+
+    /// The room of the files of all panes together.
+    fn all_files(scene: &Scene) -> Rect {
+        let (first, last) = (
+            &scene.panes[0].area,
+            &scene.panes[scene.panes.len() - 1].area,
+        );
+        let end = (first.title.x + first.title.w).max(last.title.x + last.title.w);
+        let x = first.title.x.min(last.title.x);
+        let h = first.title.h + first.note.h + first.header.h + first.items.h;
+        rect(x, first.title.y, end - x, h)
+    }
+
+    /// Keeps a picture of a menu or the like that is about to go away.
+    fn take_sheet(&mut self, scene: &Scene, what: Fresh) -> Result<()> {
+        const SHADOW: f32 = 24.0;
+        let Some(r) = self.sheets[what as usize].take() else {
+            return Ok(());
+        };
+        let (x, y) = ((r.x - SHADOW).max(0.0), (r.y - SHADOW).max(0.0));
+        let part = Rect {
+            x,
+            y,
+            w: (r.x + r.w + SHADOW).min(scene.frame.width) - x,
+            h: (r.y + r.h + SHADOW).min(scene.frame.height) - y,
+        };
+        let wants = self.wants.len();
+        self.unveiled = true;
+        unsafe { self.context.BeginDraw() };
+        let picture = self.cut_out(scene, part, None, true, |r| match what {
+            Fresh::Menu => {
+                if let Some(menu) = scene.menu {
+                    r.menu(menu, 0, scene.hover);
+                }
+                Ok(())
+            }
+            Fresh::Notice => r.notice(scene),
+            Fresh::Question => r.question(scene).and(r.form(scene)),
+            Fresh::Card => r.card(scene),
+        });
+        unsafe { self.context.EndDraw(None, None)? };
+        self.unveiled = false;
+        self.sheet_at.set(None);
+        self.wants.truncate(wants);
+        self.gone.retain(|g| g.what != what);
+        self.gone.push(Gone {
+            what,
+            picture: picture?,
+            since: Instant::now(),
+            veil: what == Fresh::Question,
+        });
+        self.fading = true;
+        Ok(())
+    }
+
     /// Keeps a picture of a part of the window as it is before it changes.
     pub fn take(&mut self, scene: &Scene, what: Taken) -> Result<()> {
+        if let Taken::Sheet(what) = what {
+            return self.take_sheet(scene, what);
+        }
         self.leaves = None;
         let wants = self.wants.len();
         unsafe { self.context.BeginDraw() };
         let part = match what {
-            Taken::Files(p) => Some(Self::files_of(&scene.panes[p])),
+            Taken::Files(p) | Taken::Rows(p) => Some(Self::files_of(&scene.panes[p])),
+            Taken::Tab => Some(Self::all_files(scene)),
             Taken::Preview => scene.preview.as_ref().map(|p| p.area),
+            Taken::Sheet(_) => None,
         };
         let cutout = part.map(|part| {
             self.cut_out(
                 scene,
                 part,
                 None,
-                matches!(what, Taken::Files(_)),
+                matches!(what, Taken::Files(_) | Taken::Tab),
                 |r| match what {
-                    Taken::Files(p) => r.pane(scene, p),
+                    Taken::Files(p) | Taken::Rows(p) => r.pane(scene, p),
+                    Taken::Tab => (0..scene.panes.len()).try_for_each(|p| r.pane(scene, p)),
                     Taken::Preview => r.preview(scene),
+                    Taken::Sheet(_) => Ok(()),
                 },
             )
         });
@@ -1792,7 +2150,9 @@ impl Renderer {
         let which = match scene.moves.files() {
             None => 0..0,
             Some(Files::Tab { .. }) => 0..scene.panes.len(),
-            Some(Files::Folder { pane, .. }) => pane..(pane + 1).min(scene.panes.len()),
+            Some(Files::Folder { pane, .. } | Files::Same { pane }) => {
+                pane..(pane + 1).min(scene.panes.len())
+            }
         };
         for p in 0..scene.panes.len() {
             if !which.contains(&p) {
@@ -1810,19 +2170,17 @@ impl Renderer {
         };
         let all = matches!(scene.moves.files(), Some(Files::Tab { .. }));
         let room = if all {
-            let (first, last) = (&scene.panes[0].area, &scene.panes[which.len() - 1].area);
-            let end = (first.title.x + first.title.w).max(last.title.x + last.title.w);
-            let x = first.title.x.min(last.title.x);
-            let h = first.title.h + first.note.h + first.header.h + first.items.h;
-            rect(x, first.title.y, end - x, h)
+            Self::all_files(scene)
         } else {
             self.pane_title(&scene.panes[which.start]);
             Self::files_of(&scene.panes[which.start])
         };
+        let p = which.start;
+        let flies = scene.moves.flies();
         if changed || self.files_now.is_none() {
             let spare = self.files_now.take();
             let mut drawn = Ok(());
-            let cutout = self.cut_out(scene, room, spare, false, |r| {
+            let cutout = self.cut_out(scene, room, spare, flies.is_some(), |r| {
                 for p in which {
                     drawn = std::mem::replace(&mut drawn, Ok(())).and(r.pane(scene, p));
                 }
@@ -1835,9 +2193,20 @@ impl Renderer {
             self.files_now = Some(cutout);
         }
         if let Some(now) = &self.files_now {
-            self.put(now, &pose, room);
+            match (flies, scene.moves.settles()) {
+                (Some((part, _)), _) => self.flying(now, &scene.panes[p], part),
+                (_, Some((rows, left))) => self.settling(now, &scene.panes[p], rows, left),
+                _ => self.put(now, &pose, room),
+            }
         }
-        if let (Some(before), Some(pose)) = (&self.leaves, scene.moves.leaves()) {
+        // What was there before clears over the files that fly.
+        let clears = flies.and_then(|f| f.1).map(|solid| Pose {
+            scale: 1.0,
+            around: (0.0, 0.0),
+            beside: (0.0, 0.0),
+            solid,
+        });
+        if let (Some(before), Some(pose)) = (&self.leaves, clears.or(scene.moves.leaves())) {
             self.put(before, &pose, room);
         }
         if !all {
@@ -1895,7 +2264,7 @@ impl Renderer {
             self.icons.next_frame();
             self.thumbs.next_frame();
             self.art.next_frame();
-            self.missing = (0, 0);
+            (self.missing, self.unsure) = ((0, 0), false);
             if changed {
                 self.unmeasured.clear();
                 self.covers.clear();
@@ -1921,17 +2290,18 @@ impl Renderer {
                 self.ring(r);
             }
             self.path_problem(scene);
-            let [menu_seen, notice_seen, question_seen] = scene.appeared;
             let said = self.name_problem(scene);
-            // A message rises to its place, and a menu comes down to it.
-            let said = said.and(self.appearing(notice_seen, 4.0, |r| r.notice(scene)));
+            self.going(scene);
+            let said = said.and(self.appearing(scene, Fresh::Notice, |r| r.notice(scene)));
             if let Some(menu) = scene.menu {
-                self.appearing(menu_seen, -4.0, |r| r.menu(menu, 0, scene.hover));
+                self.appearing(scene, Fresh::Menu, |r| r.menu(menu, 0, scene.hover));
             }
-            let tip = self.card(scene).and(self.tip(scene));
+            let tip = self.appearing(scene, Fresh::Card, |r| r.card(scene));
+            let tip = tip.and(self.tip(scene));
             let said = said.and(self.held(scene));
-            let said = said.and(self.appearing(question_seen, 0.0, |r| r.question(scene)));
-            let said = said.and(self.appearing(question_seen, 0.0, |r| r.form(scene)));
+            let said = said.and(self.appearing(scene, Fresh::Question, |r| {
+                r.question(scene).and(r.form(scene))
+            }));
             if let Some(stats) = scene.stats {
                 self.figures(stats, &scene.frame)?;
             }
@@ -1954,6 +2324,10 @@ impl Renderer {
         let fades = scene.glows && !self.theme.contrast;
         // The same numbers mean other files now.
         let same = std::mem::replace(&mut self.glow_in, about) == about;
+        let tempo = scene.moves.tempo();
+        let slowed = tempo.map_or(1.0, Tempo::times) * slowly();
+        self.glow.paced(slowed as f32, tempo.is_some());
+        self.glow_inside.paced(slowed as f32, tempo.is_some());
         let inside = scene.hover.and_then(inner);
         self.glow.next(now, scene.hover.map(outer), fades && same);
         self.glow_inside.next(now, inside, fades && same);
@@ -2266,6 +2640,7 @@ impl Renderer {
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
+                self.unsure = true;
                 return Some(None);
             }
         }
@@ -2292,7 +2667,7 @@ impl Renderer {
             ready.stamp == stamp && !ready.trying
         });
         // An older one stays until the new one is there.
-        let scaled = self.resizing && ready_has;
+        let scaled = self.resizing && ready_has && self.loading == Loading::Comet;
         if !there && !scaled {
             self.missing.1 += 1;
             if thumbs::known_type(&ext) == Some(false) {
@@ -2369,8 +2744,12 @@ impl Renderer {
         };
         let kind = previews::kind(pane.view.items.name(i));
         let quiet = matches!(kind, previews::Kind::Picture | previews::Kind::Video);
-        let quiet = quiet && !self.theme.contrast;
+        // In Glint's way its icon is there until then, and one of a much smaller size does not stand in.
+        let glints = self.loading == Loading::Glint;
+        let quiet = quiet && !self.theme.contrast && !glints;
+        let room = self.art_room(grid);
         let ready = thumb.and_then(|thumb| self.thumbs.get_mut(&thumb));
+        let ready = ready.filter(|r| !glints || r.stamp.room.1 * 4 >= room.1);
         let Some(ready) = ready.filter(|r| r.failed || r.picture.is_some()) else {
             if quiet {
                 // Its icon is asked for all the same, in case it is needed.
@@ -2542,17 +2921,7 @@ impl Renderer {
             (_, true) => 0.5,
             _ => 1.0,
         };
-        let (x, y, size) = if list {
-            let size = grid.list_icon();
-            (
-                r.x + frame::CELL_PAD + (grid.list_box() - size) / 2.0,
-                r.y + (r.h - size) / 2.0,
-                size,
-            )
-        } else {
-            let size = grid.icon();
-            (r.x + (r.w - size) / 2.0, r.y + grid::icon_top(), size)
-        };
+        let Rect { x, y, w: size, .. } = picture_in(grid, r);
         // Icons are smaller than thumbnails in the grid, and stand on the line of the folders.
         let small = match list {
             true => size,
@@ -2573,31 +2942,41 @@ impl Renderer {
                 ..place
             }
         };
-        let mut is_small = false;
-        if self.item_folder(pane, i, &what, folder, seen) {
-            // Nothing else belongs on it.
-        } else {
-            let place = &pane.shown.1;
-            let picture = self.thumb(pane, i, r, seen, |r, seen| match list {
-                true => r.icon_seen(Some(place), &what, (x, y), size, seen),
-                false => {
-                    let foot = (x + size / 2.0, y + size);
-                    r.standing_icon(Some(place), &what, foot, small, seen);
-                }
-            });
-            is_small = !list && picture.is_none();
-            if let Some(at) = picture {
-                let marked = pane.active && pane.view.is_selected(i);
-                self.picture_edge(at, corners(grid), marked);
-                if !list {
-                    self.length(scene, pane, i, at);
+        // In Glint's way the picture grows a little below the mouse.
+        let on_it = Hit::Pane(p, On::Item(i));
+        let grows = match scene.moves.tempo().filter(|_| !list) {
+            None => 1.0,
+            Some(_) if scene.pressed && scene.hover == Some(on_it) => glints::PRESS,
+            Some(_) => 1.0 + (glints::LIFT - 1.0) * self.light_of(on_it),
+        };
+        let is_small = self.grown(grows, (x + size / 2.0, y + size / 2.0), |s| {
+            let mut is_small = false;
+            if s.item_folder(pane, i, &what, folder, seen) {
+                // Nothing else belongs on it.
+            } else {
+                let place = &pane.shown.1;
+                let picture = s.thumb(pane, i, r, seen, |r, seen| match list {
+                    true => r.icon_seen(Some(place), &what, (x, y), size, seen),
+                    false => {
+                        let foot = (x + size / 2.0, y + size);
+                        r.standing_icon(Some(place), &what, foot, small, seen);
+                    }
+                });
+                is_small = !list && picture.is_none();
+                if let Some(at) = picture {
+                    let marked = pane.active && pane.view.is_selected(i);
+                    s.picture_edge(at, corners(grid), marked);
+                    if !list {
+                        s.length(scene, pane, i, at);
+                    }
                 }
             }
-        }
-        if is_shortcut(pane.view.items.name(i)) {
-            let part = if is_small { small } else { size };
-            self.shortcut_mark(x + (size - part) / 2.0, y + size - part, part);
-        }
+            if is_shortcut(pane.view.items.name(i)) {
+                let part = if is_small { small } else { size };
+                s.shortcut_mark(x + (size - part) / 2.0, y + size - part, part);
+            }
+            is_small
+        });
         if let Some(item) = self.texts[p].items.get_mut(&i) {
             item.small = is_small;
         }
@@ -2996,7 +3375,15 @@ impl Renderer {
     }
 
     /// The ground of something selected. Returns the colour for the text on it.
-    fn mark(&self, pane: &PaneScene, r: Rect, round: f32, light: f32) -> u32 {
+    /// `there` is less than 1 while that ground fades in.
+    fn mark(&self, pane: &PaneScene, r: Rect, round: f32, light: f32, there: f32) -> u32 {
+        unsafe { self.brush.SetOpacity(there) };
+        let rgb = self.marked(pane, r, round, light);
+        unsafe { self.brush.SetOpacity(1.0) };
+        rgb
+    }
+
+    fn marked(&self, pane: &PaneScene, r: Rect, round: f32, light: f32) -> u32 {
         let t = &self.theme;
         if !pane.active {
             self.round(r, round, t.selected_off);
@@ -3053,6 +3440,7 @@ impl Renderer {
             if was.is_some() {
                 r.y = whole(r.y + away(part_of(i)));
             } else if let Some((grid, scroll, area)) = pane.was
+                && scene.moves.previews().is_some()
                 && i < grid.count
             {
                 let from = grid.tile(i, *scroll);
@@ -3090,6 +3478,7 @@ impl Renderer {
         if let Some((grid, before, _)) = was {
             self.folded_files(scene, pane, grid, *before);
         }
+        let eased = self.eased(scene, p, &visible);
         let mut on_top = None;
         let missing = self.missing.1;
         let comes = |i: usize| {
@@ -3108,6 +3497,7 @@ impl Renderer {
             }
             let layer = fresh.then(|| self.see_through(1.0 - left));
             let selected = view.is_selected(i);
+            let there = eased.iter().find(|e| e.0 == i).map_or(1.0, |e| e.1);
             let texts = &self.texts[p];
             // The box for renaming shows the whole name, and nothing of it may look out below.
             let renaming = pane.rename.as_ref().is_some_and(|r| r.i == i);
@@ -3127,7 +3517,7 @@ impl Renderer {
                 false => t.text,
             };
             if selected {
-                rgb = self.mark(pane, r, round, light);
+                rgb = self.mark(pane, r, round, light, there);
             } else if light > 0.0 {
                 let on_it = self.hovered(r, round, light, t.text);
                 rgb = if rgb == t.text { on_it } else { rgb };
@@ -3178,7 +3568,7 @@ impl Renderer {
             r.h += more as f32 * line_height();
             // Nothing may shine through.
             self.round(r, round, t.solid);
-            let rgb = self.mark(pane, r, round, 0.0);
+            let rgb = self.mark(pane, r, round, 0.0, 1.0);
             self.keys_at(pane, i, r, round);
             let (x, y) = self.item(scene, p, i, r);
             if let Some((_, full)) = &self.texts[p].full {
@@ -3194,6 +3584,40 @@ impl Renderer {
             self.name_field(pane, rename, place(rename.i))?;
         }
         Ok(())
+    }
+
+    /// In Glint's way the ground of rows that were selected a moment ago fades in: which they are, and how much of it is there.
+    fn eased(&mut self, scene: &Scene, p: usize, visible: &Range<usize>) -> Vec<(usize, f32)> {
+        let pane = &scene.panes[p];
+        let chosen = &mut self.chosen[p];
+        let Some(tempo) = scene.moves.tempo().filter(|_| pane.view.grid.rows_only()) else {
+            *chosen = Chosen::default();
+            return Vec::new();
+        };
+        let of = Some((pane.shown.0, pane.view.items.len(), pane.order));
+        let now: Vec<(usize, bool)> = visible
+            .clone()
+            .map(|i| (i, pane.view.is_selected(i)))
+            .collect();
+        if chosen.of != of || pane.view.count_selected() > glints::MOST_EASED {
+            chosen.fresh.clear();
+        } else {
+            // Only what could be seen before, and was not selected then.
+            let was = |i: usize| chosen.before.contains(&(i, false));
+            let fresh = now.iter().filter(|&&(i, selected)| selected && was(i));
+            let fresh: Vec<_> = fresh.map(|&(i, _)| (i, Instant::now())).collect();
+            chosen.fresh.extend(fresh);
+        }
+        (chosen.of, chosen.before) = (of, now);
+        let lasts = glints::FAST * tempo.times() * slowly();
+        let part = |at: Instant| (at.elapsed().as_secs_f64() + glints::HEAD_START) / lasts;
+        chosen.fresh.retain(|f| part(f.1) < 1.0);
+        let there = chosen.fresh.iter();
+        let there: Vec<_> = there
+            .map(|&(i, at)| (i, glints::arrives(tempo, part(at)).1))
+            .collect();
+        self.fading |= !there.is_empty();
+        there
     }
 
     /// What is drawn until `solid` is only so far to be seen.
@@ -3326,6 +3750,9 @@ impl Renderer {
     /// The rows next to the screen get their thumbnails before they come into view, but after all that can be seen. When nothing
     /// of that is missing, so does a whole screen in the direction in which the page moved last.
     fn look_ahead(&mut self, scene: &Scene) {
+        if self.loading == Loading::Glint {
+            return self.look_ahead_like_glint(scene);
+        }
         let seen = self.missing.0;
         let tiles = |pane: &PaneScene| !pane.view.grid.cards;
         let shown = |pane: &PaneScene| pane.view.grid.visible(pane.view.scroll);
@@ -3363,15 +3790,73 @@ impl Renderer {
             let (above, after) = if up { (many, columns) } else { (columns, many) };
             let last = (seen_here.end + after).min(pane.view.items.len());
             let above = seen_here.start.saturating_sub(above)..seen_here.start;
-            let asked = self.wants.len();
-            for i in (seen_here.end..last).chain(above.rev()) {
-                self.find_thumb(pane, i);
+            self.find_ahead(pane, (seen_here.end..last).chain(above.rev()));
+        }
+    }
+
+    /// Asks for thumbnails that are not on screen yet.
+    fn find_ahead(&mut self, pane: &PaneScene, items: impl Iterator<Item = usize>) {
+        let asked = self.wants.len();
+        for i in items {
+            self.find_thumb(pane, i);
+        }
+        let new = self.wants.iter().skip(asked);
+        self.ahead.extend(new.filter_map(|want| match want {
+            Want::Thumb(thumb, ..) => Some((thumb.clone(), pane.shown.0)),
+            _ => None,
+        }));
+    }
+
+    /// Glint asks for nothing until something moved, and then for one screen in that direction, the nearest first, even while some
+    /// on screen are missing. Those come first all the same.
+    ///
+    /// Adapted from Glint (`file_grid/ahead.rs`), Copyright (c) 2025-2026 Shadi Sadi, MIT licence: see `licences/glint.txt`.
+    fn look_ahead_like_glint(&mut self, scene: &Scene) {
+        const MOST: usize = 160;
+        for (p, pane) in scene.panes.iter().enumerate() {
+            let grid = &pane.view.grid;
+            let context = (
+                pane.shown.0,
+                pane.view.items.len(),
+                grid.columns(),
+                self.art_room(grid),
+            );
+            let before = &mut self.heads[p];
+            if before.context != context {
+                *before = Head {
+                    context,
+                    scroll: pane.view.scroll,
+                    down: None,
+                };
+                continue;
             }
-            let new = self.wants.iter().skip(asked);
-            self.ahead.extend(new.filter_map(|want| match want {
-                Want::Thumb(thumb, ..) => Some((thumb.clone(), pane.shown.0)),
-                _ => None,
-            }));
+            let moved = pane.view.scroll - before.scroll;
+            before.scroll = pane.view.scroll;
+            if moved.abs() > 0.5 {
+                before.down = Some(moved > 0.0);
+            }
+            let Some(down) = before.down.filter(|_| !grid.cards) else {
+                continue;
+            };
+            let seen = grid.visible(pane.view.scroll);
+            // The cache has room for them.
+            let room = context.3.0 as usize * context.3.1 as usize * 4;
+            let room = AHEAD_LIMIT / room.max(LEAST_THUMB) / scene.panes.len();
+            let many = seen.len().min(MOST).min(room.saturating_sub(seen.len()));
+            let last = pane.view.items.len();
+            if down {
+                self.find_ahead(pane, seen.end.min(last)..(seen.end + many).min(last));
+            } else {
+                self.find_ahead(pane, (seen.start.saturating_sub(many)..seen.start).rev());
+            }
+        }
+    }
+
+    /// Those that are only near the screen, for whoever loads them in Glint's way.
+    pub fn near(&self) -> Near {
+        match self.loading {
+            Loading::Comet => Near::default(),
+            Loading::Glint => self.ahead.keys().cloned().collect::<HashSet<_>>().into(),
         }
     }
 

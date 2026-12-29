@@ -22,6 +22,46 @@ pub fn next<T>(wants: &[T], stage: impl Fn(&T) -> Stage) -> Option<(usize, Stage
     find(Stage::Look).or_else(|| find(Stage::Make))
 }
 
+/// The next one in the way of Glint: whatever is on screen comes before what is only near it, and of each what has to be looked up before
+/// what has to be made. Again the one nearest to the end.
+pub fn next_in_turn<T>(
+    wants: &[T],
+    stage: impl Fn(&T) -> Stage,
+    ahead: impl Fn(&T) -> bool,
+) -> Option<(usize, Stage)> {
+    let find = |near: bool, what: Stage| {
+        let i = wants
+            .iter()
+            .rposition(|w| ahead(w) == near && stage(w) == what)?;
+        Some((i, what))
+    };
+    [false, true]
+        .into_iter()
+        .find_map(|near| find(near, Stage::Look).or_else(|| find(near, Stage::Make)))
+}
+
+/// Puts what is wanted in the order in which it was asked for first, with the oldest at the end. `known` says whether one is only near
+/// the screen, and how many were before it when it waited already.
+pub fn in_turn<T>(wants: Vec<T>, known: impl Fn(&T) -> (bool, Option<usize>)) -> Vec<T> {
+    let all = wants.len();
+    let mut turns: Vec<_> = wants
+        .into_iter()
+        .enumerate()
+        .map(|(i, want)| {
+            let (ahead, waited) = known(&want);
+            let turn = waited.unwrap_or(all - i);
+            ((ahead, waited.is_none(), turn), want)
+        })
+        .collect();
+    turns.sort_by_key(|t| std::cmp::Reverse(t.0));
+    turns.into_iter().map(|t| t.1).collect()
+}
+
+/// How many Glint makes at the same time, whether the page moves or not. Half of them at most are for what is only near the screen.
+pub fn glints_makers(processors: usize) -> usize {
+    (processors / 2).clamp(2, 8)
+}
+
 /// How many thumbnails are made at the same time on a PC with so many processors: while the page stands still, and while it moves.
 /// One processor stays free for the window, and more than one when there are many.
 pub fn makers(processors: usize) -> [usize; 2] {
@@ -99,6 +139,35 @@ mod tests {
         assert_eq!(next(&[-1, 0], stage), Some((0, Stage::Make)));
         assert_eq!(next(&[0, 0], stage), None);
         assert_eq!(next(&[], stage), None);
+    }
+
+    #[test]
+    fn in_the_way_of_glint_the_screen_comes_before_what_is_near_it() {
+        // Those above 100 are only near the screen, and those below 0 have to be made.
+        let stage = |w: &i32| if *w < 0 { Stage::Make } else { Stage::Look };
+        let near = |w: &i32| w.abs() > 100;
+        let next = |wants: &[i32]| next_in_turn(wants, stage, near);
+        assert_eq!(next(&[1, 2, -3, 101]), Some((1, Stage::Look)));
+        assert_eq!(next(&[101, -3, -4, 102]), Some((2, Stage::Make)));
+        assert_eq!(next(&[-101, 101, -102]), Some((1, Stage::Look)));
+        assert_eq!(next(&[-101, -102]), Some((1, Stage::Make)));
+        assert_eq!(next(&[]), None);
+    }
+
+    #[test]
+    fn who_asked_first_keeps_the_turn() {
+        // The next one is at the end. 7 and 5 waited already, 7 longer. 9 is only near the screen.
+        let known = |w: &i32| match w {
+            7 => (false, Some(0)),
+            5 => (false, Some(3)),
+            9 => (true, Some(1)),
+            _ => (*w > 100, None),
+        };
+        assert_eq!(
+            in_turn(vec![101, 9, 7, 2, 5, 1], known),
+            [101, 9, 2, 1, 5, 7]
+        );
+        assert_eq!([1, 4, 12, 32].map(glints_makers), [2, 2, 6, 8]);
     }
 
     #[test]

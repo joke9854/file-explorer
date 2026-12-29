@@ -20,7 +20,8 @@ use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, emblem, held, in_place, look, point, title, with_app};
 use file_explorer::choices::{
-    ACCENTS, Accent, GROUPS, Icons, LINES, SPACES, Speaks, TEXTS, Theme, Wheel,
+    ACCENTS, Accent, GROUPS, Icons, LINES, Loading, Movement, SPACES, Speaks, TEXTS, Tempo, Theme,
+    Wheel,
 };
 use file_explorer::folders::Looks;
 use file_explorer::listing::{Column, Dirs};
@@ -479,63 +480,79 @@ impl App {
             row(What::Pictures(list), title, text, control)
         };
         match page {
-            Page::Look => vec![
-                row(
-                    What::Theme,
-                    THEME,
-                    Some(THEME_WHY),
-                    wide(&THEMES.map(|t| t.1), place(&THEMES.map(|t| t.0), c.theme)),
-                ),
-                row(
-                    What::Accent,
-                    ACCENT,
-                    Some(ACCENT_WHY),
-                    Control::Swatches {
-                        colours: ACCENTS.map(|a| self.swatch(a)).to_vec(),
-                        on: place(&ACCENTS, c.accent),
-                    },
-                ),
-                row(
-                    What::Folders,
-                    FOLDER_LOOKS,
-                    Some(FOLDER_LOOKS_WHY),
-                    Control::Cards {
-                        words: all(&FOLDERS.map(|f| f.1)),
-                        on: place(&FOLDERS.map(|f| f.0), c.folders),
-                        show: Samples::Folders,
-                    },
-                ),
-                row(
-                    What::Places,
-                    PLACE_ICONS,
-                    Some(PLACE_ICONS_WHY),
-                    Control::Cards {
-                        words: all(&PLACES.map(|p| p.1)),
-                        on: place(&PLACES.map(|p| p.0), c.places),
-                        show: Samples::Places,
-                    },
-                ),
-                row(What::Text, TEXT, None, wide(&SIZES, c.text)),
-                row(
-                    What::Movement,
-                    MOVEMENT,
-                    if self.controls.look.still {
-                        Some(MOVEMENT_OFF)
-                    } else {
-                        Some(MOVEMENT_WHY)
-                    },
-                    Control::Switch(c.movement),
-                ),
-                row(
-                    What::Language,
-                    LANGUAGE,
-                    Some(LANGUAGE_WHY),
-                    picker(
-                        &LANGUAGES.map(|l| l.1),
-                        place(&LANGUAGES.map(|l| l.0), c.speaks),
+            Page::Look => {
+                let mut rows = vec![
+                    row(
+                        What::Theme,
+                        THEME,
+                        Some(THEME_WHY),
+                        wide(&THEMES.map(|t| t.1), place(&THEMES.map(|t| t.0), c.theme)),
                     ),
-                ),
-            ],
+                    row(
+                        What::Accent,
+                        ACCENT,
+                        Some(ACCENT_WHY),
+                        Control::Swatches {
+                            colours: ACCENTS.map(|a| self.swatch(a)).to_vec(),
+                            on: place(&ACCENTS, c.accent),
+                        },
+                    ),
+                    row(
+                        What::Folders,
+                        FOLDER_LOOKS,
+                        Some(FOLDER_LOOKS_WHY),
+                        Control::Cards {
+                            words: all(&FOLDERS.map(|f| f.1)),
+                            on: place(&FOLDERS.map(|f| f.0), c.folders),
+                            show: Samples::Folders,
+                        },
+                    ),
+                    row(
+                        What::Places,
+                        PLACE_ICONS,
+                        Some(PLACE_ICONS_WHY),
+                        Control::Cards {
+                            words: all(&PLACES.map(|p| p.1)),
+                            on: place(&PLACES.map(|p| p.0), c.places),
+                            show: Samples::Places,
+                        },
+                    ),
+                    row(What::Text, TEXT, None, wide(&SIZES, c.text)),
+                    row(
+                        What::Movement,
+                        MOVEMENT,
+                        if self.controls.look.still {
+                            Some(MOVEMENT_OFF)
+                        } else {
+                            Some(MOVEMENT_WHY)
+                        },
+                        parts(&MOVES.map(|m| m.1), place(&MOVES.map(|m| m.0), c.movement)),
+                    ),
+                    row(
+                        What::Loading,
+                        LOADING,
+                        Some(LOADING_WHY),
+                        parts(&LOADS.map(|l| l.1), place(&LOADS.map(|l| l.0), c.loading)),
+                    ),
+                    row(
+                        What::Language,
+                        LANGUAGE,
+                        Some(LANGUAGE_WHY),
+                        picker(
+                            &LANGUAGES.map(|l| l.1),
+                            place(&LANGUAGES.map(|l| l.0), c.speaks),
+                        ),
+                    ),
+                ];
+                if c.movement == Movement::Glint {
+                    let at = rows.iter().position(|r| r.what == What::Movement);
+                    let on = place(&TEMPOS.map(|t| t.0), c.tempo);
+                    let tempo = wide(&TEMPOS.map(|t| t.1), on);
+                    let tempo = row(What::Tempo, TEMPO, Some(TEMPO_WHY), tempo);
+                    rows.insert(at.map_or(0, |i| i + 1), tempo);
+                }
+                rows
+            }
             Page::Files => {
                 vec![
                     row(
@@ -715,7 +732,9 @@ impl App {
             What::Theme => self.choose(|c| c.theme = THEMES[n].0),
             What::Accent => self.choose(|c| c.accent = ACCENTS[n]),
             What::Text => self.choose(|c| c.text = n),
-            What::Movement => self.choose(|c| c.movement = !c.movement),
+            What::Movement => self.choose(|c| c.movement = MOVES[n].0),
+            What::Tempo => self.choose(|c| c.tempo = TEMPOS[n].0),
+            What::Loading => self.choose(|c| c.loading = LOADS[n].0),
             What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures(list) => {
@@ -820,6 +839,18 @@ pub const FOLDERS: [(Looks, Text); 4] = [
     (Looks::Inside, LOOK_INSIDE),
     (Looks::Shut, LOOK_NONE),
 ];
+const MOVES: [(Movement, Text); 3] = [
+    (Movement::Off, MOVES_NOT),
+    (Movement::Comet, AS_COMET),
+    (Movement::Glint, AS_GLINT),
+];
+const TEMPOS: [(Tempo, Text); 4] = [
+    (Tempo::Quick, QUICK),
+    (Tempo::Usual, USUAL),
+    (Tempo::Slow, SLOW),
+    (Tempo::Springy, SPRINGY),
+];
+const LOADS: [(Loading, Text); 2] = [(Loading::Comet, AS_COMET), (Loading::Glint, AS_GLINT)];
 pub const PLACES: [(Icons, Text); 3] = [
     (Icons::One, ICONS_ONE),
     (Icons::Lines, ICONS_LINES),

@@ -135,6 +135,7 @@ impl App {
     /// Lets both panes look as they should by now. Other tabs do so when they are shown.
     pub fn follow_choices(&mut self) {
         self.hide_tip();
+        self.warm_up();
         let active = self.tabs.now.active;
         for p in 0..self.tabs.now.panes.len() {
             let look = self.look_of(self.tabs.now.panes[p].here());

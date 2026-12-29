@@ -2,13 +2,16 @@
 //! in `moves.rs`. Everything can be used at once; the next key or click ends what still moves.
 
 pub mod bench;
+mod glints;
 
 use std::cell::Cell;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use super::pane::Pane;
 use super::render::{TabIcon, Taken};
 use super::{App, system};
+use file_explorer::choices::Movement;
 use file_explorer::grid::{Grid, Rect};
 use file_explorer::listing::{Location, os_string};
 use file_explorer::motion::{Pace, Patient};
@@ -46,6 +49,8 @@ pub struct Moving {
     pub pace: Pace,
     /// How many times slower than usual everything moves.
     slowed: f64,
+    /// The last turn of the wheel that changed sizes: when, which way, and whether the page gave already.
+    spin: Option<(Instant, bool, bool)>,
     /// Where the raised tab was when the last movement was ended.
     broken_off: Option<(Instant, (f32, f32))>,
     /// When the panes were told to show something else.
@@ -56,9 +61,16 @@ pub struct Moving {
     pub opened: f64,
 }
 
+/// How many times as long everything takes in tests that take pictures of what is on its way.
+pub fn slowly() -> f64 {
+    static TIMES: OnceLock<f64> = OnceLock::new();
+    let times = || std::env::var("FILE_EXPLORER_TEST_SLOW_MOVES").ok();
+    *TIMES.get_or_init(|| times().and_then(|v| v.parse().ok()).unwrap_or(1.0))
+}
+
 impl App {
     pub fn may_move(&self) -> bool {
-        self.choices.movement
+        self.choices.movement != Movement::Off
             && !self.controls.look.still
             && self
                 .bench
@@ -108,7 +120,7 @@ impl App {
                 self.moving.moves.without_files();
             }
             // Tests take pictures of what is on the way.
-            self.moving.slowed = test("FILE_EXPLORER_TEST_SLOW_MOVES").unwrap_or(1.0);
+            self.moving.slowed = slowly();
             // And try a first picture that takes long to draw.
             waits = test("FILE_EXPLORER_TEST_SLOW_FIRST").unwrap_or(0.0);
             self.moving.clock.start();
@@ -208,7 +220,12 @@ impl App {
         let pane = &self.tabs.now.panes[p];
         let (generation, from) = pane.shown.clone();
         let quick = self.moving.asked[p].is_some_and(|t| t.elapsed() < QUICK);
-        self.moving.opening = self.moving.asked[p].take();
+        let asked = self.moving.asked[p].take();
+        // Refreshing is no opening.
+        if let Some(asked) = asked.filter(|_| from != *pane.here()) {
+            self.filling.of_folder(asked);
+        }
+        self.moving.opening = asked;
         let usual = generation != 0 && !pane.view.grid.below && !pane.shows_results();
         if !usual || !quick || self.hold || !self.may_move() {
             return None;
@@ -264,7 +281,10 @@ impl App {
     /// The preview was opened or closed. When it closes, its picture was taken before.
     pub fn preview_moves(&mut self, opens: bool, places: Vec<(Grid, f64, Rect)>) {
         if self.may_move() {
-            self.moving.places = places;
+            // In Glint's way the files are at their new places at once.
+            if self.glints().is_none() {
+                self.moving.places = places;
+            }
             self.moving.moves.preview(opens);
             self.moving.changed.set(true);
         }

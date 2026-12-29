@@ -17,14 +17,17 @@ pub struct Glow<T> {
     light: f32,
     going: Vec<(T, f32)>,
     at: Option<Instant>,
-    /// Everything takes so many times as long, for tests that take pictures on the way.
+    /// Everything takes so many times as long.
     slowed: f32,
+    /// It comes quickly at first, and the last of it goes slowly.
+    bent: bool,
 }
 
 impl<T> Default for Glow<T> {
     fn default() -> Self {
         Glow {
             slowed: 1.0,
+            bent: false,
             on: None,
             light: 1.0,
             going: Vec::new(),
@@ -38,6 +41,31 @@ impl<T: Copy + PartialEq> Glow<T> {
         Glow {
             slowed: times,
             ..Glow::default()
+        }
+    }
+
+    /// How long everything takes from now on, and whether it is `bent`.
+    pub fn paced(&mut self, slowed: f32, bent: bool) {
+        (self.slowed, self.bent) = (slowed, bent);
+    }
+
+    /// How much light something shows that comes, or goes.
+    fn shows(&self, light: f32, comes: bool) -> f32 {
+        let light = light.clamp(0.0, 1.0);
+        match (self.bent, comes) {
+            (false, _) => light,
+            (true, true) => 1.0 - (1.0 - light) * (1.0 - light),
+            (true, false) => light * light,
+        }
+    }
+
+    /// What it has to be, on the way back, to show as much as now.
+    fn turned(&self, light: f32, comes: bool) -> f32 {
+        let shown = self.shows(light, !comes);
+        match (self.bent, comes) {
+            (false, _) => light,
+            (true, true) => 1.0 - (1.0 - shown).sqrt(),
+            (true, false) => shown.sqrt(),
         }
     }
 
@@ -62,18 +90,19 @@ impl<T: Copy + PartialEq> Glow<T> {
             return;
         }
         if let Some(left) = self.on.take() {
-            let light = self.light - AHEAD / GOES;
+            let light = self.turned(self.light, false) - AHEAD / self.slowed / GOES;
             if light > 0.0 {
                 self.going.push((left, light));
             }
         }
         let had = self.going.iter().position(|(t, _)| Some(*t) == on);
         let had = had.map_or(0.0, |n| self.going.remove(n).1);
+        let had = self.turned(had, true);
         if self.going.len() > MOST {
             self.going.remove(0);
         }
         self.light = if on.is_some() {
-            (had + AHEAD / COMES).min(1.0)
+            (had + AHEAD / self.slowed / COMES).min(1.0)
         } else {
             1.0
         };
@@ -88,16 +117,34 @@ impl<T: Copy + PartialEq> Glow<T> {
     /// How much light something has, from 0 to 1.
     pub fn of(&self, what: T) -> f32 {
         if self.on == Some(what) {
-            return self.light;
+            return self.shows(self.light, true);
         }
         let going = self.going.iter().find(|(t, _)| *t == what);
-        going.map_or(0.0, |(_, light)| *light)
+        going.map_or(0.0, |(_, light)| self.shows(*light, false))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turns_round_without_a_jump() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut g = Glow::default();
+        g.paced(10.0, true);
+        g.next(at(0), Some(1), true);
+        g.next(at(300), Some(1), true);
+        let shown = g.of(1);
+        assert!(shown > 0.6 && shown < 0.8, "{shown}");
+        g.next(at(300), None, true);
+        assert!((g.of(1) - shown).abs() < 0.2);
+        g.next(at(500), None, true);
+        let shown = g.of(1);
+        g.next(at(500), Some(1), true);
+        assert!(g.of(1) >= shown && g.of(1) < shown + 0.4);
+    }
 
     #[test]
     fn comes_quickly_and_goes_slowly() {

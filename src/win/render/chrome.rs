@@ -235,7 +235,7 @@ fn act_glyph(act: Act) -> Option<u16> {
     })
 }
 
-fn middle(r: Rect) -> (f32, f32) {
+pub(super) fn middle(r: Rect) -> (f32, f32) {
     (r.x + r.w / 2.0, r.y + r.h / 2.0)
 }
 
@@ -310,6 +310,20 @@ impl Renderer {
 
     /// The ground of a menu, a tip or a card, with its shadow.
     pub(super) fn sheet(&self, r: Rect, radius: f32) {
+        let all = match self.sheet_at.get() {
+            None => r,
+            // A menu with one beside it.
+            Some(s) => {
+                let (x, y) = (s.x.min(r.x), s.y.min(r.y));
+                Rect {
+                    x,
+                    y,
+                    w: (s.x + s.w).max(r.x + r.w) - x,
+                    h: (s.y + s.h).max(r.y + r.h) - y,
+                }
+            }
+        };
+        self.sheet_at.set(Some(all));
         self.shadow(r, radius);
         self.round(r, radius, self.theme.menu);
         self.outline_round(r, radius, self.theme.menu_line);

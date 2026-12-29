@@ -188,6 +188,21 @@ pub fn let_go() {
     STATE.lock().unwrap().end();
 }
 
+/// What it costs that photos are made in a process of their own: each has to be read from the store of Windows afterwards.
+static READ_AGAIN: Mutex<(u32, Duration)> = Mutex::new((0, Duration::ZERO));
+
+pub fn read_again(took: Duration) {
+    let mut all = READ_AGAIN.lock().unwrap();
+    all.0 += 1;
+    all.1 += took;
+}
+
+/// How many so far, and how long each took on average, in milliseconds.
+pub fn cost() -> (u32, f64) {
+    let (many, took) = *READ_AGAIN.lock().unwrap();
+    (many, took.as_secs_f64() * 1000.0 / f64::from(many.max(1)))
+}
+
 /// What the process takes, in bytes.
 pub fn memory() -> usize {
     let state = STATE.lock().unwrap();

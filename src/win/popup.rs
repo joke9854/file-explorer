@@ -63,6 +63,9 @@ impl App {
     }
 
     pub fn close_menu(&mut self) -> bool {
+        if self.controls.menu.is_some() {
+            self.goes(Fresh::Menu);
+        }
         let open = self.controls.menu.take().is_some();
         if open {
             let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_BESIDE) };

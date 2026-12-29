@@ -16,12 +16,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HRESULT, Interface, PCWSTR};
 
+use super::first::FIRST;
 use super::insides::{self, Inside};
 use super::photos;
 use super::shell::{self, Com};
 use super::system::{attributes, terminated};
 use super::thumbs::{self, Effort, Found, Source, Stamp, Thumb};
 use super::{News, Post};
+use file_explorer::choices::Loading;
 use file_explorer::listing;
 use file_explorer::sidebar::DriveKind;
 use file_explorer::stages::{self, Stage};
@@ -77,6 +79,9 @@ pub struct Picture {
     pub pixels: Vec<u8>,
 }
 
+/// Those that are only near the screen.
+pub type Near = Arc<HashSet<Thumb>>;
+
 #[derive(Default)]
 struct Queue {
     /// The next one is at the end.
@@ -95,6 +100,11 @@ struct Queue {
     missing: HashMap<Thumb, Stamp>,
     /// Folders in which some have to be made first.
     unfinished: HashSet<Inside>,
+    /// In whose way this is done, and which of them are only near the screen. Only Glint's needs to know them.
+    how: Loading,
+    ahead: Near,
+    /// How many of those are being made.
+    making_ahead: usize,
     /// Those that Windows failed to make, and that are tried again after a while.
     later: HashMap<Thumb, Later>,
 }
@@ -112,6 +122,24 @@ enum Maker {
     /// Our own process for photos.
     Ours,
     Windows,
+}
+
+/// One that is being made.
+#[derive(Clone, Copy)]
+struct Making {
+    by: Maker,
+    /// It is only near the screen.
+    ahead: bool,
+}
+
+/// Where a thumbnail came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// Windows had it.
+    There,
+    Made,
+    /// It could not be made, and Windows had a smaller one.
+    Smaller,
 }
 
 impl Queue {
@@ -133,21 +161,64 @@ impl Queue {
         if self.missing.get(thumb) != Some(stamp) {
             return Stage::Look;
         }
-        let most = thumb_makers()[self.moving as usize];
-        let room = self.making < most && (thumbs::is_photo(path) || self.slow < SLOW_MAKERS);
+        let most = makers(self.how)[self.moving as usize];
+        let room = self.making < most
+            && match self.how {
+                Loading::Comet => thumbs::is_photo(path) || self.slow < SLOW_MAKERS,
+                Loading::Glint => !self.ahead.contains(thumb) || self.making_ahead < most / 2,
+            };
         if room { Stage::Make } else { Stage::Wait }
     }
 
     /// The next one, and who makes it if it is a thumbnail that has to be made.
-    fn next(&mut self) -> Option<(Want, Option<Maker>)> {
-        let (i, stage) = stages::next(&self.wants, |w| self.stage(w))?;
+    fn next(&mut self) -> Option<(Want, Option<Making>)> {
+        let (i, stage) = match self.how {
+            Loading::Comet => stages::next(&self.wants, |w| self.stage(w)),
+            Loading::Glint => {
+                stages::next_in_turn(&self.wants, |w| self.stage(w), |w| self.is_ahead(w))
+            }
+        }?;
         let want = self.wants.remove(i);
+        let ahead = stage == Stage::Make && self.is_ahead(&want);
         let maker = (stage == Stage::Make).then(|| want.maker());
         self.making += maker.is_some() as usize;
         self.slow += (maker == Some(Maker::Windows)) as usize;
+        self.making_ahead += ahead as usize;
         self.busy.push(want.clone());
         self.still.push(want.clone());
-        Some((want, maker))
+        Some((want, maker.map(|by| Making { by, ahead })))
+    }
+
+    fn is_ahead(&self, want: &Want) -> bool {
+        matches!(want, Want::Thumb(thumb, ..) if self.ahead.contains(thumb))
+    }
+
+    /// Takes what is wanted now. In Glint's way whatever waited already keeps its turn.
+    fn take(&mut self, wants: Vec<Want>, ahead: Near) {
+        let before = std::mem::replace(&mut self.ahead, ahead);
+        if self.how == Loading::Comet {
+            self.wants = wants;
+            return;
+        }
+        let waited = std::mem::take(&mut self.wants);
+        let turns: HashMap<&Thumb, usize> = waited
+            .iter()
+            .rev()
+            .enumerate()
+            .filter_map(|(turn, want)| match want {
+                Want::Thumb(thumb, ..) => Some((thumb, turn)),
+                _ => None,
+            })
+            .collect();
+        self.wants = stages::in_turn(wants, |want| {
+            let Want::Thumb(thumb, ..) = want else {
+                return (false, None);
+            };
+            let near = self.ahead.contains(thumb);
+            // One that comes on screen is asked for anew.
+            let same = near == before.contains(thumb);
+            (near, turns.get(thumb).copied().filter(|_| same))
+        });
     }
 
     fn failed_before(&self, thumb: &Thumb, stamp: &Stamp) -> bool {
@@ -166,9 +237,11 @@ impl Queue {
     }
 
     /// One less is being made.
-    fn made(&mut self, maker: Option<Maker>) {
-        self.making -= maker.is_some() as usize;
-        self.slow -= (maker == Some(Maker::Windows)) as usize;
+    fn made(&mut self, maker: Option<Making>) {
+        let Some(maker) = maker else { return };
+        self.making -= 1;
+        self.slow -= (maker.by == Maker::Windows) as usize;
+        self.making_ahead -= maker.ahead as usize;
     }
 
     /// A worker is done with it. Returns whether it is still wanted.
@@ -238,6 +311,14 @@ fn thumb_makers() -> [usize; 2] {
     // None at all is what a test asks for, to see what is there until then.
     [if still == 0 { 0 } else { still.max(2) }, moving]
 }
+/// How many make them, while the page stands still and while it moves.
+pub fn makers(how: Loading) -> [usize; 2] {
+    let ours = thumb_makers();
+    match how {
+        Loading::Glint if ours[0] > 0 => [stages::glints_makers(photos::processors()); 2],
+        _ => ours,
+    }
+}
 /// So many more only look up thumbnails that Windows has already, so that those never wait for new ones.
 const LOOKERS: usize = 2;
 /// Windows makes thumbnails of videos and other files one after the other, and only waits a few seconds for each. More at once
@@ -274,7 +355,7 @@ impl Loader {
     pub fn let_go(&mut self, volume: String) {
         let until = Instant::now() + Duration::from_millis(500);
         for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
-            lane.want(Vec::new(), false, &self.post);
+            lane.want(Vec::new(), false, Default::default(), &self.post);
             wait_for(&lane.shared, until);
         }
         self.held = Some((volume, Instant::now()));
@@ -285,7 +366,7 @@ impl Loader {
     pub fn pause(&mut self, volume: String) -> impl FnOnce() + Send + use<> {
         let mut busy = Vec::new();
         for (_, lane) in self.lanes.iter_mut().filter(|(name, _)| name.0 == volume) {
-            lane.want(Vec::new(), false, &self.post);
+            lane.want(Vec::new(), false, Default::default(), &self.post);
             busy.push(lane.shared.clone());
         }
         self.held = Some((volume, Instant::now()));
@@ -313,7 +394,8 @@ impl Loader {
 
     /// Replaces everything still waiting, so what has scrolled out of sight is never loaded.
     /// While the page moves, fewer new thumbnails are made at a time.
-    pub fn want(&mut self, wants: Vec<Want>, moving: bool) {
+    /// `ahead` are those that are only near the screen, in Glint's way.
+    pub fn want(&mut self, wants: Vec<Want>, moving: bool, (how, ahead): (Loading, Near)) {
         self.held.take_if(|held| held.1.elapsed() > HOLD);
         let mut sorted: HashMap<Name, Vec<Want>> = HashMap::new();
         for want in wants.into_iter().rev() {
@@ -323,23 +405,30 @@ impl Loader {
             }
         }
         for (name, lane) in &mut self.lanes {
-            lane.want(sorted.remove(name).unwrap_or_default(), moving, &self.post);
+            let wants = sorted.remove(name).unwrap_or_default();
+            let thumbs = name.1 == About::Thumbs;
+            if thumbs {
+                lane.most = makers(how)[0] + LOOKERS;
+            }
+            let how = if thumbs { how } else { Loading::Comet };
+            lane.want(wants, moving, (how, ahead.clone()), &self.post);
         }
         for (name, wants) in sorted {
+            let thumbs = name.1 == About::Thumbs;
             // Folders are looked into one at a time.
-            let most = match name.1 {
-                About::Thumbs => thumb_makers()[0] + LOOKERS,
-                About::Icons | About::Insides => 1,
-            };
+            let most = if thumbs { makers(how)[0] + LOOKERS } else { 1 };
+            let how = if thumbs { how } else { Loading::Comet };
             let new = Lane {
                 shared: Default::default(),
                 idle: true,
                 most,
             };
-            self.lanes
-                .entry(name)
-                .or_insert(new)
-                .want(wants, moving, &self.post);
+            self.lanes.entry(name).or_insert(new).want(
+                wants,
+                moving,
+                (how, ahead.clone()),
+                &self.post,
+            );
         }
     }
 }
@@ -367,7 +456,7 @@ impl Want {
 }
 
 impl Lane {
-    fn want(&mut self, wants: Vec<Want>, moving: bool, post: &Post) {
+    fn want(&mut self, wants: Vec<Want>, moving: bool, (how, ahead): (Loading, Near), post: &Post) {
         let idle = wants.is_empty();
         if idle && self.idle {
             return;
@@ -375,7 +464,8 @@ impl Lane {
         self.idle = idle;
         let (queue, more) = &*self.shared;
         let mut q = queue.lock().unwrap();
-        q.wants = wants;
+        q.how = how;
+        q.take(wants, ahead);
         q.moving = moving;
         let Queue {
             wants, busy, still, ..
@@ -448,12 +538,18 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 }
             }
             Want::Thumb(thumb, stamp, path) => {
-                let photo = maker == Some(Maker::Ours);
-                let failed_before = queue.lock().unwrap().failed_before(thumb, stamp);
+                let photo = maker.is_some_and(|m| m.by == Maker::Ours);
+                let (failed_before, how) = {
+                    let q = queue.lock().unwrap();
+                    (q.failed_before(thumb, stamp), q.how)
+                };
+                let mut origin = maker.map_or(Origin::There, |_| Origin::Made);
                 let mut found = Found::Missing;
                 let mut took = Duration::ZERO;
                 if photo && photos::make(path, thumbs::size_for(stamp.room)) {
+                    let asked = Instant::now();
                     found = thumbs.load(path, stamp.room, Effort::Look);
+                    photos::read_again(asked.elapsed());
                 }
                 // Its drive may have to be let go since then, so it must not be read once more.
                 if photo && !queue.lock().unwrap().still.contains(&want) {
@@ -467,7 +563,11 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                         Some(_) => Effort::Make,
                     };
                     let asked = Instant::now();
-                    found = thumbs.load(path, stamp.room, effort);
+                    let mut look = || thumbs.load(path, stamp.room, effort);
+                    found = match how {
+                        Loading::Glint if effort == Effort::Look => FIRST.alone(look),
+                        _ => look(),
+                    };
                     took = asked.elapsed();
                 }
                 let picture = match found {
@@ -488,7 +588,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                             more.notify_all();
                             continue;
                         }
-                        None
+                        let smaller = || thumbs.load(path, stamp.room, Effort::Smaller);
+                        match (how == Loading::Glint).then(smaller) {
+                            Some(Found::Picture(picture)) => {
+                                origin = Origin::Smaller;
+                                Some(picture)
+                            }
+                            _ => None,
+                        }
                     }
                     Found::Missing => {
                         missing(queue, want);
@@ -502,14 +609,14 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                     q.missing.remove(thumb);
                     q.later.remove(thumb);
                 }
-                post.send(News::Thumb(thumb.clone(), *stamp, picture));
+                post.send(News::Thumb(thumb.clone(), *stamp, picture, origin));
             }
         }
         finish(queue, more, &want, maker);
     }
 }
 
-fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Maker>) {
+fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Making>) {
     let mut q = queue.lock().unwrap();
     q.done(want);
     q.made(maker);
@@ -523,7 +630,7 @@ fn finish(queue: &Mutex<Queue>, more: &Condvar, want: &Want, maker: Option<Maker
 fn failed(
     queue: &Mutex<Queue>,
     want: &Want,
-    maker: Option<Maker>,
+    maker: Option<Making>,
     error: HRESULT,
     took: Duration,
 ) -> Option<bool> {

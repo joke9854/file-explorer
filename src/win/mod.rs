@@ -14,6 +14,8 @@ mod dragging;
 mod dropping;
 mod emblem;
 mod files;
+mod filling;
+mod first;
 mod folder;
 mod forms;
 mod grouping;
@@ -85,6 +87,7 @@ use file_explorer::in_place::{
 use file_explorer::listing::{self, Column, Listing, Location, Order};
 use file_explorer::messages::{MenuTell, Tell};
 use file_explorer::motion::{Clock, Pace};
+use file_explorer::moves;
 use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
@@ -94,7 +97,7 @@ use file_explorer::walk::End;
 use file_explorer::wheel;
 use file_explorer::words;
 use folder::{Loaded, Results};
-use icons::{Icon, Loader, Picture, Want};
+use icons::{Icon, Loader, Origin, Picture, Want};
 use pane::{Change, Pane};
 use preview::Preview;
 use render::{
@@ -187,7 +190,7 @@ enum News {
     Icon(Icon, Option<Picture>),
     /// Something about a type became known: its name, or whether it has thumbnails.
     TypeName,
-    Thumb(Thumb, Stamp, Option<Picture>),
+    Thumb(Thumb, Stamp, Option<Picture>, Origin),
     /// It could not be made, and is tried again after a while.
     ThumbLate(Thumb, Stamp),
     Places(Vec<Place>),
@@ -365,6 +368,7 @@ struct App {
     archives: archives::Archives,
     form: Option<forms::Open>,
     moving: moving::Moving,
+    filling: filling::Filling,
     wall: Wall,
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
@@ -772,6 +776,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             archives: Default::default(),
             form: None,
             moving: Default::default(),
+            filling: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
             in_place: Default::default(),
@@ -862,6 +867,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             app.choices.look.list = true;
         }
         app.new_text_size();
+        app.warm_up();
         for p in 0..app.tabs.now.panes.len() {
             app.load(p);
         }
@@ -1060,7 +1066,9 @@ impl App {
         if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) && !modifier(wp.0 as u16) {
             self.press_ends(false);
         }
-        if matches!(msg, WM_MOUSEWHEEL | WM_XBUTTONUP | WM_SIZE) {
+        // The page gives once while the wheel goes on turning.
+        let still = msg == WM_MOUSEWHEEL && self.moving.moves.bumps() && held(VK_CONTROL);
+        if matches!(msg, WM_MOUSEWHEEL | WM_XBUTTONUP | WM_SIZE) && !still {
             self.moves_end();
         }
         if matches!(msg, WM_KEYDOWN) {
@@ -1568,10 +1576,14 @@ impl App {
     fn show_tab(&mut self, i: usize) {
         if i != self.tabs.at() && i < self.tabs.len() {
             let before = self.tab_row();
+            let shown = self.tab_leaves();
             self.change_tab(|tabs| {
                 tabs.show(i);
             });
-            self.tabs_moved(before, None);
+            match self.glints() {
+                Some(_) => self.tab_comes(shown),
+                None => self.tabs_moved(before, None),
+            }
         }
     }
 
@@ -1604,15 +1616,21 @@ impl App {
         let before = self.tab_row();
         let closed = self.tabs.get(i).map(|t| self.tab_scene(t));
         if i == self.tabs.at() {
+            let shown = self.tab_leaves();
             self.change_tab(|tabs| {
                 tabs.close(i);
             });
+            if self.glints().is_some() {
+                self.tab_comes(shown);
+            }
         } else {
             self.tabs.close(i);
             self.show_shown_tab();
             self.rehover();
         }
-        self.tabs_moved(before, closed.map(|c| (i, c.0, c.1)));
+        if self.glints().is_none() {
+            self.tabs_moved(before, closed.map(|c| (i, c.0, c.1)));
+        }
     }
 
     fn reopen_tab(&mut self) {
@@ -1872,7 +1890,9 @@ impl App {
                 self.fill_card();
                 self.redraw();
             }
-            News::Thumb(thumb, stamp, picture) => self.thumb_is(thumb, stamp, picture),
+            News::Thumb(thumb, stamp, picture, origin) => {
+                self.thumb_is(thumb, stamp, picture, origin)
+            }
             News::ThumbLate(thumb, stamp) => {
                 let fades = self.may_move();
                 if let Some(r) = &mut self.renderer
@@ -1951,7 +1971,7 @@ impl App {
         }
     }
 
-    fn thumb_is(&mut self, thumb: Thumb, stamp: Stamp, picture: Option<Picture>) {
+    fn thumb_is(&mut self, thumb: Thumb, stamp: Stamp, picture: Option<Picture>, origin: Origin) {
         if thumb.shown_as == thumbs::Use::Still && self.preview.subject.is_none() {
             return;
         }
@@ -1966,11 +1986,16 @@ impl App {
             }
             return;
         }
+        let counts =
+            picture.is_some() && matches!(thumb.shown_as, thumbs::Use::Tile | thumbs::Use::Card);
         // The folder may have been left while this was made. Then it stays for a while like the others.
         if let Some(r) = &mut self.renderer
             && r.add_thumb(thumb, stamp, picture.as_ref(), fades)
                 .is_ok_and(|seen| seen)
         {
+            if counts {
+                self.filling.came(origin);
+            }
             self.picture_seen();
         }
     }
@@ -1995,9 +2020,13 @@ impl App {
         {
             self.weights.changed(path);
         }
+        let pane = &self.tabs.now.panes[p];
+        let other = loaded.update && loaded.result.as_ref().is_ok_and(|i| i != pane.view.full());
+        let rows = self.rows_before(if other { p..p + 1 } else { 0..0 });
         let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
         let opened = matches!(change, Change::Opened { .. });
         self.changed(p, change);
+        self.rows_settle(rows);
         if let Some(left) = left.filter(|_| opened) {
             self.folder_comes(p, left);
         }
@@ -2944,6 +2973,9 @@ impl App {
 
     fn hide_tip(&mut self) {
         let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_TIP) };
+        if self.controls.card.is_some() {
+            self.goes(controls::Fresh::Card);
+        }
         let card = self.controls.card.take().is_some();
         if self.controls.tip.take().is_some() || card {
             self.redraw();
@@ -2957,7 +2989,9 @@ impl App {
         // Home has only one way to show things.
         if !grid.cards {
             let list = !grid.list;
+            let before = self.view_leaves(p);
             self.keep(p, |own| own.list = Some(list));
+            self.view_comes(p, before);
         }
     }
 
@@ -2965,11 +2999,12 @@ impl App {
     fn zoom(&mut self, p: usize, by: i32, at: Option<usize>) {
         self.hide_tip();
         let grid = &self.tabs.now.panes[p].view.grid;
-        self.size_folder(
-            p,
-            file_explorer::grid::stop_after(grid.list, grid.size(), by),
-            at,
-        );
+        let size = file_explorer::grid::stop_after(grid.list, grid.size(), by);
+        let ends = size == grid.size();
+        if self.wheel_ends(by, ends) && ends {
+            self.gives(p, by > 0);
+        }
+        self.size_folder(p, size, at);
     }
 
     fn zoom_wheel(&mut self, delta: i16, screen: POINT) {
@@ -3712,6 +3747,7 @@ impl App {
         take: Option<render::Taken>,
     ) -> Result<bool> {
         let started = Instant::now();
+        self.follow_movement();
         self.fit_path();
         let side = self.side_moves();
         let mut counts: Vec<Vec<String>> = Vec::new();
@@ -3746,7 +3782,7 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\nProcessors: {}, new thumbnails at a time: {}, while scrolling: {}\n{}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\n{}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
@@ -3756,9 +3792,7 @@ impl App {
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
-                photos::processors(),
-                photos::threads()[0],
-                photos::threads()[1],
+                self.filling_text(),
                 self.learned_text(),
                 thumbs::failures(),
                 1.0 / self.pace.period(self.period),
@@ -3768,8 +3802,12 @@ impl App {
         let frame = self.frame();
         let (renaming, cut) = (self.renaming.as_ref(), self.cut.as_ref());
         let panes = self.tabs.now.panes.iter().enumerate();
-        let moves = &self.moving.moves;
-        let new_places = |p| moves.previews().is_some() || moves.folds() == Some(p);
+        let going = &self.moving.moves;
+        let new_places = |p| {
+            let flies =
+                going.flies().is_some() && going.files() == Some(moves::Files::Same { pane: p });
+            going.previews().is_some() || going.folds() == Some(p) || flies
+        };
         let places = &self.moving.places;
         let panes = panes.map(|(p, pane)| PaneScene {
             n: p,
@@ -3836,7 +3874,7 @@ impl App {
             can_up: here.parent().is_some(),
             tip: self.controls.tip_scene(),
             card: self.controls.card_scene(),
-            appeared: self.controls.appeared(),
+            appeared: self.controls.appeared(self.moving.moves.tempo()),
             notice: (self.works.notice().or(self.archives.text()))
                 .map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
@@ -3863,6 +3901,7 @@ impl App {
         };
         renderer.resize(size, dpi)?;
         renderer.resizing = resizing;
+        renderer.loading = self.choices.loading;
         let changed = self.moving.changed.replace(false);
         if changed || !self.moving.moves.going() {
             self.moving.came.set(false);
@@ -3893,11 +3932,12 @@ impl App {
             } else {
                 wants.extend(looks.into_iter().map(Want::Inside));
             }
-            loader.want(wants, moving);
+            loader.want(wants, moving, (renderer.loading, renderer.near()));
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();
         self.opened_shown();
+        self.pictures_drawn();
         self.measure(unmeasured, covers);
         shown
     }
