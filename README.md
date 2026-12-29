@@ -55,7 +55,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Space, or the button below it | Play or pause a video or a sound in the preview |
 | Ctrl+C while text is marked in the preview | Copy that text |
 | Tab or F6 | With two panes, go to the other one |
-| Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, bottom line |
+| Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, preview of a folder with more to show, bottom line |
 | F10 | To the row of buttons; arrows move along it, Enter presses, Esc goes back to the files |
 | Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
 | Click on the view that is on already, at the bottom right | Show all folders inside like this one, after a question |

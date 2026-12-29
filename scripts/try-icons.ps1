@@ -3,7 +3,7 @@ $wrong = [Collections.Generic.List[string]]::new()
 $settingsBefore = if (Test-Path $settings) { Get-Content $settings -Raw }
 
 # A folder that only has a name in another language looks like all others, and one with another icon keeps it. Some name the usual icon as their own.
-$kinds = (New-Item -ItemType Directory "$root/kinds").FullName
+$kinds = (New-Item -ItemType Directory "$root/all kinds").FullName
 foreach ($n in 'a plain', 'b named', 'c usual', 'd own', 'e pictures') { New-Item -ItemType Directory "$kinds/$n" | Out-Null }
 function Desktop-Ini($folder, $line) {
     "[.ShellClassInfo]`r`n$line" | Set-Content "$folder/desktop.ini"

@@ -553,7 +553,7 @@ Measured on GitHub's Windows machines, which have no graphics card (0.8.8, 28 an
 - While counting: 210 to 320 ms of processor time per second. None afterwards, minimised or without the preview.
 - Photos while another process counts without a pause: one refresh (16 ms) more for a new screen in one run, no difference in the next; slow scrolling never lacked a thumbnail.
   Missed refreshes in the grid: 21 to 31, against 15 to 28 without counting.
-- Others could rename a folder that was being counted 87 of 87 times.
+- Others could rename a folder that was being counted 87 of 87 times. (Found in 0.8.9: the preview was closed in that test, so nothing was counted. With it open it was 81 of 83 times.)
 - Start, scrolling and memory are the same as in 0.8.7. Not known: how long the first time takes on the person's laptop, with its virus scanner.
 
 **Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:

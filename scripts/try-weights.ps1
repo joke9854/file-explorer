@@ -34,7 +34,7 @@ $right = 3000000 + 70000 + 900000 + 5000 + 200 + 11 + 400000
 Check ($weighed_as -match " $right bytes " -and $weighed_as -notmatch 'may not be read') "a folder has exactly $right bytes"
 # What is hidden is not named unless hidden files are shown, only its sum: in between here, and larger than all others below.
 Check ($weighed_as -match 'files not shown: first 3070000, second 900000, closed 400000, Hidden files 5200, plain.bin 11\s') 'hidden things are one part together'
-Check ($weighed_as -match 'files shown: first 3070000, second 900000, closed 400000, hidden 5000, secret.bin 200\s') 'and have their names while hidden files are shown'
+Check ($weighed_as -match 'files shown: first 3070000, second 900000, closed 400000, hidden 5000, secret.bin 200, plain.bin 11\s') 'and have their names while hidden files are shown'
 $veiled = New-Folder 'veiled'
 New-Item -ItemType Directory "$veiled/cache", "$veiled/seen" | Out-Null
 Bytes "$veiled/cache/g.bin" 6000000
@@ -113,10 +113,13 @@ Uses 'without the preview'
 Check ($uses -lt 40) 'nor without the preview'
 Stop-App 'in the middle of counting'
 
+$twelve = New-Folder 'twelve'
+foreach ($n in 1..12) { Bytes "$twelve/number $n.bin" (100000 * $n) }
 # What the preview asked for goes on to its end while the person is in another tab.
-Start-App "`"$env:SystemRoot`""
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npreview open`n" | Set-Content $settings -NoNewline
+Start-App "`"$twelve`""
 Point 600 640
-Start-Sleep -Milliseconds 300
+GoTo $env:SystemRoot 'Windows'
 Send '^t'
 Expect 'Home' 'another tab while something is counted'
 $goesOn = $false
@@ -135,8 +138,6 @@ Check ($uses -lt 40) 'back there, nothing is counted again'
 Stop-App 'after counting in another tab'
 
 # More than five of the largest things, with the keys alone. Closed again, it looks as before.
-$twelve = New-Folder 'twelve'
-foreach ($n in 1..12) { Bytes "$twelve/number $n.bin" (100000 * $n) }
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`npreview open`nbars yes`n" | Set-Content $settings -NoNewline
 Start-App "`"$twelve`""
 Point 600 640
@@ -175,8 +176,12 @@ while ($clock.ElapsedMilliseconds -lt 3000) {
     Start-Sleep -Milliseconds 20
 }
 Check ($worked -gt 0) "a folder that is being counted can be renamed by others: $worked of $tries times"
-Start-Sleep 1
-Uses 'after counting'
+# The open folder has changed all the time, so it is counted once more.
+foreach ($i in 1..15) {
+    $pulse.at = [DateTime]::UtcNow
+    Uses 'after counting' 2
+    if ($uses -lt 40) { break }
+}
 Check ($uses -lt 40) 'it rests when it is done'
 Stop-App 'after renaming what is counted'
 # Neither the switch in the menu nor the one in the settings leaves anything behind that turns.
