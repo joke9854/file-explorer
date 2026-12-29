@@ -132,6 +132,13 @@ impl Folder {
         all
     }
 
+    fn path(&self) -> Result<PathBuf> {
+        let name = unsafe { SHGetNameFromIDList(self.0, SIGDN_DESKTOPABSOLUTEPARSING)? };
+        let path = PathBuf::from(file_explorer::listing::os_string(unsafe { name.as_wide() }));
+        unsafe { CoTaskMemFree(Some(name.0.cast())) };
+        Ok(path)
+    }
+
     fn bytes(&self) -> &[u8] {
         unsafe { std::slice::from_raw_parts(self.0.cast(), ILGetSize(Some(self.0)) as usize) }
     }
@@ -251,23 +258,25 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
 }
 
 /// The whole path of something that is named from its folder on. Browsers name it from the desktop on, and Windows passes that on as it is.
+/// The last part fits only the name of the folder that it came with: in the folder of the person, both kinds look different.
 fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
     let names = Folder::names(folder);
-    let first = names.first().ok_or(E_FAIL)?;
-    unsafe {
-        let whole = if (names.iter()).any(|n| ILIsParent(n.0, item, true).as_bool()) {
-            Folder(ILClone(item))
-        } else {
-            Folder(ILCombine(Some(first.0), Some(item)))
-        };
-        if whole.0.is_null() {
-            return Err(E_FAIL.into());
-        }
-        let name = SHGetNameFromIDList(whole.0, SIGDN_DESKTOPABSOLUTEPARSING)?;
-        let path = PathBuf::from(file_explorer::listing::os_string(name.as_wide()));
-        CoTaskMemFree(Some(name.0.cast()));
-        Ok(path)
+    let joined = (names.iter()).map(|n| Folder(unsafe { ILCombine(Some(n.0), Some(item)) }));
+    let whole = std::iter::once(Folder(unsafe { ILClone(item) }));
+    let all = joined.chain(whole).filter(|f| !f.0.is_null());
+    let mut all: Vec<PathBuf> = all.filter_map(|f| f.path().ok()).collect();
+    // Windows may write the folder in another way than we do.
+    let usual = names.first().and_then(|n| n.path().ok());
+    let home = |p: &PathBuf| {
+        let above = p.parent().map(|a| a.as_os_str());
+        let same = |f: &Path| above.is_some_and(|a| a.eq_ignore_ascii_case(f));
+        same(folder) || usual.as_deref().is_some_and(same)
+    };
+    let at = all.iter().position(home).unwrap_or(0);
+    if all.is_empty() {
+        return Err(E_FAIL.into());
     }
+    Ok(all.swap_remove(at))
 }
 
 fn no<T>() -> Result<T> {
@@ -503,5 +512,29 @@ mod tests {
         }
         let place = Folder::of(&folder).unwrap().variant().unwrap();
         drop(place);
+    }
+
+    /// The folder of the person has two names, and what lies in it is named differently in each. Only looks.
+    #[test]
+    fn what_lies_in_the_folder_of_the_person_is_found() {
+        let _com = super::super::shell::Com::start();
+        let folder = PathBuf::from(std::env::var_os("USERPROFILE").unwrap());
+        let mut tried = 0;
+        for entry in std::fs::read_dir(&folder).unwrap().flatten().take(60) {
+            let file = entry.path();
+            let drives = Folder::through_the_drives(&file).unwrap();
+            let usual = Folder::of(&file).unwrap();
+            let parent = Folder::of(&folder).unwrap();
+            // Documents and the like do not lie in it by their usual name.
+            let lies = unsafe { ILIsParent(parent.0, usual.0, true) }.as_bool();
+            for whole in [Some(drives), lies.then_some(usual)].into_iter().flatten() {
+                for item in [unsafe { ILFindLastID(whole.0) }, whole.0] {
+                    let found = file_in(&folder, item);
+                    assert_eq!(found.as_ref().ok(), Some(&file), "{found:?}");
+                    tried += 1;
+                }
+            }
+        }
+        assert!(tried > 0);
     }
 }

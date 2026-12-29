@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 use super::render::Hit;
 use super::search::Disk;
 use super::{App, News, Post, store};
+use file_explorer::frame::PREVIEW;
 use file_explorer::sidebar::DriveKind;
 use file_explorer::weigh::{self, Part, Queue, Step, Wanted, Weighing, Weight};
 use file_explorer::{format, words};
@@ -497,8 +498,10 @@ impl App {
         }
         self.weights.held.take_if(|h| h.elapsed() > HELD);
         let pause = self.weights.held.is_some() || self.files_change();
-        // Home has no preview, and counting goes on all the same.
-        let preview = self.preview.open;
+        // Home has no preview, and counting goes on all the same. A minimised window has no room for one, and then it rests.
+        let mut frame = self.frame();
+        frame.preview = (self.preview.open).then(|| self.preview.width.unwrap_or(PREVIEW));
+        let preview = frame.preview().is_some();
         let again = self.weights.look(looks, preview, pause, &self.post);
         if let Some(again) = again {
             let after = again.as_millis() as u32 + 50;
