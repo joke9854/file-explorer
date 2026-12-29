@@ -191,7 +191,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   before the ending of the name. Tags are dots before the name.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.
-- **Folder sizes, from 0.8.8** in the card and the preview, later in the list: only the number, no bar beside it in the list (the person asked for that). Bars under "What takes the most space" in the preview are
+- **Folder sizes, from 0.8.8** in the card and the preview, later in the list: only the number, no bar beside it in the list (the person asked for that). "What takes the most space" shows five lines, and up to 100 with "Show more". While hidden files are off, they are one line without names, and a switch leaves that out (from 0.8.9). Bars there are
   an option in Settings, off by default. Drives keep the bar of their free
   space. While a size is counted: a small ring and "2.56 GB so far", the same in the
   list, the preview and the status line.
@@ -201,7 +201,9 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   only show what is already known or comes from a worker: it may never wait for the disk or open an online file.
 - **Pictures in folders:** always there, not only under the mouse (the person decided this on 27 December 2026, after 0.8.3). They are the newest pictures, videos and PDFs directly in the
   folder, in the grid in tiles of 60 or larger, in the list from the second size on, and in the preview. Hidden files are not shown there. A folder without any, and every folder in tabs, menus, tiles of 48 and the smallest list, is
-  drawn shut. The folder is our own drawing in parts: a back, the pictures, a front with a line of light along its upper edge. Folders with an icon of their own keep it.
+  drawn shut. The folder is our own drawing in parts: a back, the pictures, a front with a line of light along its upper edge. Folders with an icon of their own keep it, but only if it is another one than the usual folder of Windows (from 0.8.9).
+- **Icons beside folders, from 0.8.9** (asked for by the person on 29 December 2026): in the grid an icon of a program, a document or a folder with its own icon is drawn at 79 % of the size, so that it is at most as wide as our folder, and stands on the same line.
+  What counts is what can be seen of it, not the empty edge some have. Thumbnails, and the quiet tile in their place, keep the full size. The list and Home stay as they are.
   Under the mouse the pictures come up by 1.6 of 40, those behind by 2.4, in 160 ms; not with movement turned off.
   "Folders" on the page Look in Settings has four choices, shown as small pictures. The exact shapes are in `design/prototype/art.js`:
   - **Pictures on top** (the one to begin with): up to two, with a white edge, standing above the folder.

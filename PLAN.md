@@ -484,7 +484,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.6: our own right-click menu, and in place of Windows Explorer** | Our own right-click menu with compressing, extracting, sharing and the choice of programs (moved here by the person on 27 December 2026, see below). The page Windows in the settings; see below. Asked for by the person on 27 December 2026, before the installer |
 | **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show: the whole step into a folder, pictures that are made faster, what the mouse is on fades, a quiet tile while a picture is on its way. Asked for by the person on 28 December 2026 |
 | **0.8.8: folder sizes** | The size of a folder in its card and in the preview, and "What takes the most space" in the preview; see below. Moved forward from after 1.0 by the person on 28 December 2026 |
-| **0.8.9: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
+| **0.8.9: after the trial of 0.8.8** | One look for all folders, smaller icons of programs, counting that goes on by itself, more lines under "What takes the most space", an option for the line of hidden files; see below. And what the person finds in 0.8.7 |
+| **0.8.10: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -508,6 +509,16 @@ in other folders. The list takes about 2 MB more than in 0.8.6, the same with 4,
 **The process that ends late.** Three times, always the first time that a GitHub machine had counted the folders in `C:\Windows`, the process ended some seconds after its window was gone (9 seconds the last time). With the memory of Windows for files emptied before
 each of 14 tries it ended within 0.1 seconds. Reading the same folders without Comet, single calls of Windows took up to 1.3 seconds the very first time and 0.15 later. So most likely Windows waits for one such call, which nothing can stop, on the disk of a rented machine that
 fetches what was never read. Not proven, since it did not happen again while looking. Counting itself stops after 0.3 seconds, and only the one folder being read is held until then. `[look close]` runs that trial.
+
+**After the trial of 0.8.8, in 0.8.9.** The person tried folder sizes on 29 December 2026; all ten steps work. What they asked for, and what the hub found:
+
+- **Folders that look different** (Camera Roll, Saved Pictures, Screenshots, Program Files, Users): `has_own_icon` takes every folder that is read-only or of the system for one with an icon of its own. Windows sets these also for a `desktop.ini` that only has
+  a translated name. So Windows' plain yellow folder is drawn, larger and higher than ours, and without pictures. Only a folder whose icon really differs from the usual one of Windows may keep it. The preview has the same fault.
+- **Icons of programs are too large beside folders.** Measured in a screenshot of the person at size 70: our folder 55 x 44, Windows' folder 62 x 49, documents 50 x 68, WinRAR 68 x 57, Edge 70 x 70. In the grid they become as wide as the folder at most, see DESIGN.md.
+- **Counting starts from the beginning again** after another tab was looked at. In the recording 1.43 GB became 277 MB. What was selected or opened for the preview is counted to its end by itself, one after the other, what is looked at first. What the mouse only
+  rested on may stop, but goes on from where it was when it is looked at again within a few minutes. The rules for low priority, copying, ejecting and a minimised window stay.
+- **More than five lines:** "Show more" under the list opens up to 100, "Show less" closes them. It stays as chosen while Comet runs. Files are in the list already; with only five lines the smaller ones were left out.
+- **The line "Hidden files"** gets a switch in Settings, on to begin with. Off: the line is not there, the size stays the same.
 
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
@@ -573,7 +584,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
 - **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
-  say it plainly, and removing the program (0.8.9) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+  say it plainly, and removing the program (0.8.10) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
 - **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
 - **"Show in folder" of other programs** has to select the file, not only open the folder.
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
