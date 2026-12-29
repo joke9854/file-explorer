@@ -162,7 +162,7 @@ fn is_wide() -> bool {
 }
 
 /// How large icons in the grid are, for the size of thumbnails: at most as wide as our folder.
-const ICON_PART: f32 = 1.0;
+const ICON_PART: f32 = 0.79;
 
 /// Above the picture in a tile.
 pub fn icon_top() -> f32 {

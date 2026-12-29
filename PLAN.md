@@ -548,7 +548,7 @@ How 0.8.9 is built:
 - **The person's own folder** (`C:\Users\<name>`) also has two names, and what lies in it is written differently in each: the last part of one does not fit the other. So `file_in` tries it with every name and takes what lies in the folder on screen. Found by the test of the full run.
 - **A minimised window** has no room for a preview, and that is how counting knows that it should rest. For Home, which has no preview either, only that it is Home must not count (`sync_weights`).
 - **Measured on GitHub** (commit 9345ab7, run 52600613537, all jobs green), against 0.8.8 by turns, middle of 8: start with 50000 files 183 and 185 ms, a normal start 40 or 41 ms in both, drawing a frame 1.7 ms in both, memory in the grid 16.4 MB in both.
-  The list needs more in folders: 20.2 MB instead of 18.6, 15.2 instead of 13.4 with four tabs, and one more frame there is slow to draw, once. On a normal start nothing changed. It comes in all runs, with plain files alone, and does not grow with their number.
+  The list needs more in folders (to be looked into with commit 1d8d223, which has only the icons of the grid as large as before): 20.2 MB instead of 18.6, 15.2 instead of 13.4 with four tabs, and one more frame there is slow to draw, once. On a normal start nothing changed. It comes in all runs, with plain files alone, and does not grow with their number.
   Probably the software that draws there without a graphics card prepares one more way of scaling, since icons of the grid are now 38 instead of 48 pixels and are shown smaller in the list for a moment. Not proven. While counting C:\Windows 344 ms of processor time per second, minimised 0, afterwards 0.
 - **Once, Esc did not close the question** whether to delete copies permanently (run 52591779855). Nothing was deleted, and Enter on "Cancel" closed it. The code is that of 0.8.8, and it happened in none of the runs before and after. The cause is not known; the test now writes down which window had the keys.
 
@@ -564,12 +564,12 @@ Page Look: **Movement** Off, Comet, Glint. With Glint also **Kind** Quick (times
 | Curve for what moves | the same, (.2, 0, 0, 1) for folders | (.2, 0, 0, 1); springy (.3, 1.45, .4, 1) |
 | Another tab | slides in from the side, 280 ms | no sliding: grows by 3.5 % and fades, 170 ms; the same folder in the same view only fades |
 | A jump to another place | rises by 12 | grows by 3.5 % and fades, 170 ms |
-| Between list and grid | see how it is now | each picture flies from its row to its tile, 340 ms; the old view is gone after a quarter |
-| Another size of tiles | see how it is now | grows about the mouse, 212 ms, old one gone at half, new one there at 60 % |
+| Between list and grid | at once, nothing moves | each picture flies from its row to its tile, 340 ms; the old view is gone after a quarter |
+| Another size of tiles | at once | grows about the mouse, 212 ms, old one gone at half, new one there at 60 % |
 | No larger or smaller size left | nothing | gives by 3.5 % and comes back, 240 ms |
 | Up to 8 files come or go in the list | jump | rows glide to their places, 170 ms |
 | Picture under the mouse, pressed | nothing | 1.04 times as large, 0.97 |
-| Menus, card, dialogs | see how it is now | come from 97 % and 35 % solid in 110 ms (dialogs 240), go in 90 ms |
+| Menus, card, dialogs | menus, messages and questions fade in over 150 ms, menus and messages moving 4; the card is there at once; all go at once | come from 97 % and 35 % solid in 110 ms (dialogs 240), go in 90 ms |
 | What is selected | at once | fades in, 110 ms, rows only |
 
 Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid. Nobody waits for any of it, as with ours.
@@ -579,16 +579,16 @@ Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid.
 | What | Comet now | Glint |
 |---|---|---|
 | Until the picture is there | quiet grey tile | the icon of the type, the picture fades in over it in 150 ms |
-| Order | see `stages::next` | in the order asked for: what Windows has comes first, then the rest is made, both first come first served |
+| Order | what is on screen, from the top down: first looked up, all of them, then made. Every new picture of the window replaces what waits (`stages::next`, `Loader::want`) | in the order asked for: what Windows has comes first, then the rest is made, both first come first served |
 | Look only | every worker | 2 that never make any, so they are always free, and the makers when nothing is to be made |
 | Made at a time | 3/4 of the processors, at most 8 (8 on the person's PC); 4 while scrolling | half of them, 2 to 8 (6 there), the same while scrolling |
-| Smaller one that Windows has | check | is shown while the right one is made |
-| Another size | check | the old one stands in, stretched, until the new one is there |
-| Ahead | check | one screen in the direction of scrolling, behind all others, at most half of the makers |
-| First look of a run | check | alone, for at most 250 ms, because it loads what all others need; warmed up 1 second after the start |
+| Smaller one that Windows has | not used, except for files that are only online | is shown while the right one is made |
+| Another size | the old one stands in, scaled, until the new one is there; for 150 ms after the last change none is asked for | the old one stands in, stretched, until the new one is there |
+| Ahead | one row above and below, always; one screen in the direction of the last movement when nothing on screen is missing, up to a limit of memory | one screen in the direction of scrolling, behind all others, at most half of the makers |
+| First look of a run | nothing special, all workers begin at once | alone, for at most 250 ms, because it loads what all others need; warmed up 1 second after the start |
 
 One thing is not taken over: Glint makes photos inside its own process. With us a damaged file must not end the window, so they stay in the process of their own; the box with figures says how much time that costs, if it can be measured.
-Fill in "see" and "check" from our code before building. If something of Glint's turns out better without any doubt, tell the hub instead of changing ours.
+Our column was filled in from our code on 29 December 2026. If something of Glint's turns out better without any doubt, tell the hub instead of changing ours.
 
 **So that the two can be compared:** both choices work at once, without a restart. The box with figures names which are on, and says for the folder opened last how long it took until the first picture and until all pictures on the screen were there, and how
 many came from Windows and how many were made. The automatic comparison measures both choices with the same folders.
