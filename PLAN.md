@@ -485,7 +485,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.7: any size, less space** | The size of folders and pictures can be any number in a range, for one folder, for the folders inside too, or for all; see below. Less space between items, with a choice of three. Also what the recordings with the media test show: the whole step into a folder, pictures that are made faster, what the mouse is on fades, a quiet tile while a picture is on its way. Asked for by the person on 28 December 2026 |
 | **0.8.8: folder sizes** | The size of a folder in its card and in the preview, and "What takes the most space" in the preview; see below. Moved forward from after 1.0 by the person on 28 December 2026 |
 | **0.8.9: after the trial of 0.8.8** | One look for all folders, smaller icons of programs, counting that goes on by itself, more lines under "What takes the most space", an option for the line of hidden files; see below. And what the person finds in 0.8.7 |
-| **0.8.10: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
+| **0.8.10: Glint's movement and pictures, to compare** | A choice in Settings between our movement and Glint's, with Glint's four kinds, and between our way of loading pictures and Glint's; see below. Asked for by the person on 29 December 2026 |
+| **0.8.11: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -520,6 +521,16 @@ fetches what was never read. Not proven, since it did not happen again while loo
 - **More than five lines:** "Show more" under the list opens up to 100, "Show less" closes them. It stays as chosen while Comet runs. Files are in the list already; with only five lines the smaller ones were left out.
 - **The line "Hidden files"** gets a switch in Settings, on to begin with. Off: the line is not there, the size stays the same.
 
+From the trial of 0.8.7 (29 December 2026; all else works), also in 0.8.9:
+
+- **Ctrl+Z does not bring the size back.** The old state is only in `works.kept`, which goes with the message on screen (8 seconds, or the next message). So Ctrl+Z after that does nothing, or takes back an older operation with files. A change of
+  size, order, view or sidebar goes into the history of Ctrl+Z like everything else and keeps its place in it, also after the message is gone and after going into another folder. Undoing a size for the folders inside brings back all of them and the
+  outer folder too. Ctrl+Y does it again. Nothing of it is kept after Comet is closed.
+- **"Show in folder" opens Comet, but the file is not selected.** Cause not proven. What stands out: both scripts call `SHOpenFolderAndSelectItems` only with the file itself and a count of 0. Browsers, as the hub remembers it, give the folder, a count of 1 and the
+  whole ID list of the file. Then `SelectItem` may be given a whole list instead of the last part, and `file_in` puts the folder in front of it a second time. First show it on GitHub's Windows: folder and 1 file with a whole list, with only the last part,
+  and several files; each with a new window, an open one, and with the process beside the clock. Then repair it. Also try a file that is only a moment old, and one that has another name shortly before, as downloads do: if it is not in the list yet, select
+  it when it comes, within a few seconds, unless the person did something meanwhile.
+
 How 0.8.9 is built:
 
 - **Folders:** `icon_of` says "our folder" for all of them, and one with settings of its own is asked for in the background. `of_folder` in `icons.rs` answers only if the icon has another number in the list of Windows than a plain folder, and also other pixels, because
@@ -528,6 +539,47 @@ How 0.8.9 is built:
 - **Counting:** `Queue` in `weigh.rs` decides what is counted and in which order, with tests. What the preview was about goes on, what only the mouse was on rests for up to 3 minutes. At most 8 wait; those that rest go first, then the oldest. Without a preview pane everything rests.
 - **100 lines** cost at most about 1.2 MB with 64 kept folders, if each has 100 seen and 100 hidden things (about 100 bytes for each). Reckoned, not measured; most folders have far fewer.
   The preview of a folder scrolls as a whole. The keys have one more stop there, the button.
+
+**Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
+(MIT). Ours stays the default until the person has chosen; then the other one may go again. Numbers from `glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs`, `file_list/settle.rs`, `glint-core/src/thumbs.rs`. Whoever takes code from it adds the credit to `licences/glint.txt`.
+
+Page Look: **Movement** Off, Comet, Glint. With Glint also **Kind** Quick (times x 0.5), Usual (1), Slow (1.9), Springy (1.7, goes a little past its place and back). Animations off in Windows still turns everything off. The step into a folder is the same in both already
+(6 %, 190 ms, same curve). What differs with Glint:
+
+| What | Comet now | Glint |
+|---|---|---|
+| Curve for what comes | (.2, .8, .2, 1) | (.16, 1, .3, 1); springy (.3, 1.7, .45, 1) |
+| Curve for what moves | the same, (.2, 0, 0, 1) for folders | (.2, 0, 0, 1); springy (.3, 1.45, .4, 1) |
+| Another tab | slides in from the side, 280 ms | no sliding: grows by 3.5 % and fades, 170 ms; the same folder in the same view only fades |
+| A jump to another place | rises by 12 | grows by 3.5 % and fades, 170 ms |
+| Between list and grid | see how it is now | each picture flies from its row to its tile, 340 ms; the old view is gone after a quarter |
+| Another size of tiles | see how it is now | grows about the mouse, 212 ms, old one gone at half, new one there at 60 % |
+| No larger or smaller size left | nothing | gives by 3.5 % and comes back, 240 ms |
+| Up to 8 files come or go in the list | jump | rows glide to their places, 170 ms |
+| Picture under the mouse, pressed | nothing | 1.04 times as large, 0.97 |
+| Menus, card, dialogs | see how it is now | come from 97 % and 35 % solid in 110 ms (dialogs 240), go in 90 ms |
+| What is selected | at once | fades in, 110 ms, rows only |
+
+Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid. Nobody waits for any of it, as with ours.
+
+**Loading pictures** Comet, Glint:
+
+| What | Comet now | Glint |
+|---|---|---|
+| Until the picture is there | quiet grey tile | the icon of the type, the picture fades in over it in 150 ms |
+| Order | see `stages::next` | in the order asked for: what Windows has comes first, then the rest is made, both first come first served |
+| Look only | every worker | 2 that never make any, so they are always free, and the makers when nothing is to be made |
+| Made at a time | 3/4 of the processors, at most 8 (8 on the person's PC); 4 while scrolling | half of them, 2 to 8 (6 there), the same while scrolling |
+| Smaller one that Windows has | check | is shown while the right one is made |
+| Another size | check | the old one stands in, stretched, until the new one is there |
+| Ahead | check | one screen in the direction of scrolling, behind all others, at most half of the makers |
+| First look of a run | check | alone, for at most 250 ms, because it loads what all others need; warmed up 1 second after the start |
+
+One thing is not taken over: Glint makes photos inside its own process. With us a damaged file must not end the window, so they stay in the process of their own; the box with figures says how much time that costs, if it can be measured.
+Fill in "see" and "check" from our code before building. If something of Glint's turns out better without any doubt, tell the hub instead of changing ours.
+
+**So that the two can be compared:** both choices work at once, without a restart. The box with figures names which are on, and says for the folder opened last how long it took until the first picture and until all pictures on the screen were there, and how
+many came from Windows and how many were made. The automatic comparison measures both choices with the same folders.
 
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
@@ -593,7 +645,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
 - **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
-  say it plainly, and removing the program (0.8.10) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+  say it plainly, and removing the program (0.8.11) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
 - **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
 - **"Show in folder" of other programs** has to select the file, not only open the folder.
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
