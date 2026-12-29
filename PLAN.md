@@ -526,13 +526,13 @@ Before files are changed or a drive is let go, nothing more is read, and the cha
 `--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. 
 **For later** (left out of 0.8.8, accepted by the hub): folder sizes in the status line, for several selected items, and on network drives.
 
-Measured on GitHub's Windows machines, which have no graphics card (0.8.8, 28 December 2026):
+Measured on GitHub's Windows machines, which have no graphics card (0.8.8, 28 and 29 December 2026, three runs):
 
-- `C:\Windows`, 41,282 folders with 35.6 GB: 26 and 31 seconds the first time in two runs, then 1.8. The first time is the disk, not us.
+- `C:\Windows`, 41,282 folders with 35.6 GB: 26 to 31 seconds the first time, then 1.8 to 3.0. The first time is the disk, not us.
 - Low priority costs nothing that can be seen: folders never read before took 3.1 to 3.5 ms each with it, and 3.0 to 3.5 without.
-- While counting: 210 to 250 ms of processor time per second. None afterwards, minimised or without the preview.
-- Photos while another process counts without a pause: a new screen is full after 111 ms instead of 95, which is one refresh, and slow scrolling never lacked a thumbnail.
-  Missed refreshes in the grid: 25 and 21, against 19 and 15 without counting.
+- While counting: 210 to 320 ms of processor time per second. None afterwards, minimised or without the preview.
+- Photos while another process counts without a pause: one refresh (16 ms) more for a new screen in one run, no difference in the next; slow scrolling never lacked a thumbnail.
+  Missed refreshes in the grid: 21 to 31, against 15 to 28 without counting.
 - Others could rename a folder that was being counted 87 of 87 times.
 - Start, scrolling and memory are the same as in 0.8.7. Not known: how long the first time takes on the person's laptop, with its virus scanner.
 
