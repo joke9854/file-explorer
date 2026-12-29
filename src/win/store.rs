@@ -220,12 +220,6 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     result
 }
 
-/// TEMPORARY, only to find out what browsers ask for. Whoever listens hears it; nothing is written.
-pub fn trace(line: std::fmt::Arguments) {
-    let line = windows::core::HSTRING::from(format!("comet {line}"));
-    unsafe { windows::Win32::System::Diagnostics::Debug::OutputDebugStringW(&line) };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

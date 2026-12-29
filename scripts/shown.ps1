@@ -11,35 +11,6 @@ New-Item -ItemType Directory "$root/settings", "$root/plain", out -Force | Out-N
 $wrong = [Collections.Generic.List[string]]::new()
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
-public static class Hears {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern void OutputDebugStringW(string s);
-    static readonly System.Collections.Generic.List<string> all = new System.Collections.Generic.List<string>();
-    static System.IO.MemoryMappedFiles.MemoryMappedFile map; static EventWaitHandle ready, data;
-    public static void Note(string s) { lock (all) all.Add(s); }
-    public static string[] All() { lock (all) return all.ToArray(); }
-    public static void Begin() {
-        map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateOrOpen("DBWIN_BUFFER", 4096);
-        ready = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_BUFFER_READY");
-        data = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_DATA_READY");
-        var view = map.CreateViewAccessor(); var clock = System.Diagnostics.Stopwatch.StartNew();
-        var t = new Thread(() => { while (true) { ready.Set(); data.WaitOne(); int id = view.ReadInt32(0); var b = new byte[4092]; view.ReadArray(4, b, 0, 4092); int n = Array.IndexOf(b, (byte)0);
-            var s = System.Text.Encoding.Default.GetString(b, 0, n < 0 ? 4092 : n).Trim(); if (s.StartsWith("comet ")) Note(clock.ElapsedMilliseconds + " " + id + " " + s.Substring(6)); } });
-        t.IsBackground = true; t.Start();
-    }
-}
-public static class Rights {
-    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int id);
-    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
-    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, IntPtr to, int n, out int got);
-    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint n);
-    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
-    // 0x1000 low, 0x2000 usual, 0x3000 administrator.
-    public static string Of(int id) {
-        IntPtr p = OpenProcess(0x1000, false, id), t; int got; if (p == IntPtr.Zero || !OpenProcessToken(p, 8, out t)) return "unknown";
-        var to = Marshal.AllocHGlobal(256); if (!GetTokenInformation(t, 25, to, 256, out got)) return "unknown";
-        var sid = Marshal.ReadIntPtr(to); return "0x" + Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1)).ToString("x");
-    }
-}
 public static class Shows {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string n, IntPtr c, out IntPtr idl, uint i, out uint o);
     [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr idl, uint n, IntPtr all, uint flags);
@@ -63,27 +34,22 @@ public static class Shows {
     }
 }
 '@
-[Hears]::Begin()
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
 function Waiting { [Native.Mouse]::FindWindowW('CometWaiting', [NullString]::Value) }
 function Windows-Now { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }) }
 function Front($to) { $script:app = $to; $null = $to.Handle; $windows[$to.Id] = $to.MainWindowHandle }
 function Selected { Start-Sleep -Milliseconds 900; Set-Clipboard 'nothing'; [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null; Send '^c'; Start-Sleep -Milliseconds 700; @([Windows.Forms.Clipboard]::GetFileDropList()) -join ', ' }
 function Close-All { foreach ($p in Windows-Now) { Front $p; Stop-App 'between two tries' } }
-# Who is there, with which rights, and who started it.
-function Who { Get-CimInstance Win32_Process -Filter "Name='comet.exe' or Name='explorer.exe' or Name='msedge.exe' or Name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "WHO $($_.Name) $($_.ProcessId) from $($_.ParentProcessId), rights $([Rights]::Of($_.ProcessId)): $("$($_.CommandLine)"[0..200] -join '')" } }
 # Shows a file and says what came of it.
 function Try-It($name, $file, [scriptblock]$do) {
     $pulse.at = [DateTime]::UtcNow.AddSeconds(90); $pulse.step = $name
     $there = @(Windows-Now | ForEach-Object Id)
-    [Hears]::Note("-------- $name")
     $said = & $do
     $clock = [Diagnostics.Stopwatch]::StartNew()
     do { Start-Sleep -Milliseconds 100; $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1 } until ($new -or $clock.Elapsed.TotalSeconds -gt $(if ($there.Count) { 3 } else { 25 }))
     if ($new) { Front $new }
     $pulse.at = [DateTime]::UtcNow
     if (-not (Windows-Now)) { Shot "shown-$name"; Check $false "$name`: no window of ours; the call said $said"; return }
-    Who
     $is = Selected
     if (-not $is) { Start-Sleep 5; $is = "later: $(Selected)" }
     Shot "shown-$name"
@@ -176,7 +142,7 @@ foreach ($place in $places.Keys) {
 
 # The same call from a small program of its own.
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo "/out:$root\shown-asks.exe" "$PSScriptRoot\shown-asks.cs"
-foreach ($how in 'usual -1 0', 'desktop -1 0', 'desktop 2 2', 'desktop 6 2', 'desktop 2 3') {
+foreach ($how in 'usual -1 0', 'desktop -1 0') {
     $names, $level, $use = $how.Split(' ')
     Try-It "asks $how" "$($places.Downloads)\shown two.txt" { (& "$root\shown-asks.exe" $places.Downloads "$($places.Downloads)\shown two.txt" $names $level $use) -join ', ' }
     Close-All
@@ -188,13 +154,16 @@ foreach ($name in $browsers.Keys) {
         $file = "$($places.Downloads)\from $name.txt"
         $list = @(Begin-Browser $program $page $port $file "$root\$name")[-1]
         Try-It "$name-new" $file { Ask-Page $list $press }
-        $pulse.at = [DateTime]::UtcNow.AddSeconds(60)
-        Start-Sleep 25
-        [Hears]::Note('-------- 25 s later')
+        # Something else is selected in between, so that nothing is right by itself.
+        [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+        Send '{HOME}'
+        Send '{END}'
+        Try-It "$name-open" $file { Ask-Page $list $press }
+        GoTo $env:SystemRoot 'Windows'
+        Try-It "$name-elsewhere" $file { Ask-Page $list $press }
     } catch { "$name could not be tried: $_ $($_.ScriptStackTrace)" }
     Close-All
     End-Browser "$root\$name"
 }
-[Hears]::All() | ForEach-Object { "TRACE $_" }
 Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)"; Stop-Process -Id $_.ProcessId -Force }
 if ($wrong) { throw "Wrong: $($wrong -join '; ')" }

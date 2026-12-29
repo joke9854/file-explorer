@@ -121,6 +121,24 @@ public static class InPlace {
         });
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
     }
+    [ComImport, Guid("000214E6-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellFolder { [PreserveSig] int ParseDisplayName(IntPtr w, IntPtr c, [MarshalAs(UnmanagedType.LPWStr)] string n, IntPtr eaten, out IntPtr id, IntPtr a); }
+    [DllImport("shell32.dll")] static extern int SHGetDesktopFolder(out IShellFolder f);
+    [DllImport("shell32.dll")] static extern uint ILGetSize(IntPtr idl);
+    static IntPtr FromDesktop(string path) { IShellFolder d; IntPtr id; SHGetDesktopFolder(out d); return d.ParseDisplayName(IntPtr.Zero, IntPtr.Zero, path, IntPtr.Zero, out id, IntPtr.Zero) == 0 ? id : IntPtr.Zero; }
+    // Downloads and the like have two names inside of Windows. Browsers take the longer one.
+    public static bool TwoNames(string folder) { IntPtr a; uint o; return SHParseDisplayName(folder, IntPtr.Zero, out a, 0, out o) == 0 && ILGetSize(a) != ILGetSize(FromDesktop(folder)); }
+    public static long SelectAsBrowser(string folder, string file) {
+        long took = -1;
+        var t = new Thread(() => {
+            IntPtr f = FromDesktop(folder + "\\"), one = FromDesktop(file); if (f == IntPtr.Zero || one == IntPtr.Zero) { took = -2; return; }
+            var pinned = GCHandle.Alloc(new IntPtr[] { one }, GCHandleType.Pinned);
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            int r = SHOpenFolderAndSelectItems(f, 1, pinned.AddrOfPinnedObject(), 0); took = r == 0 ? w.ElapsedMilliseconds : r;
+            pinned.Free();
+        });
+        t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
+    }
     public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
 }
 '@
@@ -208,6 +226,29 @@ public static class InPlace {
         $is = Selected
         Check ($is -eq "$shown\ready $whole.txt") "and one that was just renamed: $is"
         Stop-App "which showed files as $form"
+    }
+    # Folders such as Downloads have two names, and browsers use the one that we would not. Nothing is written there: something that is there is shown.
+    $special = @('UserProfile', 'MyDocuments', 'DesktopDirectory', 'CommonDesktopDirectory', 'MyPictures', 'CommonDocuments' | ForEach-Object { [Environment]::GetFolderPath($_) } | Where-Object { $_ -and (Test-Path $_) -and [InPlace]::TwoNames($_) -and @(Get-ChildItem $_).Count -gt 1 })
+    "folders with two names: $($special -join ', ')"
+    Check ($special.Count -gt 0) 'there is a folder with two names'
+    if ($special) {
+        $at = $special[0]
+        $two = @(Get-ChildItem $at | Select-Object -First 2 | ForEach-Object FullName)
+        Comes 'a file in a folder with two names' (Split-Path $at -Leaf) { $script:time = [InPlace]::SelectAsBrowser($at, $two[1]) }
+        $is = Selected
+        Check ($time -ge 0 -and $time -lt 5000 -and $is -eq $two[1]) "named as browsers do, it is selected in a new window: $is, after $time ms"
+        $time = [InPlace]::SelectAsBrowser($at, $two[0])
+        $is = Selected
+        Check ($time -ge 0 -and $time -lt 2000 -and $is -eq $two[0]) "and in the open one: $is, after $time ms"
+        # From a folder with one name to one with two.
+        GoTo $names 'names'
+        GoTo $at (Split-Path $at -Leaf)
+        Start-Sleep 1
+        $many = (Windows-Now).Count
+        $time = [InPlace]::SelectAsBrowser($at, $two[1])
+        $is = Selected
+        Check ($time -ge 0 -and $time -lt 2000 -and $is -eq $two[1] -and (Windows-Now).Count -eq $many) "and after going there: $is, after $time ms"
+        Stop-App 'which showed files in a folder with two names'
     }
     Comes 'Win+E' 'Home' { [InPlace]::WinE() }
     Until 'it is noted that Win+E works' { (Get-ItemProperty 'HKCU:\Software\Comet').WinE -eq [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild }

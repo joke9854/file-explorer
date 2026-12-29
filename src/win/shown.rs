@@ -27,8 +27,6 @@ use windows::core::{
 
 use super::{News, Post};
 
-macro_rules! say { ($($t:tt)*) => { super::store::trace(format_args!($($t)*)) }; }
-
 /// Something waits in the channel.
 const LOOK: u32 = WM_APP;
 /// The window only waits so long for it at the end.
@@ -104,6 +102,40 @@ impl Folder {
         Ok(Folder(id))
     }
 
+    /// The way from the desktop through the drives, as browsers name folders. For Downloads, Documents and the like
+    /// this is another name than the usual one, and Windows does not see that both mean the same.
+    fn through_the_drives(path: &Path) -> Result<Folder> {
+        let mut id = std::ptr::null_mut();
+        let name = HSTRING::from(path.as_os_str());
+        unsafe {
+            SHGetDesktopFolder()?.ParseDisplayName(
+                HWND::default(),
+                None::<&IBindCtx>,
+                &name,
+                None,
+                &mut id,
+                std::ptr::null_mut(),
+            )?
+        };
+        Ok(Folder(id))
+    }
+
+    /// All names that other programs may give this folder.
+    fn names(path: &Path) -> Vec<Folder> {
+        let mut all: Vec<Folder> = Vec::new();
+        for name in [Folder::of(path), Folder::through_the_drives(path)] {
+            all.extend(
+                name.ok()
+                    .filter(|n| all.iter().all(|a| a.bytes() != n.bytes())),
+            );
+        }
+        all
+    }
+
+    fn bytes(&self) -> &[u8] {
+        unsafe { std::slice::from_raw_parts(self.0.cast(), ILGetSize(Some(self.0)) as usize) }
+    }
+
     fn variant(&self) -> Result<VARIANT> {
         unsafe { InitVariantFromBuffer(self.0.cast(), ILGetSize(Some(self.0))) }
     }
@@ -118,68 +150,115 @@ impl Drop for Folder {
 /// The folder on screen, which everything that Windows asks for is about.
 type Here = Arc<Mutex<Option<PathBuf>>>;
 
-fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
-    unsafe {
-        say!(
-            "start for {first:?}: {:?}",
-            std::env::args().collect::<Vec<_>>()
-        );
-        let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
-        let folder = Folder::of(&first)?;
-        let (place, nothing) = (folder.variant()?, VARIANT::default());
-        let window = post.window();
-        let here: Here = Arc::new(Mutex::new(Some(first)));
-        // Who waits for the folder is told of a window only if it was announced before. Windows knows by the thread
-        // of the window, which is not this one, that both are the same.
-        let thread = GetWindowThreadProcessId(window, None) as i32;
-        let pending = list.RegisterPending(thread, &place, &nothing, SWC_BROWSER);
-        say!("pending {pending:?}");
+/// Our entries in the list that Windows has: one for each name of the folder on screen.
+struct Entries {
+    list: IShellWindows,
+    post: Post,
+    here: Here,
+    all: Vec<i32>,
+}
+
+impl Entries {
+    fn add(&mut self, place: &VARIANT) -> Result<()> {
+        let window = self.post.window();
         let seen: IWebBrowserApp = Seen {
-            post: post.clone(),
-            here: here.clone(),
+            post: self.post.clone(),
+            here: self.here.clone(),
         }
         .into();
-        let cookie = match list.Register(&seen, window.0 as i32, SWC_BROWSER) {
-            Ok(cookie) => cookie,
-            Err(e) => {
-                // Left there, it would keep everyone waiting who wants to see something in this folder.
-                if let Ok(pending) = pending {
-                    let _ = list.Revoke(pending);
+        unsafe {
+            // Who waits for the folder is told of a window only if it was announced before. Windows knows by the
+            // thread of the window, which is not this one, that both are the same.
+            let thread = GetWindowThreadProcessId(window, None) as i32;
+            let nothing = VARIANT::default();
+            let pending = (self.list).RegisterPending(thread, place, &nothing, SWC_BROWSER);
+            match self.list.Register(&seen, window.0 as i32, SWC_BROWSER) {
+                Ok(cookie) => {
+                    self.all.push(cookie);
+                    let _ = self.list.OnNavigate(cookie, place);
+                    Ok(())
                 }
-                return Err(e);
-            }
-        };
-        say!("registered {cookie}");
-        let navigated = list.OnNavigate(cookie, &place);
-        say!("navigated {navigated:?}");
-        let mut message = MSG::default();
-        'all: while GetMessageW(&mut message, None, 0, 0).as_bool() {
-            DispatchMessageW(&message);
-            let mut last = None;
-            while let Ok(tell) = tells.try_recv() {
-                match tell {
-                    Tell::Now(folder) => last = Some(folder),
-                    Tell::End => break 'all,
+                Err(e) => {
+                    // Left there, it would keep everyone waiting who wants to see something in this folder.
+                    if let Ok(pending) = pending {
+                        let _ = self.list.Revoke(pending);
+                    }
+                    Err(e)
                 }
-            }
-            if let Some(folder) = last {
-                say!("now {folder:?}");
-                here.lock().unwrap().clone_from(&folder);
-                let place = folder.and_then(|f| Folder::of(&f).ok()?.variant().ok());
-                let _ = list.OnNavigate(cookie, &place.unwrap_or_default());
             }
         }
-        list.Revoke(cookie)
     }
+
+    /// The window shows this folder now, or none.
+    fn show(&mut self, folder: Option<PathBuf>) -> Result<()> {
+        let names = folder.as_deref().map(Folder::names).unwrap_or_default();
+        *self.here.lock().unwrap() = folder;
+        let mut places: Vec<_> = names.iter().filter_map(|n| n.variant().ok()).collect();
+        if places.is_empty() {
+            places.push(VARIANT::default());
+        }
+        for cookie in self.all.drain(places.len().min(self.all.len())..) {
+            let _ = unsafe { self.list.Revoke(cookie) };
+        }
+        for (i, place) in places.iter().enumerate() {
+            match self.all.get(i) {
+                Some(&cookie) => {
+                    let _ = unsafe { self.list.OnNavigate(cookie, place) };
+                }
+                // Without the second name, most still works.
+                None => match self.add(place) {
+                    Err(e) if i == 0 => return Err(e),
+                    _ => {}
+                },
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Entries {
+    fn drop(&mut self) {
+        for cookie in self.all.drain(..) {
+            let _ = unsafe { self.list.Revoke(cookie) };
+        }
+    }
+}
+
+fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
+    let list = unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)? };
+    let mut entries = Entries {
+        list,
+        post: post.clone(),
+        here: Here::default(),
+        all: Vec::new(),
+    };
+    entries.show(Some(first))?;
+    let mut message = MSG::default();
+    'all: while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
+        unsafe { DispatchMessageW(&message) };
+        let mut last = None;
+        while let Ok(tell) = tells.try_recv() {
+            match tell {
+                Tell::Now(folder) => last = Some(folder),
+                Tell::End => break 'all,
+            }
+        }
+        if let Some(folder) = last {
+            entries.show(folder)?;
+        }
+    }
+    Ok(())
 }
 
 /// The whole path of something that is named from its folder on. Browsers name it from the desktop on, and Windows passes that on as it is.
 fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
-    let folder = Folder::of(folder)?;
+    let names = Folder::names(folder);
+    let first = names.first().ok_or(E_FAIL)?;
     unsafe {
-        let whole = match ILIsParent(folder.0, item, true).as_bool() {
-            true => Folder(ILClone(item)),
-            false => Folder(ILCombine(Some(folder.0), Some(item))),
+        let whole = if (names.iter()).any(|n| ILIsParent(n.0, item, true).as_bool()) {
+            Folder(ILClone(item))
+        } else {
+            Folder(ILCombine(Some(first.0), Some(item)))
         };
         if whole.0.is_null() {
             return Err(E_FAIL.into());
@@ -191,9 +270,7 @@ fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
     }
 }
 
-#[track_caller]
 fn no<T>() -> Result<T> {
-    say!("no: {}", std::panic::Location::caller());
     Err(E_NOTIMPL.into())
 }
 
@@ -239,13 +316,12 @@ impl IDispatch_Impl for Seen_Impl {
 /// Everything that Windows never asked for in the tests.
 macro_rules! nothing {
     ($($name:ident($($t:ty),*) -> $r:ty;)*) => {
-        $(fn $name(&self $(, _: $t)*) -> Result<$r> { say!("asked for {}", stringify!($name)); no() })*
+        $(fn $name(&self $(, _: $t)*) -> Result<$r> { no() })*
     };
 }
 
 impl IWebBrowser_Impl for Seen_Impl {
     fn Document(&self) -> Result<IDispatch> {
-        say!("asked for document");
         let (post, here) = (self.post.clone(), self.here.clone());
         Ok(Page { post, here }.into())
     }
@@ -279,11 +355,9 @@ impl IWebBrowser_Impl for Seen_Impl {
 
 impl IWebBrowserApp_Impl for Seen_Impl {
     fn HWND(&self) -> Result<SHANDLE_PTR> {
-        say!("HWND");
         Ok(SHANDLE_PTR(self.post.window().0 as isize))
     }
     fn Visible(&self) -> Result<VARIANT_BOOL> {
-        say!("asked if visible");
         Ok(VARIANT_TRUE)
     }
     nothing! {
@@ -350,7 +424,6 @@ impl IDispatch_Impl for Page_Impl {
 impl IServiceProvider_Impl for Page_Impl {
     fn QueryService(&self, _: *const GUID, face: *const GUID, to: *mut *mut c_void) -> Result<()> {
         let (post, here) = (self.post.clone(), self.here.clone());
-        say!("query service {:?}", unsafe { *face });
         let view: IShellView = View { post, here }.into();
         let view: IUnknown = view.cast()?;
         unsafe { view.query(face, to).ok() }
@@ -366,7 +439,6 @@ struct View {
 
 impl IOleWindow_Impl for View_Impl {
     fn GetWindow(&self) -> Result<HWND> {
-        say!("asked for the window");
         Ok(self.post.window())
     }
     fn ContextSensitiveHelp(&self, _: BOOL) -> Result<()> {
@@ -376,14 +448,10 @@ impl IOleWindow_Impl for View_Impl {
 
 impl IShellView_Impl for View_Impl {
     fn SelectItem(&self, item: *const ITEMIDLIST, how: u32) -> Result<()> {
-        say!("select item {how:x} null {}", item.is_null());
         // Something may be deselected first, without a file.
         if !item.is_null() && how & SVSI_SELECT.0 as u32 != 0 {
             let here = self.here.lock().unwrap().clone();
-            say!("here {here:?}");
-            let file = file_in(&here.ok_or(E_FAIL)?, item);
-            say!("file {file:?}");
-            let file = file?;
+            let file = file_in(&here.ok_or(E_FAIL)?, item)?;
             let alone = how & SVSI_DESELECTOTHERS.0 as u32 != 0;
             self.post.send(News::Show(file, alone));
         }
