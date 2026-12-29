@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.9: one look for all folders, and counting that goes on
+## 0.8.9 (9345ab7): one look for all folders, and counting that goes on
 
 - **All folders look the same.** Camera Roll, Screenshots, Program Files, Users and others had the yellow folder of Windows, because Windows marks them the same way as folders with an icon of their own. Now only a folder whose icon really is another one keeps it.
 - **Icons of programs and documents are smaller in the grid,** at most as wide as a folder, and stand on the same line. Thumbnails keep their full size, and the list and Home are as before.
