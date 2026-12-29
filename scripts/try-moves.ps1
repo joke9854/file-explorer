@@ -71,12 +71,12 @@ function Files {
     $picture.Dispose()
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
-function Moves($what, $keys, $title, $does) {
+function Moves($what, $keys, $title, $does, $lasts = 6) {
     Send $keys
     if ($title) { Expect $title $what }
     $first = Files
     if ($does) { Shot "moving-$($what -replace ' ', '-')" }
-    Start-Sleep 6
+    Start-Sleep $lasts
     Check (($first -ne (Files)) -eq $does) "$what$(if ($does) { ' moves' } else { ' does not move' })"
 }
 $env:FILE_EXPLORER_TEST_SLOW_MOVES = 20
@@ -86,7 +86,7 @@ foreach ($on in $true, $false) {
     Start-App "`"$views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Point 600 640
-    if (-not $on) { Set-Row 'Look' 6 @(' ') 'settings-movement'; Point 600 640 }
+    if (-not $on) { Set-Row 'Look' 6 @('{HOME}') 'settings-movement'; Point 600 640 }
     # Once before, so that icons and everything else are there.
     Send '{HOME}'
     Send '{ENTER}'
@@ -125,6 +125,90 @@ foreach ($on in $true, $false) {
     Stop-App "while something moves: $on"
     Check (@(@(Get-Content $settings) -match "^movement $(if ($on) { 'yes' } else { 'no' })$").Count -eq 1) "the settings remember it: $on"
 }
+# The way of Glint, chosen in the settings while the program runs. The slowest of it takes 340 ms, so 7 seconds here.
+"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
+Start-App "`"$views`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Point 600 640
+Set-Row 'Look' 6 @('{END}') 'settings-movement-glint'
+Point 600 640
+Send '{HOME}'
+Send '{ENTER}'
+Start-Sleep 5
+Send '%{UP}'
+Start-Sleep 5
+Moves 'glint into a folder' '{ENTER}' 'one' $true
+Moves 'glint to the list' '^g' '' $true 9
+Moves 'glint to the grid' '^g' '' $true 9
+Moves 'glint larger pictures' '^{+}' '' $true
+Send '^{-}'
+Start-Sleep 6
+Moves 'glint nothing smaller' '^{-}' '' $true
+Moves 'glint opening the preview' '%p' '' $true
+Moves 'glint closing the preview' '%p' '' $true
+Moves 'glint a new tab' '^t' 'Home' $true
+Moves 'glint the tab before' '^+{TAB}' 'one' $true
+# A menu gets smaller and fades, and can be opened again at once. What it was over can be used meanwhile.
+Send '+{F10}'
+Start-Sleep 5
+Shot 'moving-glint-menu'
+Send '{ESC}'
+Shot 'moving-glint-menu-goes'
+Send '+{F10}'
+Send '{ESC}'
+Start-Sleep 3
+# The mouse makes the picture below it a little larger, and the button a little smaller.
+Point 280 200
+Start-Sleep 3
+Shot 'moving-glint-mouse'
+Button 2
+Start-Sleep -Milliseconds 500
+Shot 'moving-glint-pressed'
+Button 4
+Point 600 640
+Start-Sleep 5
+# Files of the test itself come and go in the list.
+Send '^g'
+Start-Sleep 9
+$count = @(Get-ChildItem "$views/one").Count
+[IO.File]::WriteAllText("$views/one/file 1b.txt", 'x')
+Start-Sleep -Milliseconds 1200
+$first = Files
+Shot 'moving-glint-a-new-file'
+Start-Sleep 5
+Check ($first -ne (Files)) 'the rows glide for a new file'
+[IO.File]::Delete("$views/one/file 1b.txt")
+Start-Sleep -Milliseconds 1200
+$first = Files
+Shot 'moving-glint-a-file-gone'
+Start-Sleep 5
+Check ($first -ne (Files)) 'the rows glide when a file is gone'
+Check (@(Get-ChildItem "$views/one").Count -eq $count) 'nothing else was changed there'
+# Keys count at once here too.
+Send '%{UP}'
+Send '{HOME}{ENTER}'
+Send '{HOME}{ENTER}'
+Expect 'deep' 'keys work while something moves as in Glint'
+Send '%{UP}'
+Send '%{UP}'
+Expect 'views' 'and back as in Glint'
+# A question of our own, and a tab closed on the way.
+List
+List
+Start-Sleep -Milliseconds 600
+Shot 'moving-glint-question'
+Start-Sleep 6
+Send '{ESC}'
+Shot 'moving-glint-question-goes'
+foreach ($i in 1..4) { Send '^t' }
+foreach ($i in 1..4) { Send '^w' }
+Expect 'views' 'tabs that are closed quickly as in Glint'
+# The kind of movement is one row further down.
+Set-Row 'Look' 7 @('{END}') 'settings-movement-springy'
+Set-Row 'Look' 8 @('{END}') 'settings-loading'
+Stop-App 'after moving as in Glint'
+$now = @(Get-Content $settings)
+foreach ($line in 'movement glint', 'tempo springy', 'loading glint') { Check ($now -contains $line) "the settings remember $line" }
 # Without the animations of Windows nothing moves either.
 Remove-Item $settings
 [Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]0, 3) | Out-Null

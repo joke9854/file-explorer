@@ -2,7 +2,7 @@
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
 # main, or [compare <commit>], with all 40 characters. [compare <commit> <older commit>] has both take turns. [compare photos 72 <commit>] compares
 # thumbnails in tiles of that size, which takes about 15 minutes. [compare photos opening 72 <commit>] opens a folder of new photos,
-# also once with "Movement" off, which shows how much of the time is only movement and fading.
+# also once with "Movement" off, which shows how much of the time is only movement and fading. Both load pictures once more in Glint's way.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
 $other = if ($message -match '\[compare( photos (?:opening )?\d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
@@ -60,7 +60,8 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Once without the process that makes several at a time, which shows what comes from that.
     $programs['now, Windows alone'] = $programs['now again']
-    $names = @('before', 'now', 'before again', 'now, Windows alone')
+    $programs['now, as Glint'] = $programs['now again']
+    $names = @('before', 'now', 'before again', 'now, Windows alone', 'now, as Glint')
     # Each has a square in the middle that nothing else on the screen looks like, so that thumbnails can be counted from outside,
     # the same way for every version. What `--bench` tells about photos says nothing here: it goes through the whole folder first.
     foreach ($file in $base) {
@@ -83,7 +84,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Since 0.8.5 a folder shows its newest photos before it is opened, which would make some of them early. Here only opening counts.
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`n$(if ($name -like '*no movement') { "movement no`n" })$(if ($name -like '*as Glint') { "loading glint`n" })$(if ($name -like 'now*') { "folders none`n" })" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
@@ -91,7 +92,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     $found = [ordered]@{}
     function Note($what, $name, $value) { if (-not $found.Contains($what)) { $found[$what] = @{} }; $found[$what][$name] += , [double]$value }
-    if ($opening) { $programs['now, no movement'] = $programs['now again']; $names = @('before', 'now', 'before again', 'now, no movement') }
+    if ($opening) { $programs['now, no movement'] = $programs['now again']; $names = @('before', 'now', 'before again', 'now, no movement', 'now, as Glint') }
     # The program is there already. A folder is opened in it, and then its end is shown.
     if ($opening) {
         Add-Type -AssemblyName System.Windows.Forms
@@ -120,8 +121,8 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
             @($there, [Math]::Max($there, $stored))
         }
         foreach ($turn in 0..5) {
-            foreach ($place in 0..3) {
-                $name = $names[($turn + $place) % 4]
+            foreach ($place in 0..4) {
+                $name = $names[($turn + $place) % 5]
                 $own = "$folder/$turn $place opening"
                 New-Item -ItemType Directory $own | Out-Null
                 Fill "$own/new" 'new'
@@ -166,8 +167,8 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     foreach ($turn in 0..5) {
         if ($opening) { break }
-        foreach ($place in 0..3) {
-            $name = $names[($turn + $place) % 4]
+        foreach ($place in 0..4) {
+            $name = $names[($turn + $place) % 5]
             foreach ($time in 'new', 'half') {
                 $own = "$folder/$turn $place $time"
                 Fill $own $time

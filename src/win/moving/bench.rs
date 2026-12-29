@@ -9,7 +9,14 @@ use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location};
 use file_explorer::motion::{Pace, Summary};
 
-const KINDS: [&str; 4] = ["a folder", "the preview", "a tab", "new pictures"];
+/// Our own way moves nothing for the last one.
+const KINDS: [&str; 5] = [
+    "a folder",
+    "the preview",
+    "a tab",
+    "new pictures",
+    "list and grid",
+];
 /// How often each is opened and closed again.
 const TIMES: usize = 12;
 
@@ -118,6 +125,7 @@ impl App {
             }
             (0 | 3, None) => {}
             (1, _) => self.toggle_preview(),
+            (4, _) => self.switch_view(),
             _ if opens => {
                 let last = self.tabs.len();
                 self.new_tab(last, Visit::new(Location::Home));

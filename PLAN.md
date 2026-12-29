@@ -565,11 +565,11 @@ Page Look: **Movement** Off, Comet, Glint. With Glint also **Kind** Quick (times
 | Another tab | slides in from the side, 280 ms | no sliding: grows by 3.5 % and fades, 170 ms; the same folder in the same view only fades |
 | A jump to another place | rises by 12 | grows by 3.5 % and fades, 170 ms |
 | Between list and grid | at once, nothing moves | each picture flies from its row to its tile, 340 ms; the old view is gone after a quarter |
-| Another size of tiles | at once | grows about the mouse, 212 ms, old one gone at half, new one there at 60 % |
+| Another size of tiles, grid only | at once | grows about the mouse by the ratio of the pictures, 212 ms, old one gone at half, new one there at 60 % |
 | No larger or smaller size left | nothing | gives by 3.5 % and comes back, 240 ms |
 | Up to 8 files come or go in the list | jump | rows glide to their places, 170 ms |
 | Picture under the mouse, pressed | nothing | 1.04 times as large, 0.97 |
-| Menus, card, dialogs | menus, messages and questions fade in over 150 ms, menus and messages moving 4; the card is there at once; all go at once | come from 97 % and 35 % solid in 110 ms (dialogs 240), go in 90 ms |
+| Menus, card, dialogs | menus, messages and questions fade in over 150 ms, menus and messages moving 4; the card is there at once; all go at once | menus come from 97 % and 35 % solid in 170 ms, dialogs in 240, messages and the card rise by 4 in 110; all go in 90 ms |
 | What is selected | at once | fades in, 110 ms, rows only |
 
 Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid. Nobody waits for any of it, as with ours.
@@ -582,13 +582,19 @@ Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid.
 | Order | what is on screen, from the top down: first looked up, all of them, then made. Every new picture of the window replaces what waits (`stages::next`, `Loader::want`) | in the order asked for: what Windows has comes first, then the rest is made, both first come first served |
 | Look only | every worker | 2 that never make any, so they are always free, and the makers when nothing is to be made |
 | Made at a time | 3/4 of the processors, at most 8 (8 on the person's PC); 4 while scrolling | half of them, 2 to 8 (6 there), the same while scrolling |
-| Smaller one that Windows has | not used, except for files that are only online | is shown while the right one is made |
+| Smaller one that Windows has | not used, except for files that are only online | is shown only when making the right one failed |
+| Videos | at most two at a time | by all makers at once, like everything else |
+| Size asked for | at least 256 pixels | exactly that of the tile. Not taken over |
 | Another size | the old one stands in, scaled, until the new one is there; for 150 ms after the last change none is asked for | the old one stands in, stretched, until the new one is there |
 | Ahead | one row above and below, always; one screen in the direction of the last movement when nothing on screen is missing, up to a limit of memory | one screen in the direction of scrolling, behind all others, at most half of the makers |
 | First look of a run | nothing special, all workers begin at once | alone, for at most 250 ms, because it loads what all others need; warmed up 1 second after the start |
 
 One thing is not taken over: Glint makes photos inside its own process. With us a damaged file must not end the window, so they stay in the process of their own; the box with figures says how much time that costs, if it can be measured.
 Our column was filled in from our code on 29 December 2026. If something of Glint's turns out better without any doubt, tell the hub instead of changing ours.
+
+**How it is built:** `src/glints.rs` has the times, curves and places, with tests; `src/win/moving/glints.rs` says when something begins, `render.rs` draws it from one picture of the old files and one of the new, cut into cells or rows where they go to different places. So a
+step costs about as much as with ours, however many files there are. `first.rs`, `filling.rs` and `icons.rs` are the loading. What differs from Glint: groups that are folded move as with us, rows glide only in a plain list without groups and not in results, and submenus are there at once.
+The preview comes from 10 pixels beside its place in 170 ms and goes by sliding out in 90 ms, while the files are at their new places at once, as there.
 
 **So that the two can be compared:** both choices work at once, without a restart. The box with figures names which are on, and says for the folder opened last how long it took until the first picture and until all pictures on the screen were there, and how
 many came from Windows and how many were made. The automatic comparison measures both choices with the same folders.

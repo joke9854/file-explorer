@@ -3,6 +3,22 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.10: movement and pictures as in Glint, to compare
+
+Both are choices in the settings, page "Look". They work at once, and Comet stays as it was until you choose something else.
+
+- **Movement: Off, Comet or Glint.** With Glint:
+  - Between list and grid, each picture flies from its old place to its new one.
+  - Another size of pictures grows out of the old one, around the mouse. Where there is no larger or smaller size, the page gives a little and comes back.
+  - Another tab grows a little and fades in, instead of coming from the side.
+  - When up to eight files come or go in the list, the others glide to their places.
+  - The picture below the mouse is a little larger, and a little smaller while the button is down.
+  - Menus, messages, questions and the card grow into their places, and fade when they go.
+  - A row that you select gets its colour little by little.
+- **Kind of movement,** only with Glint: Quick, Usual, Slow, or Springy, which goes a little past its place and comes back.
+- **Loading pictures: Comet or Glint.** With Glint the icon is there until the picture comes, what Windows has ready comes first, and fewer new ones are made at the same time.
+- **The box with figures (F12)** says which of them are on, and for the folder opened last how long it took until the first picture and until all of them were there.
+
 ## 0.8.9 (9345ab7): one look for all folders, and counting that goes on
 
 - **All folders look the same.** Camera Roll, Screenshots, Program Files, Users and others had the yellow folder of Windows, because Windows marks them the same way as folders with an icon of their own. Now only a folder whose icon really is another one keeps it.

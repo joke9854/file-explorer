@@ -1868,6 +1868,10 @@ foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | 
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
+# The same in Glint's way, with the same folders.
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement glint`nloading glint`n" | Set-Content "$root/moves-glint.txt"
+Bench 'bench-moves-glint' "$root/moves" "--moves --settings `"$root/moves-glint.txt`"" | Tee-Object -Variable report
+foreach ($what in 'a folder', 'the preview', 'a tab', 'list and grid') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves as in Glint and was measured" }
 # With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.
 $env:FILE_EXPLORER_TEST_SLOW_FIRST = 60
 Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
