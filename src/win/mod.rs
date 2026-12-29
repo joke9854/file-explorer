@@ -1672,6 +1672,7 @@ impl App {
 
     /// Another program wants this file to be seen.
     fn show_file(&mut self, file: PathBuf, alone: bool) {
+        store::trace(format_args!("show {file:?} {alone}"));
         let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
             return;
         };

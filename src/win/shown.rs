@@ -27,6 +27,8 @@ use windows::core::{
 
 use super::{News, Post};
 
+macro_rules! say { ($($t:tt)*) => { super::store::trace(format_args!($($t)*)) }; }
+
 /// Something waits in the channel.
 const LOOK: u32 = WM_APP;
 /// The window only waits so long for it at the end.
@@ -118,6 +120,10 @@ type Here = Arc<Mutex<Option<PathBuf>>>;
 
 fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
     unsafe {
+        say!(
+            "start for {first:?}: {:?}",
+            std::env::args().collect::<Vec<_>>()
+        );
         let list: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
         let folder = Folder::of(&first)?;
         let (place, nothing) = (folder.variant()?, VARIANT::default());
@@ -127,6 +133,7 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
         // of the window, which is not this one, that both are the same.
         let thread = GetWindowThreadProcessId(window, None) as i32;
         let pending = list.RegisterPending(thread, &place, &nothing, SWC_BROWSER);
+        say!("pending {pending:?}");
         let seen: IWebBrowserApp = Seen {
             post: post.clone(),
             here: here.clone(),
@@ -142,7 +149,9 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
                 return Err(e);
             }
         };
-        let _ = list.OnNavigate(cookie, &place);
+        say!("registered {cookie}");
+        let navigated = list.OnNavigate(cookie, &place);
+        say!("navigated {navigated:?}");
         let mut message = MSG::default();
         'all: while GetMessageW(&mut message, None, 0, 0).as_bool() {
             DispatchMessageW(&message);
@@ -154,6 +163,7 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
                 }
             }
             if let Some(folder) = last {
+                say!("now {folder:?}");
                 here.lock().unwrap().clone_from(&folder);
                 let place = folder.and_then(|f| Folder::of(&f).ok()?.variant().ok());
                 let _ = list.OnNavigate(cookie, &place.unwrap_or_default());
@@ -181,7 +191,9 @@ fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
     }
 }
 
+#[track_caller]
 fn no<T>() -> Result<T> {
+    say!("no: {}", std::panic::Location::caller());
     Err(E_NOTIMPL.into())
 }
 
@@ -227,12 +239,13 @@ impl IDispatch_Impl for Seen_Impl {
 /// Everything that Windows never asked for in the tests.
 macro_rules! nothing {
     ($($name:ident($($t:ty),*) -> $r:ty;)*) => {
-        $(fn $name(&self $(, _: $t)*) -> Result<$r> { no() })*
+        $(fn $name(&self $(, _: $t)*) -> Result<$r> { say!("asked for {}", stringify!($name)); no() })*
     };
 }
 
 impl IWebBrowser_Impl for Seen_Impl {
     fn Document(&self) -> Result<IDispatch> {
+        say!("asked for document");
         let (post, here) = (self.post.clone(), self.here.clone());
         Ok(Page { post, here }.into())
     }
@@ -266,9 +279,11 @@ impl IWebBrowser_Impl for Seen_Impl {
 
 impl IWebBrowserApp_Impl for Seen_Impl {
     fn HWND(&self) -> Result<SHANDLE_PTR> {
+        say!("HWND");
         Ok(SHANDLE_PTR(self.post.window().0 as isize))
     }
     fn Visible(&self) -> Result<VARIANT_BOOL> {
+        say!("asked if visible");
         Ok(VARIANT_TRUE)
     }
     nothing! {
@@ -335,6 +350,7 @@ impl IDispatch_Impl for Page_Impl {
 impl IServiceProvider_Impl for Page_Impl {
     fn QueryService(&self, _: *const GUID, face: *const GUID, to: *mut *mut c_void) -> Result<()> {
         let (post, here) = (self.post.clone(), self.here.clone());
+        say!("query service {:?}", unsafe { *face });
         let view: IShellView = View { post, here }.into();
         let view: IUnknown = view.cast()?;
         unsafe { view.query(face, to).ok() }
@@ -350,6 +366,7 @@ struct View {
 
 impl IOleWindow_Impl for View_Impl {
     fn GetWindow(&self) -> Result<HWND> {
+        say!("asked for the window");
         Ok(self.post.window())
     }
     fn ContextSensitiveHelp(&self, _: BOOL) -> Result<()> {
@@ -359,10 +376,14 @@ impl IOleWindow_Impl for View_Impl {
 
 impl IShellView_Impl for View_Impl {
     fn SelectItem(&self, item: *const ITEMIDLIST, how: u32) -> Result<()> {
+        say!("select item {how:x} null {}", item.is_null());
         // Something may be deselected first, without a file.
         if !item.is_null() && how & SVSI_SELECT.0 as u32 != 0 {
             let here = self.here.lock().unwrap().clone();
-            let file = file_in(&here.ok_or(E_FAIL)?, item)?;
+            say!("here {here:?}");
+            let file = file_in(&here.ok_or(E_FAIL)?, item);
+            say!("file {file:?}");
+            let file = file?;
             let alone = how & SVSI_DESELECTOTHERS.0 as u32 != 0;
             self.post.send(News::Show(file, alone));
         }

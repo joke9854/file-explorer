@@ -11,6 +11,21 @@ New-Item -ItemType Directory "$root/settings", "$root/plain", out -Force | Out-N
 $wrong = [Collections.Generic.List[string]]::new()
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
+public static class Hears {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern void OutputDebugStringW(string s);
+    static readonly System.Collections.Generic.List<string> all = new System.Collections.Generic.List<string>();
+    public static void Note(string s) { lock (all) all.Add(s); }
+    public static string[] All() { lock (all) return all.ToArray(); }
+    public static void Begin() {
+        var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateOrOpen("DBWIN_BUFFER", 4096);
+        var ready = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_BUFFER_READY");
+        var data = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_DATA_READY");
+        var view = map.CreateViewAccessor(); var clock = System.Diagnostics.Stopwatch.StartNew();
+        var t = new Thread(() => { while (true) { ready.Set(); data.WaitOne(); int id = view.ReadInt32(0); var b = new byte[4092]; view.ReadArray(4, b, 0, 4092); int n = Array.IndexOf(b, (byte)0);
+            var s = System.Text.Encoding.Default.GetString(b, 0, n < 0 ? 4092 : n).Trim(); if (s.StartsWith("comet ")) Note(clock.ElapsedMilliseconds + " " + id + " " + s.Substring(6)); } });
+        t.IsBackground = true; t.Start();
+    }
+}
 public static class Shows {
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHParseDisplayName(string n, IntPtr c, out IntPtr idl, uint i, out uint o);
     [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr idl, uint n, IntPtr all, uint flags);
@@ -34,6 +49,7 @@ public static class Shows {
     }
 }
 '@
+[Hears]::Begin()
 function Settings { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) }
 function Waiting { [Native.Mouse]::FindWindowW('CometWaiting', [NullString]::Value) }
 function Windows-Now { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 }) }
@@ -42,15 +58,17 @@ function Selected { Start-Sleep -Milliseconds 900; Set-Clipboard 'nothing'; [Nat
 function Close-All { foreach ($p in Windows-Now) { Front $p; Stop-App 'between two tries' } }
 # Shows a file and says what came of it.
 function Try-It($name, $file, [scriptblock]$do) {
-    $pulse.at = [DateTime]::UtcNow.AddSeconds(60); $pulse.step = $name
+    $pulse.at = [DateTime]::UtcNow.AddSeconds(90); $pulse.step = $name
     $there = @(Windows-Now | ForEach-Object Id)
+    [Hears]::Note("-------- $name")
     $said = & $do
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    do { Start-Sleep -Milliseconds 100; $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1 } until ($new -or $there.Count -or $clock.Elapsed.TotalSeconds -gt 25)
+    do { Start-Sleep -Milliseconds 100; $new = Windows-Now | Where-Object { $_.Id -notin $there } | Select-Object -First 1 } until ($new -or $clock.Elapsed.TotalSeconds -gt $(if ($there.Count) { 3 } else { 25 }))
     if ($new) { Front $new }
     $pulse.at = [DateTime]::UtcNow
     if (-not (Windows-Now)) { Shot "shown-$name"; Check $false "$name`: no window of ours; the call said $said"; return }
     $is = Selected
+    if (-not $is) { Start-Sleep 22; $is = "later: $(Selected)" }
     Shot "shown-$name"
     Check ($is -eq $file) "$name`: the call said $said, $(if ($new) { 'a new window' } else { 'the open window' }) shows '$(Title)' with '$is' selected"
 }
@@ -134,5 +152,6 @@ foreach ($name in $browsers.Keys) {
     Close-All
     if ($browser -and -not $browser.HasExited) { Stop-Process -Id $browser.Id -Force -ErrorAction Ignore }
 }
+[Hears]::All() | ForEach-Object { "TRACE $_" }
 Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)"; Stop-Process -Id $_.ProcessId -Force }
 if ($wrong) { throw "Wrong: $($wrong -join '; ')" }
