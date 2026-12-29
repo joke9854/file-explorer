@@ -56,9 +56,17 @@ impl Bench {
 impl App {
     /// Goes on with it. Returns whether there is more to come.
     pub fn bench_moves(&mut self) -> bool {
-        let Some(mut b) = self.bench.as_mut().and_then(|b| b.moves.take()) else {
+        let Some(bench) = self.bench.as_mut() else {
             return false;
         };
+        let Some(mut b) = bench.moves.take() else {
+            return false;
+        };
+        // Whoever asks meanwhile whether things move gets the right answer.
+        bench.moves = Some(Bench {
+            done: b.done,
+            ..Bench::default()
+        });
         let (kind, how) = b.last();
         let moving = self.moving();
         if moving {
@@ -90,7 +98,9 @@ impl App {
         }
         if b.done == KINDS.len() * TIMES * 4 {
             let report = self.moves_report(b);
-            self.bench.as_mut().unwrap().report += &report;
+            let bench = self.bench.as_mut().unwrap();
+            bench.report += &report;
+            bench.moves = None;
             return false;
         }
         if b.done == 0 {

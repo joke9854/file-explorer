@@ -124,14 +124,16 @@ GoTo $env:SystemRoot 'Windows'
 Start-Sleep -Milliseconds 600
 Send '^t'
 Expect 'Home' 'another tab while something is counted'
+# Counting waits while the disk is busy, so one quiet second is not the end yet.
 $goesOn = $false
+$quiet = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
 while ($clock.Elapsed.TotalSeconds -lt 90) {
     $pulse.at = [DateTime]::UtcNow
     Uses 'in another tab while a folder is counted' 1
-    if ($uses -ge 40) { $goesOn = $true } else { break }
+    if ($uses -ge 40) { $goesOn = $true; $quiet = 0 } else { $quiet++; if ($quiet -ge 4) { break } }
 }
-Check ($goesOn -and $uses -lt 40) "counting goes on in another tab, and ends: after $([int]$clock.Elapsed.TotalSeconds) seconds"
+Check ($goesOn -and $quiet -ge 4) "counting goes on in another tab, and ends: after $([int]$clock.Elapsed.TotalSeconds) seconds"
 Send '^w'
 Start-Sleep -Milliseconds 300
 Shot 'weights-back'
