@@ -583,7 +583,7 @@ Everything is 16 ms on its way in its first frame. What goes is (1 - t)² solid.
 | Look only | every worker | 2 that never make any, so they are always free, and the makers when nothing is to be made |
 | Made at a time | 3/4 of the processors, at most 8 (8 on the person's PC); 4 while scrolling | half of them, 2 to 8 (6 there), the same while scrolling |
 | Smaller one that Windows has | not used, except for files that are only online | is shown only when making the right one failed |
-| Videos | at most two at a time | by all makers at once, like everything else |
+| Videos and other files that Windows itself makes | one after the other | by all makers at once, like everything else |
 | Size asked for | at least 256 pixels | exactly that of the tile. Not taken over |
 | Another size | the old one stands in, scaled, until the new one is there; for 150 ms after the last change none is asked for | the old one stands in, stretched, until the new one is there |
 | Ahead | one row above and below, always; one screen in the direction of the last movement when nothing on screen is missing, up to a limit of memory | one screen in the direction of scrolling, behind all others, at most half of the makers |
