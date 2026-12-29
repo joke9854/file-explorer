@@ -14,16 +14,30 @@ using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Hears {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern void OutputDebugStringW(string s);
     static readonly System.Collections.Generic.List<string> all = new System.Collections.Generic.List<string>();
+    static System.IO.MemoryMappedFiles.MemoryMappedFile map; static EventWaitHandle ready, data;
     public static void Note(string s) { lock (all) all.Add(s); }
     public static string[] All() { lock (all) return all.ToArray(); }
     public static void Begin() {
-        var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateOrOpen("DBWIN_BUFFER", 4096);
-        var ready = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_BUFFER_READY");
-        var data = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_DATA_READY");
+        map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateOrOpen("DBWIN_BUFFER", 4096);
+        ready = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_BUFFER_READY");
+        data = new EventWaitHandle(false, EventResetMode.AutoReset, "DBWIN_DATA_READY");
         var view = map.CreateViewAccessor(); var clock = System.Diagnostics.Stopwatch.StartNew();
         var t = new Thread(() => { while (true) { ready.Set(); data.WaitOne(); int id = view.ReadInt32(0); var b = new byte[4092]; view.ReadArray(4, b, 0, 4092); int n = Array.IndexOf(b, (byte)0);
             var s = System.Text.Encoding.Default.GetString(b, 0, n < 0 ? 4092 : n).Trim(); if (s.StartsWith("comet ")) Note(clock.ElapsedMilliseconds + " " + id + " " + s.Substring(6)); } });
         t.IsBackground = true; t.Start();
+    }
+}
+public static class Rights {
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a, bool i, int id);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr p, uint a, out IntPtr t);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t, int c, IntPtr to, int n, out int got);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr sid, uint n);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
+    // 0x1000 low, 0x2000 usual, 0x3000 administrator.
+    public static string Of(int id) {
+        IntPtr p = OpenProcess(0x1000, false, id), t; int got; if (p == IntPtr.Zero || !OpenProcessToken(p, 8, out t)) return "unknown";
+        var to = Marshal.AllocHGlobal(256); if (!GetTokenInformation(t, 25, to, 256, out got)) return "unknown";
+        var sid = Marshal.ReadIntPtr(to); return "0x" + Marshal.ReadInt32(GetSidSubAuthority(sid, (uint)Marshal.ReadByte(GetSidSubAuthorityCount(sid)) - 1)).ToString("x");
     }
 }
 public static class Shows {
@@ -56,6 +70,8 @@ function Windows-Now { @(Get-Process comet -ErrorAction Ignore | Where-Object { 
 function Front($to) { $script:app = $to; $null = $to.Handle; $windows[$to.Id] = $to.MainWindowHandle }
 function Selected { Start-Sleep -Milliseconds 900; Set-Clipboard 'nothing'; [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null; Send '^c'; Start-Sleep -Milliseconds 700; @([Windows.Forms.Clipboard]::GetFileDropList()) -join ', ' }
 function Close-All { foreach ($p in Windows-Now) { Front $p; Stop-App 'between two tries' } }
+# Who is there, with which rights, and who started it.
+function Who { Get-CimInstance Win32_Process -Filter "Name='comet.exe' or Name='explorer.exe' or Name='msedge.exe' or Name='chrome.exe'" | Where-Object { $_.CommandLine -notlike '*--type=*' } | ForEach-Object { "WHO $($_.Name) $($_.ProcessId) from $($_.ParentProcessId), rights $([Rights]::Of($_.ProcessId)): $("$($_.CommandLine)"[0..200] -join '')" } }
 # Shows a file and says what came of it.
 function Try-It($name, $file, [scriptblock]$do) {
     $pulse.at = [DateTime]::UtcNow.AddSeconds(90); $pulse.step = $name
@@ -67,8 +83,9 @@ function Try-It($name, $file, [scriptblock]$do) {
     if ($new) { Front $new }
     $pulse.at = [DateTime]::UtcNow
     if (-not (Windows-Now)) { Shot "shown-$name"; Check $false "$name`: no window of ours; the call said $said"; return }
+    Who
     $is = Selected
-    if (-not $is) { Start-Sleep 22; $is = "later: $(Selected)" }
+    if (-not $is) { Start-Sleep 5; $is = "later: $(Selected)" }
     Shot "shown-$name"
     Check ($is -eq $file) "$name`: the call said $said, $(if ($new) { 'a new window' } else { 'the open window' }) shows '$(Title)' with '$is' selected"
 }
