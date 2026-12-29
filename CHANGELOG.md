@@ -10,6 +10,8 @@ The code in brackets is the commit it was built from.
 - **Counting goes on.** The size of a folder that you selected or opened is counted to its end, also while you are in another tab or at another folder; what you look at comes first. If the mouse only rested on a folder, counting stops, but goes on from there when you come back within three minutes. When the window is minimised it rests, and goes on afterwards.
 - **"Show more"** below what takes the most space opens up to 100 lines, and "Show less" closes them. The whole preview of a folder can be scrolled. With the keys: Tab goes to the button, Enter presses it, and the arrows and Page up and down scroll.
 - **The line "Hidden files"** can be switched off in the settings, page "Files". The size of the folder stays the same.
+- **Ctrl+Z for sizes too.** Changing the size, the order, the view or the sidebar can be undone like everything else, also when the message is gone or another folder is open, and Ctrl+Y does it again. A size for the folders inside goes back together with that of the outer folder. Until now that only worked as long as the message was there.
+- **"Show in folder"** in the browser and other programs selects the file. Several files are selected together, and a file that has only just come is selected as soon as it is there.
 
 ## 0.8.8 (1b4cd55): how large folders are
 

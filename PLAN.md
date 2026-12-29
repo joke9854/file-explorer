@@ -537,6 +537,8 @@ How 0.8.9 is built:
   some folders name the usual icon as their own. Until the answer is there, and without one, it is our folder with its pictures.
 - **Icons:** `small_icon` in `grid.rs` is 0.79 of the size, for everything that is neither a thumbnail nor our folder, drives too. `empty_below` finds the lowest row that can be seen, without faint shadows. Windows is asked for just that size. The area for clicks and the mark of shortcuts follow.
 - **Counting:** `Queue` in `weigh.rs` decides what is counted and in which order, with tests. What the preview was about goes on, what only the mouse was on rests for up to 3 minutes. At most 8 wait; those that rest go first, then the oldest. Without a preview pane everything rests.
+- **Ctrl+Z:** `What` in `works.rs` is a step with files or a change of how things look. Both have numbers from the same count, and the latest goes first. `Change` in `choices.rs` holds only the folders that were changed, not all settings. Pulling the slider once is one step, and so are changes of the
+  size within a second. What is chosen for the folders inside, or for all, joins the change of the outer folder's size if that was the step before. A view for the folders inside does not take the outer folder along, as before. Each has a new number, so anything new still ends what can be done again.
 - **100 lines** cost at most about 1.2 MB with 64 kept folders, if each has 100 seen and 100 hidden things (about 100 bytes for each). Reckoned, not measured; most folders have far fewer.
   The preview of a folder scrolls as a whole. The keys have one more stop there, the button.
 

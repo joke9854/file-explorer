@@ -1675,7 +1675,7 @@ impl App {
         let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else {
             return;
         };
-        // Of several, the first one shows where they are.
+        // Of several, the first one shows where they are, and the others are selected with it.
         if alone {
             self.go(Visit {
                 selected: Some(listing::wide(name)),
@@ -1683,6 +1683,7 @@ impl App {
             });
             let _ = unsafe { SetForegroundWindow(self.hwnd) };
         }
+        self.expect_shown(folder, listing::wide(name), alone);
     }
 
     /// Shows a second pane, or only the active one. A new pane starts in the same folder.

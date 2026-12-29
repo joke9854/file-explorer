@@ -31,6 +31,8 @@ const NOTICE: u32 = 8000;
 const EXPECTED: Duration = Duration::from_secs(4);
 /// The size of a folder that is changed again within this is one step for Ctrl+Z.
 const AT_ONCE: Duration = Duration::from_secs(1);
+/// Other programs can have so many files selected at once.
+const MOST_SHOWN: usize = 100;
 /// Enter opens at most this many files at once.
 const MOST_OPENED: usize = 15;
 
@@ -141,6 +143,8 @@ pub struct Works {
     undo: Steps<Back>,
     redo: Steps<Back>,
     expected: Option<Expected>,
+    /// What another program has shown last: the pane, how often the person had pressed something, and the files.
+    shown: ((u64, u64), Vec<Vec<u16>>),
     /// The window closes as soon as nothing is running any more.
     pub closing: bool,
     notice: Option<String>,
@@ -814,6 +818,33 @@ impl App {
             let nothing = Default::default();
             let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, nothing, Default::default()) };
         }
+    }
+
+    /// Another program shows this file in the folder that is open now, `alone` or with those before it. What has only just come or got its name
+    /// may not be in the list yet, and is selected when it comes.
+    pub fn expect_shown(&mut self, folder: &Path, name: Vec<u16>, alone: bool) {
+        let pressed = self.works.pressed;
+        let pane = self.tabs.now.pane();
+        let of = (pane.generation, pressed);
+        let here = matches!(pane.here(), Location::Folder(here) if here == folder);
+        if !here || (!alone && self.works.shown.0 != of) {
+            return;
+        }
+        if alone {
+            self.works.shown = (of, Vec::new());
+        }
+        // The list has to be looked through for each of them.
+        if self.works.shown.1.len() < MOST_SHOWN {
+            self.works.shown.1.push(name);
+        }
+        self.works.expected = Some(Expected {
+            pane: of.0,
+            names: self.works.shown.1.clone(),
+            name_it: false,
+            pressed,
+            until: Instant::now() + EXPECTED,
+        });
+        self.look_for_expected();
     }
 
     /// Selects the new items once they are in the list.

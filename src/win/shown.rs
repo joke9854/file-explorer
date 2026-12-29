@@ -163,11 +163,14 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
     }
 }
 
-/// The whole path of something that is named from its folder on.
+/// The whole path of something that is named from its folder on. Browsers name it from the desktop on, and Windows passes that on as it is.
 fn file_in(folder: &Path, item: *const ITEMIDLIST) -> Result<PathBuf> {
     let folder = Folder::of(folder)?;
     unsafe {
-        let whole = Folder(ILCombine(Some(folder.0), Some(item)));
+        let whole = match ILIsParent(folder.0, item, true).as_bool() {
+            true => Folder(ILClone(item)),
+            false => Folder(ILCombine(Some(folder.0), Some(item))),
+        };
         if whole.0.is_null() {
             return Err(E_FAIL.into());
         }
@@ -402,11 +405,13 @@ mod tests {
             assert_eq!(seen.HWND().unwrap().0, 0);
             let page: IServiceProvider = seen.Document().unwrap().cast().unwrap();
             let view: IShellView = page.QueryService(&GUID::zeroed()).unwrap();
-            let last = ILFindLastID(whole.0);
             let how = SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0;
-            view.SelectItem(last, how as u32).unwrap();
+            // The last part, and the whole path from the desktop on, as browsers give it.
+            for item in [ILFindLastID(whole.0), whole.0] {
+                view.SelectItem(item, how as u32).unwrap();
+                assert!(matches!(news.try_recv(), Ok(News::Show(f, true)) if f == file));
+            }
         }
-        assert!(matches!(news.try_recv(), Ok(News::Show(f, true)) if f == file));
         let place = Folder::of(&folder).unwrap().variant().unwrap();
         drop(place);
     }
