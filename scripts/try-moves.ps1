@@ -61,9 +61,9 @@ $viewsAfter = Get-ChildItem $views -Recurse -Force | ForEach-Object { $_.Refresh
 Check ("$viewsBefore" -eq "$viewsAfter") 'the folders themselves were left alone'
 
 # Movement, 20 times slower than usual, so that it can be seen on pictures. This compares two moments of the files.
-function Files {
+function Files($x = 230) {
     $picture = [Drawing.Bitmap]::new(440, 300)
-    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(230, 150, 0, 0, $picture.Size)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen($x, 150, 0, 0, $picture.Size)
     $all = $picture.LockBits([Drawing.Rectangle]::new(0, 0, 440, 300), 'ReadOnly', 'Format32bppRgb')
     $bytes = [byte[]]::new($all.Stride * 300)
     [Runtime.InteropServices.Marshal]::Copy($all.Scan0, $bytes, 0, $bytes.Length)
@@ -71,13 +71,13 @@ function Files {
     $picture.Dispose()
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
 }
-function Moves($what, $keys, $title, $does, $lasts = 6) {
+function Moves($what, $keys, $title, $does, $lasts = 6, $x = 230) {
     Send $keys
     if ($title) { Expect $title $what }
-    $first = Files
+    $first = Files $x
     if ($does) { Shot "moving-$($what -replace ' ', '-')" }
     Start-Sleep $lasts
-    Check (($first -ne (Files)) -eq $does) "$what$(if ($does) { ' moves' } else { ' does not move' })"
+    Check (($first -ne (Files $x)) -eq $does) "$what$(if ($does) { ' moves' } else { ' does not move' })"
 }
 $env:FILE_EXPLORER_TEST_SLOW_MOVES = 20
 foreach ($on in $true, $false) {
@@ -144,19 +144,25 @@ Moves 'glint larger pictures' '^{+}' '' $true
 Send '^{-}'
 Start-Sleep 6
 Moves 'glint nothing smaller' '^{-}' '' $true
-Moves 'glint opening the preview' '%p' '' $true
-Moves 'glint closing the preview' '%p' '' $true
+# The files are at their new places at once. Only the preview itself moves, at the right.
+Moves 'glint opening the preview' '%p' '' $true 6 560
+Moves 'glint closing the preview' '%p' '' $true 6 560
 Moves 'glint a new tab' '^t' 'Home' $true
 Moves 'glint the tab before' '^+{TAB}' 'one' $true
-# A menu gets smaller and fades, and can be opened again at once. What it was over can be used meanwhile.
+# A menu gets smaller and fades, and can be opened again at once. Until 0.8.9 the first Esc after Shift+F10 did nothing.
+$closed = Files
 Send '+{F10}'
 Start-Sleep 5
 Shot 'moving-glint-menu'
+Check ($closed -ne (Files)) 'Shift+F10 opens the menu'
 Send '{ESC}'
 Shot 'moving-glint-menu-goes'
+Start-Sleep 4
+Check ($closed -eq (Files)) 'one Esc closes the menu'
 Send '+{F10}'
 Send '{ESC}'
-Start-Sleep 3
+Start-Sleep 4
+Check ($closed -eq (Files)) 'also while it is still coming'
 # The mouse makes the picture below it a little larger, and the button a little smaller.
 Point 280 200
 Start-Sleep 3
@@ -201,7 +207,8 @@ Start-Sleep 6
 Send '{ESC}'
 Shot 'moving-glint-question-goes'
 foreach ($i in 1..4) { Send '^t' }
-foreach ($i in 1..4) { Send '^w' }
+# One was there before.
+foreach ($i in 1..5) { Send '^w' }
 Expect 'views' 'tabs that are closed quickly as in Glint'
 # The kind of movement is one row further down.
 Set-Row 'Look' 7 @('{END}') 'settings-movement-springy'

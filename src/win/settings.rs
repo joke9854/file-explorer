@@ -140,6 +140,8 @@ fn create(main: HWND) -> Result<HWND> {
 extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            // As in the other window: Alt alone has no menu to choose here.
+            WM_SYSCOMMAND if wp.0 as u32 & 0xFFF0 == SC_KEYMENU && lp.0 == 0 => return LRESULT(0),
             WM_ERASEBKGND => return LRESULT(1),
             WM_GETICON => return emblem::asked(hwnd, wp, lp),
             // All of it is ours, also where Windows would put a title.

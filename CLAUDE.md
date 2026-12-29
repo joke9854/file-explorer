@@ -87,6 +87,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - While Windows changes files, it brings its own window to the front, a quarter of a second or more before it can be seen, and it would get the keys. `keep_keys` in `progress.rs` takes the front back.
   About 15 ms remain in which a key can still be lost, so tests that send keys at once after Del can fail by chance.
 - When the progress window can be seen, Space presses "Pause" in it. `guard` in `progress.rs` keeps out what belongs to typing that began in our window.
+- Releasing Alt or F10 makes Windows send `SC_KEYMENU`, and it then waits in a loop of its own, takes the next key and stops our drawing. Both windows refuse it.
 - `SHCreateItemFromParsingName` refuses paths with forward slashes.
 - `$env:X = $null` or an empty value leaves the variable there in the PowerShell of GitHub. Use `Remove-Item env:X`, and compare with `1` in the program.
 - Refreshing can come at any moment (a drive, a notification) and must leave alone what is being typed.
