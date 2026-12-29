@@ -523,6 +523,16 @@ what counting took, so that a folder in which something is always being written 
 Before files are changed or a drive is let go, nothing more is read, and the change waits for the one folder being read, for half a second at most. While files are being changed or packed, nothing is counted.
 `--bench <file> --weigh <folder>` says how long a folder takes with low and with usual priority. The status line, several selected items and network drives have no folder sizes yet.
 
+Measured on GitHub's Windows machines, which have no graphics card (0.8.8, 28 December 2026):
+
+- `C:\Windows`, 41,282 folders with 35.6 GB: 26 and 31 seconds the first time in two runs, then 1.8. The first time is the disk, not us.
+- Low priority costs nothing that can be seen: folders never read before took 3.1 to 3.5 ms each with it, and 3.0 to 3.5 without.
+- While counting: 210 to 250 ms of processor time per second. None afterwards, minimised or without the preview.
+- Photos while another process counts without a pause: a new screen is full after 111 ms instead of 95, which is one refresh, and slow scrolling never lacked a thumbnail.
+  Missed refreshes in the grid: 25 and 21, against 19 and 15 without counting.
+- Others could rename a folder that was being counted 87 of 87 times.
+- Start, scrolling and memory are the same as in 0.8.7. Not known: how long the first time takes on the person's laptop, with its virus scanner.
+
 **Space between items, in 0.8.7.** Asked for by the person on 28 December 2026: there is too much, and there should be more than one choice. The numbers are in `DESIGN.md`. Found while drawing it:
 
 - Narrower tiles alone do not help photos: they get smaller, not closer. What helps is not to spread what is left of a row over all tiles, and not to keep three lines free where all names are shorter.
