@@ -1866,11 +1866,11 @@ foreach ($folder in 'big', 'many') {
 New-Item -ItemType Directory "$root/moves/a folder" | Out-Null
 foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | Out-Null; [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/moves/a folder/IMG_$n.jpg") }
 # Wide enough for the preview.
-"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement comet`nloading own`n" | Set-Content "$root/moves.txt"
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement comet`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
 # The same in Glint's way, with the same folders.
-"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement glint`nloading glint`n" | Set-Content "$root/moves-glint.txt"
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement glint`n" | Set-Content "$root/moves-glint.txt"
 Bench 'bench-moves-glint' "$root/moves" "--moves --settings `"$root/moves-glint.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab', 'list and grid', 'a group', 'list and grid with groups') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves as in Glint and was measured" }
 # With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.

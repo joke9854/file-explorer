@@ -96,15 +96,6 @@ pub enum Tempo {
     Springy,
 }
 
-/// How thumbnails are loaded.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Loading {
-    /// Our own way, which was the usual one until 0.8.10.
-    Comet,
-    #[default]
-    Glint,
-}
-
 /// The sizes for names and facts. What is pressed or typed in is always 1 larger.
 pub const TEXTS: [f32; 7] = [11.0, 12.0, 12.5, 13.0, 13.5, 14.0, 15.0];
 const USUAL_TEXT: usize = 1;
@@ -137,7 +128,6 @@ pub struct Choices {
     /// Tabs, folders and the preview move. Never when animations are turned off in Windows.
     pub movement: Movement,
     pub tempo: Tempo,
-    pub loading: Loading,
     pub speaks: Speaks,
     /// How folders are drawn.
     pub folders: Looks,
@@ -168,7 +158,6 @@ impl Default for Choices {
             wheel: Wheel::default(),
             movement: Movement::default(),
             tempo: Tempo::default(),
-            loading: Loading::default(),
             speaks: Speaks::Windows,
             folders: Looks::default(),
             places: Icons::default(),
@@ -213,7 +202,7 @@ const WHEELS: [(Wheel, &str); 4] = [
     (Wheel::Long, "long"),
     (Wheel::Windows, "windows"),
 ];
-/// Every version until 0.8.10 wrote "movement yes" and "loading comet" for whoever had never chosen, so those now mean the new usual way.
+/// Every version until 0.8.10 wrote "movement yes" for whoever had never chosen, so that now means the new usual way.
 /// Whoever chooses ours from 0.8.11 on gets a word of its own. Versions before 0.8.10 only look for "no".
 const MOVEMENTS: [(Movement, &str); 4] = [
     (Movement::Off, "no"),
@@ -226,11 +215,6 @@ const TEMPOS: [(Tempo, &str); 4] = [
     (Tempo::Usual, "usual"),
     (Tempo::Slow, "slow"),
     (Tempo::Springy, "springy"),
-];
-const LOADINGS: [(Loading, &str); 3] = [
-    (Loading::Comet, "own"),
-    (Loading::Glint, "glint"),
-    (Loading::Glint, "comet"),
 ];
 const FOLDERS: [(Looks, &str); 4] = [
     (Looks::Top, "top"),
@@ -300,7 +284,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\ntempo {}\nloading {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\ntempo {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -323,7 +307,6 @@ impl Choices {
             yes(self.bars),
             yes(self.hidden_line),
             word(&TEMPOS, &self.tempo),
-            word(&LOADINGS, &self.loading),
         );
         if self.programs_chosen {
             *out += "programs chosen\n";
@@ -376,7 +359,6 @@ impl Choices {
             "programs" => self.programs_chosen = rest == "chosen",
             "movement" => self.movement = meant(&MOVEMENTS, rest).unwrap_or(self.movement),
             "tempo" => self.tempo = meant(&TEMPOS, rest).unwrap_or(self.tempo),
-            "loading" => self.loading = meant(&LOADINGS, rest).unwrap_or(self.loading),
             "weigh" => self.weigh = rest != "no",
             "bars" => self.bars = rest == "yes",
             "hidden-line" => self.hidden_line = rest != "no",
@@ -1014,10 +996,6 @@ mod tests {
             c.tempo = tempo;
             check(&c);
         }
-        for (loading, _) in LOADINGS {
-            c.loading = loading;
-            check(&c);
-        }
         for text in 0..TEXTS.len() {
             c.text = text;
             check(&c);
@@ -1070,19 +1048,20 @@ mod tests {
 
     #[test]
     fn whoever_never_chose_gets_the_new_usual_way() {
-        let read = |lines: [(&str, &str); 2]| {
+        let read = |rest| {
             let mut c = Choices::default();
-            lines.iter().for_each(|l| c.read(l.0, l.1));
-            (c.movement, c.loading)
+            c.read("movement", rest);
+            c.movement
         };
-        let usual = (Movement::Glint, Loading::Glint);
-        assert_eq!((Movement::default(), Loading::default()), usual);
+        assert_eq!(Movement::default(), Movement::Glint);
         // What every version until 0.8.10 wrote without a choice.
-        assert_eq!(read([("movement", "yes"), ("loading", "comet")]), usual);
-        let ours = (Movement::Comet, Loading::Comet);
-        assert_eq!(read([("movement", "comet"), ("loading", "own")]), ours);
-        let off = (Movement::Off, Loading::Glint);
-        assert_eq!(read([("movement", "no"), ("loading", "glint")]), off);
+        assert_eq!(read("yes"), Movement::Glint);
+        assert_eq!(read("comet"), Movement::Comet);
+        assert_eq!(read("no"), Movement::Off);
+        // There were two ways of loading pictures until 0.8.11.
+        let mut c = Choices::default();
+        c.read("loading", "own");
+        assert_eq!(c, Choices::default());
     }
 
     #[test]

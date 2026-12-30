@@ -22,7 +22,7 @@ pub fn next<T>(wants: &[T], stage: impl Fn(&T) -> Stage) -> Option<(usize, Stage
     find(Stage::Look).or_else(|| find(Stage::Make))
 }
 
-/// The next one in the way of Glint: whatever is on screen comes before what is only near it, and of each what has to be looked up before
+/// The next thumbnail, in the way of Glint: whatever is on screen comes before what is only near it, and of each what has to be looked up before
 /// what has to be made. Again the one nearest to the end.
 pub fn next_in_turn<T>(
     wants: &[T],
@@ -57,20 +57,10 @@ pub fn in_turn<T>(wants: Vec<T>, known: impl Fn(&T) -> (bool, Option<usize>)) ->
     turns.into_iter().map(|t| t.1).collect()
 }
 
-/// How many Glint makes at the same time, whether the page moves or not. Half of them at most are for what is only near the screen.
-pub fn glints_makers(processors: usize) -> usize {
+/// How many thumbnails are made at the same time on a PC with so many processors, whether the page moves or not, as Glint does it.
+/// Half of them at most are for what is only near the screen, and the other processors stay free to draw.
+pub fn makers(processors: usize) -> usize {
     (processors / 2).clamp(2, 8)
-}
-
-/// How many thumbnails are made at the same time on a PC with so many processors: while the page stands still, and while it moves.
-/// One processor stays free for the window, and more than one when there are many.
-pub fn makers(processors: usize) -> [usize; 2] {
-    let still = match processors {
-        ..=5 => processors.saturating_sub(1).clamp(1, 4),
-        _ => (processors * 3 / 4).min(8),
-    };
-    // As many as Glint makes then: with more processors, half of them are enough to draw. Until 0.8.10 it was never more than 4.
-    [still, (processors / 2).clamp(1, 8).min(still)]
 }
 
 /// Whether an error says nothing at all, except that whoever makes the thumbnail could not.
@@ -168,14 +158,7 @@ mod tests {
             in_turn(vec![101, 9, 7, 2, 5, 1], known),
             [101, 9, 2, 1, 5, 7]
         );
-        assert_eq!([1, 4, 12, 32].map(glints_makers), [2, 2, 6, 8]);
-    }
-
-    #[test]
-    fn more_processors_make_more() {
-        let all: Vec<_> = [1, 2, 4, 6, 8, 12, 20].map(makers).into();
-        let right = [[1, 1], [1, 1], [3, 2], [4, 3], [6, 4], [8, 6], [8, 8]];
-        assert_eq!(all, right);
+        assert_eq!([1, 4, 12, 32].map(makers), [2, 2, 6, 8]);
     }
 
     #[test]

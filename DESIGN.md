@@ -162,7 +162,7 @@ Menus and messages appear in 150 to 200 ms, moving 4; with animations turned off
 
 The person added this on 27 December 2026. It shows where something comes from and where it goes. 280 ms, quick at first and slow at the end: cubic-bezier(.2, .8, .2, 1). What goes away takes 170 to 180 ms. Folders have times of their own since the person tried it in 0.8.2 and found them good but not as good as Glint's.
 
-**From 0.8.11 Glint's movement, kind "usual", and Glint's loading of pictures are what one gets at first** (chosen by the person on 30 December 2026 after trying both in 0.8.10). What is below is Comet's own, which stays as a choice, and holds for both where Glint's is not named. The numbers of Glint's are in `PLAN.md`, "Glint's movement and pictures". With it:
+**From 0.8.11 Glint's movement, kind "usual", and Glint's loading of pictures are what one gets at first** (chosen by the person on 30 December 2026 after trying both in 0.8.10). What is below is Comet's own, of which the movement stays as a choice; its way of loading is gone from 0.8.12 (decided by the person that day). It holds for both where Glint's is not named. The numbers of Glint's are in `PLAN.md`, "Glint's movement and pictures". With it:
 
 - **Between grid and list** only the pictures fly. To the list, the names and columns stand in their places at once; to the grid, the name comes with its tile. The old view fades.
 - **Up to 8 files that come or go:** the others glide to their places in 170 ms, rows up and down, tiles along their row. What leaves a row of tiles at one end comes in at the other end of the next. With groups too.
@@ -176,7 +176,7 @@ Comet's own:
   what comes from 94.34 (100 / 1.06) to 100 %. The old one is gone by half way, and the new one is as solid as the old one is not: with t from 0 to 1 over the first 95 ms, the old one is (1 - t)² solid. So two texts are never both there to be read.
   Leaving a folder is the same step back. A jump to somewhere else fades in the same way and rises 12, without getting larger. The path and what is in the preview fade in with it.
 - **The first picture is already on its way:** it shows the folder 16 ms into the movement, not as it was before.
-- **A thumbnail that comes** fades in over the icon in 150 ms, from 0.8.7 over its quiet tile (see below; from 0.8.11 with Glint's loading too), also while the step into a folder still runs. One that is there already when a folder opens, and one that takes the place of another size, is simply there.
+- **A thumbnail that comes** fades in over the icon in 150 ms, from 0.8.7 over its quiet tile (see below; from 0.8.11 with Glint's loading, the only one from 0.8.12), also while the step into a folder still runs. One that is there already when a folder opens, and one that takes the place of another size, is simply there.
 - **What the mouse is on, from 0.8.7** (agreed by the person on 28 December 2026): its ground fades in within 70 ms and out within 160 ms, as in Glint, in files, sidebar, bars and menus. The colour of the text changes with it.
   What is selected, pressed or has the focus of the keyboard is there at once, and while the page scrolls nothing fades.
 - **The quiet tile, from 0.8.7** (agreed by the person on 28 December 2026): while the picture of a photo or a video is on its way, its place shows a plain grey tile, 333333 in dark and E8E8E8 in light, on a frosted ground white 8 % in dark and 1B3A4A 8 % in light,

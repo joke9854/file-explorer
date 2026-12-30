@@ -89,7 +89,6 @@ pub enum What {
     Text,
     Movement,
     Tempo,
-    Loading,
     Language,
     Lines,
     /// How large pictures are in all folders, in the list or in the grid.

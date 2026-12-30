@@ -59,12 +59,12 @@ impl App {
         if b.left == 0 && !self.gliding() {
             let mb = |bytes: usize| bytes as f64 / 1_048_576.0;
             let pace = self.pace_text();
-            let [still, moving] = photos::threads();
             let report = format!(
-                "scroll: {still} at a time, {moving} while it moves\n\
+                "scroll: {} at a time\n\
                  scroll: {:.0} % of the screen lacked thumbnails, and more than half of it for {:.0} % of the time\n\
                  scroll: {pace}\n\
                  scroll: memory: {:.1} MB at most, the process that makes new ones {:.1} MB at most\n",
+                photos::threads(),
                 100.0 * b.lacking / b.time,
                 100.0 * b.bare / b.time,
                 mb(b.memory.0),

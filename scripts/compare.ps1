@@ -60,8 +60,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Once without the process that makes several at a time, which shows what comes from that.
     $programs['now, Windows alone'] = $programs['now again']
-    $programs['now, as Comet'] = $programs['now again']
-    $names = @('before', 'now', 'before again', 'now, Windows alone', 'now, as Comet')
+    $names = @('before', 'now', 'before again', 'now, Windows alone')
     # Each has a square in the middle that nothing else on the screen looks like, so that thumbnails can be counted from outside,
     # the same way for every version. What `--bench` tells about photos says nothing here: it goes through the whole folder first.
     foreach ($file in $base) {
@@ -84,7 +83,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     # Since 0.8.5 a folder shows its newest photos before it is opened, which would make some of them early. So that is off in every version here: only opening counts.
     function Run-For($name, $own, $more, $do) {
-        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`nmovement $(if ($name -like '*no movement') { 'no' } else { 'glint' })`n$(if ($name -like '*as Comet') { "loading own`n" } else { "loading glint`n" })folders none`n" | Set-Content "$folder/photos.txt"
+        "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane grid name up - - - - $((Get-Item $own).FullName)`nsize $size`npictures $size`nmovement $(if ($name -like '*no movement') { 'no' } else { 'glint' })`nloading glint`nfolders none`n" | Set-Content "$folder/photos.txt"
         # Newer versions of PowerShell do not take a variable away that is set to nothing.
         Remove-Item env:FILE_EXPLORER_TEST_NO_PHOTOS -ErrorAction Ignore
         if ($name -like '*alone') { $env:FILE_EXPLORER_TEST_NO_PHOTOS = 1 }
@@ -92,7 +91,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     $found = [ordered]@{}
     function Note($what, $name, $value) { if (-not $found.Contains($what)) { $found[$what] = @{} }; $found[$what][$name] += , [double]$value }
-    if ($opening) { $programs['now, no movement'] = $programs['now again']; $names = @('before', 'now', 'before again', 'now, no movement', 'now, as Comet') }
+    if ($opening) { $programs['now, no movement'] = $programs['now again']; $names = @('before', 'now', 'before again', 'now, no movement') }
     # The program is there already. A folder is opened in it, and then its end is shown.
     if ($opening) {
         Add-Type -AssemblyName System.Windows.Forms

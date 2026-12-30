@@ -3702,11 +3702,7 @@ impl App {
                 self.moves_shown();
             }
         }
-        let more = self.gliding() || self.moving() || self.fading() || !self.arriving.is_empty();
-        if !more && let Some(loader) = &self.loader {
-            loader.stands_still();
-        }
-        more
+        self.gliding() || self.moving() || self.fading() || !self.arriving.is_empty()
     }
 
     /// Draws the window. Returns false if it could not be shown.
@@ -3917,7 +3913,6 @@ impl App {
         };
         renderer.resize(size, dpi)?;
         renderer.resizing = resizing;
-        renderer.loading = self.choices.loading;
         let changed = self.moving.changed.replace(false);
         if changed || !self.moving.moves.going() {
             self.moving.came.set(false);
@@ -3937,7 +3932,7 @@ impl App {
         self.arriving.without_waiting(&mut wants);
         if let Some(loader) = &mut self.loader {
             let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
-            // Opening a folder or going to its end is no movement: all of them work on that at once.
+            // Opening a folder or going to its end is no movement.
             let moving = gliding || self.scrolling && at != self.scrolled;
             self.scrolled = at;
             // What is in the folders on screen comes after everything that is in the open one itself, and never while
@@ -3949,7 +3944,7 @@ impl App {
             } else {
                 wants.extend(looks.into_iter().map(Want::Inside));
             }
-            loader.want(wants, moving, (renderer.loading, renderer.near()));
+            loader.want(wants, renderer.near());
         }
         self.stats.frame = started.elapsed().as_secs_f64() * 1000.0;
         let shown = renderer.present();

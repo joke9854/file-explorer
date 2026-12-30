@@ -38,7 +38,7 @@ use super::{shell, system};
 use file_explorer::art::Place;
 use file_explorer::bar::{self, Tool};
 use file_explorer::cache::Cache;
-use file_explorer::choices::{Loading, Tempo};
+use file_explorer::choices::Tempo;
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
@@ -656,7 +656,6 @@ pub struct Renderer {
     /// It is not known yet whether some of the files have any.
     pub unsure: bool,
     /// In whose way they are loaded.
-    pub loading: Loading,
     /// What the last frame would have liked to show but did not have.
     pub wants: Vec<Want>,
     /// The videos whose length it did not know.
@@ -665,9 +664,7 @@ pub struct Renderer {
     pub covers: Vec<Cover>,
     /// Thumbnails that were asked for and are not on screen, with the number of their folder.
     ahead: HashMap<Thumb, u64>,
-    /// Where each pane was scrolled to, and whether it moved up last.
-    headed: [(f64, bool); 2],
-    /// The same in Glint's way: also in which folder that was, with how many files and how many beside each other, and nowhere before
+    /// Where each pane was scrolled to and which way it moved last, in which folder that was, with how many files and how many beside each other, and nowhere before
     /// something moved there.
     heads: [Head; 2],
     fading: bool,
@@ -857,12 +854,10 @@ impl Renderer {
                 thumbs: Cache::new(THUMB_LIMIT),
                 missing: (0, 0),
                 unsure: false,
-                loading: Loading::default(),
                 wants: Vec::new(),
                 unmeasured: Vec::new(),
                 covers: Vec::new(),
                 ahead: HashMap::new(),
-                headed: Default::default(),
                 heads: Default::default(),
                 fading: false,
                 glow: Glow::default(),
@@ -2787,7 +2782,6 @@ impl Renderer {
             room: self.art_room(&pane.view.grid),
         };
         let ready = self.thumbs.get_mut(&thumb);
-        let ready_has = ready.as_ref().is_some_and(|r| r.picture.is_some());
         let there = ready.is_some_and(|ready| {
             let file = |s: &Stamp| (s.modified, s.size);
             let newer = file(&ready.stamp) > file(&stamp) && ready.stamp.room == stamp.room;
@@ -2802,8 +2796,7 @@ impl Renderer {
             ready.stamp == stamp && !ready.trying
         });
         // An older one stays until the new one is there.
-        let scaled = self.resizing && ready_has && self.loading == Loading::Comet;
-        if !there && !scaled {
+        if !there {
             self.missing.1 += 1;
             if thumbs::known_type(&ext) == Some(false) {
                 self.covers.push(Cover {
@@ -2880,11 +2873,10 @@ impl Renderer {
         let kind = previews::kind(pane.view.items.name(i));
         let quiet = matches!(kind, previews::Kind::Picture | previews::Kind::Video);
         let quiet = quiet && !self.theme.contrast;
-        // In Glint's way one of a much smaller size does not stand in. It shows the icon until then, but the person likes the tile better.
-        let glints = self.loading == Loading::Glint;
+        // One of a much smaller size does not stand in. Glint shows the icon until then, but the person likes the tile better.
         let room = self.art_room(grid);
         let ready = thumb.and_then(|thumb| self.thumbs.get_mut(&thumb));
-        let ready = ready.filter(|r| !glints || r.stamp.room.1 * 4 >= room.1);
+        let ready = ready.filter(|r| r.stamp.room.1 * 4 >= room.1);
         let Some(ready) = ready.filter(|r| r.failed || r.picture.is_some()) else {
             if quiet {
                 // Its icon is asked for all the same, in case it is needed.
@@ -3894,53 +3886,6 @@ impl Renderer {
         self.text(&count, &self.fonts.cells, beside, dim);
     }
 
-    /// The rows next to the screen get their thumbnails before they come into view, but after all that can be seen. When nothing
-    /// of that is missing, so does a whole screen in the direction in which the page moved last.
-    fn look_ahead(&mut self, scene: &Scene) {
-        if self.loading == Loading::Glint {
-            return self.look_ahead_like_glint(scene);
-        }
-        let seen = self.missing.0;
-        let tiles = |pane: &PaneScene| !pane.view.grid.cards;
-        let shown = |pane: &PaneScene| pane.view.grid.visible(pane.view.scroll);
-        // As if none of them was smaller than its room.
-        let takes = |r: &Self, pane: &PaneScene| {
-            let room = r.art_room(&pane.view.grid);
-            (room.0 as usize * room.1 as usize * 4).max(LEAST_THUMB)
-        };
-        let panes = scene.panes.iter().filter(|pane| tiles(pane));
-        let mut room = AHEAD_LIMIT;
-        for pane in panes {
-            room = room.saturating_sub(shown(pane).len() * takes(self, pane));
-        }
-        for (p, pane) in scene.panes.iter().enumerate() {
-            let scroll = pane.view.scroll;
-            let (before, up) = self.headed[p];
-            // At the beginning there is only one way to go.
-            let up = scroll > 0.0
-                && if scroll == before {
-                    up
-                } else {
-                    scroll < before
-                };
-            self.headed[p] = (scroll, up);
-            if !tiles(pane) {
-                continue;
-            }
-            let (seen_here, columns) = (shown(pane), pane.view.grid.columns());
-            let many = (room / takes(self, pane) / scene.panes.len()).min(seen_here.len());
-            let many = if seen == 0 {
-                many.max(columns)
-            } else {
-                columns
-            };
-            let (above, after) = if up { (many, columns) } else { (columns, many) };
-            let last = (seen_here.end + after).min(pane.view.items.len());
-            let above = seen_here.start.saturating_sub(above)..seen_here.start;
-            self.find_ahead(pane, (seen_here.end..last).chain(above.rev()));
-        }
-    }
-
     /// Asks for thumbnails that are not on screen yet.
     fn find_ahead(&mut self, pane: &PaneScene, items: impl Iterator<Item = usize>) {
         let asked = self.wants.len();
@@ -3954,11 +3899,11 @@ impl Renderer {
         }));
     }
 
-    /// Glint asks for nothing until something moved, and then for one screen in that direction, the nearest first, even while some
+    /// Thumbnails that come into view soon. Glint asks for nothing until something moved, and then for one screen in that direction, the nearest first, even while some
     /// on screen are missing. Those come first all the same.
     ///
     /// Adapted from Glint (`file_grid/ahead.rs`), Copyright (c) 2025-2026 Shadi Sadi, MIT licence: see `licences/glint.txt`.
-    fn look_ahead_like_glint(&mut self, scene: &Scene) {
+    fn look_ahead(&mut self, scene: &Scene) {
         const MOST: usize = 160;
         for (p, pane) in scene.panes.iter().enumerate() {
             let grid = &pane.view.grid;
@@ -3999,12 +3944,9 @@ impl Renderer {
         }
     }
 
-    /// Those that are only near the screen, for whoever loads them in Glint's way.
+    /// Those that are only near the screen, for whoever loads them.
     pub fn near(&self) -> Near {
-        match self.loading {
-            Loading::Comet => Near::default(),
-            Loading::Glint => self.ahead.keys().cloned().collect::<HashSet<_>>().into(),
-        }
+        self.ahead.keys().cloned().collect::<HashSet<_>>().into()
     }
 
     /// The titles of the columns, above a list only.

@@ -2,9 +2,9 @@
 
 use std::time::Instant;
 
-use super::icons::{self, Origin};
+use super::icons::Origin;
 use super::{App, first, photos};
-use file_explorer::choices::{Loading, Movement, Tempo};
+use file_explorer::choices::{Movement, Tempo};
 
 #[derive(Default)]
 pub struct Filling {
@@ -74,15 +74,15 @@ impl App {
         self.filling.drawn(all);
     }
 
-    /// Glint's way gets everything ready before the first folder with photos.
+    /// Gets everything ready before the first folder with photos, as Glint does.
     pub fn warm_up(&mut self) {
-        if self.choices.loading == Loading::Glint && !self.filling.warmed {
+        if !self.filling.warmed {
             self.filling.warmed = true;
             first::warm_up();
         }
     }
 
-    /// The two choices to compare, and what came of them.
+    /// What was chosen, and what came of it.
     pub fn filling_text(&self) -> String {
         let tempo = match self.choices.tempo {
             Tempo::Quick => "quick",
@@ -96,15 +96,11 @@ impl App {
             Movement::Comet => "comet".into(),
             Movement::Glint => format!("glint, {tempo}"),
         };
-        let loading = match self.choices.loading {
-            Loading::Comet => "comet",
-            Loading::Glint => "glint",
-        };
-        let [still, moving] = icons::makers(self.choices.loading);
         let (again, each) = photos::cost();
         format!(
-            "Movement: {movement}\nLoading pictures: {loading}\nProcessors: {}, new thumbnails at a time: {still}, while scrolling: {moving}\n{}\nPhotos made in a process of their own: {again}, {each:.1} ms each to fetch",
+            "Movement: {movement}\nProcessors: {}, new thumbnails at a time: {}\n{}\nPhotos made in a process of their own: {again}, {each:.1} ms each to fetch",
             photos::processors(),
+            photos::threads(),
             self.filling.text()
         )
     }

@@ -36,16 +36,13 @@ pub fn processors() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-/// So many at a time here, while the page stands still and while it moves.
-pub fn threads() -> [usize; 2] {
-    static THREADS: LazyLock<[usize; 2]> = LazyLock::new(|| {
-        // Tests try other numbers.
-        let text = std::env::var("FILE_EXPLORER_TEST_MAKERS").unwrap_or_default();
-        let asked: Vec<usize> = text.split(' ').filter_map(|n| n.parse().ok()).collect();
-        match asked[..] {
-            [still, moving] => [still, moving],
-            _ => stages::makers(processors()),
-        }
+/// So many at a time.
+pub fn threads() -> usize {
+    static THREADS: LazyLock<usize> = LazyLock::new(|| {
+        // Tests try other numbers. None at all shows what is there until then.
+        let asked = std::env::var("FILE_EXPLORER_TEST_MAKERS").unwrap_or_default();
+        let asked = asked.split(' ').next().and_then(|n| n.parse().ok());
+        asked.unwrap_or_else(|| stages::makers(processors()))
     });
     *THREADS
 }
@@ -53,7 +50,7 @@ pub fn threads() -> [usize; 2] {
 const MEMORY_EACH: usize = 64 << 20;
 
 fn most_memory() -> usize {
-    MEMORY_EACH * threads()[0].max(4)
+    MEMORY_EACH * threads().max(4)
 }
 /// A photo that takes longer is left to Windows, and the process is ended.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -276,7 +273,7 @@ pub fn run() {
     let (tell, tells) = channel();
     let asks = std::sync::Arc::new(Mutex::new(asks));
     system::at_full_speed();
-    for _ in 0..threads()[0] {
+    for _ in 0..threads() {
         let (asks, tell) = (asks.clone(), tell.clone());
         std::thread::spawn(move || work(&asks, &tell));
     }

@@ -8,6 +8,7 @@ The code in brackets is the commit it was built from.
 - **In the list, the highlight ends with the last column,** and so does what you can drag. Right of it a selection frame begins. As long as the names take all the room, nothing changes.
 - **When something cannot be deleted because a usual folder of Windows lies in it,** the message names that folder. Before it said that the item itself belongs to Windows.
 - **Pictures that arrive while you scroll** are taken over a few at a time, so that less of a frame goes to them.
+- **Comet's way of loading pictures is gone,** as you decided, and with it its row in the settings. The movement still has both.
 - **Our own words in menus are never cut,** also with the largest text.
 
 ## 0.8.11 (f5dba74): what you chose after trying 0.8.10

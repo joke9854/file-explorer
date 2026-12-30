@@ -126,7 +126,7 @@ foreach ($on in $true, $false) {
     Check (@(@(Get-Content $settings) -match "^movement $(if ($on) { 'comet' } else { 'no' })$").Count -eq 1) "the settings remember it: $on"
 }
 # The way of Glint, chosen in the settings while the program runs. The slowest of it takes 340 ms, so 7 seconds here.
-"file-explorer settings 1`nspace wide`nmovement comet`nloading own`n" | Set-Content $settings -NoNewline
+"file-explorer settings 1`nspace wide`nmovement comet`n" | Set-Content $settings -NoNewline
 Start-App "`"$views`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Point 600 640
@@ -225,10 +225,9 @@ foreach ($i in 1..5) { Send '^w' }
 Expect 'views' 'tabs that are closed quickly as in Glint'
 # The kind of movement is one row further down.
 Set-Row 'Look' 7 @('{END}') 'settings-movement-springy'
-Set-Row 'Look' 8 @('{END}') 'settings-loading'
 Stop-App 'after moving as in Glint'
 $now = @(Get-Content $settings)
-foreach ($line in 'movement glint', 'tempo springy', 'loading glint') { Check ($now -contains $line) "the settings remember $line" }
+foreach ($line in 'movement glint', 'tempo springy') { Check ($now -contains $line) "the settings remember $line" }
 # Without the animations of Windows nothing moves either.
 Remove-Item $settings
 [Native.Screen]::SystemParametersInfoW(0x1043, 0, [IntPtr]0, 3) | Out-Null
@@ -248,7 +247,7 @@ Start-Sleep 6
 Moves 'into a folder with animations again' '{ENTER}' 'one' $true
 Stop-App 'after turning animations off and on'
 $now = @(Get-Content $settings)
-foreach ($line in 'movement glint', 'tempo usual', 'loading glint') { Check ($now -contains $line) "without a choice it is $line" }
+foreach ($line in 'movement glint', 'tempo usual') { Check ($now -contains $line) "without a choice it is $line" }
 
 # What the mouse is on gets lighter and darker again little by little: at the end of the row of Home in the sidebar.
 function Ground {

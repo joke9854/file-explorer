@@ -20,8 +20,7 @@ use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, emblem, held, in_place, look, point, title, with_app};
 use file_explorer::choices::{
-    ACCENTS, Accent, GROUPS, Icons, LINES, Loading, Movement, SPACES, Speaks, TEXTS, Tempo, Theme,
-    Wheel,
+    ACCENTS, Accent, GROUPS, Icons, LINES, Movement, SPACES, Speaks, TEXTS, Tempo, Theme, Wheel,
 };
 use file_explorer::folders::Looks;
 use file_explorer::listing::{Column, Dirs};
@@ -531,12 +530,6 @@ impl App {
                         parts(&MOVES.map(|m| m.1), place(&MOVES.map(|m| m.0), c.movement)),
                     ),
                     row(
-                        What::Loading,
-                        LOADING,
-                        Some(LOADING_WHY),
-                        parts(&LOADS.map(|l| l.1), place(&LOADS.map(|l| l.0), c.loading)),
-                    ),
-                    row(
                         What::Language,
                         LANGUAGE,
                         Some(LANGUAGE_WHY),
@@ -736,7 +729,6 @@ impl App {
             What::Text => self.choose(|c| c.text = n),
             What::Movement => self.choose(|c| c.movement = MOVES[n].0),
             What::Tempo => self.choose(|c| c.tempo = TEMPOS[n].0),
-            What::Loading => self.choose(|c| c.loading = LOADS[n].0),
             What::Language => self.choose(|c| c.speaks = LANGUAGES[n].0),
             What::Lines => self.choose(|c| c.lines = LINES[n]),
             What::Pictures(list) => {
@@ -852,7 +844,6 @@ const TEMPOS: [(Tempo, Text); 4] = [
     (Tempo::Slow, SLOW),
     (Tempo::Springy, SPRINGY),
 ];
-const LOADS: [(Loading, Text); 2] = [(Loading::Comet, AS_COMET), (Loading::Glint, AS_GLINT)];
 pub const PLACES: [(Icons, Text); 3] = [
     (Icons::One, ICONS_ONE),
     (Icons::Lines, ICONS_LINES),
