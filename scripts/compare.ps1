@@ -2,7 +2,7 @@
 # speed of these machines varies. Runs when a commit message contains [compare], for the one in
 # main, or [compare <commit>], with all 40 characters. [compare <commit> <older commit>] has both take turns. [compare photos 72 <commit>] compares
 # thumbnails in tiles of that size, which takes about 15 minutes. [compare photos opening 72 <commit>] opens a folder of new photos,
-# also once with "Movement" off, which shows how much of the time is only movement and fading. Both load pictures once more in Glint's way.
+# also once with "Movement" off, which shows how much of the time is only movement and fading.
 $ErrorActionPreference = 'Stop'
 $message = git log -1 --format=%B | Out-String
 $other = if ($message -match '\[compare( photos (?:opening )?\d+)? ([0-9a-f]{40})[\] ]') { $Matches[2] } else { 'main' }
@@ -120,8 +120,8 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
             @($there, [Math]::Max($there, $stored))
         }
         foreach ($turn in 0..5) {
-            foreach ($place in 0..4) {
-                $name = $names[($turn + $place) % 5]
+            foreach ($place in 0..($names.Count - 1)) {
+                $name = $names[($turn + $place) % $names.Count]
                 $own = "$folder/$turn $place opening"
                 New-Item -ItemType Directory $own | Out-Null
                 Fill "$own/new" 'new'
@@ -166,8 +166,8 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
     }
     foreach ($turn in 0..5) {
         if ($opening) { break }
-        foreach ($place in 0..4) {
-            $name = $names[($turn + $place) % 5]
+        foreach ($place in 0..($names.Count - 1)) {
+            $name = $names[($turn + $place) % $names.Count]
             foreach ($time in 'new', 'half') {
                 $own = "$folder/$turn $place $time"
                 Fill $own $time
