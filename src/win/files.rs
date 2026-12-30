@@ -484,25 +484,33 @@ impl Folders {
     }
 }
 
+/// Why an item stays as it is, for the person.
+fn stays(path: &Path, kept: Kept) -> String {
+    let (text, folder) = match kept {
+        Kept::Drive => return about(words::files::DRIVE_STAYS, path),
+        Kept::Itself => return about(words::files::PROTECTED, path),
+        Kept::In(folder) => (words::files::LIES_IN, folder),
+        Kept::Holds(folder) => (words::files::HOLDS, folder),
+    };
+    text.fill(&[&name_of(path), &String::from_utf16_lossy(folder)])
+}
+
 fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
     let protected = protected();
     let mut folders = Folders::default();
     for item in items {
-        // Also when the way there is a link or an extra letter of a drive.
+        // Also when the way there is a link or an extra letter of a drive, or a name is in the short form of old times.
         let mut real = folders.above(&item.path).0.clone();
         // That of a drive itself ends with one already.
         if real.last() != Some(&(b'\\' as u16)) {
             real.push(b'\\' as u16);
         }
-        real.extend(item.path.file_name().map(wide).unwrap_or_default());
+        let long = long_names(&item.path);
+        let path = long.as_ref().unwrap_or(&item.path);
+        real.extend(path.file_name().map(wide).unwrap_or_default());
         let named = wide(item.path.as_os_str());
-        match protected.why(&named).or_else(|| protected.why(&real)) {
-            Some(Kept::Itself) => return Err(about(words::files::PROTECTED, &item.path)),
-            Some(Kept::Holds(inside)) => {
-                let inside = String::from_utf16_lossy(inside);
-                return Err(words::files::HOLDS.fill(&[&name_of(&item.path), &inside]));
-            }
-            None => {}
+        if let Some(kept) = protected.why(&named).or_else(|| protected.why(&real)) {
+            return Err(stays(&item.path, kept));
         }
     }
     Ok(())

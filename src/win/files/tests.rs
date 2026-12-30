@@ -748,6 +748,18 @@ fn places_of_windows_are_protected() {
     assert!(check(&room.path("in/c/Users")));
     assert!(check(&room.path("in/c/Windows")));
     assert!(!check(&drive.join("comet-0.8.10")));
+    // In the short form of old times, where Windows still makes such names.
+    let short = drive.join("PROGRA~1");
+    assert!(!short.exists() || check(&short));
+    // The message names the folder that it is about.
+    let says = |path: PathBuf| {
+        let folder = true;
+        check_protected(&[Item { path, folder }]).unwrap_err()
+    };
+    let named = |path: &Path| path.display().to_string();
+    assert!(says(windows.join("System32")).contains(&named(&windows)));
+    assert!(says(drive.join("Users")).contains(&named(drive)));
+    assert!(!says(windows.clone()).contains(&named(&windows)));
 }
 
 #[test]

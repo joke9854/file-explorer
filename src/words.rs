@@ -392,8 +392,11 @@ pub mod files {
             "“{}” ha un nome che Windows non può gestire esattamente. Per sicurezza non è stato fatto niente.";
         NOT_FOUND = "Windows finds something else at “{}”. To be safe, nothing was done.",
             "Windows trova qualcos’altro al posto di “{}”. Per sicurezza non è stato fatto niente.";
-        PROTECTED = "“{}” belongs to Windows or is one of its usual folders, so it stays as it is.",
-            "“{}” appartiene a Windows o è una delle sue cartelle abituali, quindi resta com’è.";
+        DRIVE_STAYS = "“{}” is a whole drive, so it stays as it is.", "“{}” è un’unità intera, quindi resta com’è.";
+        PROTECTED = "“{}” is one of the usual folders of Windows, so it stays as it is.",
+            "“{}” è una delle cartelle abituali di Windows, quindi resta com’è.";
+        LIES_IN = "“{}” stays as it is, because it lies in a folder of Windows or of installed programs: {}",
+            "“{}” resta com’è, perché si trova in una cartella di Windows o dei programmi installati: {}";
         HOLDS = "“{}” stays as it is, because one of the usual folders of Windows lies in it: {}",
             "“{}” resta com’è, perché contiene una delle cartelle abituali di Windows: {}";
         INTO_ITSELF = "“{}” cannot be put into itself. Nothing was done.", "“{}” non può essere messo dentro se stesso. Non è stato fatto niente.";

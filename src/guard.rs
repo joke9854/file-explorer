@@ -155,11 +155,14 @@ impl Protected {
     /// Why an item must not be deleted, moved or renamed, if that is so.
     pub fn why(&self, path: &[u16]) -> Option<Kept<'_>> {
         let mut all = self.whole.iter().chain(&self.only);
-        if root(path)
-            || self.whole.iter().any(|w| within(path, w))
-            || all.clone().any(|p| same(p, path))
-        {
+        if root(path) {
+            return Some(Kept::Drive);
+        }
+        if all.clone().any(|p| same(p, path)) {
             return Some(Kept::Itself);
+        }
+        if let Some(whole) = self.whole.iter().find(|w| within(path, w)) {
+            return Some(Kept::In(whole));
         }
         // A folder that contains one of them would take it along.
         all.find(|p| within(p, path)).map(|p| Kept::Holds(p))
@@ -169,8 +172,11 @@ impl Protected {
 /// Why something must stay as it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept<'a> {
-    /// It is one of those folders, a drive, or belongs to Windows.
+    Drive,
+    /// It is one of those folders.
     Itself,
+    /// It lies in this one, where everything stays.
+    In(&'a [u16]),
     /// One of them lies in it.
     Holds(&'a [u16]),
 }
@@ -347,7 +353,13 @@ mod tests {
         let desktop = w(r"C:\Users\me\Desktop");
         assert_eq!(all.why(&w(r"c:\users")), Some(Kept::Holds(&desktop)));
         assert_eq!(all.why(&w(r"c:\users\me\desktop")), Some(Kept::Itself));
-        assert_eq!(all.why(&w(r"C:\Windows\System32")), Some(Kept::Itself));
+        assert_eq!(all.why(&w(r"C:\WINDOWS")), Some(Kept::Itself));
+        let windows = w(r"C:\Windows");
+        assert_eq!(
+            all.why(&w(r"C:\Windows\System32\x")),
+            Some(Kept::In(&windows))
+        );
+        assert_eq!(all.why(&w(r"C:\")), Some(Kept::Drive));
         for yes in [
             r"C:\Users\me\Desktop\a.txt",
             r"D:\Photos\2026",
