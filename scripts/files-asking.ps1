@@ -11,6 +11,19 @@ Add-Type -Namespace Native -Name Question -MemberDefinition '
 [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, System.Text.StringBuilder text, int most);
 [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern short GetKeyState(int key);
+[DllImport("user32.dll")] static extern bool AttachThreadInput(uint mine, uint other, bool on);
+[DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, IntPtr more);
+public static string Down(IntPtr window) {
+    uint process; uint thread = GetWindowThreadProcessId(window, out process), mine = GetCurrentThreadId();
+    GetKeyState(0);
+    bool ok = AttachThreadInput(mine, thread, true);
+    string found = ok + ":";
+    for (int key = 1; key < 255; key++) if (GetKeyState(key) < 0) found += " " + key.ToString("x");
+    if (ok) AttachThreadInput(mine, thread, false);
+    return found;
+}
 static string Kind(IntPtr window) { var s = new System.Text.StringBuilder(100); GetClassNameW(window, s, 100); return window + " " + s; }
 public static string Keys(IntPtr window) {
     uint process; uint thread = GetWindowThreadProcessId(window, out process);
@@ -53,14 +66,17 @@ while ($clock.Elapsed.TotalMinutes -lt 8.5) {
         $down = @(1..254 | Where-Object { [Native.Question]::GetAsyncKeyState($_) -lt 0 })
         "stayed at time ${times}, ${way}, in front: $front, keys that are down: $down"
         [Native.Question]::Keys((Question))
-        if ($stayed.Values.Count -and ($stayed.Values | Measure-Object -Sum).Sum -le 2) { Shot "asking-stays-$times"; Stuck }
-        foreach ($key in '{ESC}', '{ESC}', '{TAB}', '{ESC}', '{ENTER}') {
+        "keys that are down for its thread: $([Native.Question]::Down((Question)))"
+        # Shift, Alt and Ctrl once more, so that letting them go is noticed. The one that helps is the one that was stuck.
+        foreach ($key in 0x10, 0x12, 0x11) {
             if ((Question) -eq 0) { break }
-            # After Tab, Enter would be a yes.
-            if ($key -eq '{ENTER}') { [Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 300 }
-            [Windows.Forms.SendKeys]::SendWait($key)
+            [Native.Question]::keybd_event($key, 0, 0, 0)
+            [Native.Question]::keybd_event($key, 0, 2, 0)
+            Start-Sleep -Milliseconds 200
+            $down = [Native.Question]::Down((Question))
+            [Windows.Forms.SendKeys]::SendWait('{ESC}')
             Start-Sleep -Milliseconds 700
-            "after ${key}: closed $((Question) -eq 0)"
+            "after key ${key}: down then: $down, Esc closes it: $((Question) -eq 0)"
         }
         if ((Question) -ne 0) { [Native.Question]::PostMessageW((Question), 0x10, 0, 0) | Out-Null; Start-Sleep 1; "after closing it another way: closed $((Question) -eq 0)" }
     }
