@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.12: installing, and what you found in 0.8.11
+## 0.8.12 (e936359): installing, and what you found in 0.8.11
 
 - **In the list, the highlight ends with the last column,** and so does what you can drag. Right of it a selection frame begins. As long as the names take all the room, nothing changes.
 - **When something must stay as it is, the message says why:** it is a drive, one of the usual folders of Windows, contains one of them, or lies in the folder of Windows. It names that folder.

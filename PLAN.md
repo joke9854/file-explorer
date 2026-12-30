@@ -600,6 +600,10 @@ A no to undoing keeps the step for later. Bringing something back into `Program 
 - **Tests:** `installer/tests.rs` in folders of its own (failures at every step, links, things of others); `scripts/files-system.ps1` in the real places of GitHub's machines, with files and registry compared before and after.
 - **Without a signature** (decided by the person on 30 December 2026). Signing later needs no change in the program, but has to happen before `comet-setup.exe` is copied from `comet.exe`, and changes the file, so sign first and test then.
 
+**Measured for 0.8.12 on GitHub**, without a graphics card (commit e936359, run 52841295049, all jobs green, by turns with 0.8.11, each of them twice). Nothing differs by more than chance: a start with 50000 files 159 and 148 ms against 157 and 160, a normal start 41 and 39 against 40 and 40,
+a frame in the grid 1.2 ms in all four, memory there 15.8 MB. New photos in tiles of 72: the first screen is there after 808 ms against 818 and 819, memory at most 32.5 MB against 32.3 and 32.2.
+Taking over a picture costs 0.06 ms, and at most 0.9 ms before one frame (3.4 in one of five turns). Refreshes missed while scrolling through new photos: 24 against 26 and 25, so *point 5 brought nothing that can be measured there*. These machines draw without a graphics card, and only the person's PC can tell.
+
 **Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
 (MIT). Ours stays the default until the person has chosen; then the other one may go again. Numbers from `glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs`, `file_list/settle.rs`, `glint-core/src/thumbs.rs`. Whoever takes code from it adds the credit to `licences/glint.txt`.
 
