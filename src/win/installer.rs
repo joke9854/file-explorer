@@ -328,14 +328,18 @@ fn waits_for(done: impl Fn() -> bool) -> bool {
 /// files are being changed closes only when that is done.
 fn close(program: &Path) -> bool {
     let all = running(program);
-    let mut last = None;
+    // Found first and closed afterwards: from a window that is gone, Windows does not find the next one.
+    let (mut windows, mut last) = (Vec::new(), None);
     while let Ok(window) = unsafe { FindWindowExW(None, last, super::CLASS, PCWSTR::null()) } {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
         if all.contains(&process) {
-            let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            windows.push(window);
         }
         last = Some(window);
+    }
+    for window in windows {
+        let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
     waits_for(|| running(program).is_empty())
 }

@@ -584,10 +584,10 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
-/// Sizes and places are the real ones of each screen from here on, instead of Windows stretching what is drawn. Every
-/// process with windows needs this before anything else that has to do with the screen.
 const CLASS: windows::core::PCWSTR = w!("FileExplorerWindow");
 
+/// Sizes and places are the real ones of each screen from here on, instead of Windows stretching what is drawn. Every
+/// process with windows needs this before anything else that has to do with the screen.
 fn follow_scaling() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }

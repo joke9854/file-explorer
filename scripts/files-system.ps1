@@ -35,8 +35,8 @@ function Press($number) {
     [Native.Mouse]::PostMessageW($box, 0x466, $number, 0) | Out-Null
     Until { (Box) -ne $box } "the box closes after $number" 40
 }
-function Installed-Window($what) {
-    Until { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } $what
+function Installed-Window($what, $count = 1) {
+    Until { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitle -like '* - Comet' }).Count -eq $count } $what
 }
 function Remove-It {
     # What Windows does for "Uninstall".
@@ -121,7 +121,9 @@ $held.Dispose()
 Start-Process $installed
 Installed-Window 'and it still works'
 
-'--- a newer one over it, while a window is open'
+'--- a newer one over it, while two windows are open'
+Start-Process $installed
+Installed-Window 'a second window opens' 2
 Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object ExecutablePath -eq $installed | ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" }
 Start-Process $setup
 Box-Says 'will be closed' 'it says that open windows close'
