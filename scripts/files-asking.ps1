@@ -1,5 +1,6 @@
-# Only to learn something: Esc twice did not close our question before deleting for good, in about 150 times, although "Cancel" had
-# the keys. This asks it many times. In turns, the window is looked at through UI Automation before the key, as the tests do, or not.
+# Only to learn something: once in about 100 times Esc did not close our question before deleting for good, although "Cancel" had the
+# keys, and a second Esc did not either. This asks it many times, and lets go of Ctrl sooner or later after Ctrl+Z. First without what
+# should help, then with it.
 . "$PSScriptRoot/files-shared.ps1"
 Add-Type -Namespace Native -Name Question -MemberDefinition '
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string kind, string title);
@@ -36,6 +37,7 @@ $stick = "$root\stick"
 $server = "\\localhost\$($stick[0])`$$($stick.Substring(2))"
 New-Item -ItemType Directory $stick, "$root\source" | Out-Null
 foreach ($n in 'one', 'two') { "source $n" | Set-Content "$root\source\$n.txt" }
+$env:FILE_EXPLORER_TEST_STUCK_KEYS = 1
 Start-Sized "`"$server`""
 $files = [Windows.Forms.DataObject]::new()
 $files.SetFileDropList([Collections.Specialized.StringCollection]@("$root\source\one.txt", "$root\source\two.txt"))
@@ -45,26 +47,47 @@ Send '^v'
 Until { (Test-Path "$stick\one.txt") -and (Test-Path "$stick\two.txt") } 'copied to a place without a Recycle Bin'
 Start-Sleep 1
 $copied = Look $stick
-$ways = 'not looked at', 'looked at before', 'looked at just before'
+$ways = 'without help', 'with help'
 $stayed = @{}
+$asked = @{}
 $times = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
-while ($clock.Elapsed.TotalMinutes -lt 8.5) {
-    $way = $ways[$times % 3]
+$way = $ways[0]
+while ($clock.Elapsed.TotalMinutes -lt 8.4) {
+    if ($way -eq $ways[0] -and $clock.Elapsed.TotalMinutes -gt 4.2) {
+        # Files of a copy can only be taken away again by the window that made it.
+        Stop-App 'half way'
+        Remove-Item env:FILE_EXPLORER_TEST_STUCK_KEYS
+        Remove-Item "$stick\one.txt", "$stick\two.txt"
+        Start-Sized "`"$server`""
+        [Windows.Forms.Clipboard]::SetDataObject($files, $true)
+        In $stick
+        Send '^v'
+        Until { (Test-Path "$stick\one.txt") -and (Test-Path "$stick\two.txt") } 'copied once more'
+        Start-Sleep 1
+        $copied = Look $stick
+        $way = $ways[1]
+        $times = 0
+    }
+    $after = ($times * 10) % 400
     $times++
-    Send '^z'
+    $asked[$way] = $times
+    $pulse.at = [DateTime]::UtcNow
+    [Native.Question]::keybd_event(0x11, 0, 0, 0)
+    [Native.Question]::keybd_event(0x5A, 0, 0, 0)
+    [Native.Question]::keybd_event(0x5A, 0, 2, 0)
+    Start-Sleep -Milliseconds $after
+    [Native.Question]::keybd_event(0x11, 0, 2, 0)
     foreach ($i in 1..50) { if ((Question) -ne 0) { break }; Start-Sleep -Milliseconds 50 }
     if ((Question) -eq 0) { throw 'no question came' }
-    if ($way -ne 'not looked at') { Dialogs | Out-Null }
     Start-Sleep -Milliseconds 500
     $front = [Native.Question]::GetForegroundWindow() -eq (Question)
-    if ($way -eq 'looked at just before') { try { [Windows.Automation.AutomationElement]::FocusedElement.Current.Name | Out-Null } catch { } }
     [Windows.Forms.SendKeys]::SendWait('{ESC}')
     foreach ($i in 1..20) { if ((Question) -eq 0) { break }; Start-Sleep -Milliseconds 50 }
     if ((Question) -ne 0) {
         $stayed[$way]++
         $down = @(1..254 | Where-Object { [Native.Question]::GetAsyncKeyState($_) -lt 0 })
-        "stayed at time ${times}, ${way}, in front: $front, keys that are down: $down"
+        "stayed at time ${times}, ${way}, Ctrl let go after $after ms, in front: $front, keys that are down: $down"
         [Native.Question]::Keys((Question))
         "keys that are down for its thread: $([Native.Question]::Down((Question)))"
         # Shift, Alt and Ctrl once more, so that letting them go is noticed. The one that helps is the one that was stuck.
@@ -82,6 +105,6 @@ while ($clock.Elapsed.TotalMinutes -lt 8.5) {
     }
     Start-Sleep -Milliseconds 300
 }
-foreach ($way in $ways) { "::notice title=Esc::${way}: stayed $([int]$stayed[$way]) of about $([int]($times / 3)) times" }
+foreach ($way in $ways) { "::notice title=Esc::${way}: stayed $([int]$stayed[$way]) of $($asked[$way]) times" }
 Check ((Look $stick) -eq $copied) 'nothing was deleted'
 Stop-App 'after asking many times'

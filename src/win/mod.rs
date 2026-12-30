@@ -945,6 +945,23 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     }
 }
 
+/// The release of a key or button may have been told to another window. Windows would take it for down here still: a menu then
+/// ignores all keys and the first click until the button is up, and a question ignores Esc with Ctrl.
+fn forget_released_keys() {
+    let mut keys = [0u8; 256];
+    unsafe {
+        if GetKeyboardState(&mut keys).is_err() {
+            return;
+        }
+        for (key, state) in keys.iter_mut().enumerate() {
+            if GetAsyncKeyState(key as i32) >= 0 {
+                *state &= 0x7F;
+            }
+        }
+        let _ = SetKeyboardState(&keys);
+    }
+}
+
 extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {

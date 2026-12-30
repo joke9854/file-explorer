@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
@@ -1016,5 +1017,23 @@ fn ask(owner: HWND, question: &str) -> bool {
     let title = HSTRING::from(words::files::DESTROY.now());
     let text = HSTRING::from(question);
     let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
-    unsafe { MessageBoxW(Some(owner), &text, &title, look) == IDOK }
+    unsafe {
+        let thread = GetCurrentThreadId();
+        let hook = SetWindowsHookExW(WH_CBT, Some(before_question), None, thread).ok();
+        let yes = MessageBoxW(Some(owner), &text, &title, look) == IDOK;
+        if let Some(hook) = hook {
+            let _ = UnhookWindowsHookEx(hook);
+        }
+        yes
+    }
+}
+
+/// While the question comes to the front. The key that led to it may have been let go in the window in which Windows shows how
+/// far it is, which is just gone. It would be down for this question still, and with Ctrl it ignores Esc.
+unsafe extern "system" fn before_question(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // The tests try it without this as well, to see that it is what helps.
+    if code as u32 == HCBT_ACTIVATE && std::env::var_os("FILE_EXPLORER_TEST_STUCK_KEYS").is_none() {
+        super::forget_released_keys();
+    }
+    unsafe { CallNextHookEx(None, code, wp, lp) }
 }

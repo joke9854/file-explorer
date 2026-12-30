@@ -105,7 +105,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - `IShellWindows::RegisterPending` needs the thread of the window, not of the caller. Otherwise "Show in folder" of other programs hangs for 20 seconds, even after our window is closed.
 - Downloads, Documents and the like have two names (ID lists) inside of Windows, and `SHParseDisplayName` gives another one than browsers use. Windows does not see that both mean the same, so our window is entered under both. `[look shown]` tries it with Edge and Chrome themselves.
 - Every process of ours with a window must call `follow_scaling` first of all. Without it Windows stretches its windows and takes real places for unscaled ones, which only shows on a screen with scaling.
-- A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` in `maker.rs` sets that right.
+- A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` sets that right. The same can happen to Ctrl of Ctrl+Z, and a question of Windows then ignores Esc.
 - On GitHub the console that runs the job lies beside our window. A click there stops the whole job without a word, so tests click through `Button` in `files-shared.ps1`, which looks first.
 - Wine cannot drag files out of our window (`BindToHandler` and `SHDoDragDrop` are missing there). Dragging is tested by `scripts/files-drag.ps1`.
 - Windows remembers that a thumbnail failed and then answers "could not" without trying. Only `WTS_FORCEEXTRACTION` has it made again.
