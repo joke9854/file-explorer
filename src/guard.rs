@@ -152,14 +152,27 @@ pub struct Protected {
 }
 
 impl Protected {
-    /// Whether an item must not be deleted, moved or renamed.
-    pub fn has(&self, path: &[u16]) -> bool {
-        let all = || self.whole.iter().chain(&self.only);
-        root(path)
+    /// Why an item must not be deleted, moved or renamed, if that is so.
+    pub fn why(&self, path: &[u16]) -> Option<Kept<'_>> {
+        let mut all = self.whole.iter().chain(&self.only);
+        if root(path)
             || self.whole.iter().any(|w| within(path, w))
-            // A folder that contains one of them would take it along.
-            || all().any(|p| within(p, path))
+            || all.clone().any(|p| same(p, path))
+        {
+            return Some(Kept::Itself);
+        }
+        // A folder that contains one of them would take it along.
+        all.find(|p| within(p, path)).map(|p| Kept::Holds(p))
     }
+}
+
+/// Why something must stay as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kept<'a> {
+    /// It is one of those folders, a drive, or belongs to Windows.
+    Itself,
+    /// One of them lies in it.
+    Holds(&'a [u16]),
 }
 
 /// Whether a path is a drive or a share of a server.
@@ -328,15 +341,21 @@ mod tests {
             r"C:\Users\me\desktop\",
             r"\\?\D:\photos",
         ] {
-            assert!(all.has(&w(no)), "{no}");
+            assert!(all.why(&w(no)).is_some(), "{no}");
         }
+        // The message says which one is meant.
+        let desktop = w(r"C:\Users\me\Desktop");
+        assert_eq!(all.why(&w(r"c:\users")), Some(Kept::Holds(&desktop)));
+        assert_eq!(all.why(&w(r"c:\users\me\desktop")), Some(Kept::Itself));
+        assert_eq!(all.why(&w(r"C:\Windows\System32")), Some(Kept::Itself));
         for yes in [
             r"C:\Users\me\Desktop\a.txt",
             r"D:\Photos\2026",
             r"C:\Windows.old",
+            r"C:\comet-0.8.10",
             r"\\nas\share\a",
         ] {
-            assert!(!all.has(&w(yes)), "{yes}");
+            assert_eq!(all.why(&w(yes)), None, "{yes}");
         }
     }
 

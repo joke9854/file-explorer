@@ -737,6 +737,17 @@ fn places_of_windows_are_protected() {
     assert!(made.unwrap().status.success());
     assert!(check(&room.path("in/w/System32")));
     assert!(!check(&room.path("in/w")), "the link itself is not Windows");
+    // And one to the drive, where the way there ends with a backslash.
+    let drive = windows.parent().unwrap();
+    let made = Command::new("cmd")
+        .args(["/c", "mklink", "/J"])
+        .arg(room.path("in/c"))
+        .arg(drive)
+        .output();
+    assert!(made.unwrap().status.success());
+    assert!(check(&room.path("in/c/Users")));
+    assert!(check(&room.path("in/c/Windows")));
+    assert!(!check(&drive.join("comet-0.8.10")));
 }
 
 #[test]
@@ -1209,6 +1220,41 @@ fn undoing_a_copy_and_a_deletion_can_be_tried_again() {
     drop(held);
     good(&try_back(left));
     assert_eq!(room.all("in"), before);
+}
+
+/// Folders right in the root of a drive are deleted, renamed and moved like others. Only where `scripts/files.ps1` runs, and only
+/// with a folder that is made here.
+#[test]
+fn a_folder_in_the_root_of_a_drive() {
+    let Some(small) = std::env::var_os("FILE_EXPLORER_TEST_DRIVE").map(PathBuf::from) else {
+        println!("    there is no small drive");
+        return;
+    };
+    let windows = shell::known_folder(&FOLDERID_Windows, KF_FLAG_DONT_VERIFY).unwrap();
+    for drive in [windows.parent().unwrap(), &small] {
+        let room = Room::at(drive, "root");
+        let named =
+            |what: &str| drive.join(format!("file-explorer-test-{}-{what}", std::process::id()));
+        let folder = |path: PathBuf| Item { path, folder: true };
+        let (one, two) = (named("one"), named("two"));
+        fs::create_dir(&one).unwrap();
+        fs::write(one.join("a.txt"), "inside").unwrap();
+        let done = run(Task::Recycle(vec![folder(one.clone())]), &quiet());
+        good(&done);
+        assert!(!one.exists(), "{one:?}");
+        good(&undo(done));
+        assert!(one.join("a.txt").exists());
+        let name = wide(two.file_name().unwrap());
+        good(&run(Task::Rename(folder(one.clone()), name), &quiet()));
+        assert!(!one.exists() && two.join("a.txt").exists());
+        good(&run(
+            Task::Move(vec![folder(two.clone())], room.path("in")),
+            &quiet(),
+        ));
+        assert!(!two.exists());
+        let inside = room.path("in").join(two.file_name().unwrap());
+        assert_eq!(fs::read_to_string(inside.join("a.txt")).unwrap(), "inside");
+    }
 }
 
 /// A small extra drive, which `scripts/files.ps1` makes.

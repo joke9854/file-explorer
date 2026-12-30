@@ -394,6 +394,8 @@ pub mod files {
             "Windows trova qualcos’altro al posto di “{}”. Per sicurezza non è stato fatto niente.";
         PROTECTED = "“{}” belongs to Windows or is one of its usual folders, so it stays as it is.",
             "“{}” appartiene a Windows o è una delle sue cartelle abituali, quindi resta com’è.";
+        HOLDS = "“{}” stays as it is, because one of the usual folders of Windows lies in it: {}",
+            "“{}” resta com’è, perché contiene una delle cartelle abituali di Windows: {}";
         INTO_ITSELF = "“{}” cannot be put into itself. Nothing was done.", "“{}” non può essere messo dentro se stesso. Non è stato fatto niente.";
         LINK = "“{}” only leads to a folder somewhere else. Such links can be renamed, deleted or moved on the same drive, but not copied. Nothing was done.",
             "“{}” porta solo a una cartella che si trova altrove. Questi collegamenti si possono rinominare, eliminare o spostare sulla stessa unità, ma non copiare. Non è stato fatto niente.";

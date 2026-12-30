@@ -3,6 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.12: installing, and what you found in 0.8.11
+
+- **In the list, the highlight ends with the last column,** and so does what you can drag. Right of it a selection frame begins. As long as the names take all the room, nothing changes.
+- **When something cannot be deleted because a usual folder of Windows lies in it,** the message names that folder. Before it said that the item itself belongs to Windows.
+- **Pictures that arrive while you scroll** are taken over a few at a time, so that less of a frame goes to them.
+- **Our own words in menus are never cut,** also with the largest text.
+
 ## 0.8.11 (f5dba74): what you chose after trying 0.8.10
 
 - **Movement and loading pictures as in Glint are the usual way now.** Comet's stay as choices in the settings, page "Look". If you had chosen something other than Comet's, it stays. Comet's was the usual one before, so whoever wants it back has to choose it once more.

@@ -511,6 +511,11 @@ pub fn list_name_width(columns: &[Shown], grid: &Grid) -> f32 {
     (name - name_besides(grid)).max(20.0)
 }
 
+/// Where the last column ends, and with it what is highlighted of a row. `None` without columns.
+pub fn columns_end(columns: &[Shown]) -> Option<f32> {
+    columns.last().map(|c| c.1 + c.2)
+}
+
 /// Where the column of names ends.
 pub fn names_end(columns: &[Shown]) -> f32 {
     columns.first().map_or(0.0, |c| c.1 + c.2)

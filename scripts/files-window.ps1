@@ -893,3 +893,4 @@ foreach ($turn in $ways) {
 }
 Check (-not $crashes) "no crash; turns with one: $($crashes -join '; ')"
 Check ((Look $around) -eq $aroundBefore) 'nothing around was touched'
+. "$PSScriptRoot/files-plain.ps1"

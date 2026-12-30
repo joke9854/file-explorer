@@ -28,7 +28,7 @@ use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
 use file_explorer::archive::{names, talk};
-use file_explorer::guard::{self, Protected};
+use file_explorer::guard::{self, Kept, Protected};
 use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
 use file_explorer::words::{self, Text};
@@ -490,10 +490,19 @@ fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
     for item in items {
         // Also when the way there is a link or an extra letter of a drive.
         let mut real = folders.above(&item.path).0.clone();
-        real.push(b'\\' as u16);
+        // That of a drive itself ends with one already.
+        if real.last() != Some(&(b'\\' as u16)) {
+            real.push(b'\\' as u16);
+        }
         real.extend(item.path.file_name().map(wide).unwrap_or_default());
-        if protected.has(&wide(item.path.as_os_str())) || protected.has(&real) {
-            return Err(about(words::files::PROTECTED, &item.path));
+        let named = wide(item.path.as_os_str());
+        match protected.why(&named).or_else(|| protected.why(&real)) {
+            Some(Kept::Itself) => return Err(about(words::files::PROTECTED, &item.path)),
+            Some(Kept::Holds(inside)) => {
+                let inside = String::from_utf16_lossy(inside);
+                return Err(words::files::HOLDS.fill(&[&name_of(&item.path), &inside]));
+            }
+            None => {}
         }
     }
     Ok(())

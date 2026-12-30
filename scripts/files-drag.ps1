@@ -329,3 +329,27 @@ $form.Kill()
 Start-Sleep 1
 Stop-App 'after dragging'
 Start-Sleep 1
+
+# In the list with a narrow column of names, rows end with the last column. Right of it is no file.
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nlook list name up first`nspace wide`nstart tabs`nshown 0`ntab 0.5 0`npane list name up 280 - - - $play`n" | Set-Content $settings -NoNewline
+Start-Sized ''
+Expect 'play' 'start with a narrow column'
+$all = Look $play
+Click 300 240
+Shot 'drag-narrow-row'
+Check ((Copied) -eq 'apple.txt') 'a click on a narrow row selects it'
+Click 900 240
+Check (-not (Copied)) 'a click right of the columns selects nothing'
+Point 900 240
+Button 2
+foreach ($p in @(890, 255), @(870, 290), @(850, 310)) { Point $p[0] $p[1] }
+Shot 'drag-frame-right-of-the-columns'
+LetGo
+Check (-not (Copied)) 'a frame that touches no row selects nothing'
+Point 900 240
+Button 2
+foreach ($p in @(890, 255), @(700, 290), @(600, 310)) { Point $p[0] $p[1] }
+LetGo
+Check ((Copied) -eq 'apple.txt,banana.txt,cherry.txt') 'one that reaches the rows selects them'
+Check ((Look $play) -eq $all) 'and nothing has moved'
+Stop-App 'after the narrow column'

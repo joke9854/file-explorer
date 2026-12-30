@@ -211,6 +211,7 @@ if ($message -match '\[compare photos (opening )?(\d+)') {
                     if ($text -match 'grid: time between frames: .* typical, ([\d.]+) ms at 99%') { Note 'scrolling through new ones: refreshes missed' $name $Matches[1] }
                 }
                 if ($text -match 'before, ([\d.]+) MB at most, ([\d.]+)') { Note 'memory at most' $name $Matches[1]; Note 'memory after leaving' $name $Matches[2] }
+                if ($text -match 'taking over a picture: ([\d.]+) ms each, ([\d.]+) ms') { Note 'taking over a picture' $name $Matches[1]; Note 'taking over pictures, at most before one frame' $name $Matches[2] }
                 if ($text -match 'makes new ones: ([\d.]+)') { Note 'memory of the process for photos' $name $Matches[1] }
             }
             Run-For $name $own "--bench `"$PWD/out/turn.txt`" --photos" $measure

@@ -3,6 +3,7 @@
 mod ahead;
 mod archiver;
 mod archives;
+mod arriving;
 mod asking;
 mod choose;
 mod choosing;
@@ -369,6 +370,7 @@ struct App {
     form: Option<forms::Open>,
     moving: moving::Moving,
     filling: filling::Filling,
+    arriving: arriving::Arriving,
     wall: Wall,
     /// The window for them, while it is open.
     settings: Option<settings::Settings>,
@@ -777,6 +779,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             form: None,
             moving: Default::default(),
             filling: Default::default(),
+            arriving: Default::default(),
             wall: Wall::new(session.wallpaper),
             settings: None,
             in_place: Default::default(),
@@ -1897,7 +1900,7 @@ impl App {
                 self.redraw();
             }
             News::Thumb(thumb, stamp, picture, origin) => {
-                self.thumb_is(thumb, stamp, picture, origin)
+                self.thumb_comes(thumb, stamp, picture, origin)
             }
             News::ThumbLate(thumb, stamp) => {
                 let fades = self.may_move();
@@ -3587,6 +3590,8 @@ impl App {
             }
             let pane = &mut self.tabs.now.panes[p];
             pane.view.resize(items.w, items.h);
+            let end = frame::columns_end(&pane.columns());
+            pane.view.grid.row_end = end;
             if let Some(r) = &mut self.renderer {
                 (pane.view).fit_lines(busy || pane.view.moving(), |v| {
                     r.lines_needed(v, &self.sidebar)
@@ -3649,7 +3654,8 @@ impl App {
 
     /// Whether the main loop draws one step after the other now.
     fn draws_steps(&self) -> bool {
-        self.gliding() || self.moving() || self.fading() || self.bench_scrolls()
+        let waiting = !self.arriving.is_empty();
+        self.gliding() || self.moving() || self.fading() || waiting || self.bench_scrolls()
     }
 
     /// Whether a thumbnail is appearing.
@@ -3658,6 +3664,7 @@ impl App {
     }
 
     fn glide_step(&mut self) -> bool {
+        self.take_over();
         let gliding = self.gliding();
         let moving = self.moving();
         let fading = self.fading();
@@ -3695,7 +3702,7 @@ impl App {
                 self.moves_shown();
             }
         }
-        let more = self.gliding() || self.moving() || self.fading();
+        let more = self.gliding() || self.moving() || self.fading() || !self.arriving.is_empty();
         if !more && let Some(loader) = &self.loader {
             loader.stands_still();
         }
@@ -3927,6 +3934,7 @@ impl App {
         let mut wants = std::mem::take(&mut renderer.wants);
         let unmeasured = std::mem::take(&mut renderer.unmeasured);
         let covers = std::mem::take(&mut renderer.covers);
+        self.arriving.without_waiting(&mut wants);
         if let Some(loader) = &mut self.loader {
             let at: Vec<_> = self.tabs.now.panes.iter().map(|p| p.view.scroll).collect();
             // Opening a folder or going to its end is no movement: all of them work on that at once.
@@ -4045,6 +4053,7 @@ impl App {
                 "photos: a new screen filled in {:.0} ms typical, {:.0} ms worst\n\
                  photos: scrolling slowly, {} of {} frames lacked a thumbnail on screen\n\
                  photos: drawing a frame then: {:.2} ms typical, {:.2} ms worst\n\
+                 photos: {}\n\
                  photos: memory: {:.1} MB before, {:.1} MB at most, {:.1} MB after leaving\n\
                  photos: memory while they are kept after leaving: {:.1} MB\n\
                  photos: memory of the process that makes new ones: {:.1} MB at most\n\
@@ -4057,6 +4066,7 @@ impl App {
                 photos.slow.0,
                 photos.frames[SLOW / 2],
                 photos.frames[SLOW - 1],
+                self.arriving.text(),
                 mb(before as f64),
                 mb(photos.memory.1 as f64),
                 mb(photos.memory.0 as f64),
@@ -4267,6 +4277,7 @@ impl App {
         if let Some(b) = &self.bench
             && b.frames.len() == BENCH_FRAMES
         {
+            self.take_over();
             if self.bench_rolls()
                 || self.bench_pulls()
                 || self.bench_photos()
@@ -4305,6 +4316,7 @@ impl App {
                 view.jump_by(view.grid.row_height() as f64 / 4.0);
             }
         }
+        self.take_over();
         self.paint();
         let frame = self.stats.frame;
         let Some(b) = &mut self.bench else {

@@ -259,7 +259,7 @@ impl Rect {
 
 #[derive(Clone, Debug, Default)]
 pub struct Grid {
-    /// One item per row, over the full width.
+    /// One item per row, as wide as the columns.
     pub list: bool,
     /// Of both, whichever is shown.
     pub sizes: Sizes,
@@ -268,6 +268,8 @@ pub struct Grid {
     pub groups: [usize; 2],
     pub width: f32,
     pub height: f32,
+    /// Where the columns of the list end. Rows go over the full width while that is not known.
+    pub row_end: Option<f32>,
     /// Extra room below the last row, for a selected name that needs more lines.
     pub extra: f32,
     /// Whether tiles have another line below the name, for the folder of a result.
@@ -650,6 +652,13 @@ impl Grid {
         }
     }
 
+    /// Right of the last column is no row any more, as in Windows Explorer.
+    fn row_width(&self) -> f32 {
+        // Sums of fractions are not exact.
+        let end = self.row_end.filter(|end| *end < self.width - 0.5);
+        (end.unwrap_or(self.width) - LIST_MARGIN).max(0.0)
+    }
+
     /// The tile on screen, relative to the top left of the grid area.
     pub fn tile(&self, i: usize, scroll: f64) -> Rect {
         let y = (self.row_top(i) - scroll) as f32;
@@ -657,7 +666,7 @@ impl Grid {
             return Rect {
                 x: LIST_MARGIN,
                 y,
-                w: (self.width - LIST_MARGIN).max(0.0),
+                w: self.row_width(),
                 h: self.row_height(),
             };
         }
@@ -675,7 +684,7 @@ impl Grid {
     pub fn shape(&self) -> Shape {
         let head = self.parts.as_ref().map_or(0.0, |_| self.head_step());
         let (x, w) = match self.rows_only() {
-            true => (LIST_MARGIN, (self.width - LIST_MARGIN).max(0.0)),
+            true => (LIST_MARGIN, self.row_width()),
             false => (self.left(), self.tile_width()),
         };
         let h = self.row_height();
@@ -967,6 +976,30 @@ mod tests {
             assert_eq!(g.hit(x, y, 1234.0), Some(i));
         }
         assert_eq!(g.hit(1.0, 1.0, 0.0), None);
+    }
+
+    #[test]
+    fn rows_end_with_the_columns() {
+        let mut g = Grid {
+            list: true,
+            count: 100,
+            width: 700.0,
+            height: 600.0,
+            ..Grid::default()
+        };
+        let y = g.tile(3, 0.0).y + 5.0;
+        assert_eq!(g.hit(690.0, y, 0.0), Some(3));
+        g.row_end = Some(400.0);
+        assert_eq!(g.hit(395.0, y, 0.0), Some(3));
+        assert_eq!(g.hit(405.0, y, 0.0), None);
+        let beside = |x| g.under(x, 0.0..500.0, |_| g.row_height()).count();
+        assert!(beside(390.0..600.0) > 5);
+        assert_eq!(beside(420.0..600.0), 0);
+        g.row_end = Some(699.9);
+        assert_eq!(g.tile(0, 0.0).w, 700.0 - LIST_MARGIN);
+        g.cards = true;
+        g.row_end = Some(10.0);
+        assert!(g.tile(0, 0.0).w > 100.0);
     }
 
     #[test]
