@@ -198,7 +198,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **File in the grid:** picture, then the name on up to three lines. A selected file shows its whole name. A line may end after `_` and `-`, never just
   before the ending of the name. Tags are dots before the name.
 - **What is highlighted is what can be dragged, from 0.8.11** (asked for by the person on 30 December 2026; how exactly it fits is still to be confirmed by them): in the grid the highlight is as wide as the tile and only as high as the picture and the lines of the name that are there. The mouse on it, the selection, the click, dragging and what a frame touches
-  all mean this same area, and a frame begins outside of it. In the list a selected row can be dragged from anywhere in it, another one by its picture and name; beside them a frame begins.
+  all mean this same area, and a frame begins outside of it. In the list a selected row can be dragged from anywhere in it, another one by its picture and name; beside them a frame begins. A row ends with the last column (from 0.8.12).
 - **Menus** are as wide as their widest row needs, each row with its text, a gap and its key, at least 200. Names of other programs, files and tabs end in "…" where the menu would get wider than 320 (more with larger text); our own words are never cut.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.

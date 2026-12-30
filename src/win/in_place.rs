@@ -183,12 +183,27 @@ impl Registry for Real {
     }
 }
 
+/// For installing and removing.
+pub fn registry() -> impl Registry {
+    Real::new()
+}
+
+/// What the entries say about a program in this place.
+pub fn program_at(path: &Path) -> Program {
+    Program {
+        path: path.to_string_lossy().into(),
+        title: ENTRY_TITLE.now().into(),
+    }
+}
+
 fn this_program() -> Option<Program> {
     let path = std::env::current_exe().ok()?;
-    Some(Program {
-        path: path.to_str()?.into(),
-        title: ENTRY_TITLE.now().into(),
-    })
+    path.to_str().map(|p| program_at(Path::new(p)))
+}
+
+/// Windows Explorer reads the entries again.
+pub fn tell_windows() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
 }
 
 /// Which program Windows itself says opens folders and drives.
@@ -378,8 +393,7 @@ impl App {
         std::thread::spawn(move || {
             let mut registry = Real::new();
             apply(&mut registry, &program, on);
-            // Explorer reads the entries again.
-            unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+            tell_windows();
             let mut now = now(&registry);
             if on.folders && !now.on.folders && state(&registry).on.folders {
                 // It is written there, but Windows opens folders with something else. Then it is not left there.

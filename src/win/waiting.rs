@@ -49,6 +49,14 @@ pub fn start(settings: Option<&Path>) {
     }
 }
 
+/// Which process waits.
+pub fn process() -> Option<u32> {
+    let window = there()?;
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    (process != 0).then_some(process)
+}
+
 /// Ends it. It has nothing that could get lost.
 pub fn stop() {
     if let Some(window) = there() {

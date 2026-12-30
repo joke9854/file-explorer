@@ -1,12 +1,13 @@
 //! Only one place in the program may change the files of the person: `src/win/files.rs`. This looks
 //! through the source, so that nobody adds a second one without noticing. `src/win/archiver.rs` writes new files, but only
-//! in a folder that it has made itself, and only with the calls that are listed here.
+//! in a folder that it has made itself, and only with the calls that are listed here. The same goes for `src/win/installer.rs`,
+//! which puts the program itself in its place and removes it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Whatever can create, change, move or delete files.
-const CHANGES: [&str; 32] = [
+const CHANGES: [&str; 33] = [
     "fs::write",
     "fs::remove",
     "fs::rename",
@@ -39,6 +40,8 @@ const CHANGES: [&str; 32] = [
     "GENERIC_WRITE",
     "FILE_GENERIC_WRITE",
     "STGM_WRITE",
+    // A shortcut.
+    ".Save(",
 ];
 
 /// All that `win/archiver.rs` does with files, line by line. Whoever changes this list has to look whether it still
@@ -64,6 +67,21 @@ const WORK: &[&str] = &[
     "let _ = fs::remove_dir_all(&to);",
     "let out = File::create_new(to).map_err(own::unwritten)?;",
     "fs::write(&list, text).map_err(own::unwritten)?;",
+];
+
+/// The same for `win/installer.rs`: only the fixed names in its `Places`, a folder only when it is empty, and nothing through a link.
+/// The one other folder it makes is a new one for temporary files, with a name that nobody can know before.
+const INSTALLS: &[&str] = &[
+    "There::File => fs::remove_file(path).map_err(|e| about(path, e)),",
+    "let mut file = File::create_new(path)?;",
+    "fs::create_dir(&places.programs).map_err(|e| about(&places.programs, e))?;",
+    "fs::create_dir(&places.folder).map_err(|e| about(&places.folder, e))?;",
+    "let _ = fs::remove_dir(&places.folder);",
+    "fs::rename(&places.fresh, &places.program).map_err(|e| about(&places.program, e))?;",
+    "file.Save(&HSTRING::from(places.shortcut.as_path()), true)",
+    "let _ = fs::remove_dir(&places.folder);",
+    "let _ = fs::remove_dir(&places.kept);",
+    "fs::create_dir(&folder).map_err(|e| about(&folder, e))?;",
 ];
 
 fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
@@ -96,6 +114,7 @@ fn only_one_place_changes_files() {
     let mut found_there = 0;
     let mut entries_run = 0;
     let mut in_work = Vec::new();
+    let mut installs = Vec::new();
     for path in all {
         let name = path.strip_prefix(&src).unwrap().to_str().unwrap();
         let name = name.replace('\\', "/");
@@ -103,6 +122,7 @@ fn only_one_place_changes_files() {
         if [
             "win/files/tests.rs",
             "win/archiver/tests.rs",
+            "win/installer/tests.rs",
             "win/archiver/tests/packing.rs",
         ]
         .contains(&name.as_str())
@@ -114,6 +134,7 @@ fn only_one_place_changes_files() {
             match name.as_str() {
                 "win/files.rs" => found_there += usize::from(changes),
                 "win/archiver.rs" if changes => in_work.push(line.clone()),
+                "win/installer.rs" if changes => installs.push(line.clone()),
                 // The settings of the program itself, and the report of a measurement.
                 "win/store.rs" => {}
                 // What the person chose in the right-click menu, and only if it is none of our own entries.
@@ -129,6 +150,10 @@ fn only_one_place_changes_files() {
     }
     assert!(found_there > 0, "this test no longer finds anything");
     assert_eq!(in_work, WORK, "what it does with files has changed");
+    assert_eq!(
+        installs, INSTALLS,
+        "what installing does with files has changed"
+    );
     assert_eq!(entries_run, 1, "one place runs entries of the menu");
     // There, our own entries are sorted out right before.
     let maker = code(&src.join("win/menu/maker.rs")).join(" ");
@@ -222,6 +247,9 @@ fn texts_for_the_person_are_in_one_place() {
         "Can't allocate",
         "Unsupported Method",
         "ZoneId=",
+        "Programs",
+        "Comet.lnk",
+        "TaskDialogIndirect",
     ];
     // The box with figures.
     const FIGURES: [&str; 7] = [

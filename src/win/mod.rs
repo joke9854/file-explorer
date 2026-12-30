@@ -24,6 +24,7 @@ mod helper;
 mod icons;
 mod in_place;
 mod insides;
+mod installer;
 mod look;
 mod measures;
 mod menu;
@@ -85,6 +86,7 @@ use file_explorer::history::Visit;
 use file_explorer::in_place::{
     FOR_FOLDER, FOR_WIN_E, State, Switches, TO_WAIT, folder_named, is_path,
 };
+use file_explorer::installing::REMOVE;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
 use file_explorer::messages::{MenuTell, Tell};
 use file_explorer::motion::{Clock, Pace};
@@ -584,6 +586,8 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
 
 /// Sizes and places are the real ones of each screen from here on, instead of Windows stretching what is drawn. Every
 /// process with windows needs this before anything else that has to do with the screen.
+const CLASS: windows::core::PCWSTR = w!("FileExplorerWindow");
+
 fn follow_scaling() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 }
@@ -612,6 +616,19 @@ pub fn run() {
         .is_some_and(|a| a == archiver::ARCHIVER)
     {
         return archiver::run();
+    }
+    // By its name, so nothing has to be typed or known.
+    if installer::is_setup() {
+        return installer::install();
+    }
+    if std::env::args_os().nth(1).is_some_and(|a| a == REMOVE) {
+        return installer::remove_it();
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == installer::LAST_STEP)
+    {
+        return installer::last_step();
     }
     if std::env::args_os().nth(1).is_some_and(|a| a == TO_WAIT) {
         let mut rest = std::env::args_os().skip(2);
@@ -706,7 +723,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             lpfnWndProc: Some(window_proc),
             hInstance: instance,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: w!("FileExplorerWindow"),
+            lpszClassName: CLASS,
             ..Default::default()
         };
         RegisterClassW(&class);

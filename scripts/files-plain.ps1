@@ -1,4 +1,4 @@
-# Things that belong to an administrator, tried by somebody who is none. Loaded by files-window.ps1 at its end, and only on GitHub's
+# Things that belong to an administrator, tried by somebody who is none. Loaded by files-system.ps1 at its end, and only on GitHub's
 # machines: it makes an account for this and takes it away again. Here nobody can answer the question of Windows for a password, because
 # it lies on a screen of its own. So Windows is told to answer it with no, as if somebody had pressed "No" there.
 if (-not $env:GITHUB_ACTIONS) { return }
@@ -11,6 +11,25 @@ function Say-Dialogs {
     foreach ($d in Dialogs) {
         $any = [Windows.Automation.Condition]::TrueCondition
         "a window: $($d.Current.ClassName) '$($d.Current.Name)': " + ((@($d.FindAll('Descendants', $any)) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ')
+    }
+}
+# Presses the button with exactly this name, if there is one, in whatever way it can be pressed.
+function Press-Named($name) {
+    $is = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, $name)
+    foreach ($d in Dialogs) {
+        foreach ($e in @($d.FindAll('Descendants', $is))) {
+            try {
+                $pattern = $null
+                if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) { $pattern.Invoke(); "    pressed $name"; return }
+                $r = $e.Current.BoundingRectangle
+                if ($r.IsEmpty) { continue }
+                [Native.Mouse]::SetCursorPos([int]($r.X + $r.Width / 2), [int]($r.Y + $r.Height / 2)) | Out-Null
+                Start-Sleep -Milliseconds 100
+                Button 2; Button 4
+                "    clicked $name"
+                return
+            } catch { "    $name`: $_" }
+        }
     }
 }
 $plainSettings = $settings
@@ -52,8 +71,13 @@ try {
             Start-Sleep 3
             Say-Dialogs
             Shot "plain-$($what -replace ' ', '-')-$answer-after"
-            # Windows may ask once more whether to try again.
-            foreach ($i in 1..5) { if (@(Dialogs).Count) { Send '{ESC}'; Start-Sleep 1 } }
+            # Because of the setting above, Windows then says in a box of its own that the program is blocked. Only "Close" there ends that,
+            # and Windows may ask the first question once more.
+            foreach ($i in 1..6) {
+                if (-not @(Dialogs).Count) { break }
+                foreach ($word in 'Close', 'Cancel') { Press-Named $word }
+                Start-Sleep 1
+            }
             Check (@(Dialogs).Count -eq 0) "$what`: no window stays after $answer"
             Check ((Look "$place\closed") -eq $closed) "$what`: nothing has changed after $answer"
             Send '{ESC}'

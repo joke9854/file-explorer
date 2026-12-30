@@ -1,0 +1,181 @@
+# What touches Windows itself: installing and removing the program, and things that belong to an administrator. It uses the real places
+# of the person, so it runs only on the machines of GitHub, which are thrown away afterwards. Loaded by files.ps1.
+. "$PSScriptRoot/files-shared.ps1"
+if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for the machines of GitHub' }
+Add-Type -Namespace Native -Name Box -MemberDefinition '
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);'
+$local = $env:LOCALAPPDATA
+$home1 = "$local\Programs\Comet"
+$installed = "$home1\comet.exe"
+$menu = [Environment]::GetFolderPath('Programs')
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Comet'
+$places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\Uninstall', 'Software\Comet'
+function Registry { @($places | ForEach-Object { reg query "HKCU\$_" /s 2>$null } | Where-Object { $_ }) -join "`n" }
+function Command { (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Directory\shell\comet\command' -ErrorAction Ignore).'(default)' }
+function Waits { (Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object CommandLine -Match '--wait').ExecutablePath }
+# Folders and files with what is in them, without the folder `Programs` itself, which stays.
+function Files { @(foreach ($at in "$local\Programs", $menu) { if (Test-Path $at) { Look $at } }) -join "`n" }
+function Hash($path) { (Get-FileHash $path -ErrorAction Ignore).Hash }
+function Box { [Native.Mouse]::FindWindowW('#32770', 'Comet') }
+# Everything that the box says.
+function Said {
+    $A = [Windows.Automation.AutomationElement]
+    try { @($A::FromHandle((Box)).FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ }) -join ' | ' } catch { "$_" }
+}
+$shown = 0
+function Box-Says($text, $what) {
+    Until { (Box) -ne 0 -and (Said) -like "*$text*" } $what 25
+    Start-Sleep -Milliseconds 300
+    "    $(Said)"
+    Shot "install-$(($script:shown++).ToString('00'))"
+}
+# Presses a button of the box by its number: 100 does it, 2 is Cancel or Close.
+function Press($number) {
+    $box = Box
+    [Native.Mouse]::PostMessageW($box, 0x466, $number, 0) | Out-Null
+    Until { (Box) -ne $box } "the box closes after $number" 40
+}
+function Installed-Window($what) {
+    Until { @(Get-Process comet -ErrorAction Ignore | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } $what
+}
+function Remove-It {
+    # What Windows does for "Uninstall".
+    $how = (Get-ItemProperty $entry).UninstallString
+    Check ($how -eq "`"$installed`" --remove") "Windows knows how to remove it: $how"
+    Start-Process cmd "/c `"$how`"" -WindowStyle Hidden
+}
+
+$setup = "$root\comet-setup.exe"
+Copy-Item $exe $setup
+$old = "$root\from a zip\comet.exe"
+New-Item -ItemType Directory (Split-Path $old), "$root\play" | Out-Null
+Copy-Item $exe $old
+$settings = "$root\settings.txt"
+# As if another program had been there before.
+New-Item 'HKCU:\Software\Classes\Drive\shell\other\command' -Force | Out-Null
+Set-Item -LiteralPath 'HKCU:\Software\Classes\Drive\shell' 'none'
+$registryBefore = Registry
+$filesBefore = Files
+
+'--- a copy from a zip is used in place of Windows Explorer'
+$usualExe = $exe
+$exe = $old
+Start-App "`"$root\play`""
+Send '^,'
+Until { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) -ne 0 } 'the settings open'
+Start-Sleep 1
+Send '{HOME}'
+foreach ($i in 1..4) { Send '{DOWN}' }
+Send '{TAB}'
+Send ' '
+Send '{ENTER}'
+Until { (Command) -like "*$old*" -and (Waits) -eq $old } 'the copy from the zip is named, and waits'
+Send '{ESC}'
+Stop-App 'the copy from the zip'
+$exe = $usualExe
+$registryOld = Registry
+
+'--- installing'
+Start-Process $setup
+Box-Says $home1 'it asks and names the folder'
+Press 2
+Start-Sleep 1
+Check ((Registry) -eq $registryOld -and (Files) -eq $filesBefore) 'Cancel changes nothing'
+Check ((Waits) -eq $old) 'and the old copy still waits'
+Start-Process $setup
+Box-Says $home1 'it asks again'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+Press 100
+Box-Says $old 'it is installed and says that the old copy can go'
+"installing took $($clock.ElapsedMilliseconds) ms"
+Check ((Hash $installed) -eq (Hash $setup)) 'what is installed is the same program'
+Check (((Get-ChildItem $home1 -Name) -join ', ') -eq 'comet.exe, licences.txt') "nothing else is there: $((Get-ChildItem $home1 -Name) -join ', ')"
+Check (Test-Path $old) 'the old copy is still there'
+Check ((Command) -eq "`"$installed`" --folder `"%1`"") "Windows now names the installed one: $(Command)"
+Check ((Registry) -notlike "*$old*") 'and the old one nowhere'
+Until { (Waits) -eq $installed } 'the installed one waits beside the clock'
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Comet.lnk")
+Check ($link.TargetPath -eq $installed) "the Start menu leads to it: $($link.TargetPath)"
+$is = Get-ItemProperty $entry
+Check ($is.DisplayName -eq 'Comet' -and $is.DisplayVersion -and $is.EstimatedSize -gt 1000) "Installed apps: $($is.DisplayName) $($is.DisplayVersion), $($is.EstimatedSize) KB"
+$version = $is.DisplayVersion
+Press 2
+Start-Process "$menu\Comet.lnk"
+Installed-Window 'the Start menu opens it'
+
+'--- a failure halfway'
+# Now as if an older one were installed, which is not the same file.
+Set-ItemProperty $entry DisplayVersion '0.8.1'
+$registryNow = Registry
+$held = [IO.File]::Open($installed, 'Open', 'Read', 'Read')
+$before = Files
+Start-Process $setup
+Box-Says '0.8.1' 'it says which version it replaces'
+Press 100
+Box-Says 'not installed' 'it says that it did not work'
+Check ((Files) -eq $before) 'every file is as it was'
+Check ((Registry) -eq $registryNow) 'and the registry too'
+Until { (Waits) -eq $installed } 'the one that was there waits again'
+Press 2
+$held.Dispose()
+Start-Process $installed
+Installed-Window 'and it still works'
+
+'--- a newer one over it, while a window is open'
+Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object ExecutablePath -eq $installed | ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" }
+Start-Process $setup
+Box-Says 'will be closed' 'it says that open windows close'
+Press 100
+Box-Says "Comet $version is installed" 'it is installed'
+Check ((Get-ItemProperty $entry).DisplayVersion -eq $version) 'with the new number'
+Check ((Hash $installed) -eq (Hash $setup) -and -not (Test-Path "$home1\comet-new.exe")) 'and nothing is left of installing'
+Until { (Waits) -eq $installed } 'the new one waits'
+Press 100
+Installed-Window 'and opens from the box'
+Set-ItemProperty $entry DisplayVersion '99.0.0'
+Start-Process $setup
+Box-Says '99.0.0' 'going back to an older one is asked in other words'
+Press 2
+Set-ItemProperty $entry DisplayVersion $version
+
+'--- removing'
+$before = Files
+$registryNow = Registry
+Remove-It
+Box-Says 'Remove Comet' 'it asks first'
+Press 2
+Start-Sleep 1
+Check ((Files) -eq $before -and (Registry) -eq $registryNow) 'Cancel changes nothing'
+Installed-Window 'and the window is still open'
+Remove-It
+Box-Says 'Remove Comet' 'it asks again'
+Press 100
+Box-Says "$local\Comet" 'it is removed and says where the settings are'
+Check ((Registry) -eq $registryBefore) "the registry is as it was before: $(@(Compare-Object ($registryBefore -split "`n") ((Registry) -split "`n")) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })"
+Check ((Files) -eq $filesBefore) 'and so are all files'
+Check (Test-Path "$local\Comet\settings.txt") 'the settings are still there'
+Check (-not (Waits)) 'nothing waits any more'
+Check (Test-Path $old) 'the copy from the zip was never touched'
+Press 2
+
+'--- removing with the settings'
+Start-Process $setup
+Box-Says $home1 'installing once more'
+Press 100
+Box-Says "Comet $version is installed" 'it is installed'
+Press 2
+'mine' | Set-Content "$local\Comet\mine.txt"
+Remove-It
+Box-Says 'Remove Comet' 'it asks'
+[Native.Mouse]::PostMessageW((Box), 0x471, 1, 0) | Out-Null
+Start-Sleep -Milliseconds 500
+Shot 'install-ticked'
+Press 100
+Box-Says 'Comet is removed' 'it is removed'
+Press 2
+Check (((Get-ChildItem "$local\Comet" -Name) -join ', ') -eq 'mine.txt') "only what is not ours is left: $((Get-ChildItem "$local\Comet" -Name) -join ', ')"
+Check ((Registry) -eq $registryBefore -and (Files) -eq $filesBefore) 'everything else is as it was before'
+Remove-Item "$local\Comet" -Recurse
+Remove-Item 'HKCU:\Software\Classes\Drive\shell' -Recurse
+
+. "$PSScriptRoot/files-plain.ps1"

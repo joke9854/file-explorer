@@ -38,7 +38,9 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
 - **`src/win/archiver.rs` writes too, but only in a new hidden folder that it makes itself,** in a process of its own. `files.rs` moves what is finished to its place. `tests/safety.rs` lists every line there that changes files; whoever changes that list has to look whether it
   still stays in its folder. How a left-over folder is known to be ours is in "Rules for the archive part" in `PLAN.md`.
-- Its rules are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
+- **`src/win/installer.rs` puts the program itself in its place and removes it:** only files with the fixed names in its `Places`, a folder only when it is empty, and it stops where a link is in the way.
+  `tests/safety.rs` lists every line there that changes files, too. Old copies from a zip are never deleted.
+- The rules for changing files are in "Safety rules for milestone 7" in `PLAN.md`. When a case is unclear, it does nothing and says so on screen.
 - **Only `src/win/in_place.rs` may write to the registry**, only for this person, and so that switching off puts back what was there (`tests/safety.rs` looks). Never try that in the real places outside of GitHub's machines: `FILE_EXPLORER_TEST_REGISTRY` names another key.
 - Nothing slow on the window's thread: no disk, network or shell calls. Use a worker, drop results
   that are no longer wanted, and stop work when the folder changes.
@@ -125,9 +127,9 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 3. Builds cost the person: they once used up all minutes of a month. Collect several changes before pushing, never push only to see
    what happens while a build is running, and test here first what can be tested here. A new push stops the build of the one before,
    and changes of only `.md` files start none.
-4. Whatever changes files is tested by `scripts/files.ps1`, in five jobs of its own that run only when the commit message says `[files]`, or
-   `[files module]`, `[files window]`, `[files drag]`, `[files menu]` or `[files archives]` for one, or `[files drag menu]`, `[files menu archives]` or `[files module archives]` for these two. Any other combination runs all five. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
-   new temporary folder they make, and never empty the Recycle Bin.
+4. Whatever changes files is tested by `scripts/files.ps1`, in six jobs of its own that run only when the commit message says `[files]`, or
+   `[files module]`, `[files window]`, `[files drag]`, `[files menu]`, `[files archives]` or `[files system]` (installing, and things of an administrator) for one, or `[files drag menu]`, `[files menu archives]` or `[files module archives]` for these two. Any other combination runs all six. A version for the person needs all, and `[compare]` once at the end. These tests may only work in the
+   new temporary folder they make, and never empty the Recycle Bin. Only `[files system]` uses the real places, because GitHub's machines are thrown away afterwards; never run it elsewhere.
 5. Every push that changes more than notes is built, tested, photographed and measured on real Windows by
    `scripts/try.ps1`. Extend that script for new features. To read the result:
 

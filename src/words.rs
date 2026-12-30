@@ -607,6 +607,64 @@ pub mod archives {
 }
 
 /// Dragging. `%1` is filled in by Windows with the name of the folder.
+/// Installing the program and removing it again.
+pub mod installer {
+    use super::Text;
+    words! {
+        INSTALL = "Install Comet {}?", "Installare Comet {}?";
+        WHERE = "Only for you, without an administrator, in this folder:\n{}\n\nComet will be in the Start menu. To remove it, use “Installed apps” in the settings of Windows.",
+            "Solo per te, senza amministratore, in questa cartella:\n{}\n\nComet sarà nel menu Start. Per rimuoverlo, usa “App installate” nelle impostazioni di Windows.";
+        REPLACES = "It takes the place of version {}. Your settings stay as they are.",
+            "Prende il posto della versione {}. Le tue impostazioni restano come sono.";
+        AGAIN = "Install Comet {} again?", "Installare di nuovo Comet {}?";
+        REPAIRS = "This version is installed already. Installing it again repairs it. Your settings stay as they are.",
+            "Questa versione è già installata. Installarla di nuovo la ripara. Le tue impostazioni restano come sono.";
+        OLDER = "Go back to Comet {}?", "Tornare a Comet {}?";
+        NEWER_THERE = "A newer version is installed: {}. The older one may not understand all of your settings.",
+            "È installata una versione più recente: {}. Quella più vecchia potrebbe non capire tutte le tue impostazioni.";
+        WILL_CLOSE = "Open windows of Comet will be closed.", "Le finestre aperte di Comet verranno chiuse.";
+        DO_INSTALL = "Install", "Installa";
+        DO_REPLACE = "Go back", "Torna indietro";
+        INSTALLED = "Comet {} is installed", "Comet {} è installato";
+        IN_MENU = "You find it in the Start menu.", "Lo trovi nel menu Start.";
+        NOT_IN_MENU = "It could not be put in the Start menu, or something else is there under this name. You find it here:\n{}",
+            "Non è stato possibile metterlo nel menu Start, oppure lì c’è già altro con questo nome. Lo trovi qui:\n{}";
+        OLD_COPY = "Windows now starts this one. The copy you used before is no longer needed, and you can delete it:\n{}",
+            "Ora Windows avvia questo. La copia che usavi prima non serve più e puoi eliminarla:\n{}";
+        NOT_MOVED = "Windows still starts the copy you used before, so keep it:\n{}\n\nYou can change that in the settings of Comet, under “Windows”.",
+            "Windows avvia ancora la copia che usavi prima, quindi conservala:\n{}\n\nPuoi cambiarlo nelle impostazioni di Comet, alla voce “Windows”.";
+        KEPT = "The version that was there before has not changed.", "La versione che c’era prima non è cambiata.";
+        OPEN = "Open Comet", "Apri Comet";
+        CLOSE = "Close", "Chiudi";
+        NOT_INSTALLED = "Comet was not installed", "Comet non è stato installato";
+        REMOVE = "Remove Comet?", "Rimuovere Comet?";
+        REMOVE_WHY = "What was switched on under “Windows” in its settings is put back first. Open windows of Comet will be closed.",
+            "Prima viene ripristinato ciò che è stato attivato alla voce “Windows” delle sue impostazioni. Le finestre aperte di Comet verranno chiuse.";
+        SETTINGS_TOO = "Delete my settings as well, with favourites and tabs", "Elimina anche le mie impostazioni, con preferiti e schede";
+        DO_REMOVE = "Remove", "Rimuovi";
+        REMOVED = "Comet is removed", "Comet è stato rimosso";
+        SETTINGS_STAY = "Its settings are still here:\n{}", "Le sue impostazioni sono ancora qui:\n{}";
+        NOT_REMOVED = "Comet was not removed completely", "Comet non è stato rimosso del tutto";
+        // What went wrong.
+        LINK = "This is a link, and Comet does not follow it here:\n{}", "Questo è un collegamento, e qui Comet non lo segue:\n{}";
+        FOREIGN = "There is something here already that was not put there by installing Comet, so it stays:\n{}",
+            "Qui c’è già qualcosa che non è stato messo installando Comet, quindi resta:\n{}";
+        CANNOT = "{}\n\n{}", "{}\n\n{}";
+        ANOTHER = "Comet is being installed or removed already. Look for the other box.", "Un’installazione o una rimozione di Comet è già in corso. Cerca l’altra finestra.";
+        NOT_WHOLE = "Not everything arrived here:\n{}", "Qui non è arrivato tutto:\n{}";
+        NOT_LISTED = "Windows did not take it into the list of installed apps.", "Windows non l’ha inserito nell’elenco delle app installate.";
+        STILL_LISTED = "Its files are gone, but Windows still has it in the list of installed apps.",
+            "I suoi file non ci sono più, ma Windows lo tiene ancora nell’elenco delle app installate.";
+        NO_PLACE = "Windows does not say where programs belong.", "Windows non dice dove vanno i programmi.";
+        STILL_OPEN = "Comet is still running, perhaps because it is changing files. Try again when it is closed.",
+            "Comet è ancora in esecuzione, forse perché sta modificando dei file. Riprova quando è chiuso.";
+        NOT_THIS = "Windows does not have it in the list of installed apps. A copy from a zip can simply be deleted.",
+            "Windows non lo ha nell’elenco delle app installate. Una copia presa da uno zip si può semplicemente eliminare.";
+        NOT_GIVEN_BACK = "What was switched on under “Windows” could not be put back, so the program stays.",
+            "Non è stato possibile ripristinare ciò che è stato attivato alla voce “Windows”, quindi il programma resta.";
+    }
+}
+
 pub mod dragging {
     use super::Text;
     words! {

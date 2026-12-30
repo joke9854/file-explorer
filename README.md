@@ -5,13 +5,14 @@ and [what changed in each version](CHANGELOG.md).
 
 **It can change files since version 0.7.0,** and only when you tell it to: copy, move, rename, delete and make a new folder. Delete goes to the
 Recycle Bin; deleting permanently always asks. Nothing is replaced without asking. All of it is done by Windows itself, and asked for in one
-place in the code only, `src/win/files.rs`. Besides that, the app writes only its own settings file, and the entries in the registry
-that the page Windows of the settings asks for. Try it in a folder of copies first.
+place in the code only, `src/win/files.rs`. Besides that, the app writes only its own settings file, the entries in the registry
+that the page Windows of the settings asks for, and, if you install it, its own program in its own folder. Try it in a folder of copies first.
 
 ## Try it
 
 Open the newest green build under [Actions](../../actions), download `comet-<version>` at the bottom
 of its page, unzip it and run `comet.exe`. Nothing needs installing.
+Or run `comet-setup.exe`, which puts Comet in the Start menu, only for you and without an administrator. It is removed under "Installed apps" in the settings of Windows.
 Windows may warn that the publisher is unknown, because the program is not signed.
 
 | Key | Does |
