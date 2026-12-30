@@ -566,7 +566,7 @@ How 0.8.9 is built:
 8. **Menus are too wide:** 370 pixels at 100 %. The widest text and the widest key are added up although they are in different rows (`menu_widths`). Each row by itself counts: its text, the least gap, its key. Then a limit; a longer name ends in "…". Compare with the model. The submenu "New" is as bad.
 9. **"Show in folder" after a new Windows Explorer** still opened a window of its own on the person's PC. They want to leave it like that. Only write down that it is so.
 
-The row of tags in the menu of the model waits for the tags themselves; whether they move forward is asked of the person.
+The row of tags in the menu of the model waits for the tags themselves. They stay after 1.0: the person decided this on 30 December 2026.
 
 **Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
 (MIT). Ours stays the default until the person has chosen; then the other one may go again. Numbers from `glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs`, `file_list/settle.rs`, `glint-core/src/thumbs.rs`. Whoever takes code from it adds the credit to `licences/glint.txt`.
