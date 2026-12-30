@@ -4,12 +4,13 @@
 //! asked for. Without it the other program would wait for 20 seconds, and nothing would be selected.
 //!
 //! What Windows asks for was found out with `scripts/in-place.ps1`. It all happens on a thread of its own, because
-//! Windows Explorer has the list and may be slow.
+//! Windows Explorer has the list and may be slow. When Explorer ends, by itself or because the person ended it, the list is lost with
+//! it, so we enter the window again as soon as there is a new taskbar.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use windows::Win32::Foundation::*;
@@ -22,19 +23,24 @@ use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{
-    BOOL, BSTR, GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement,
+    BOOL, BSTR, GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, Ref, Result, implement, w,
 };
 
 use super::{News, Post};
 
 /// Something waits in the channel.
 const LOOK: u32 = WM_APP;
+/// Explorer may not have its list yet when the taskbar is there. So often it is tried again, after so many milliseconds.
+const TIMES: u32 = 20;
+const AFTER: u32 = 500;
 /// The window only waits so long for it at the end.
 const AT_MOST: Duration = Duration::from_millis(500);
 
 enum Tell {
     /// The window shows another folder, or none.
     Now(Option<PathBuf>),
+    /// There is a new Windows Explorer, which knows nothing of the window.
+    Again,
     End,
 }
 
@@ -61,7 +67,7 @@ impl Shown {
             }
             let _com = super::shell::Com::start();
             // Without the list of Windows, only nothing gets selected.
-            let _ = answer(first, &post, &tells);
+            answer(first, &post, &tells);
             let _ = end.send(());
         });
         Some(Shown {
@@ -82,6 +88,10 @@ impl Shown {
             self.now = folder.cloned();
             self.tell(Tell::Now(folder.cloned()));
         }
+    }
+
+    pub fn again(&self) {
+        self.tell(Tell::Again);
     }
 
     /// Takes the window from the list. Called when it is gone already.
@@ -231,7 +241,15 @@ impl Drop for Entries {
     }
 }
 
-fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
+/// Every window is told this by a new Windows Explorer, when its taskbar is there.
+pub fn is_new_explorer(msg: u32) -> bool {
+    static NUMBER: OnceLock<u32> = OnceLock::new();
+    // Numbers below are never of messages with a name.
+    msg >= 0xC000
+        && msg == *NUMBER.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) })
+}
+
+fn enter(folder: &Option<PathBuf>, post: &Post) -> Result<Entries> {
     let list = unsafe { CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)? };
     let mut entries = Entries {
         list,
@@ -239,22 +257,49 @@ fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) -> Result<()> {
         here: Here::default(),
         all: Vec::new(),
     };
-    entries.show(Some(first))?;
+    entries.show(folder.clone())?;
+    Ok(entries)
+}
+
+fn answer(first: PathBuf, post: &Post, tells: &Receiver<Tell>) {
+    let mut now = Some(first);
+    let mut entries = enter(&now, post).ok();
+    let mut left = 0;
     let mut message = MSG::default();
-    'all: while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.as_bool() {
         unsafe { DispatchMessageW(&message) };
-        let mut last = None;
+        let mut changed = false;
         while let Ok(tell) = tells.try_recv() {
             match tell {
-                Tell::Now(folder) => last = Some(folder),
-                Tell::End => break 'all,
+                Tell::Now(folder) => {
+                    now = folder;
+                    changed = true;
+                }
+                Tell::Again => {
+                    entries = None;
+                    left = TIMES;
+                }
+                Tell::End => return,
             }
         }
-        if let Some(folder) = last {
-            entries.show(folder)?;
+        if left > 0 {
+            entries = enter(&now, post).ok();
+            left = if entries.is_some() { 0 } else { left - 1 };
+            if left > 0 {
+                unsafe { SetTimer(None, 0, AFTER, Some(once)) };
+            }
+        } else if changed && let Some(e) = &mut entries {
+            // Without Windows Explorer this fails. It is entered again when that is back.
+            if e.show(now.clone()).is_err() {
+                entries = None;
+            }
         }
     }
-    Ok(())
+}
+
+/// Only wakes the loop.
+unsafe extern "system" fn once(_: HWND, _: u32, timer: usize, _: u32) {
+    let _ = unsafe { KillTimer(None, timer) };
 }
 
 /// The whole path of something that is named from its folder on. Browsers name it from the desktop on, and Windows passes that on as it is.

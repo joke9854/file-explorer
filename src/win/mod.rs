@@ -997,6 +997,9 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // Alt or F10 alone would choose the menu of the window, which nobody sees, and it would take the next key. The same
             // happened when F10 of Shift+F10 was released. Alt with Space says so in `lp`.
             WM_SYSCOMMAND if wp.0 as u32 & 0xFFF0 == SC_KEYMENU && lp.0 == 0 => return LRESULT(0),
+            _ if shown::is_new_explorer(msg) => {
+                with_app(|app| app.shown.as_ref().inspect(|s| s.again()).is_some());
+            }
             WM_ERASEBKGND => return LRESULT(1),
             WM_GETICON => return emblem::asked(hwnd, wp, lp),
             WM_NCCALCSIZE => return title::client_area(hwnd, wp, lp),
