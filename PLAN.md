@@ -548,8 +548,9 @@ How 0.8.9 is built:
 - **The person's own folder** (`C:\Users\<name>`) also has two names, and what lies in it is written differently in each: the last part of one does not fit the other. So `file_in` tries it with every name and takes what lies in the folder on screen. Found by the test of the full run.
 - **A minimised window** has no room for a preview, and that is how counting knows that it should rest. For Home, which has no preview either, only that it is Home must not count (`sync_weights`).
 - **Measured on GitHub** (commit 9345ab7, run 52600613537, all jobs green), against 0.8.8 by turns, middle of 8: start with 50000 files 183 and 185 ms, a normal start 40 or 41 ms in both, drawing a frame 1.7 ms in both, memory in the grid 16.4 MB in both.
-  The list needs more in folders (to be looked into with commit 1d8d223, which has only the icons of the grid as large as before): 20.2 MB instead of 18.6, 15.2 instead of 13.4 with four tabs, and one more frame there is slow to draw, once. On a normal start nothing changed. It comes in all runs, with plain files alone, and does not grow with their number.
-  Probably the software that draws there without a graphics card prepares one more way of scaling, since icons of the grid are now 38 instead of 48 pixels and are shown smaller in the list for a moment. Not proven. While counting C:\Windows 344 ms of processor time per second, minimised 0, afterwards 0.
+  The list needs 1.6 to 2 MB more in folders, and one more frame there is slow to draw, once. **The cause is the size of the icons in the grid**, 38 instead of 48 pixels: commit 1d8d223, which differs from 0.8.9 only in that, needs 18.2 MB where 0.8.9 needs 19.8
+  and 0.8.10 needs 19.9 (13.5 against 15.5 with four tabs, 18.5 against 20.1 and 20.3), and has the one slow frame less. Probably what draws there prepares one more way of scaling for it; that step itself was not looked at. It does not grow with the number of files, and nothing changed on a normal start. It stays,
+  because the size was chosen by the person. While counting C:\Windows 344 ms of processor time per second, minimised 0, afterwards 0.
 - **Once, Esc did not close the question** whether to delete copies permanently (run 52591779855). Nothing was deleted, and Enter on "Cancel" closed it. The code is that of 0.8.8, and it happened in none of the runs before and after. The cause is not known; the test now writes down which window had the keys.
 
 **Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
@@ -598,6 +599,26 @@ The preview comes from 10 pixels beside its place in 170 ms and goes by sliding 
 
 **So that the two can be compared:** both choices work at once, without a restart. The box with figures names which are on, and says for the folder opened last how long it took until the first picture and until all pictures on the screen were there, and how
 many came from Windows and how many were made. The automatic comparison measures both choices with the same folders.
+
+**Measured on GitHub**, without a graphics card (commit cecbf3d, run 52650892465, all jobs green). Against 0.8.9 by turns, with everything on Comet, nothing changed: start with 50000 files 177 to 180 ms in both, drawing a frame 1.4 ms in the grid, memory there 15.8 MB.
+
+| Middle of the measurements | Comet | Glint |
+|---|---|---|
+| New photos, tiles of 72: first screen there after | 807, 819, 793 ms (the first and last are 0.8.9) | 902 ms |
+| End pressed: that screen there after | 787, 808, 790 ms | 866 ms |
+| The same folder again | 265, 246, 234 ms | 232 ms |
+| Memory 3 seconds after leaving it | 27.5 MB | 26.1 MB |
+| Moving: refreshes missed, folder | 72 of 302 | 72 of 303 |
+| preview | 91 of 391 | 42 of 193 |
+| tab | 74 of 374 | 72 of 267 |
+| new pictures | 145 of 352 | 89 of 310 |
+| between list and grid | does not move | 66 of 366 |
+
+Drawing a frame while something moves takes 1.0 to 1.3 ms in both. So Glint's loading is about a tenth slower there with new photos, and no better in anything but a little memory. That may be different on a PC with 12 processors, where it makes 6 at a time and Comet 8; not measured. Glint gets nothing ready ahead until the page has moved, so the
+comparison says "did not make those of the next row" for it and 15000, which is only where it stops waiting.
+
+**When Windows Explorer ends and starts again** (asked by the hub, tried with `[look explorer]` on 30 December 2026): windows, menus, icons, thumbnails and the icon beside the clock go on by themselves. Only the list of windows for "Show in folder" was lost, so other programs got one more window each time
+instead of the open one. Since 0.8.10 `shown.rs` enters the window again.
 
 **Folder sizes, in 0.8.8.** Moved forward by the person on 28 December 2026, who missed them against the design. Agreed: a folder is counted only when the mouse rests on it or it is selected, and a large one may take a moment.
 
