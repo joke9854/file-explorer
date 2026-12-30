@@ -628,14 +628,14 @@ impl App {
         let (Some(r), Some(button)) = (&self.renderer, self.controls.bar.place(tool)) else {
             return;
         };
-        let (text, key) = r.menu_widths(&rows);
+        let words = r.menu_words(&rows);
         let frame = self.frame();
         let window = Rect {
             w: frame.width,
             h: frame.height,
             ..Rect::default()
         };
-        self.controls.menu = Some(Menu::new(tool, rows, button, text, key, window));
+        self.controls.menu = Some(Menu::new(tool, rows, button, words, window));
         self.controls.menu_moved = None;
         self.remember_about();
         self.appears(Fresh::Menu);

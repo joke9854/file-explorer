@@ -76,6 +76,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - The list of a folder tells the times of folders in it late. Tests that compare times must ask each folder itself.
 - Even a handle that shares everything keeps others from renaming the folders above it. `Promise` in `folder.rs` gives it up when Windows asks. While it is held,
   others wait for the answer: never do anything slow then.
+- After its own operations the program reads the folder again from the beginning, while a change from outside is only taken in. Whatever has to happen when files come or go must be tested with "New folder" and "Delete" of the program too.
 - The clipboard can be held by another program at any moment. Go through `copying.rs`, which tries again and keeps the order.
 - DirectWrite only breaks lines at spaces, so `names.rs` decides the breaks.
 - Files for the preview pane are opened by a helper process with few rights (`src/win/helper.rs`). Whatever only it needs of Windows is loaded

@@ -447,3 +447,68 @@ Until { -not (Test-Path "$play\apple.txt") } 'and it works too'
 Undo 'with undo'
 Stop-App 'after the simple menu'
 Until { (Makers).Count -eq 0 } 'nothing is left running' 25
+
+# What comes and goes makes the rest glide, also when it is this program that does it: its folder is read again afterwards, and until
+# 0.8.10 that ended the movement before it could be seen. 20 times slower than usual, and seen where no menu lies above it.
+$glide = "$root\glide"
+# Seven folders fill a row, so that one more begins another, and all files below move in groups too.
+New-Item -ItemType Directory $glide, (1..7 | ForEach-Object { "$glide\other $_" }) | Out-Null
+foreach ($n in 1..30) { 'x' | Set-Content "$glide\file $($n.ToString('00')).txt" }
+$all = Look $glide
+function Part {
+    $picture = [Drawing.Bitmap]::new(280, 280)
+    [Drawing.Graphics]::FromImage($picture).CopyFromScreen(660, 190, 0, 0, $picture.Size)
+    $data = $picture.LockBits([Drawing.Rectangle]::new(0, 0, 280, 280), 'ReadOnly', 'Format32bppRgb')
+    $bytes = [byte[]]::new($data.Stride * 280)
+    [Runtime.InteropServices.Marshal]::Copy($data.Scan0, $bytes, 0, $bytes.Length)
+    $picture.UnlockBits($data)
+    $picture.Dispose()
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+}
+# One picture before and one after would be what just appears.
+function Glides($what, $do) {
+    $pulse.at = [DateTime]::UtcNow; $pulse.step = $what
+    & $do
+    $seen = [Collections.Generic.HashSet[string]]::new()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 7) {
+        if ($seen.Add((Part)) -and $seen.Count -eq 5) { Shot "glide-$($what -replace '[ :+]', '-')" }
+        Start-Sleep -Milliseconds 100
+    }
+    Check ($seen.Count -ge 6) "it glides: $what, $($seen.Count) different pictures"
+}
+$env:FILE_EXPLORER_TEST_SLOW_MOVES = 20
+foreach ($view in 'grid', 'list', 'grid in groups', 'list in groups') {
+    $first, $groups = $view -split ' in '
+    "file-explorer settings 1`nlook $first name up first`nspace wide`ngroups $(if ($groups) { 'type' } else { 'none' })`nmovement glint`ntempo usual`n" | Set-Content $settings -NoNewline
+    Start-Sized "`"$glide`""
+    Expect 'glide' "start for $view"
+    Point 900 640
+    Start-Sleep 4
+    Glides "$view, a new folder from the menu" {
+        Click 52 97
+        Start-Sleep 2
+        Send '{DOWN}'
+        Send '{ENTER}'
+    }
+    Send '{ESC}'
+    Start-Sleep 1
+    Check (@(Get-ChildItem $glide -Directory).Count -eq 8) "$view, one folder more"
+    In $glide
+    Glides "$view, deleted with the key" { Send '{DEL}' }
+    Until { (Look $glide) -eq $all } "$view, only the new folder is gone"
+    Glides "$view, a new folder with the keys" { Send '^+n' }
+    Send '{ESC}'
+    Start-Sleep 1
+    In $glide
+    Send '+{F10}'
+    Opens "$view, the menu of the new folder"
+    Glides "$view, deleted from the menu" { Choose 'Delete' }
+    Until { (Look $glide) -eq $all } "$view, only this folder is gone"
+    if ($groups) {
+        Glides "$view, folded" { Click 500 $(if ($first -eq 'list') { 166 } else { 145 }) }
+        Glides "$view, opened again" { Click 500 $(if ($first -eq 'list') { 166 } else { 145 }) }
+    }
+    Stop-App "after gliding: $view"
+}
+Remove-Item Env:FILE_EXPLORER_TEST_SLOW_MOVES

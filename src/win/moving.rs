@@ -116,7 +116,8 @@ impl App {
         let (now, rate) = system::ticks();
         let now = now as f64 / rate;
         if self.moving.moves.starts() {
-            if self.tabs.now.loading() {
+            // Files that glide are there already, and are only looked at again.
+            if self.tabs.now.loading() && self.moving.moves.settles().is_none() {
                 self.moving.moves.without_files();
             }
             // Tests take pictures of what is on the way.

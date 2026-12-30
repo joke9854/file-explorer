@@ -225,7 +225,9 @@ impl Moves {
                 _ if self.flies => glints::MORPH,
                 _ if self.preview == Some(false) => glints::LEAVE,
                 // Groups fold as with us.
-                _ if self.fold.is_some() => LASTS,
+                _ if self.fold.is_some() || self.settles.as_ref().is_some_and(Settle::folds) => {
+                    LASTS
+                }
                 _ => glints::BASE,
             }
     }

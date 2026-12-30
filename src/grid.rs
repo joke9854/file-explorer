@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::glints::Shape;
 use crate::groups::Parts;
 
 /// How high pictures are in the grid and in the list. Any whole number will do.
@@ -310,10 +311,16 @@ impl Grid {
             let row = row + (2.0 * grown()).round();
             if self.below { row.max(tall_row()) } else { row }
         } else {
-            // The name, and the folder of a result.
-            let lines = self.name_lines() + self.below as usize;
-            self.text_top() + lines as f32 * line_height() + space().below
+            self.fitted(self.name_lines())
         }
+    }
+
+    /// The height of a tile that ends below its name, which has so many lines. This much of it is highlighted, and only there it can be
+    /// pressed.
+    pub fn fitted(&self, lines: usize) -> f32 {
+        // The folder of a result comes below the name.
+        let lines = lines + self.below as usize;
+        self.text_top() + lines as f32 * line_height() + space().below
     }
 
     fn gap(&self) -> f32 {
@@ -664,6 +671,30 @@ impl Grid {
         }
     }
 
+    /// The same for all places of a group, for files on their way between them.
+    pub fn shape(&self) -> Shape {
+        let head = self.parts.as_ref().map_or(0.0, |_| self.head_step());
+        let (x, w) = match self.rows_only() {
+            true => (LIST_MARGIN, (self.width - LIST_MARGIN).max(0.0)),
+            false => (self.left(), self.tile_width()),
+        };
+        let h = self.row_height();
+        Shape {
+            columns: self.columns(),
+            first: Rect { x, y: head, w, h },
+            right: w + self.gap(),
+            down: self.step(),
+        }
+    }
+
+    /// Where a group begins on screen, with its heading if there is one.
+    pub fn group_top(&self, k: usize, scroll: f64) -> f32 {
+        match self.parts {
+            Some(_) => self.head(k, scroll).y,
+            None => (self.top() as f64 - scroll) as f32,
+        }
+    }
+
     /// The first row that can reach below `y`, and the first one that surely begins after `end`. Titles
     /// between the rows can make this a row too many, never one too few.
     fn rows_between(&self, y: f64, end: f64) -> Range<usize> {
@@ -710,11 +741,14 @@ impl Grid {
     }
 
     /// The items that a frame covers at least a little of. Its place is relative to the top left of
-    /// all contents, not of what is on screen, so it can be higher than the window.
-    pub fn under(&self, x: Range<f32>, y: Range<f64>) -> impl Iterator<Item = usize> + '_ {
-        // Tiles have some air around their contents.
-        let air = if self.rows_only() { 1.0 } else { 8.0 };
-        let height = self.row_height() as f64;
+    /// all contents, not of what is on screen, so it can be higher than the window. `height` says how much of an item is highlighted.
+    pub fn under<'a>(
+        &'a self,
+        x: Range<f32>,
+        y: Range<f64>,
+        height: impl Fn(usize) -> f32 + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        const AIR: f32 = 1.0;
         let columns = self.columns();
         let rows = self.rows_between(y.start, y.end);
         let from = self.around(rows.start.min(self.rows()) * columns).0;
@@ -722,10 +756,10 @@ impl Grid {
         (from..to.min(self.count)).filter(move |&i| {
             let r = self.tile(i, 0.0);
             let top = self.row_top(i);
-            x.start < r.x + r.w - air
-                && x.end > r.x + air
-                && y.start < top + height - air as f64
-                && y.end > top + air as f64
+            x.start < r.x + r.w - AIR
+                && x.end > r.x + AIR
+                && y.start < top + (height(i) - AIR) as f64
+                && y.end > top + AIR as f64
         })
     }
 
@@ -799,7 +833,7 @@ mod tests {
             ..Grid::default()
         };
         assert_eq!(g.columns(), 5);
-        let all = |g: &Grid, x, y| g.under(x, y).collect::<Vec<_>>();
+        let all = |g: &Grid, x, y| g.under(x, y, |_| g.row_height()).collect::<Vec<_>>();
         let (first, last) = (g.tile(0, 0.0), g.tile(6, 0.0));
         let (x, y) = (first.x + 20.0..last.x + 20.0, 20.0..last.y as f64 + 20.0);
         assert_eq!(all(&g, x.clone(), y), [0, 1, 5, 6]);
@@ -809,6 +843,15 @@ mod tests {
             all(&g, first.x + first.w - 1.0..first.x + first.w, 0.0..90.0).len(),
             0
         );
+        // Below its name a tile is not highlighted, so a frame there touches only those beside and below it that are.
+        let r = g.tile(6, 0.0);
+        let (from, short) = (r.y + g.fitted(1) + 2.0, |i| {
+            g.fitted(if i == 6 { 1 } else { 3 })
+        });
+        assert!(from < r.y + r.h - 10.0 && g.fitted(g.name_lines()) == r.h);
+        let y = from as f64..from as f64 + 6.0;
+        let touched: Vec<_> = g.under(x.clone(), y, short).collect();
+        assert_eq!(touched, [5]);
         g.groups = [7, 7];
         assert_eq!(all(&g, x, 20.0..g.row_top(7) + 20.0), [0, 1, 5, 6, 7, 8]);
         (g.list, g.sizes.list) = (true, 16);
@@ -972,7 +1015,7 @@ mod tests {
                     }
                 }
             }
-            let all: Vec<_> = g.under(0.0..width, 0.0..1e6).collect();
+            let all: Vec<_> = g.under(0.0..width, 0.0..1e6, |_| g.row_height()).collect();
             assert_eq!(all.len(), 40);
             let empty = Grid {
                 count: 6,
@@ -1006,7 +1049,10 @@ mod tests {
                         }
                     }
                 }
-                assert_eq!(g.under(0.0..width, 0.0..1e6).count(), 40);
+                assert_eq!(
+                    g.under(0.0..width, 0.0..1e6, |_| g.row_height()).count(),
+                    40
+                );
             }
         }
     }

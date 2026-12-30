@@ -511,7 +511,7 @@ impl App {
                     return None;
                 }
                 let items = self.area(p).items;
-                let mut place = pane.view.grid.tile(i, pane.view.scroll);
+                let mut place = self.marked_at(p, i);
                 (place.x, place.y) = (place.x + items.x, place.y + items.y);
                 let name = shown_name(&pane.view, &self.sidebar, i).0;
                 let name = String::from_utf16_lossy(&name);

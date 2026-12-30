@@ -82,7 +82,7 @@ function Moves($what, $keys, $title, $does, $lasts = 6, $x = 230) {
 $env:FILE_EXPLORER_TEST_SLOW_MOVES = 20
 foreach ($on in $true, $false) {
     # Only with much space do the two folders move to other places when the preview opens. With little they stay where they are.
-    "file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
+    "file-explorer settings 1`nspace wide`nmovement comet`n" | Set-Content $settings -NoNewline
     Start-App "`"$views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Point 600 640
@@ -123,10 +123,10 @@ foreach ($on in $true, $false) {
     Start-Sleep -Milliseconds 300
     if ($on) { Shot 'moving-another-size' }
     Stop-App "while something moves: $on"
-    Check (@(@(Get-Content $settings) -match "^movement $(if ($on) { 'yes' } else { 'no' })$").Count -eq 1) "the settings remember it: $on"
+    Check (@(@(Get-Content $settings) -match "^movement $(if ($on) { 'comet' } else { 'no' })$").Count -eq 1) "the settings remember it: $on"
 }
 # The way of Glint, chosen in the settings while the program runs. The slowest of it takes 340 ms, so 7 seconds here.
-"file-explorer settings 1`nspace wide`n" | Set-Content $settings -NoNewline
+"file-explorer settings 1`nspace wide`nmovement comet`nloading own`n" | Set-Content $settings -NoNewline
 Start-App "`"$views`""
 [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
 Point 600 640
@@ -138,6 +138,19 @@ Start-Sleep 5
 Send '%{UP}'
 Start-Sleep 5
 Moves 'glint into a folder' '{ENTER}' 'one' $true
+# Tiles go along their rows.
+[IO.File]::WriteAllText("$views/one/file 1b.txt", 'x')
+Start-Sleep -Milliseconds 1200
+$first = Files
+Shot 'moving-glint-a-new-tile'
+Start-Sleep 5
+Check ($first -ne (Files)) 'the tiles glide for a new file'
+[IO.File]::Delete("$views/one/file 1b.txt")
+Start-Sleep -Milliseconds 1200
+$first = Files
+Shot 'moving-glint-a-tile-gone'
+Start-Sleep 5
+Check ($first -ne (Files)) 'the tiles glide when a file is gone'
 Moves 'glint to the list' '^g' '' $true 9
 Moves 'glint to the grid' '^g' '' $true 9
 Moves 'glint larger pictures' '^{+}' '' $true
@@ -234,6 +247,8 @@ Send '%{UP}'
 Start-Sleep 6
 Moves 'into a folder with animations again' '{ENTER}' 'one' $true
 Stop-App 'after turning animations off and on'
+$now = @(Get-Content $settings)
+foreach ($line in 'movement glint', 'tempo usual', 'loading glint') { Check ($now -contains $line) "without a choice it is $line" }
 
 # What the mouse is on gets lighter and darker again little by little: at the end of the row of Home in the sidebar.
 function Ground {
@@ -244,7 +259,7 @@ function Ground {
     [int]$c.G
 }
 foreach ($on in $true, $false) {
-    "file-explorer settings 1`nmovement $(if ($on) { 'yes' } else { 'no' })`n" | Set-Content $settings -NoNewline
+    "file-explorer settings 1`nmovement $(if ($on) { 'comet' } else { 'no' })`n" | Set-Content $settings -NoNewline
     Start-App "`"$views`""
     [Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
     Point 600 640

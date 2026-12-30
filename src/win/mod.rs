@@ -2027,12 +2027,14 @@ impl App {
             self.weights.changed(path);
         }
         let pane = &self.tabs.now.panes[p];
-        let other = loaded.update && loaded.result.as_ref().is_ok_and(|i| i != pane.view.full());
-        let rows = self.rows_before(if other { p..p + 1 } else { 0..0 });
+        // After every operation the same folder is read again, which is no update.
+        let again = loaded.update || pane.shows_here();
+        let other = again && loaded.result.as_ref().is_ok_and(|i| i != pane.view.full());
+        let files = self.files_before(other.then_some(p));
         let change = self.tabs.now.panes[p].loaded(loaded, &self.post, &self.sidebar);
         let opened = matches!(change, Change::Opened { .. });
         self.changed(p, change);
-        self.rows_settle(rows);
+        self.files_settle(files);
         if let Some(left) = left.filter(|_| opened) {
             self.folder_comes(p, left);
         }
@@ -2563,7 +2565,8 @@ impl App {
             let r = self.renderer.as_ref();
             let note = r.map_or(0.0, |r| r.note_button(pane.note().and_then(|n| n.1)));
             let state = r.and_then(|r| r.state_buttons[p]);
-            let mut on = pane.hit(&area, x, y, note, state)?;
+            let on = pane.hit(&area, x, y, note, state)?;
+            let mut on = self.on_marked(p, x - area.items.x, y - area.items.y, on);
             if let On::Item(i) = on
                 && let Some(r) = &self.renderer
             {

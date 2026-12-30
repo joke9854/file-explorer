@@ -1,19 +1,21 @@
 //! Movement in Glint's way, a choice beside ours: when it begins in the window. How long it takes and what it looks like is in
 //! `src/glints.rs`.
 
-use std::ops::Range;
 use std::time::Instant;
 
 use super::super::App;
 use super::super::controls::Fresh;
 use super::super::render::Taken;
 use file_explorer::choices::{Movement, Tempo};
-use file_explorer::glints::{self, Settle};
+use file_explorer::glints::{self, Band, Seen, Settle, Spot};
 use file_explorer::grid::{Grid, Rect};
+use file_explorer::groups::Label;
 use file_explorer::listing::Location;
 
-/// A row of the list before it changed: its name, its place, and how far beside that it was drawn.
-type Rows = Vec<(Vec<u16>, f32, f32)>;
+/// What a pane shows, by the names of the files and the headings of the groups.
+type Files = Seen<Vec<u16>, Option<Label>>;
+/// The same from before something changed, with the pane and the folder in it.
+pub type Before = (usize, Location, Files);
 
 /// What a tab shows: in each pane the folder, and whether as a list.
 pub type Shown = Vec<(Location, bool)>;
@@ -149,62 +151,98 @@ impl App {
 
     // Files that come and go -----------------------------------------------------
 
-    /// Files may be about to come or go in one of these panes. Returns the rows as they are, of the first one that is a plain
-    /// list.
-    pub fn rows_before(&mut self, panes: Range<usize>) -> Option<(usize, Location, Rows)> {
-        self.glints()
-            .filter(|_| !self.hold && !self.gliding() && self.renaming.is_none())?;
-        let plain = |p: &usize| {
+    /// Files may be about to come or go in one of these panes. Returns what the first one shows that is a usual folder.
+    pub fn files_before(&mut self, panes: impl IntoIterator<Item = usize>) -> Option<Before> {
+        self.glints().filter(|_| !self.hold && !self.gliding())?;
+        let usual = |p: &usize| {
             let pane = &self.tabs.now.panes[*p];
-            let grid = &pane.view.grid;
-            let usual = grid.list && !grid.below && !grid.cards && grid.parts.is_none();
-            usual && !pane.loading && !pane.shows_results() && pane.state().is_none()
+            pane.shows_here() && !pane.view.grid.cards && pane.state().is_none()
         };
-        let p = panes.into_iter().find(plain)?;
+        let p = panes.into_iter().find(usual)?;
         let settling = self.moving.moves.settles();
         if self.moving.moves.going() && settling.is_none() {
             return None;
         }
-        let view = &self.tabs.now.panes[p].view;
         let same = self.moving.moves.pane() == Some(p);
-        let settling = settling.filter(|_| same);
-        let beside = |i| settling.map_or(0.0, |(rows, left)| rows.beside(i, left));
-        let near = near(&view.grid, view.scroll, 2 * glints::MOST);
-        let row = |i| {
-            let y = view.grid.tile(i, view.scroll).y;
-            (view.items.name(i).to_vec(), y, beside(i))
-        };
-        let rows = near.map(row).collect();
+        let seen = self.seen(p, 2, settling.filter(|_| same), false);
         let here = self.tabs.now.panes[p].here().clone();
-        self.take_picture(Taken::Rows(p)).then_some((p, here, rows))
+        self.take_picture(Taken::Rows(p)).then_some((p, here, seen))
     }
 
-    pub fn rows_settle(&mut self, before: Option<(usize, Location, Rows)>) {
+    /// What a pane shows, with so many times as many rows beside it as can move there. If they are on their way, where they are
+    /// drawn. `all` groups are told of when some are folded or opened, since those come from anywhere.
+    fn seen(&self, p: usize, more: usize, on_way: Option<(&Settle, f32)>, all: bool) -> Files {
+        let view = &self.tabs.now.panes[p].view;
+        let (grid, scroll) = (&view.grid, view.scroll);
+        let shape = grid.shape();
+        let beside = more * (glints::MOST + shape.columns);
+        let visible = grid.visible(scroll);
+        let near = visible.start.saturating_sub(beside)..(visible.end + beside).min(grid.count);
+        let parts = grid.parts.as_deref();
+        let of = |i: usize| parts.map_or(0, |parts| parts.of(i));
+        let heads = grid.heads_visible(scroll);
+        let some = if all {
+            grid.count + heads.end
+        } else {
+            more * glints::MOST
+        };
+        let first = of(near.start).min(heads.start.saturating_sub(some));
+        let last = match parts {
+            Some(parts) => {
+                (of(near.end.max(1) - 1) + 1).max((heads.end + some).min(parts.all.len()))
+            }
+            None => 1,
+        };
+        let band = |k: usize| Band {
+            label: parts.map(|parts| parts.all[k].label.clone()),
+            k,
+            top: grid.group_top(k, scroll),
+            count: parts.map_or(grid.count, |parts| parts.end(k) - parts.all[k].start),
+            folded: parts.is_some_and(|parts| parts.all[k].folded),
+            off: on_way.map_or(0.0, |(settle, left)| settle.below(k, left)),
+        };
+        let spot = |i: usize| {
+            let k = of(i);
+            Spot {
+                name: view.items.name(i).to_vec(),
+                band: k - first,
+                at: i - parts.map_or(0, |parts| parts.all[k].start),
+                off: on_way.map_or(0.0, |(settle, left)| settle.beside(i, left)),
+            }
+        };
+        Seen {
+            shape,
+            room: self.area(p).items.h,
+            bands: (first..last).map(band).collect(),
+            first: near.start,
+            spots: near.map(spot).collect(),
+        }
+    }
+
+    pub fn files_settle(&mut self, before: Option<Before>) {
+        self.settle(before, false);
+    }
+
+    /// Groups are about to be folded or opened.
+    pub fn groups_before(&mut self, p: usize) -> Option<Before> {
+        let mut before = self.files_before([p])?;
+        before.2 = self.seen(p, 2, None, true);
+        Some(before)
+    }
+
+    pub fn groups_settle(&mut self, before: Before) {
+        self.settle(Some(before), true);
+    }
+
+    fn settle(&mut self, before: Option<Before>, folds: bool) {
         let Some((p, here, before)) = before else {
             return;
         };
         let pane = &self.tabs.now.panes[p];
-        let grid = &pane.view.grid;
-        let settle = (grid.list && !pane.loading && *pane.here() == here).then(|| {
-            let near = near(grid, pane.view.scroll, glints::MOST);
-            let first = near.start;
-            let row = |i| {
-                (
-                    pane.view.items.name(i).to_vec(),
-                    grid.tile(i, pane.view.scroll).y,
-                )
-            };
-            let now: Vec<_> = near.map(row).collect();
-            Settle::between(
-                &before,
-                &now,
-                first,
-                grid.row_height(),
-                self.area(p).items.h,
-            )
-        });
+        let same = pane.shows_here() && pane.shown.1 == here;
+        let settle = same.then(|| Settle::between(&before, &self.seen(p, 1, None, folds), folds));
         match settle.flatten() {
-            Some(rows) => self.moving.moves.settle(p, rows),
+            Some(files) => self.moving.moves.settle(p, files),
             None => {
                 self.moving.moves.end();
                 self.moves_ended();
@@ -212,10 +250,4 @@ impl App {
         }
         self.redraw();
     }
-}
-
-/// The rows on screen and some beside it.
-fn near(grid: &Grid, scroll: f64, more: usize) -> Range<usize> {
-    let visible = grid.visible(scroll);
-    visible.start.saturating_sub(more)..(visible.end + more).min(grid.count)
 }

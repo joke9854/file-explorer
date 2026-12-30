@@ -79,9 +79,9 @@ impl Wheel {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Movement {
     Off,
-    #[default]
+    /// Our own way, which was the usual one until 0.8.10.
     Comet,
-    /// As in Glint, to compare.
+    #[default]
     Glint,
 }
 
@@ -99,9 +99,9 @@ pub enum Tempo {
 /// How thumbnails are loaded.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Loading {
-    #[default]
+    /// Our own way, which was the usual one until 0.8.10.
     Comet,
-    /// As in Glint, to compare.
+    #[default]
     Glint,
 }
 
@@ -213,11 +213,13 @@ const WHEELS: [(Wheel, &str); 4] = [
     (Wheel::Long, "long"),
     (Wheel::Windows, "windows"),
 ];
-/// Versions before 0.8.10 only look for "no".
-const MOVEMENTS: [(Movement, &str); 3] = [
+/// Every version until 0.8.10 wrote "movement yes" and "loading comet" for whoever had never chosen, so those now mean the new usual way.
+/// Whoever chooses ours from 0.8.11 on gets a word of its own. Versions before 0.8.10 only look for "no".
+const MOVEMENTS: [(Movement, &str); 4] = [
     (Movement::Off, "no"),
-    (Movement::Comet, "yes"),
+    (Movement::Comet, "comet"),
     (Movement::Glint, "glint"),
+    (Movement::Glint, "yes"),
 ];
 const TEMPOS: [(Tempo, &str); 4] = [
     (Tempo::Quick, "quick"),
@@ -225,7 +227,11 @@ const TEMPOS: [(Tempo, &str); 4] = [
     (Tempo::Slow, "slow"),
     (Tempo::Springy, "springy"),
 ];
-const LOADINGS: [(Loading, &str); 2] = [(Loading::Comet, "comet"), (Loading::Glint, "glint")];
+const LOADINGS: [(Loading, &str); 3] = [
+    (Loading::Comet, "own"),
+    (Loading::Glint, "glint"),
+    (Loading::Glint, "comet"),
+];
 const FOLDERS: [(Looks, &str); 4] = [
     (Looks::Top, "top"),
     (Looks::Fan, "fan"),
@@ -1060,6 +1066,23 @@ mod tests {
             c.look.order.group = group;
             check(&c);
         }
+    }
+
+    #[test]
+    fn whoever_never_chose_gets_the_new_usual_way() {
+        let read = |lines: [(&str, &str); 2]| {
+            let mut c = Choices::default();
+            lines.iter().for_each(|l| c.read(l.0, l.1));
+            (c.movement, c.loading)
+        };
+        let usual = (Movement::Glint, Loading::Glint);
+        assert_eq!((Movement::default(), Loading::default()), usual);
+        // What every version until 0.8.10 wrote without a choice.
+        assert_eq!(read([("movement", "yes"), ("loading", "comet")]), usual);
+        let ours = (Movement::Comet, Loading::Comet);
+        assert_eq!(read([("movement", "comet"), ("loading", "own")]), ours);
+        let off = (Movement::Off, Loading::Glint);
+        assert_eq!(read([("movement", "no"), ("loading", "glint")]), off);
     }
 
     #[test]

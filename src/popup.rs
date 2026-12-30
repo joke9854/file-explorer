@@ -237,6 +237,8 @@ pub const NUMBER: (f32, f32) = (56.0, 28.0);
 
 const MENU_PAD: f32 = 4.0;
 const MENU_LEAST: f32 = 200.0;
+/// Longer names of other programs end in an ellipsis.
+const MENU_MOST: f32 = 320.0;
 /// Between the button and its menu, and between that and the edges of the window.
 const MENU_GAP: f32 = 4.0;
 /// How far a menu lies over the one it was opened from.
@@ -245,15 +247,17 @@ const OVER: f32 = 3.0;
 pub const CHECK: f32 = 20.0;
 pub const ROW_PAD: f32 = 10.0;
 pub const CHECK_GAP: f32 = 11.0;
-const KEY_GAP: f32 = 24.0;
+/// At least so much is between the words of an entry and its key, or the arrow to another menu.
+pub const KEY_GAP: f32 = 24.0;
+pub const TO_ANOTHER: f32 = 14.0;
 /// The pictures at the top.
 const SMALL_WIDE: f32 = 40.0;
 const SMALL_HIGH: f32 = 36.0;
 
 impl Menu {
-    fn sized(rows: Vec<Row>, text: f32, key: f32, window: Rect) -> Menu {
-        let keys = if key > 0.0 { KEY_GAP + key } else { 0.0 };
-        let wanted = 2.0 * (MENU_PAD + ROW_PAD) + CHECK + CHECK_GAP + text + keys;
+    fn sized(rows: Vec<Row>, words: f32, window: Rect) -> Menu {
+        let wanted = 2.0 * (MENU_PAD + ROW_PAD) + CHECK + CHECK_GAP + words;
+        let wanted = wanted.min(MENU_MOST);
         let small = rows.iter().filter(|r| r.is_small()).count() as f32;
         let wanted = wanted.max(small * SMALL_WIDE + 2.0 * MENU_PAD);
         let w = wanted.ceil().max(MENU_LEAST).min(window.w - 2.0 * MENU_GAP);
@@ -277,8 +281,8 @@ impl Menu {
     }
 
     /// Opens it at a place, or above that if there is no room below it.
-    pub fn at(x: f32, y: f32, rows: Vec<Row>, text: f32, key: f32, window: Rect) -> Menu {
-        let mut menu = Menu::sized(rows, text, key, window);
+    pub fn at(x: f32, y: f32, rows: Vec<Row>, words: f32, window: Rect) -> Menu {
+        let mut menu = Menu::sized(rows, words, window);
         let (m, most) = (&mut menu.place, window.h - MENU_GAP);
         m.x = x.min(window.w - m.w - MENU_GAP).max(MENU_GAP);
         m.y = y;
@@ -289,9 +293,9 @@ impl Menu {
         menu
     }
 
-    /// Opens it below a button. `text` and `key` are the widths of the widest ones.
-    pub fn new(of: Tool, rows: Vec<Row>, button: Rect, text: f32, key: f32, window: Rect) -> Menu {
-        let mut menu = Menu::sized(rows, text, key, window);
+    /// Opens it below a button. `words` is how wide the widest row is, with its key.
+    pub fn new(of: Tool, rows: Vec<Row>, button: Rect, words: f32, window: Rect) -> Menu {
+        let mut menu = Menu::sized(rows, words, window);
         let m = &mut menu.place;
         let most = window.x + window.w - m.w - MENU_GAP;
         let right = button.x + button.w;
@@ -308,12 +312,12 @@ impl Menu {
     }
 
     /// Opens another one beside an entry: at the right, at the left if there is no room, or over it.
-    pub fn open(&mut self, i: usize, rows: Vec<Row>, text: f32, key: f32, window: Rect) {
+    pub fn open(&mut self, i: usize, rows: Vec<Row>, words: f32, window: Rect) {
         let Some(sub) = self.rows.get(i).and_then(Row::sub) else {
             return;
         };
         let from = self.row(i);
-        let mut menu = Menu::sized(rows, text, key, window);
+        let mut menu = Menu::sized(rows, words, window);
         let (m, p) = (&mut menu.place, self.place);
         let (right, left) = (p.x + p.w - OVER, p.x - m.w + OVER);
         let most = window.w - MENU_GAP - m.w;
@@ -497,11 +501,11 @@ impl Menu {
 
     /// Gives a menu that is open other entries, because they came later. What was chosen stays chosen, and so does the
     /// place of what was chosen, as far as the window has room: otherwise a click would be for another entry.
-    pub fn renew(&mut self, rows: Vec<Row>, text: f32, key: f32, window: Rect) {
+    pub fn renew(&mut self, rows: Vec<Row>, words: f32, window: Rect) {
         let old = self.chosen.and_then(|i| self.rows.get(i)?.act());
         let was = self.place;
         let before = self.chosen.and_then(|i| self.rows_at().get(i).copied());
-        let new = Menu::sized(rows, text, key, window);
+        let new = Menu::sized(rows, words, window);
         self.rows = new.rows;
         let width = new.place.w.max(was.w);
         self.place = rect(was.x, was.y, width, new.place.h);
@@ -526,7 +530,7 @@ mod tests {
         let window = rect(0.0, 0.0, 400.0, 300.0);
         let rows = || vec![Row::Line, Row::new(Act::SideWidth, "Reset", "")];
         for (x, y) in [(10.0, 10.0), (390.0, 10.0), (10.0, 290.0), (395.0, 295.0)] {
-            let m = Menu::at(x, y, rows(), 100.0, 0.0, window).place;
+            let m = Menu::at(x, y, rows(), 100.0, window).place;
             assert!(m.x >= 0.0 && m.x + m.w <= 400.0 && m.y >= 0.0 && m.y + m.h <= 300.0);
             assert!(m.y == y || m.y + m.h == y, "{y} {m:?}");
         }
@@ -543,7 +547,7 @@ mod tests {
         let window = rect(0.0, 0.0, 500.0, 400.0);
         for x in [0.0, 200.0, 460.0] {
             let button = rect(x, 80.0, 32.0, 32.0);
-            let mut m = Menu::new(Tool::More, rows.clone(), button, 150.0, 40.0, window);
+            let mut m = Menu::new(Tool::More, rows.clone(), button, 214.0, window);
             assert!(m.place.x >= 0.0 && m.place.x + m.place.w <= 500.0);
             for i in [0, 2, 3] {
                 let r = m.row(i);
@@ -560,7 +564,7 @@ mod tests {
             m.chosen = Some(0);
             assert_eq!(m.act(), None);
         }
-        let mut none = Menu::new(Tool::New, Vec::new(), window, 0.0, 0.0, window);
+        let mut none = Menu::new(Tool::New, Vec::new(), window, 0.0, window);
         none.step(true);
         assert_eq!(none.chosen, None);
     }
@@ -584,7 +588,7 @@ mod tests {
     #[test]
     fn pictures_lie_beside_each_other_and_are_one_step() {
         let window = rect(0.0, 0.0, 900.0, 900.0);
-        let mut m = Menu::at(10.0, 10.0, some(), 100.0, 30.0, window);
+        let mut m = Menu::at(10.0, 10.0, some(), 154.0, window);
         let (a, b, line) = (m.row(0), m.row(1), m.row(3));
         assert!(a.y == b.y && b.x == a.x + a.w && line.y == a.y + a.h);
         assert_eq!(m.hit(b.x + 1.0, b.y + 1.0), Some(1));
@@ -619,7 +623,7 @@ mod tests {
     #[test]
     fn what_does_not_fit_can_be_reached() {
         let window = rect(0.0, 0.0, 400.0, 200.0);
-        let mut m = Menu::at(10.0, 150.0, some(), 100.0, 0.0, window);
+        let mut m = Menu::at(10.0, 150.0, some(), 100.0, window);
         assert!(m.place.y >= 0.0 && m.place.y + m.place.h <= 200.0);
         assert_eq!(m.more(), (false, true));
         for _ in 0..2 * m.rows.len() {
@@ -638,10 +642,10 @@ mod tests {
     fn one_opens_beside_the_other() {
         for (wide, x) in [(900.0, 10.0), (900.0, 700.0), (300.0, 50.0)] {
             let window = rect(0.0, 0.0, wide, 400.0);
-            let mut m = Menu::at(x, 300.0, some(), 60.0, 0.0, window);
-            m.open(4, some(), 60.0, 0.0, window);
+            let mut m = Menu::at(x, 300.0, some(), 60.0, window);
+            m.open(4, some(), 60.0, window);
             assert_eq!(m.depth(), 0, "only an entry for it opens one");
-            m.open(5, some(), 60.0, 0.0, window);
+            m.open(5, some(), 60.0, window);
             assert_eq!(m.depth(), 1);
             let r = m.at_depth(1).unwrap().place;
             assert!(r.x >= 0.0 && r.x + r.w <= wide && r.y >= 0.0 && r.y + r.h <= 400.0);
@@ -655,12 +659,12 @@ mod tests {
         let window = rect(0.0, 0.0, 900.0, 900.0);
         let mut rows = some();
         rows.truncate(6);
-        let mut m = Menu::at(10.0, 300.0, rows, 100.0, 0.0, window);
+        let mut m = Menu::at(10.0, 300.0, rows, 100.0, window);
         m.chosen = Some(5);
         let before = m.rows_at()[5];
         let mut more = some();
         more.insert(4, Row::new(Act::NewTab, "New", ""));
-        m.renew(more, 120.0, 0.0, window);
+        m.renew(more, 120.0, window);
         assert_eq!(m.act(), Some(Act::Sub(Sub::Programs)));
         // It is still under the mouse, and the menu begins higher up instead.
         let now = m.rows_at()[m.chosen.unwrap()];
@@ -668,9 +672,9 @@ mod tests {
         assert!(m.place.y < 300.0);
         m.chosen = None;
         let was = m.place.y;
-        m.renew(some(), 120.0, 0.0, window);
+        m.renew(some(), 120.0, window);
         assert_eq!(m.place.y, was);
-        m.renew(vec![Row::Line], 0.0, 0.0, window);
+        m.renew(vec![Row::Line], 0.0, window);
         assert_eq!((m.chosen, m.act()), (None, None));
     }
 }

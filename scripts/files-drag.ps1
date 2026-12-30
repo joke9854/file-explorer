@@ -63,6 +63,48 @@ Upon 'Alpha'
 LetGo
 Check ((Look $play) -eq $all) 'nor does a folder into itself'
 
+# What is highlighted is what can be dragged: below a name of one line nothing is, and a frame begins there.
+Click 500 450
+Point 530 245
+Button 2
+foreach ($p in @(545, 235), @(570, 215), @(591, 200)) { Point $p[0] $p[1] }
+Shot 'drag-frame-below-a-name'
+LetGo
+Check ((Copied) -eq 'apple.txt,banana.txt') 'a frame that begins below a name'
+Check ((Look $play) -eq $all) 'which moves nothing'
+# At the edge of what is highlighted, far from the picture and the name.
+Click 500 450
+$at.apple = 440, 140
+Lift 'apple'
+Upon 'Alpha'
+LetGo
+Until { (Test-Path "$play\Alpha\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'dragged by the edge of its tile'
+$at.apple = 484, 190
+Undo 'and back from there'
+# In the list, a row that is not selected is dragged by its picture and name. Beside them a frame begins.
+Send '^g'
+Start-Sleep 1
+Click 500 450
+Point 700 240
+Button 2
+foreach ($p in @(690, 255), @(670, 290), @(660, 310)) { Point $p[0] $p[1] }
+Shot 'drag-frame-in-the-list'
+LetGo
+Check ((Copied) -eq 'apple.txt,banana.txt,cherry.txt') 'a frame that begins beside a name in the list'
+Click 500 450
+Click 300 240
+Start-Sleep 1
+$at.apple = 700, 240
+Lift 'apple'
+Over 300 172
+Shot 'drag-a-selected-row'
+LetGo
+Until { (Test-Path "$play\Alpha\apple.txt") -and -not (Test-Path "$play\apple.txt") } 'a selected row is dragged from anywhere'
+$at.apple = 484, 190
+Undo 'and back into the list'
+Send '^g'
+Start-Sleep 1
+
 # Into a folder.
 In $play
 Lift 'apple'

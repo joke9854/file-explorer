@@ -729,8 +729,8 @@ pub mod settings {
         SLOW = "Slow", "Lento";
         SPRINGY = "Springy", "Elastico";
         LOADING = "Loading pictures", "Caricamento delle immagini";
-        LOADING_WHY = "Comet shows a quiet grey tile until the picture is there. Glint shows the icon until then, and takes first what Windows has ready.",
-            "Comet mostra un riquadro grigio finché l’immagine non c’è. Glint mostra l’icona fino ad allora, e prende prima ciò che Windows ha già pronto.";
+        LOADING_WHY = "Which ones come first, and how many are made at the same time.",
+            "Quali arrivano per prime, e quante vengono create nello stesso momento.";
         MOVEMENT_OFF = "Animations are turned off in Windows, so nothing moves here either.",
             "In Windows le animazioni sono disattivate, quindi anche qui non si muove niente.";
         LANGUAGE = "Language", "Lingua";

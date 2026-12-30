@@ -348,6 +348,11 @@ impl Pane {
         self.history.current().search.is_some()
     }
 
+    /// Whether its files are being put in another order.
+    pub fn sorts(&self) -> bool {
+        self.sorting
+    }
+
     /// Whether nobody tells when its folder changes, although that is of interest.
     pub fn unwatched(&self) -> bool {
         self.folder.is_none() && !self.shows_results()
@@ -505,15 +510,26 @@ impl Pane {
             self.replace(|view| view.update(items));
             return Change::Updated;
         }
+        // Read again, as after every operation. Then what is on screen stays where it is.
+        let again = self.shows_here();
         let visit = self.history.current();
         self.shown = (loaded.generation, visit.location.clone());
         self.view.grid.below = false;
         self.view.grid.list = self.list;
         let (place, selected) = (visit.place, visit.selected.clone());
-        self.replace(|view| view.show(items, place, selected.as_deref()));
+        self.replace(|view| match again {
+            true => view.update(items),
+            false => view.show(items, place, selected.as_deref()),
+        });
         Change::Opened {
             reveal: place.is_none(),
         }
+    }
+
+    /// Whether the files on screen are those of the folder it is at, even while that is being read again.
+    pub fn shows_here(&self) -> bool {
+        let folder = matches!(self.here(), Location::Folder(_));
+        folder && self.shown.1 == *self.here() && !self.view.grid.below && !self.shows_results()
     }
 
     fn searching(&self) -> bool {

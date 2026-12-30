@@ -1267,10 +1267,11 @@ $sound.Dispose()
 $paneBefore = Get-ChildItem $pane | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" }
 
 function Bench($name, $folder, $options) {
-    $pulse.at = [DateTime]::UtcNow; $pulse.step = $name
+    # Some take longer than the 90 seconds after which nothing seems to happen any more.
+    $pulse.at = [DateTime]::UtcNow.AddSeconds(45); $pulse.step = $name
     $where = if ($folder) { "`"$folder`"" }
     $p = Start-Process $exe "--bench `"$PWD/out/$name.txt`" $options $where" -PassThru
-    if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "Measuring $name did not finish" }
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "Measuring $name did not finish" }
     $report = Get-Content "out/$name.txt" -Raw
     $report
     "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"
@@ -1865,13 +1866,13 @@ foreach ($folder in 'big', 'many') {
 New-Item -ItemType Directory "$root/moves/a folder" | Out-Null
 foreach ($n in 1..300) { New-Item -ItemType Directory "$root/moves/folder $n" | Out-Null; [IO.File]::Copy("$root/base$($n % 40).jpg", "$root/moves/a folder/IMG_$n.jpg") }
 # Wide enough for the preview.
-"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`n" | Set-Content "$root/moves.txt"
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement comet`nloading own`n" | Set-Content "$root/moves.txt"
 Bench 'bench-moves' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report
 foreach ($what in 'a folder', 'the preview', 'a tab') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves and was measured" }
 # The same in Glint's way, with the same folders.
 "file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nmovement glint`nloading glint`n" | Set-Content "$root/moves-glint.txt"
 Bench 'bench-moves-glint' "$root/moves" "--moves --settings `"$root/moves-glint.txt`"" | Tee-Object -Variable report
-foreach ($what in 'a folder', 'the preview', 'a tab', 'list and grid') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves as in Glint and was measured" }
+foreach ($what in 'a folder', 'the preview', 'a tab', 'list and grid', 'a group', 'list and grid with groups') { Check ("$report" -match "moves: ${what}: \d+ of [1-9]\d* refreshes") "$what moves as in Glint and was measured" }
 # With a first picture that takes long to draw, the beginning of the step can still be seen. The clock of 0.8.6 left 0.7 %.
 $env:FILE_EXPLORER_TEST_SLOW_FIRST = 60
 Bench 'bench-moves-slow' "$root/moves" "--moves --settings `"$root/moves.txt`"" | Tee-Object -Variable report

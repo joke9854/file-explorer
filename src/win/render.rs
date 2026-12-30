@@ -42,7 +42,7 @@ use file_explorer::choices::{Loading, Tempo};
 use file_explorer::field::Field;
 use file_explorer::format;
 use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
-use file_explorer::glints::{self, Row, Settle};
+use file_explorer::glints::{self, Moved, Settle, Way};
 use file_explorer::glow::Glow;
 use file_explorer::grid::SMALL_ICON;
 use file_explorer::grid::{self, Grid, Rect, line_height, list_row};
@@ -345,6 +345,13 @@ impl Texts {
         self.items.clear();
         self.full = None;
     }
+
+    /// How many lines the whole name of an item has, if it is shown over what is below it.
+    fn reaches_below(&self, i: usize) -> Option<usize> {
+        let full = self.full.as_ref().filter(|f| f.0 == i)?;
+        let shortened = self.items.get(&i)?.name.shortened;
+        shortened.then_some(full.1.lines)
+    }
 }
 
 struct Name {
@@ -370,7 +377,6 @@ struct Prepared {
     /// A better icon to show as soon as it is there.
     own_icon: Option<What>,
     /// It was drawn as an icon, which is smaller than a thumbnail in the grid.
-    small: bool,
     /// It was cut, so it looks as if it was half gone.
     cut: bool,
     hidden: bool,
@@ -747,6 +753,9 @@ fn device() -> Result<ID3D11Device> {
     };
     create(D3D_DRIVER_TYPE_HARDWARE).or_else(|_: windows::core::Error| create(D3D_DRIVER_TYPE_WARP))
 }
+
+/// The corners of what is highlighted in the list.
+const ROW_ROUND: f32 = 4.0;
 
 /// Where the picture of a file is in its tile or row.
 fn picture_in(grid: &Grid, r: Rect) -> Rect {
@@ -1485,38 +1494,36 @@ impl Renderer {
         })
     }
 
-    /// Whether a place in the items is on the icon or the name of one of them, and not on the empty
-    /// room beside those.
-    pub fn on_contents(&self, p: usize, i: usize, grid: &Grid, tile: Rect, at: (f32, f32)) -> bool {
+    /// Which part of a tile is highlighted: in the grid only as far down as its name goes, or the whole name if it is selected and
+    /// longer than its place. Only there it can be pressed.
+    pub fn marked_part(&self, p: usize, i: usize, grid: &Grid, tile: Rect) -> Rect {
         let texts = &self.texts[p];
-        let Some(item) = texts.items.get(&i) else {
-            return true;
+        let Some(item) = texts.items.get(&i).filter(|_| !grid.list && !grid.cards) else {
+            return tile;
         };
-        let full = texts.full.as_ref().filter(|f| f.0 == i && !grid.list);
-        let name = full.map_or(&item.name, |f| &f.1);
-        let mut m = DWRITE_TEXT_METRICS::default();
-        if unsafe { name.layout.GetMetrics(&mut m) }.is_err() {
-            return true;
+        let lines = (texts.reaches_below(i)).unwrap_or(item.name.lines);
+        Rect {
+            h: grid.fitted(lines),
+            ..tile
         }
+    }
+
+    /// The item whose whole name reaches below its tile, over what is there.
+    pub fn over_others(&self, p: usize) -> Option<usize> {
+        let texts = &self.texts[p];
+        let i = texts.full.as_ref()?.0;
+        texts.reaches_below(i).map(|_| i)
+    }
+
+    /// Whether a place in a row of the list is on its picture or its name, and not beside them.
+    pub fn on_name(&self, p: usize, i: usize, grid: &Grid, tile: Rect, x: f32) -> bool {
         const AIR: f32 = 4.0;
-        if grid.cards {
+        let Some(item) = self.texts[p].items.get(&i) else {
             return true;
-        }
-        if grid.list {
-            return at.0 < tile.x + frame::name_left(grid) + m.width + AIR;
-        }
-        let middle = tile.x + tile.w / 2.0;
-        let icon = match item.small {
-            true => grid.small_icon(),
-            false => grid.icon(),
         };
-        let beside = (at.0 - middle).abs() - AIR;
-        let y = at.1 - tile.y;
-        if y < grid.text_top() {
-            y >= grid::icon_top() + grid.icon() - icon - AIR && beside < icon / 2.0
-        } else {
-            beside < m.width / 2.0 && y < grid.text_top() + name.lines as f32 * line_height() + AIR
-        }
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let known = unsafe { item.name.layout.GetMetrics(&mut m) }.is_ok();
+        !known || x < tile.x + frame::name_left(grid) + m.width + AIR
     }
 
     /// Draws that name, as something that can be clicked when the mouse is on it.
@@ -1572,7 +1579,6 @@ impl Renderer {
             },
             icon,
             own_icon,
-            small: false,
             cut: match &pane.shown.1 {
                 Location::Folder(folder) if pane.cut.is_some() => {
                     let path = folder.join(listing::os_string(&view.items.path(i)));
@@ -1975,7 +1981,8 @@ impl Renderer {
         }
     }
 
-    /// The files on their way between list and grid: each cell with its picture, from where that was to where it is.
+    /// The files on their way between list and grid. To the grid each tile flies with its name, from where its picture was. To the list
+    /// only the pictures fly, as in Glint, and the names and columns are in their places at once.
     fn flying(&self, now: &Cutout, pane: &PaneScene, part: f32) {
         self.around_files(now, pane);
         let Some((old, scroll, from)) = pane.was else {
@@ -1995,59 +2002,187 @@ impl Renderer {
             let head = within(grid.head(k, pane.view.scroll), &area);
             self.piece(now, head, head);
         }
+        let mut pictures = Vec::new();
         for i in grid.visible(pane.view.scroll) {
             let cell = within(grid.tile(i, pane.view.scroll), &area);
             let was = within(old.tile(i, *scroll), from);
             let pose = glints::flown(picture_in(old, was), picture_in(grid, cell), part, area.h);
-            self.piece(now, cell, pose.place(cell));
+            if !grid.rows_only() {
+                self.piece(now, cell, pose.place(cell));
+                continue;
+            }
+            let end = cell.x + frame::name_left(grid) - 1.0;
+            let start = cell.x + 6.0;
+            let slice = |x: f32, w: f32| Rect { x, w, ..cell };
+            if pane.view.is_selected(i) {
+                self.marked(pane, cell, ROW_ROUND, 0.0);
+            }
+            for rest in [
+                slice(cell.x, start - cell.x),
+                slice(end, cell.x + cell.w - end),
+            ] {
+                self.piece(now, rest, rest);
+            }
+            pictures.push((slice(start, end - start), pose));
+        }
+        for (part, pose) in pictures {
+            self.piece(now, part, pose.place(part));
         }
         unsafe { self.context.PopAxisAlignedClip() };
     }
 
-    /// Rows on their way to their places, because a few files came or went.
-    fn settling(&self, now: &Cutout, pane: &PaneScene, rows: &Settle, left: f32) {
+    /// Files on their way to their places, because a few came or went. Each group lies over the end of the one above it.
+    fn settling(&self, now: &Cutout, pane: &PaneScene, files: &Settle, left: f32) {
         self.around_files(now, pane);
         let (grid, area) = (&pane.view.grid, pane.area.items);
-        let across = grid.tile(0, 0.0);
-        let row = |y: f32, h: f32| Rect {
-            x: area.x + across.x,
-            y: area.y + y,
-            w: across.w,
-            h,
-        };
-        let place = |i: usize| grid.tile(i, pane.view.scroll).y;
-        let h = grid.row_height();
-        let inside = |y: f32| y + h > 0.0 && y < area.h;
-        unsafe {
+        let (scroll, shape) = (pane.view.scroll, files.shape());
+        // What is told of is relative to the room for files.
+        let whole = |r: &Rect| r.y >= 0.0 && r.y + r.h <= area.h;
+        let clip = |r: Rect| unsafe {
             self.context
-                .PushAxisAlignedClip(&d2d(area), D2D1_ANTIALIAS_MODE_ALIASED)
+                .PushAxisAlignedClip(&d2d(r), D2D1_ANTIALIAS_MODE_ALIASED)
         };
-        if let Some(before) = &self.leaves {
-            for (was, y, seen) in rows.gone(left) {
-                self.piece(before, row(was, seen), row(y, seen));
-            }
-        }
-        let near = || rows.rows().take_while(|&i| i < grid.count);
-        for i in near() {
-            if let Some(Row::Between(from, to)) = rows.row(i, left) {
-                self.piece(now, row(from, to - from), row(from, to - from));
-            }
-        }
-        for i in near() {
-            let Some(Row::Off(off)) = rows.row(i, left) else {
-                continue;
+        // Nothing but files is taken out of a picture.
+        let piece = |from: &Cutout, part: Rect, to: Rect| {
+            let above = (-part.y).max(0.0);
+            let h = part.h - above - (part.y + part.h - area.h).max(0.0);
+            let on = |r: Rect| Rect {
+                x: r.x + area.x,
+                y: r.y + above + area.y,
+                h,
+                ..r
             };
-            let y = place(i);
-            // One that leaves the screen is only in the picture from before.
-            if inside(y) {
-                self.piece(now, row(y, h), row(y + off, h));
-            } else if let (Some(before), Some(was)) = (&self.leaves, rows.was(i))
-                && inside(was)
-            {
-                self.piece(before, row(was, h), row(y + off, h));
+            if h > 0.0 {
+                self.piece(from, on(part), on(to));
+            }
+        };
+        let was = |(at, top): (usize, f32)| shape.spots(at as f32, top).0;
+        let groups: Vec<Moved> = files.groups(left).collect();
+        let top = |g: &Moved| match g.k {
+            Some(k) => grid.group_top(k, scroll) + g.off,
+            None => g.off,
+        };
+        // Those on screen may be others by now, because the page was scrolled.
+        let visible = grid.visible(scroll);
+        let known = files.files();
+        let near = known.start.min(visible.start)..known.end.max(visible.end).min(grid.count);
+        let mut of: Vec<Vec<(usize, usize, Way)>> = vec![Vec::new(); groups.len()];
+        for i in near {
+            match files.file(i, left) {
+                Some((g, at, way)) => of[g].push((i, at, way)),
+                None => {
+                    let r = grid.tile(i, scroll);
+                    let below = grid.parts.as_ref().map_or(0, |parts| parts.of(i));
+                    let below = files.below(below, left);
+                    let to = Rect {
+                        y: r.y + below,
+                        ..r
+                    };
+                    clip(area);
+                    piece(now, r, to);
+                    unsafe { self.context.PopAxisAlignedClip() };
+                }
             }
         }
-        unsafe { self.context.PopAxisAlignedClip() };
+        let head = |y: f32| Rect {
+            y,
+            h: shape.first.y,
+            ..grid.head(0, 0.0)
+        };
+        for (g, group) in groups.iter().enumerate() {
+            let begins = top(group);
+            let end = files.end(left).unwrap_or(area.h);
+            let ends = groups.get(g + 1).map_or(end, top).min(area.h);
+            let room = Rect {
+                y: area.y + begins.max(0.0),
+                h: ends - begins.max(0.0),
+                ..area
+            };
+            if room.h <= 0.0 {
+                continue;
+            }
+            clip(room);
+            if shape.first.y > 0.0 {
+                let turns = group.k.filter(|_| files.folds());
+                if let Some(k) = turns {
+                    let r = head(begins);
+                    let r = Rect {
+                        x: r.x + area.x,
+                        y: r.y + area.y,
+                        h: grid.head(k, scroll).h,
+                        ..r
+                    };
+                    self.heading(pane, k, r, files.was_folded(k).map(|was| (was, left)));
+                }
+                let rest = group.k.filter(|_| turns.is_none());
+                let rest = rest.map(|k| head(grid.group_top(k, scroll)));
+                if let (Some(before), Some(was)) = (&self.leaves, group.was)
+                    && turns.is_none()
+                    && rest.is_none_or(|r| !whole(&r))
+                {
+                    piece(before, head(was), head(begins));
+                }
+                if let Some(rest) = rest {
+                    piece(now, rest, head(begins));
+                }
+            }
+            // In the grid nothing is seen beside the ends of the rows.
+            let across = Rect {
+                x: area.x + shape.first.x,
+                w: shape.right * shape.columns as f32,
+                ..room
+            };
+            clip(across);
+            if let Some(before) = &self.leaves {
+                if let (None, Some(was)) = (group.k, group.was) {
+                    let gone = Rect {
+                        y: was + shape.first.y,
+                        h: (area.h - was - shape.first.y).max(0.0),
+                        ..area
+                    };
+                    let gone = Rect { x: 0.0, ..gone };
+                    let to = Rect {
+                        y: begins + shape.first.y,
+                        ..gone
+                    };
+                    piece(before, gone, to);
+                }
+                for one in files.gone(left).filter(|one| one.group == g) {
+                    let from = shape.slice(was(one.was), 0.0, one.seen);
+                    let (to, over) = shape.spots(one.at, begins);
+                    for to in [Some(to), over].into_iter().flatten() {
+                        piece(before, from, shape.slice(to, 0.0, one.seen));
+                    }
+                }
+            }
+            for (i, _, way) in &of[g] {
+                if let Way::Between(from, to) = *way {
+                    let rest = shape.slice(grid.tile(*i, scroll), from, to);
+                    let y = rest.y + group.off;
+                    piece(now, rest, Rect { y, ..rest });
+                }
+            }
+            for (i, at, way) in &of[g] {
+                let Way::Off(off) = *way else {
+                    continue;
+                };
+                let rest = grid.tile(*i, scroll);
+                let (to, over) = shape.spots(*at as f32 + off, begins);
+                for to in [Some(to), over].into_iter().flatten() {
+                    // One that leaves the screen, or a part of it, is only in the picture from before.
+                    if let (Some(before), Some(place)) = (&self.leaves, files.was(*i))
+                        && !whole(&rest)
+                    {
+                        piece(before, was(place), to);
+                    }
+                    piece(now, rest, to);
+                }
+            }
+            unsafe {
+                self.context.PopAxisAlignedClip();
+                self.context.PopAxisAlignedClip();
+            }
+        }
     }
 
     /// The room of the files of all panes together.
@@ -2744,9 +2879,9 @@ impl Renderer {
         };
         let kind = previews::kind(pane.view.items.name(i));
         let quiet = matches!(kind, previews::Kind::Picture | previews::Kind::Video);
-        // In Glint's way its icon is there until then, and one of a much smaller size does not stand in.
+        let quiet = quiet && !self.theme.contrast;
+        // In Glint's way one of a much smaller size does not stand in. It shows the icon until then, but the person likes the tile better.
         let glints = self.loading == Loading::Glint;
-        let quiet = quiet && !self.theme.contrast && !glints;
         let room = self.art_room(grid);
         let ready = thumb.and_then(|thumb| self.thumbs.get_mut(&thumb));
         let ready = ready.filter(|r| !glints || r.stamp.room.1 * 4 >= room.1);
@@ -2949,7 +3084,7 @@ impl Renderer {
             Some(_) if scene.pressed && scene.hover == Some(on_it) => glints::PRESS,
             Some(_) => 1.0 + (glints::LIFT - 1.0) * self.light_of(on_it),
         };
-        let is_small = self.grown(grows, (x + size / 2.0, y + size / 2.0), |s| {
+        self.grown(grows, (x + size / 2.0, y + size / 2.0), |s| {
             let mut is_small = false;
             if s.item_folder(pane, i, &what, folder, seen) {
                 // Nothing else belongs on it.
@@ -2975,11 +3110,7 @@ impl Renderer {
                 let part = if is_small { small } else { size };
                 s.shortcut_mark(x + (size - part) / 2.0, y + size - part, part);
             }
-            is_small
         });
-        if let Some(item) = self.texts[p].items.get_mut(&i) {
-            item.small = is_small;
-        }
         if !list {
             let x = r.x + (r.w - grid.text_width() - 4.0) / 2.0;
             return (x, r.y + grid.text_top());
@@ -3387,13 +3518,22 @@ impl Renderer {
         let t = &self.theme;
         if !pane.active {
             self.round(r, round, t.selected_off);
-            return if t.contrast { t.on_selected } else { t.text };
+            return self.on_mark(pane);
         }
         self.round(r, round, theme::blend(t.selected_hover, t.selected, light));
         if !pane.view.grid.rows_only() {
             self.outline_round(r, round, t.selected_line);
         }
-        t.on_selected
+        self.on_mark(pane)
+    }
+
+    /// The colour of text on that ground.
+    fn on_mark(&self, pane: &PaneScene) -> u32 {
+        let t = &self.theme;
+        match pane.active || t.contrast {
+            true => t.on_selected,
+            false => t.text,
+        }
     }
 
     /// A line around the item that the keys are at, once they have been used.
@@ -3450,7 +3590,13 @@ impl Renderer {
             r
         };
         let t = self.theme;
-        let round = if view.grid.rows_only() { 4.0 } else { 8.0 };
+        let round = if view.grid.rows_only() {
+            ROW_ROUND
+        } else {
+            8.0
+        };
+        // Then only the pictures fly, and what is highlighted behind them stays.
+        let bare = view.grid.rows_only() && scene.moves.flies().is_some();
         if view.grid.cards {
             let [places, favourites, recent] = view.grid.titles(scroll);
             let groups = view.items.groups();
@@ -3512,17 +3658,20 @@ impl Renderer {
             }
             let hot = pane.hover.and_then(On::item) == Some(i);
             let light = self.light_of(Hit::Pane(p, On::Item(i)));
+            let part = self.marked_part(p, i, &view.grid, r);
             let mut rgb = match self.texts[p].items[&i].hidden {
                 true => t.dim,
                 false => t.text,
             };
-            if selected {
-                rgb = self.mark(pane, r, round, light, there);
+            if bare {
+                rgb = if selected { self.on_mark(pane) } else { rgb };
+            } else if selected {
+                rgb = self.mark(pane, part, round, light, there);
             } else if light > 0.0 {
-                let on_it = self.hovered(r, round, light, t.text);
+                let on_it = self.hovered(part, round, light, t.text);
                 rgb = if rgb == t.text { on_it } else { rgb };
             }
-            self.keys_at(pane, i, r, round);
+            self.keys_at(pane, i, part, round);
             let (x, y) = self.item(scene, p, i, r);
             let name = &self.texts[p].items[&i].name;
             if !renaming {
@@ -3562,14 +3711,12 @@ impl Renderer {
             self.missing.0 += self.missing.1 - missing;
         }
         // Last, because it covers the row below.
-        let lines = self.texts[p].full.as_ref().map(|f| f.1.lines);
-        if let (Some((i, mut r)), Some(lines)) = (on_top, lines) {
-            let more = lines.saturating_sub(view.grid.name_lines());
-            r.h += more as f32 * line_height();
+        if let Some((i, r)) = on_top {
+            let part = self.marked_part(p, i, &view.grid, r);
             // Nothing may shine through.
-            self.round(r, round, t.solid);
-            let rgb = self.mark(pane, r, round, 0.0, 1.0);
-            self.keys_at(pane, i, r, round);
+            self.round(part, round, t.solid);
+            let rgb = self.mark(pane, part, round, 0.0, 1.0);
+            self.keys_at(pane, i, part, round);
             let (x, y) = self.item(scene, p, i, r);
             if let Some((_, full)) = &self.texts[p].full {
                 self.layout(&full.layout, x, y, rgb);

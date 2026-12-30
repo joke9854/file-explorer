@@ -568,6 +568,13 @@ How 0.8.9 is built:
 
 The row of tags in the menu of the model waits for the tags themselves; whether they move forward is asked of the person.
 
+**How the nine points were built.** *1:* the words in the settings file are new (`comet`, `own`). Every version until 0.8.10 wrote `movement yes` and `loading comet` for whoever never chose, so nobody can tell those from a choice; both now mean Glint's. *4:* `Grid::fitted` gives the height, `on_marked` in `choose.rs` asks for it.
+*6:* folding drew every file again for each frame. With Glint's movement it now moves one picture of before and one of after, as the other movements do; the headings are drawn live, so the arrow turns, and the heading of the next group covers the files. The measurement of movements has "a group" and "list and grid with groups" now.
+*7:* the cause was another one than guessed. After every change that the program itself makes, it reads the folder again from the beginning instead of taking the change in, and that ended the movement before its first picture, or never began one. The tests had changed files only from outside. `scripts/files-menu.ps1` now does it as a person does: menu and keys, grid and list, with and without groups.
+It moves with groups too; only while a view already flies between grid and list does a new file just appear. *8:* 200 to 320 wide. *9:* seen on the person's PC on 30 December 2026 with 0.8.10: after Windows Explorer has started again, "Show in folder" can still open a window of its own. They want it left like that.
+*3:* only half explained. While scrolling Comet's made at most 4 at a time and Glint's 6 on 12 processors; that limit is now half of the processors, so 6 there (at most 8, and as before with up to 9 processors). Why Glint's is faster while the page stands still, with 6 against 8 makers, was not found: GitHub's machines have 4 processors and show the opposite.
+The box with figures (F12) on the person's PC tells the time until all pictures were there, for both.
+
 **Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
 (MIT). Ours stays the default until the person has chosen; then the other one may go again. Numbers from `glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs`, `file_list/settle.rs`, `glint-core/src/thumbs.rs`. Whoever takes code from it adds the credit to `licences/glint.txt`.
 
@@ -609,7 +616,7 @@ One thing is not taken over: Glint makes photos inside its own process. With us 
 Our column was filled in from our code on 29 December 2026. If something of Glint's turns out better without any doubt, tell the hub instead of changing ours.
 
 **How it is built:** `src/glints.rs` has the times, curves and places, with tests; `src/win/moving/glints.rs` says when something begins, `render.rs` draws it from one picture of the old files and one of the new, cut into cells or rows where they go to different places. So a
-step costs about as much as with ours, however many files there are. `first.rs`, `filling.rs` and `icons.rs` are the loading. What differs from Glint: groups that are folded move as with us, rows glide only in a plain list without groups and not in results, and submenus are there at once.
+step costs about as much as with ours, however many files there are. `first.rs`, `filling.rs` and `icons.rs` are the loading. What differs from Glint: it has no groups, so folding them is ours, 280 ms, drawn in Glint's way since 0.8.11; files glide not in results; and submenus are there at once.
 The preview comes from 10 pixels beside its place in 170 ms and goes by sliding out in 90 ms, while the files are at their new places at once, as there.
 
 **So that the two can be compared:** both choices work at once, without a restart. The box with figures names which are on, and says for the folder opened last how long it took until the first picture and until all pictures on the screen were there, and how

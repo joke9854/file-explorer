@@ -2,7 +2,7 @@
 //! are in seconds.
 //!
 //! Adapted from Glint 1.1.0 (`glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs` and
-//! `glint-views/src/components/file_list/settle.rs`), Copyright (c) 2025-2026 Shadi Sadi, MIT licence: see
+//! `settle.rs` of `file_list` and `file_grid` in `glint-views/src/components`), Copyright (c) 2025-2026 Shadi Sadi, MIT licence: see
 //! `licences/glint.txt`.
 
 use std::collections::HashMap;
@@ -213,152 +213,419 @@ pub fn flown(from: Rect, to: Rect, part: f32, reach: f32) -> Pose {
     }
 }
 
-/// A row on its way to its place, or one that is new there.
+/// Where files are drawn that are on their way between two places, in rows of so many beside each other.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Was {
-    /// So far below its place, and where it was at rest.
-    Off(f32, f32),
-    New,
+pub struct Shape {
+    pub columns: usize,
+    /// The first place of a group, relative to the top of the group.
+    pub first: Rect,
+    /// From one place to the next, and from one row to the next.
+    pub right: f32,
+    pub down: f32,
 }
 
-/// A row that went. It goes where the one above it goes, and the one that was below it comes up over it.
+impl Shape {
+    /// Where the place `at` is in a group that begins at `top`, `at` being between two places while a file goes from one to the
+    /// other. In the grid it goes along its row, and what leaves that at the end comes in at the other end of the next.
+    pub fn spots(&self, at: f32, top: f32) -> (Rect, Option<Rect>) {
+        let spot = |row: f32, column: f32| Rect {
+            x: self.first.x + column * self.right,
+            y: top + self.first.y + row * self.down,
+            ..self.first
+        };
+        if self.columns == 1 {
+            return (spot(at, 0.0), None);
+        }
+        let columns = self.columns as f32;
+        let row = (at / columns).floor().max(0.0);
+        let column = at - row * columns;
+        let over = (column > columns - 1.0).then(|| spot(row + 1.0, column - columns));
+        (spot(row, column), over)
+    }
+
+    /// A part of a file, from its beginning to its end in the direction in which files follow each other.
+    pub fn slice(&self, r: Rect, from: f32, to: f32) -> Rect {
+        let (from, to) = (from.clamp(0.0, 1.0), to.clamp(0.0, 1.0).max(from));
+        if self.columns == 1 {
+            let (from, to) = (from * self.down, (to * self.down).min(r.h));
+            return Rect {
+                y: r.y + from,
+                h: (to - from).max(0.0),
+                ..r
+            };
+        }
+        let (from, to) = (from * self.right, (to * self.right).min(r.w));
+        Rect {
+            x: r.x + from,
+            w: (to - from).max(0.0),
+            ..r
+        }
+    }
+}
+
+/// A group on screen or near it. Without groups all files are one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Band<L> {
+    pub label: L,
+    /// Which one of all groups it is.
+    pub k: usize,
+    pub top: f32,
+    /// How many files of it are shown.
+    pub count: usize,
+    pub folded: bool,
+    /// How far below its place it was drawn, because it was on its way already.
+    pub off: f32,
+}
+
+/// A file on screen or near it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Spot<K> {
+    pub name: K,
+    /// Which one of the bands told of it is in, and at which place there.
+    pub band: usize,
+    pub at: usize,
+    /// How many places further on it was drawn.
+    pub off: f32,
+}
+
+/// What a pane shows: the groups and files on screen, and some beside them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen<K, L> {
+    pub shape: Shape,
+    pub room: f32,
+    pub bands: Vec<Band<L>>,
+    /// The first of these files among all.
+    pub first: usize,
+    pub spots: Vec<Spot<K>>,
+}
+
+/// Where a file was: at which place, in a group that began there, and how many places further on it is drawn at first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Was {
+    at: usize,
+    top: f32,
+    off: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Comes {
+    band: usize,
+    at: usize,
+    /// Nothing for one that is new.
+    was: Option<Was>,
+}
+
+/// A file that went. It goes where the one before it goes, and the one after it comes over it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Gone {
-    /// Where it was at rest, and where it was drawn.
-    was: f32,
-    top: f32,
-    /// How far the one above it goes.
-    above: f32,
-    /// Where the one below it ends, and how far above that it was.
-    under: Option<(f32, f32)>,
+    band: usize,
+    was: Was,
+    /// How many places on the one before it goes, and where the one after it ends and how far from there it was.
+    goes: f32,
+    next: (f32, f32),
 }
 
-/// Rows that glide to their places, because a few files came or went.
+/// Where a group is, or was if it went.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Group {
+    /// Which one it is now.
+    k: Option<usize>,
+    /// How many files it has, and how many more it had before.
+    count: f32,
+    more: f32,
+    /// How far below its place it is drawn at first.
+    off: f32,
+    /// Where it was before, and whether it was folded. Nothing for a new one.
+    was: Option<f32>,
+    folded: Option<bool>,
+}
+
+/// Files that glide to their places, because a few came or went.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settle {
-    /// The first of the rows, where each of them ends, and how high they are.
+    shape: Shape,
+    groups: Vec<Group>,
     first: usize,
-    rows: Vec<(f32, Was)>,
-    height: f32,
+    files: Vec<Comes>,
     gone: Vec<Gone>,
+    /// Whether groups were folded or opened, and where the last one ends then and how far below that it ended.
+    folds: bool,
+    end: Option<(f32, f32)>,
 }
 
-/// How a row is drawn while others glide.
+/// How a file is drawn while others glide.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Row {
-    /// So far below its place.
+pub enum Way {
+    /// So many places further on than its own.
     Off(f32),
     /// In its place, but only what the others have uncovered of it: from here to there.
     Between(f32, f32),
 }
 
+/// One that went: its group, where it was in the picture from before, at which place it is, and how much of it can be seen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Going {
+    pub group: usize,
+    pub was: (usize, f32),
+    pub at: f32,
+    pub seen: f32,
+}
+
+/// A group on its way: which one it is, where it was in the picture from before, and how far below its place it is. For one that
+/// went, the last is where it is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moved {
+    pub k: Option<usize>,
+    pub was: Option<f32>,
+    pub off: f32,
+}
+
 impl Settle {
-    /// `before` and `now` are the rows on screen and some beside it with their places, `now` beginning with the row `first`. Of
-    /// those before it is also told how far beside its place each was drawn. Nothing if too much is different, or nothing at all.
-    pub fn between<K: Eq + Hash>(
-        before: &[(K, f32, f32)],
-        now: &[(K, f32)],
-        first: usize,
-        height: f32,
-        room: f32,
+    /// How the files get from where they were before to where they are now. Nothing if too much is different, or nothing at all.
+    /// If groups were folded or opened (`folds`), any number of files may come or go, and the next heading goes over them.
+    pub fn between<K: Eq + Hash, L: PartialEq>(
+        before: &Seen<K, L>,
+        now: &Seen<K, L>,
+        folds: bool,
     ) -> Option<Settle> {
-        let inside = |y: f32| y + height > 0.0 && y < room;
-        let far = MOST as f32 * height + 0.5;
-        let old: HashMap<&K, (f32, f32)> = before
-            .iter()
-            .map(|(name, y, off)| (name, (y + off, *y)))
-            .collect();
-        let rows: Vec<(f32, Was)> = now
-            .iter()
-            .map(|(name, y)| {
-                let was = old.get(name).map(|(drawn, rest)| (drawn - y, *rest));
-                let was = was.filter(|w| w.0.abs() <= far);
-                (*y, was.map_or(Was::New, |w| Was::Off(w.0, w.1)))
-            })
-            .collect();
-        let new = rows.iter().filter(|r| r.1 == Was::New).count();
-        if new > MOST || new == rows.len() {
+        let shape = now.shape;
+        if before.shape != shape {
             return None;
         }
-        let there: HashMap<&K, f32> = now.iter().map(|(name, y)| (name, *y)).collect();
-        let drawn = |i: usize| before[i].1 + before[i].2;
-        let goes = |i: usize| there.get(&before[i].0).map(|y| (*y, drawn(i)));
-        let gone: Vec<Gone> = (0..before.len())
-            .filter(|&i| goes(i).is_none() && inside(drawn(i)))
-            .map(|i| {
-                let above = (0..i)
-                    .rev()
-                    .find_map(goes)
-                    .map_or(0.0, |(to, was)| to - was);
-                let under = (i + 1..before.len()).find_map(goes);
-                Gone {
-                    was: before[i].1,
-                    top: drawn(i),
-                    above,
-                    under: under.map(|(to, was)| (to, was - to)),
+        // Where each group was, by where it is.
+        let old_band = |label: &L| before.bands.iter().position(|b| b.label == *label);
+        let from: Vec<Option<usize>> = now.bands.iter().map(|b| old_band(&b.label)).collect();
+        let old: HashMap<(usize, &K), usize> = (before.spots.iter().enumerate())
+            .map(|(i, s)| ((s.band, &s.name), i))
+            .collect();
+        let far = MOST as f32 + 0.5;
+        let files: Vec<Comes> = (now.spots.iter())
+            .map(|s| {
+                let was = from[s.band].and_then(|b| {
+                    let old = &before.spots[*old.get(&(b, &s.name))?];
+                    Some(Was {
+                        at: old.at,
+                        top: before.bands[b].top,
+                        off: old.at as f32 + old.off - s.at as f32,
+                    })
+                });
+                Comes {
+                    band: s.band,
+                    at: s.at,
+                    was: was.filter(|w| w.off.abs() <= far),
                 }
             })
             .collect();
-        let moves = rows.iter().any(|r| match r.1 {
-            Was::Off(off, _) => off.abs() > 0.25,
-            Was::New => true,
+        let new = files.iter().filter(|f| f.was.is_none()).count();
+        if !folds && (new > MOST || new == files.len()) {
+            return None;
+        }
+
+        let mut groups: Vec<Group> = (now.bands.iter().zip(&from))
+            .map(|(band, from)| {
+                let was = from.map(|b| &before.bands[b]);
+                Group {
+                    k: Some(band.k),
+                    count: band.count as f32,
+                    more: was.map_or(0.0, |b| b.count as f32 - band.count as f32),
+                    off: was.map_or(0.0, |b| b.top + b.off - band.top),
+                    was: was.map(|b| b.top),
+                    folded: was.map(|b| b.folded),
+                }
+            })
+            .collect();
+        // Those that went stay below the one above them, until the next one has come over them.
+        let mut order: Vec<usize> = (0..groups.len()).collect();
+        let mut place_of = vec![0; before.bands.len()];
+        for (b, band) in before.bands.iter().enumerate() {
+            if let Some(i) = from.iter().position(|f| *f == Some(b)) {
+                place_of[b] = i;
+                continue;
+            }
+            let above = (0..b).rev().find(|a| from.contains(&Some(*a)));
+            let after = above.map_or(0, |a| {
+                let at = order.iter().position(|&i| i == place_of[a]);
+                at.map_or(0, |at| at + 1)
+            });
+            let shift = above.map_or(0.0, |a| -groups[place_of[a]].off);
+            place_of[b] = groups.len();
+            order.insert(after, groups.len());
+            groups.push(Group {
+                k: None,
+                count: band.count as f32,
+                more: 0.0,
+                off: shift,
+                was: Some(band.top + band.off),
+                folded: Some(band.folded),
+            });
+        }
+
+        // Where the end of a group was, and where it is.
+        let there: HashMap<(usize, usize), (usize, f32)> = (files.iter())
+            .filter_map(|f| f.was.map(|w| ((f.band, w.at), (f.at, w.off))))
+            .collect();
+        let inside = |r: Rect| r.y + r.h > 0.0 && r.y < before.room;
+        let mut gone = Vec::new();
+        for (i, s) in before.spots.iter().enumerate() {
+            let group = place_of[s.band];
+            // One of a group that went goes with it.
+            if groups[group].k.is_none() || there.contains_key(&(group, s.at)) {
+                continue;
+            }
+            let band = &before.bands[s.band];
+            let drawn = shape.spots(s.at as f32 + s.off, band.top + band.off);
+            if !inside(drawn.0) && !drawn.1.is_some_and(inside) {
+                continue;
+            }
+            let stays = |o: &&Spot<K>| there.get(&(place_of[o.band], o.at)).copied();
+            let same = |o: &&Spot<K>| o.band == s.band;
+            let goes = (before.spots[..i].iter().rev().take_while(same))
+                .find_map(|o| stays(&o))
+                .map_or(0.0, |(_, off)| -off);
+            let next = (before.spots[i + 1..].iter().take_while(same)).find_map(|o| stays(&o));
+            let next = next.map(|(at, off)| (at as f32, off));
+            let end = (groups[group].count, groups[group].more);
+            gone.push(Gone {
+                band: group,
+                was: Was {
+                    at: s.at,
+                    top: band.top,
+                    off: s.off,
+                },
+                goes,
+                next: next.unwrap_or(end),
+            });
+        }
+        let moves = (files.iter()).any(|f| f.was.is_none_or(|w| w.off.abs() > 0.01))
+            || groups.iter().any(|g| g.off.abs() > 0.25 || g.k.is_none());
+        if !folds && gone.len() > MOST || !moves && gone.is_empty() {
+            return None;
+        }
+        // Nothing comes from further off than the edges of the screen.
+        for group in groups.iter_mut().filter(|_| folds) {
+            group.off = group.off.clamp(-before.room, before.room);
+        }
+        let ends = |seen: &Seen<K, L>| {
+            let last = seen.bands.last()?;
+            let rows = last.count.div_ceil(shape.columns) as f32;
+            Some((last.top + last.off + shape.first.y + rows * shape.down).min(seen.room))
+        };
+        let end = (ends(now).filter(|_| folds).zip(ends(before)))
+            .map(|(is, was)| (is, was - is))
+            .filter(|end| end.1 != 0.0);
+        // In the order in which they are on screen.
+        let place = |i: usize| order.iter().position(|&o| o == i).unwrap_or(0);
+        let files = files.into_iter().map(|f| Comes {
+            band: place(f.band),
+            ..f
         });
-        ((moves || !gone.is_empty()) && gone.len() <= MOST).then_some(Settle {
-            first,
-            rows,
-            height,
-            gone,
+        let gone = gone.into_iter().map(|g| Gone {
+            band: place(g.band),
+            ..g
+        });
+        Some(Settle {
+            shape,
+            folds,
+            end,
+            first: now.first,
+            files: files.collect(),
+            gone: gone.collect(),
+            groups: order.iter().map(|&i| groups[i]).collect(),
         })
     }
 
-    /// Where a row is while `left` of the way is left.
-    pub fn row(&self, i: usize, left: f32) -> Option<Row> {
-        let at = i.checked_sub(self.first)?;
-        let (y, was) = *self.rows.get(at)?;
-        if let Was::Off(off, _) = was {
-            return Some(Row::Off(off * left));
-        }
-        let edge = |(y, was): &(f32, Was)| match was {
-            Was::Off(off, _) => Some(y + off * left),
-            Was::New => None,
-        };
-        let above = self.rows[..at].iter().rev().find_map(edge);
-        let below = self.rows[at + 1..].iter().find_map(edge);
-        let end = y + self.height;
-        let top = above.map_or(y, |a| (a + self.height).clamp(y, end));
-        Some(Row::Between(top, below.map_or(end, |b| b.clamp(top, end))))
+    /// The groups in their order on screen while `left` of the way is left.
+    pub fn groups(&self, left: f32) -> impl Iterator<Item = Moved> + '_ {
+        self.groups.iter().map(move |g| Moved {
+            k: g.k,
+            was: g.was,
+            off: match g.k {
+                Some(_) => g.off * left,
+                None => g.was.unwrap_or(0.0) + g.off * (1.0 - left),
+            },
+        })
     }
 
-    /// How far each row is beside its place while `left` of the way is left, for the ones that come after this.
+    /// Which of them a file is in, and how it is drawn while `left` of the way is left.
+    pub fn file(&self, i: usize, left: f32) -> Option<(usize, usize, Way)> {
+        let n = i.checked_sub(self.first)?;
+        let file = self.files.get(n)?;
+        if let Some(was) = file.was {
+            return Some((file.band, file.at, Way::Off(was.off * left)));
+        }
+        if self.folds {
+            return Some((file.band, file.at, Way::Between(0.0, 1.0)));
+        }
+        let same = |f: &&Comes| f.band == file.band;
+        let drawn = |f: &Comes| f.was.map(|w| f.at as f32 + w.off * left);
+        let above = (self.files[..n].iter().rev().take_while(same)).find_map(drawn);
+        let below = (self.files[n + 1..].iter().take_while(same)).find_map(drawn);
+        // As if something followed the last one.
+        let group = &self.groups[file.band];
+        let end = group.count + group.more * left;
+        let at = file.at as f32;
+        let from = above.map_or(0.0, |a| (a + 1.0 - at).clamp(0.0, 1.0));
+        let to = (below.unwrap_or(end) - at).clamp(from, 1.0);
+        Some((file.band, file.at, Way::Between(from, to)))
+    }
+
+    /// How many places beside its own a file is drawn, for the movement that comes after this.
     pub fn beside(&self, i: usize, left: f32) -> f32 {
-        match self.row(i, left) {
-            Some(Row::Off(off)) => off,
+        match self.file(i, left) {
+            Some((_, _, Way::Off(off))) => off,
             _ => 0.0,
         }
     }
 
-    /// Where a row was before, at rest: there it is in a picture from then.
-    pub fn was(&self, i: usize) -> Option<f32> {
-        match self.rows.get(i.checked_sub(self.first)?)?.1 {
-            Was::Off(_, rest) => Some(rest),
-            Was::New => None,
-        }
+    /// The same for a group.
+    pub fn below(&self, k: usize, left: f32) -> f32 {
+        let group = self.groups.iter().find(|g| g.k == Some(k));
+        group.map_or(0.0, |g| g.off * left)
     }
 
-    /// The rows on screen and beside it.
-    pub fn rows(&self) -> std::ops::Range<usize> {
-        self.first..self.first + self.rows.len()
+    /// At which place of its group a file was before, and where that began: there it is in a picture from then.
+    pub fn was(&self, i: usize) -> Option<(usize, f32)> {
+        let was = self.files.get(i.checked_sub(self.first)?)?.was?;
+        Some((was.at, was.top))
     }
 
-    /// The rows that went: where each was, where it is, and how much of it can still be seen from its top.
-    pub fn gone(&self, left: f32) -> impl Iterator<Item = (f32, f32, f32)> + '_ {
-        self.gone.iter().map(move |gone| {
-            let top = gone.top + gone.above * (1.0 - left);
-            let seen = match gone.under {
-                Some((to, off)) => (to + off * left - top).clamp(0.0, self.height),
-                None => self.height * left.clamp(0.0, 1.0),
-            };
-            (gone.was, top, seen)
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// Whether groups were folded or opened.
+    pub fn folds(&self) -> bool {
+        self.folds
+    }
+
+    /// Whether a group was folded before.
+    pub fn was_folded(&self, k: usize) -> Option<bool> {
+        self.groups.iter().find(|g| g.k == Some(k))?.folded
+    }
+
+    /// Where the last group ends then, if nothing below it covers its files.
+    pub fn end(&self, left: f32) -> Option<f32> {
+        self.end.map(|(is, off)| is + off * left)
+    }
+
+    /// Those told of, by their places among all.
+    pub fn files(&self) -> std::ops::Range<usize> {
+        self.first..self.first + self.files.len()
+    }
+
+    /// The files that went.
+    pub fn gone(&self, left: f32) -> impl Iterator<Item = Going> + '_ {
+        self.gone.iter().map(move |g| {
+            let at = g.was.at as f32 + g.was.off * left + g.goes * (1.0 - left);
+            Going {
+                group: g.band,
+                was: (g.was.at, g.was.top),
+                at,
+                seen: match self.folds {
+                    true => 1.0,
+                    false => (g.next.0 + g.next.1 * left - at).clamp(0.0, 1.0),
+                },
+            }
         })
     }
 }
@@ -433,62 +700,206 @@ mod tests {
         assert_eq!(far.beside.1, 800.0);
     }
 
-    fn rows(names: &str) -> Vec<(char, f32)> {
-        let row = |(i, c)| (c, i as f32 * 10.0);
-        names.chars().enumerate().map(row).collect()
+    /// Files in groups, each group in words of its own, in so many columns. A heading is 20 high, a row 10, a tile 30 wide.
+    fn seen(groups: &[(char, &str)], columns: usize) -> Seen<char, char> {
+        let shape = Shape {
+            columns,
+            first: Rect {
+                x: 0.0,
+                y: 20.0,
+                w: 30.0,
+                h: 10.0,
+            },
+            right: 30.0,
+            down: 10.0,
+        };
+        let (mut bands, mut spots, mut top) = (Vec::new(), Vec::new(), 0.0);
+        for (k, (label, names)) in groups.iter().enumerate() {
+            let count = names.chars().count();
+            bands.push(Band {
+                label: *label,
+                k,
+                top,
+                count,
+                folded: false,
+                off: 0.0,
+            });
+            top += 20.0 + count.div_ceil(columns) as f32 * 10.0;
+            spots.extend(names.chars().enumerate().map(|(at, name)| Spot {
+                name,
+                band: k,
+                at,
+                off: 0.0,
+            }));
+        }
+        Seen {
+            shape,
+            room: 900.0,
+            bands,
+            first: 0,
+            spots,
+        }
     }
 
-    fn were(names: &str) -> Vec<(char, f32, f32)> {
-        rows(names).into_iter().map(|(c, y)| (c, y, 0.0)).collect()
+    fn list(names: &str) -> Seen<char, char> {
+        seen(&[('-', names)], 1)
+    }
+
+    fn way(s: &Settle, i: usize, left: f32) -> Way {
+        s.file(i, left).unwrap().2
     }
 
     #[test]
-    fn rows_make_room_for_a_new_one() {
-        let s = Settle::between(&were("abde"), &rows("abcde"), 5, 10.0, 90.0).unwrap();
-        assert_eq!(s.row(6, 1.0), Some(Row::Off(0.0)));
-        // At first the next row is still in the place of the new one, and half way it shows half of it.
-        assert_eq!(s.row(7, 1.0), Some(Row::Between(20.0, 20.0)));
-        assert_eq!(s.row(7, 0.5), Some(Row::Between(20.0, 25.0)));
-        assert_eq!(s.row(7, 0.0), Some(Row::Between(20.0, 30.0)));
-        assert_eq!(s.row(8, 0.5), Some(Row::Off(-5.0)));
-        assert_eq!((s.row(4, 0.5), s.row(10, 0.5)), (None, None));
-        assert_eq!(s.gone(0.5).count(), 0);
+    fn files_make_room_for_a_new_one() {
+        let s = Settle::between(&list("abde"), &list("abcde"), false).unwrap();
+        assert_eq!(way(&s, 1, 1.0), Way::Off(0.0));
+        // At first the next one is still in the place of the new one, and half way it shows half of it.
+        assert_eq!(way(&s, 2, 1.0), Way::Between(0.0, 0.0));
+        assert_eq!(way(&s, 2, 0.5), Way::Between(0.0, 0.5));
+        assert_eq!(way(&s, 2, 0.0), Way::Between(0.0, 1.0));
+        assert_eq!(way(&s, 3, 0.5), Way::Off(-0.5));
+        assert_eq!((s.file(5, 0.5), s.gone(0.5).count()), (None, 0));
+        // The last one is uncovered as if one after it went down.
+        let s = Settle::between(&list("ab"), &list("abc"), false).unwrap();
+        assert_eq!(way(&s, 2, 0.75), Way::Between(0.0, 0.25));
     }
 
     #[test]
-    fn rows_close_the_gap_of_one_that_went() {
-        let s = Settle::between(&were("abcde"), &rows("abde"), 0, 10.0, 90.0).unwrap();
-        assert_eq!(s.row(2, 1.0), Some(Row::Off(10.0)));
-        let gone = |left| s.gone(left).collect::<Vec<_>>();
-        assert_eq!(gone(1.0), [(20.0, 20.0, 10.0)]);
-        assert_eq!(gone(0.5), [(20.0, 20.0, 5.0)]);
-        assert_eq!(gone(0.0), [(20.0, 20.0, 0.0)]);
+    fn files_close_the_gap_of_one_that_went() {
+        let gone = |a: &str, b: &str, left| {
+            let s = Settle::between(&list(a), &list(b), false).unwrap();
+            let gone: Vec<_> = s.gone(left).map(|g| (g.was.0, g.at, g.seen)).collect();
+            gone
+        };
+        for left in [1.0, 0.5, 0.0] {
+            assert_eq!(gone("abcde", "abde", left), [(2, 2.0, left)]);
+            assert_eq!(gone("abc", "ab", left), [(2, 2.0, left)]);
+        }
+        // Another name in the same place is there at once.
+        let s = Settle::between(&list("abc"), &list("abx"), false).unwrap();
+        assert_eq!(way(&s, 2, 1.0), Way::Between(0.0, 1.0));
     }
 
     #[test]
-    fn rows_go_on_from_where_they_are_drawn() {
-        let mut before = were("abde");
-        // "d" was still half way to its place when "e" went too.
-        before[2].2 = 5.0;
-        let s = Settle::between(&before, &rows("abd"), 0, 10.0, 90.0).unwrap();
+    fn tiles_go_along_their_rows() {
+        let s = Settle::between(
+            &seen(&[('-', "abde")], 3),
+            &seen(&[('-', "abcde")], 3),
+            false,
+        )
+        .unwrap();
+        // "d" goes out at the end of the first row and comes in at the beginning of the second.
+        assert_eq!(way(&s, 3, 0.5), Way::Off(-0.5));
+        let (out, comes) = s.shape().spots(2.5, 0.0);
+        assert_eq!((out.x, out.y), (75.0, 20.0));
+        assert_eq!(comes.map(|r| (r.x, r.y)), Some((-15.0, 30.0)));
+        assert_eq!(s.shape().spots(2.0, 0.0).1, None);
+        // What a list uncovers from above, the grid uncovers from the side.
+        let tile = s.shape().spots(1.0, 0.0).0;
+        assert_eq!(s.shape().slice(tile, 0.0, 0.5).w, 15.0);
+        let row = Shape {
+            columns: 1,
+            ..*s.shape()
+        };
+        assert_eq!(row.slice(tile, 0.5, 1.0).h, 5.0);
+    }
+
+    #[test]
+    fn groups_make_room_and_go() {
+        let (one, two) = (("x", "ab"), ("y", "cd"));
+        let of = |g: (&str, &'static str)| (g.0.chars().next().unwrap(), g.1);
+        let (x, y) = (of(one), of(two));
+        // One more file in the first group: the second one goes down as a whole.
+        let s = Settle::between(&seen(&[x, y], 1), &seen(&[('x', "abn"), y], 1), false).unwrap();
+        let offs = |s: &Settle, left| s.groups(left).map(|g| g.off).collect::<Vec<_>>();
+        assert_eq!(offs(&s, 1.0), [0.0, -10.0]);
+        assert_eq!(way(&s, 3, 1.0), Way::Off(0.0));
+        // A new group, which is wholly there but still covered by the one below it.
+        let s = Settle::between(&seen(&[x, y], 1), &seen(&[x, ('n', "e"), y], 1), false).unwrap();
+        assert_eq!(offs(&s, 1.0), [0.0, 0.0, -30.0]);
+        assert_eq!(way(&s, 2, 1.0), Way::Between(0.0, 1.0));
+        // One that goes with its only file stays until the next has covered it.
+        let s = Settle::between(&seen(&[x, ('n', "e"), y], 1), &seen(&[x, y], 1), false).unwrap();
+        let all: Vec<_> = s.groups(1.0).map(|g| (g.k, g.off)).collect();
+        assert_eq!(all, [(Some(0), 0.0), (None, 40.0), (Some(1), 30.0)]);
         assert_eq!(
-            (s.row(2, 1.0), s.beside(2, 0.5)),
-            (Some(Row::Off(5.0)), 2.5)
+            (offs(&s, 0.0), s.gone(1.0).count()),
+            (vec![0.0, 40.0, 0.0], 0)
         );
-        assert_eq!(s.gone(1.0).collect::<Vec<_>>(), [(30.0, 30.0, 10.0)]);
+        assert_eq!(s.below(1, 0.5), 15.0);
+        // The same file in another group.
+        let s = Settle::between(
+            &seen(&[x, y], 1),
+            &seen(&[('x', "a"), ('y', "bcd")], 1),
+            false,
+        )
+        .unwrap();
+        assert_eq!(way(&s, 1, 0.5), Way::Between(0.0, 0.5));
+        assert_eq!(
+            s.gone(0.5).map(|g| (g.group, g.seen)).collect::<Vec<_>>(),
+            [(0, 0.5)]
+        );
+    }
+
+    #[test]
+    fn files_go_on_from_where_they_are_drawn() {
+        let mut before = list("abde");
+        // "d" was still half way to its place when "e" went too.
+        before.spots[2].off = 0.5;
+        let s = Settle::between(&before, &list("abd"), false).unwrap();
+        assert_eq!((way(&s, 2, 1.0), s.beside(2, 0.5)), (Way::Off(0.5), 0.25));
         // What was not on screen has not gone from it.
-        assert!(Settle::between(&were("abcde"), &rows("abcd"), 0, 10.0, 40.0).is_none());
+        let mut before = list("abcde");
+        before.room = 60.0;
+        assert!(Settle::between(&before, &list("abcd"), false).is_none());
+        // Files that are told of from further down.
+        let mut now = list("abcde");
+        now.first = 5;
+        let s = Settle::between(&list("abde"), &now, false).unwrap();
+        assert_eq!((s.files(), s.file(4, 0.5)), (5..10, None));
+        assert_eq!(s.was(8), Some((2, 0.0)));
     }
 
     #[test]
     fn much_that_is_different_just_appears() {
-        let between = |a: &str, b: &str| Settle::between(&were(a), &rows(b), 0, 10.0, 900.0);
+        let between = |a: &str, b: &str| Settle::between(&list(a), &list(b), false);
         assert!(between("abc", "abc").is_none());
         assert!(between("abc", "xyz").is_none());
         assert!(between("abc", "abc123456789").is_none());
         assert!(between("abc123456789", "abc").is_none());
         assert!(between("", "abc").is_none() && between("abc", "").is_none());
-        // Another name in the same place.
-        assert!(between("abc", "axc").is_some());
+        // Another width, so other rows.
+        assert!(
+            Settle::between(&seen(&[('-', "ab")], 2), &seen(&[('-', "abc")], 3), false).is_none()
+        );
+    }
+
+    #[test]
+    fn groups_fold_and_open() {
+        let (open, shut) = (
+            [('x', "abcdefghijklmn"), ('y', "op")],
+            [('x', ""), ('y', "op")],
+        );
+        let s = Settle::between(&seen(&open, 1), &seen(&shut, 1), true).unwrap();
+        assert!(s.folds() && s.gone(0.5).all(|g| g.seen == 1.0) && s.gone(0.5).count() == 14);
+        let offs = |s: &Settle| s.groups(1.0).map(|g| g.off).collect::<Vec<_>>();
+        assert_eq!((offs(&s), s.end(1.0)), (vec![0.0, 140.0], Some(200.0)));
+        let s = Settle::between(&seen(&shut, 1), &seen(&open, 1), true).unwrap();
+        assert_eq!(
+            (offs(&s), way(&s, 9, 0.3)),
+            (vec![0.0, -140.0], Way::Between(0.0, 1.0))
+        );
+        // Below the last one there is no heading that could cover its files.
+        let (open, shut) = ([('x', "a"), ('y', "op")], [('x', "a"), ('y', "")]);
+        let s = Settle::between(&seen(&open, 1), &seen(&shut, 1), true).unwrap();
+        assert_eq!(
+            [1.0, 0.5, 0.0].map(|left| s.end(left)),
+            [Some(70.0), Some(60.0), Some(50.0)]
+        );
+        // From far below the screen they come from its edge.
+        let mut before = seen(&open, 1);
+        before.room = 15.0;
+        let s = Settle::between(&before, &seen(&[('x', ""), ('y', "op")], 1), true).unwrap();
+        assert_eq!(offs(&s), [0.0, 10.0]);
     }
 }

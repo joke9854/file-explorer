@@ -69,7 +69,8 @@ pub fn makers(processors: usize) -> [usize; 2] {
         ..=5 => processors.saturating_sub(1).clamp(1, 4),
         _ => (processors * 3 / 4).min(8),
     };
-    [still, (processors / 2).clamp(1, 4)]
+    // As many as Glint makes then: with more processors, half of them are enough to draw. Until 0.8.10 it was never more than 4.
+    [still, (processors / 2).clamp(1, 8).min(still)]
 }
 
 /// Whether an error says nothing at all, except that whoever makes the thumbnail could not.
@@ -173,7 +174,7 @@ mod tests {
     #[test]
     fn more_processors_make_more() {
         let all: Vec<_> = [1, 2, 4, 6, 8, 12, 20].map(makers).into();
-        let right = [[1, 1], [1, 1], [3, 2], [4, 3], [6, 4], [8, 4], [8, 4]];
+        let right = [[1, 1], [1, 1], [3, 2], [4, 3], [6, 4], [8, 6], [8, 8]];
         assert_eq!(all, right);
     }
 

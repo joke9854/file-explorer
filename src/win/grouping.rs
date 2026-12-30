@@ -136,8 +136,11 @@ impl App {
             return;
         }
         self.moves_end();
+        let glints = self.groups_before(p);
         // The files that go away are only there as a picture.
-        self.take_picture(Taken::Files(p));
+        if glints.is_none() {
+            self.take_picture(Taken::Files(p));
+        }
         let places = self.places_of_files();
         let shown = self.tabs.now.panes[p].shown.1.clone();
         self.tabs.now.panes[p].fold(labels, shut, at);
@@ -150,7 +153,10 @@ impl App {
                 self.changed(q, Change::Updated);
             }
         }
-        self.groups_move(p, places);
+        match glints {
+            Some(before) => self.groups_settle(before),
+            None => self.groups_move(p, places),
+        }
         // The heading that the keys are at stays in sight.
         if let Some(hit @ Hit::Pane(_, On::Heading(_))) = self.controls.focus {
             self.focus_on(hit);

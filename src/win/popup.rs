@@ -49,8 +49,8 @@ impl App {
     pub fn open_menu_at(&mut self, x: f32, y: f32, rows: Vec<Row>, by_key: bool) {
         self.hide_tip();
         let Some(r) = &self.renderer else { return };
-        let (text, key) = r.menu_widths(&rows);
-        let mut menu = Menu::at(x, y, rows, text, key, self.whole_window());
+        let words = r.menu_words(&rows);
+        let mut menu = Menu::at(x, y, rows, words, self.whole_window());
         if by_key {
             menu.step(false);
         }
@@ -156,9 +156,9 @@ impl App {
         if menu.inner.as_ref().is_none_or(|m| m.0 != sub) {
             let rows = self.rows_of(sub);
             let Some(r) = &self.renderer else { return };
-            let (text, key) = r.menu_widths(&rows);
+            let words = r.menu_words(&rows);
             if let Some(menu) = self.menu_at_mut(depth) {
-                menu.open(i, rows, text, key, window);
+                menu.open(i, rows, words, window);
             }
         }
         if let Some(menu) = self.menu_at_mut(depth) {
@@ -617,11 +617,11 @@ impl App {
                 continue;
             }
             let Some(r) = &self.renderer else { return };
-            let (text, key) = r.menu_widths(&rows);
+            let words = r.menu_words(&rows);
             let Some(menu) = self.menu_at_mut(depth) else {
                 return;
             };
-            menu.renew(rows, text, key, window);
+            menu.renew(rows, words, window);
             changed = true;
             // Only what lies somewhere else now can be taken for something else.
             let now = menu.rows_at();

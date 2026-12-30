@@ -939,7 +939,20 @@ impl App {
             }
         }
         let mut again = Vec::new();
-        let rows = self.rows_before(0..self.tabs.now.panes.len());
+        // Those that show a folder in which something changed itself, first the one that is used.
+        let shows = |p: &usize| {
+            let Location::Folder(here) = self.tabs.now.panes[*p].here() else {
+                return false;
+            };
+            let here = guard::folded(&wide(here.join("x").as_os_str()));
+            let start = &here[..here.len() - 1];
+            let name = |k: &Vec<u16>| Some(k.strip_prefix(start)?.contains(&(b'\\' as u16)));
+            known.keys().any(|k| name(k) == Some(false))
+        };
+        let active = self.tabs.now.active;
+        let mut panes: Vec<usize> = (0..self.tabs.now.panes.len()).filter(shows).collect();
+        panes.sort_by_key(|p| *p != active);
+        let files = self.files_before(panes);
         for (p, pane) in self.tabs.now.panes.iter_mut().enumerate() {
             let here = pane.here().clone();
             pane.history.follow(place);
@@ -978,7 +991,7 @@ impl App {
                 self.measure_selection(p);
             }
         }
-        self.rows_settle(rows);
+        self.files_settle(files);
         self.sidebar_changed();
     }
 

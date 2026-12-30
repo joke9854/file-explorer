@@ -1181,33 +1181,29 @@ impl Renderer {
         self.text(shown, &self.fonts.bar, at, rgb);
     }
 
-    /// How wide a menu has to be for its texts and for its keys.
-    pub fn menu_widths(&self, rows: &[Row]) -> (f32, f32) {
-        let mut widest = (0.0_f32, 0.0_f32);
-        for row in rows {
-            if let Row::Number(text) = row {
-                let w = self.text_width(text).ceil() + bar::NUMBER.0;
-                widest.0 = widest.0.max(w - bar::CHECK_GAP);
-            }
-            if let Row::Title(text) = row {
-                // They begin where the pictures of the others are.
-                let w = self.text_width_in(text, &self.fonts.cells).ceil();
-                widest.0 = widest.0.max(w - bar::CHECK);
-            }
-            if let Row::Entry {
+    /// How wide a menu has to be for the widest of its rows, each with its own key.
+    pub fn menu_words(&self, rows: &[Row]) -> f32 {
+        let wide = |row: &Row| match row {
+            Row::Number(text) => self.text_width(text).ceil() + bar::NUMBER.0 - bar::CHECK_GAP,
+            // They begin where the pictures of the others are.
+            Row::Title(text) => self.text_width_in(text, &self.fonts.cells).ceil() - bar::CHECK,
+            Row::Entry {
+                act,
                 text,
                 key,
                 small: false,
                 ..
-            } = row
-            {
-                widest.0 = widest.0.max(self.text_width(text).ceil());
-                widest.1 = widest
-                    .1
-                    .max(self.text_width_in(key, &self.fonts.cells).ceil());
+            } => {
+                let beside = match (act, *key) {
+                    (Act::Sub(_), _) => bar::KEY_GAP + bar::TO_ANOTHER,
+                    (_, "") => 0.0,
+                    _ => bar::KEY_GAP + self.text_width_in(key, &self.fonts.cells).ceil(),
+                };
+                self.text_width(text).ceil() + 1.0 + beside
             }
-        }
-        widest
+            _ => 0.0,
+        };
+        rows.iter().map(wide).fold(0.0, f32::max)
     }
 
     pub(super) fn menu(&self, menu: &Menu, depth: usize, hover: Option<Hit>) {
@@ -1353,7 +1349,7 @@ impl Renderer {
         let mut end = r.x + r.w - bar::ROW_PAD;
         if matches!(act, Act::Sub(_)) {
             self.glyph(glyph::RIGHT, Size::Small, (end - 4.0, y), dim);
-            end -= 14.0;
+            end -= bar::TO_ANOTHER;
         }
         let w = self.text_width_in(key, &self.fonts.cells).ceil();
         let right = Rect {
@@ -1361,9 +1357,15 @@ impl Renderer {
             w: w + 1.0,
             ..r
         };
+        // A longer name ends a little before what is at the right.
+        let gap = if right.x < r.x + r.w - bar::ROW_PAD {
+            8.0
+        } else {
+            0.0
+        };
         let room = Rect {
             x: left,
-            w: (right.x - left).max(0.0),
+            w: (right.x - left - gap).max(0.0),
             ..r
         };
         self.text(text, &self.fonts.bar, room, rgb);

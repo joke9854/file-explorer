@@ -4,7 +4,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{SetCapture, VK_CONTROL, VK_SHI
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::dragging::After;
-use super::{App, TIMER_FRAME, held};
+use super::{App, On, TIMER_FRAME, held};
 use file_explorer::grid::Rect;
 use file_explorer::marks::Marks;
 
@@ -23,6 +23,8 @@ pub struct Framing {
     before: Marks,
     /// Whether the mouse has really moved.
     pub started: bool,
+    /// How high the items are of the row in which it began, as far as they are highlighted. That row may leave the screen.
+    heights: Vec<(usize, f32)>,
 }
 
 impl App {
@@ -31,34 +33,61 @@ impl App {
         let items = self.area(p).items;
         let view = &self.tabs.now.panes[p].view;
         let tile = view.grid.tile(i, view.scroll);
-        let (inside, before) = ((x - items.x, y - items.y), view.all_selected());
-        let on_contents = self
-            .renderer
-            .as_ref()
-            .is_none_or(|r| r.on_contents(p, i, &view.grid, tile, inside));
+        let (selected, before) = (view.is_selected(i), view.all_selected());
+        // Whatever is highlighted can be dragged. A row that is not, only by its picture and its name: beside them a frame begins,
+        // since a full list has no other room for it.
+        let drags = !view.grid.list
+            || view.grid.cards
+            || selected
+            || (self.renderer.as_ref())
+                .is_none_or(|r| r.on_name(p, i, &view.grid, tile, x - items.x));
         let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
         let view = &mut self.tabs.now.panes[p].view;
-        let selected = view.is_selected(i);
         let after = if shift {
             view.select_to(i, ctrl);
             After::Nothing
-        } else if ctrl && selected && on_contents {
+        } else if ctrl && selected && drags {
             // All of them may be dragged from here, so only letting go of the button changes it.
             return self.press_on(p, i, x, y, After::Without);
         } else if ctrl {
             view.toggle(i);
             After::Nothing
-        } else if view.count_selected() > 1 && selected && on_contents {
+        } else if view.count_selected() > 1 && selected && drags {
             return self.press_on(p, i, x, y, After::Only);
         } else {
             view.select(Some(i));
             After::Nothing
         };
         self.selection_changed(p, true);
-        if on_contents {
+        if drags {
             self.press_on(p, i, x, y, after);
         } else {
             self.start_frame(p, x, y, before);
+        }
+    }
+
+    /// The highlighted part of an item, relative to the top left of the files.
+    pub fn marked_at(&self, p: usize, i: usize) -> Rect {
+        let view = &self.tabs.now.panes[p].view;
+        let tile = view.grid.tile(i, view.scroll);
+        let r = self.renderer.as_ref();
+        r.map_or(tile, |r| r.marked_part(p, i, &view.grid, tile))
+    }
+
+    /// What is below the mouse among the files of a pane, when `on` counts whole tiles.
+    pub fn on_marked(&self, p: usize, x: f32, y: f32, on: On) -> On {
+        if self.tabs.now.panes[p].loading {
+            return on;
+        }
+        let files = matches!(on, On::Item(_) | On::Star(_) | On::Empty | On::Heading(_));
+        // A long name that is shown whole lies over what is below it.
+        let over = self.renderer.as_ref().and_then(|r| r.over_others(p));
+        let over = over.filter(|&i| files && self.marked_at(p, i).contains(x, y));
+        match (over, on) {
+            (Some(i), On::Star(k)) if i == k => on,
+            (Some(i), _) => On::Item(i),
+            (_, On::Item(i) | On::Star(i)) if !self.marked_at(p, i).contains(x, y) => On::Empty,
+            _ => on,
         }
     }
 
@@ -75,12 +104,20 @@ impl App {
     fn start_frame(&mut self, p: usize, x: f32, y: f32, before: Marks) {
         let items = self.area(p).items;
         let keep = held(VK_CONTROL) || held(VK_SHIFT);
+        let view = &self.tabs.now.panes[p].view;
+        let near = view.grid.visible(view.scroll);
+        let heights = near.map(|i| (i, self.marked_at(p, i))).filter(|(_, r)| {
+            let y = y - items.y;
+            y >= r.y && y < r.y + view.grid.row_height()
+        });
+        let heights = heights.map(|(i, r)| (i, r.h)).collect();
         self.framing = Some(Framing {
             pane: p,
             x: x - items.x,
             y: (y - items.y) as f64 + self.tabs.now.panes[p].view.scroll,
             before: if keep { before } else { Marks::default() },
             started: false,
+            heights,
         });
         unsafe { SetCapture(self.hwnd) };
     }
@@ -107,8 +144,16 @@ impl App {
         let columns = f.x.min(x)..f.x.max(x);
         let rows = f.y.min(below)..f.y.max(below);
         let mut marks = f.before.clone();
+        let height = |i: usize| {
+            let known = f.heights.iter().find(|h| h.0 == i).map(|h| h.1);
+            let tile = view.grid.tile(i, view.scroll);
+            known.unwrap_or_else(|| {
+                let r = self.renderer.as_ref();
+                r.map_or(tile, |r| r.marked_part(p, i, &view.grid, tile)).h
+            })
+        };
         view.grid
-            .under(columns, rows)
+            .under(columns, rows, height)
             .for_each(|i| marks.set(i, true));
         let near = if below > f.y { usize::MAX } else { 0 };
         view.select_these(marks, near);

@@ -6,17 +6,21 @@ use std::time::{Duration, Instant};
 use super::super::{App, system};
 use super::SEEN_BY_THEN;
 use file_explorer::history::Visit;
-use file_explorer::listing::{Kind, Location};
+use file_explorer::listing::{Column, Kind, Location};
 use file_explorer::motion::{Pace, Summary};
 
-/// Our own way moves nothing for the last one.
-const KINDS: [&str; 5] = [
+/// Our own way moves nothing between list and grid.
+const KINDS: [&str; 7] = [
     "a folder",
     "the preview",
     "a tab",
     "new pictures",
     "list and grid",
+    "a group",
+    "list and grid with groups",
 ];
+/// From this one on, the files are in groups.
+const WITH_GROUPS: usize = 5;
 /// How often each is opened and closed again.
 const TIMES: usize = 12;
 
@@ -42,7 +46,7 @@ pub struct Bench {
 impl Bench {
     /// Whether things move now.
     pub fn moves(&self) -> bool {
-        // The last one still moves.
+        // The last one of each half still belongs to it.
         self.done > KINDS.len() * TIMES * 2
     }
 
@@ -114,6 +118,15 @@ impl App {
             b.graphics.0 = self.renderer.as_ref().map_or(0, |r| r.graphics_memory());
         }
         let n = b.done;
+        let grouped = n / (TIMES * 2) % KINDS.len() >= WITH_GROUPS;
+        let pane = self.tabs.now.pane();
+        if pane.sorts() || pane.order().group.is_some() != grouped {
+            if !pane.sorts() {
+                self.group_by(0, grouped.then_some(Column::Name));
+            }
+            self.bench.as_mut().unwrap().moves = Some(b);
+            return true;
+        }
         b.done += 1;
         let (kind, _) = b.last();
         if n % (TIMES * 2) == 0 {
@@ -135,7 +148,8 @@ impl App {
             }
             (0 | 3, None) => {}
             (1, _) => self.toggle_preview(),
-            (4, _) => self.switch_view(),
+            (4 | 6, _) => self.switch_view(),
+            (5, _) => self.fold_one(0, 0),
             _ if opens => {
                 let last = self.tabs.len();
                 self.new_tab(last, Visit::new(Location::Home));
