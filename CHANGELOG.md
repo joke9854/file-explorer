@@ -20,6 +20,7 @@ Both are choices in the settings, page "Look". They work at once, and Comet stay
 - **The box with figures (F12)** says which of them are on, and for the folder opened last how long it took until the first picture and until all of them were there.
 - **Mended:** after Shift+F10 or the Alt key alone, the next key was lost. So Esc closed the right-click menu only the second time.
 - **Mended:** once in a while Esc did not close the question before deleting for good. Now it always means no.
+- **Mended:** after Windows Explorer was ended and had started again, "Show in folder" of other programs opened one more window each time instead of using the open one.
 
 ## 0.8.9 (9345ab7): one look for all folders, and counting that goes on
 
