@@ -1343,7 +1343,7 @@ Never tested, by us or on the test PC as far as reported:
 | Risk | Response |
 |---|---|
 | Right-click menu add-ons are unpredictable | Helper process; fall back to a basic menu |
-| A small unsigned `.exe` triggers a SmartScreen or antivirus warning | Expected for new apps; a signing certificate costs money, so decide at milestone 8 |
+| A small unsigned `.exe` triggers a SmartScreen or antivirus warning | Expected for new apps. Decided by the person on 30 December 2026: 0.8.12 comes without a signature. A signature would not take the warning away at once either (Microsoft: several weeks and hundreds of installs). If Comet is to be given to others, choose an open source licence first, then Certum (49 euros, shows the person's name) or SignPath (free, needs a released program with some reputation). Microsoft's service is not open to private persons in Italy |
 | Screen readers cannot see a custom-drawn window | Needs separate work; not in version 1 unless required |
 | Features slowly make it heavy | Re-measure speed and memory at every milestone |
 
