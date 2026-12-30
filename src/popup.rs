@@ -4,7 +4,7 @@
 use crate::archive::Kind;
 use crate::bar::Tool;
 use crate::frame::rect;
-use crate::grid::Rect;
+use crate::grid::{self, Rect};
 use crate::listing::{Column, Dirs};
 use crate::menu::Own;
 use crate::number::Number;
@@ -72,6 +72,22 @@ pub enum Act {
 }
 
 impl Act {
+    /// Whether its words hold a name that we did not write: of another program, a file or a tab. Those can be of any length.
+    fn has_a_name(self) -> bool {
+        matches!(
+            self,
+            Act::Theirs(_) | Act::Sub(Sub::Theirs(_)) | Act::Archive(_) | Act::CloseTab(_)
+        )
+    }
+
+    /// How much of the words of a row a menu makes room for. Names end in an ellipsis at some point, our own words never do.
+    pub fn room_for(self, words: f32) -> f32 {
+        match self.has_a_name() {
+            true => words.min(MOST_WORDS * grid::text_size() / grid::USUAL_TEXT),
+            false => words,
+        }
+    }
+
     /// Whether it is for what the menu was opened on, and not for what is selected or shown by now.
     pub fn is_fixed(self) -> bool {
         matches!(
@@ -237,8 +253,8 @@ pub const NUMBER: (f32, f32) = (56.0, 28.0);
 
 const MENU_PAD: f32 = 4.0;
 const MENU_LEAST: f32 = 200.0;
-/// Longer names of other programs end in an ellipsis.
-const MENU_MOST: f32 = 320.0;
+/// With the usual size of text, this makes a menu 320 wide.
+const MOST_WORDS: f32 = 320.0 - 2.0 * (MENU_PAD + ROW_PAD) - CHECK - CHECK_GAP;
 /// Between the button and its menu, and between that and the edges of the window.
 const MENU_GAP: f32 = 4.0;
 /// How far a menu lies over the one it was opened from.
@@ -257,7 +273,6 @@ const SMALL_HIGH: f32 = 36.0;
 impl Menu {
     fn sized(rows: Vec<Row>, words: f32, window: Rect) -> Menu {
         let wanted = 2.0 * (MENU_PAD + ROW_PAD) + CHECK + CHECK_GAP + words;
-        let wanted = wanted.min(MENU_MOST);
         let small = rows.iter().filter(|r| r.is_small()).count() as f32;
         let wanted = wanted.max(small * SMALL_WIDE + 2.0 * MENU_PAD);
         let w = wanted.ceil().max(MENU_LEAST).min(window.w - 2.0 * MENU_GAP);
@@ -524,6 +539,15 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_names_are_cut() {
+        assert_eq!(Act::CopyPath.room_for(900.0), 900.0);
+        assert_eq!(Act::Theirs(3).room_for(100.0), 100.0);
+        assert_eq!(Act::Theirs(3).room_for(900.0), MOST_WORDS);
+        assert_eq!(Act::Sub(Sub::New).room_for(900.0), 900.0);
+        assert_eq!(Act::Sub(Sub::Theirs(3)).room_for(900.0), MOST_WORDS);
+    }
 
     #[test]
     fn a_menu_at_the_mouse_stays_in_the_window() {

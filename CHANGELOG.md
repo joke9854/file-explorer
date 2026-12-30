@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.11: what you chose after trying 0.8.10
+## 0.8.11 (f5dba74): what you chose after trying 0.8.10
 
 - **Movement and loading pictures as in Glint are the usual way now.** Comet's stay as choices in the settings, page "Look". If you had chosen something other than Comet's, it stays. Comet's was the usual one before, so whoever wants it back has to choose it once more.
 - **The quiet grey tile is there with Glint's loading too,** instead of the bright icons, until the picture comes.

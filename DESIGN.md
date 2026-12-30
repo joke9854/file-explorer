@@ -199,7 +199,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   before the ending of the name. Tags are dots before the name.
 - **What is highlighted is what can be dragged, from 0.8.11** (asked for by the person on 30 December 2026; how exactly it fits is still to be confirmed by them): in the grid the highlight is as wide as the tile and only as high as the picture and the lines of the name that are there. The mouse on it, the selection, the click, dragging and what a frame touches
   all mean this same area, and a frame begins outside of it. In the list a selected row can be dragged from anywhere in it, another one by its picture and name; beside them a frame begins.
-- **Menus** are as wide as their widest row needs, each row with its text, a gap and its key, from 200 to 320. A longer name ends in "…".
+- **Menus** are as wide as their widest row needs, each row with its text, a gap and its key, at least 200. Names of other programs, files and tabs end in "…" where the menu would get wider than 320 (more with larger text); our own words are never cut.
 - **Renaming in place:** the field has the size of the name and grows with it. Only the part before the ending is selected. A name that does not work says why at once.
 - **Selection:** as in Windows, and a drawn rectangle. The status line gives number and size.
 - **Folder sizes, from 0.8.8** in the card and the preview, later in the list: only the number, no bar beside it in the list (the person asked for that). "What takes the most space" shows five lines, and up to 100 with "Show more". While hidden files are off, they are one line without names, and a switch leaves that out (from 0.8.9). Bars there are

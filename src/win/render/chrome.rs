@@ -1199,7 +1199,7 @@ impl Renderer {
                     (_, "") => 0.0,
                     _ => bar::KEY_GAP + self.text_width_in(key, &self.fonts.cells).ceil(),
                 };
-                self.text_width(text).ceil() + 1.0 + beside
+                act.room_for(self.text_width(text).ceil() + 1.0 + beside)
             }
             _ => 0.0,
         };
