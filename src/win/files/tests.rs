@@ -760,7 +760,8 @@ fn places_of_windows_are_protected() {
     };
     let named = |path: &Path| path.display().to_string();
     assert!(says(windows.join("System32")).contains(&named(&windows)));
-    assert!(says(drive.join("Users")).contains(&named(drive)));
+    let holds = known(&FOLDERID_Profile).join("AppData");
+    assert!(says(holds.clone()).contains(&named(&holds)));
     assert!(!says(windows.clone()).contains(&named(&windows)));
 }
 

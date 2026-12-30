@@ -225,9 +225,16 @@ fn may_link(places: &Places) -> bool {
     }
 }
 
+/// Whether both name the same place, also when one is in the short form of old times or leads through a link.
+fn is_at(path: &Path, program: &Path) -> bool {
+    let real = |p| fs::canonicalize(p).ok();
+    same(&path.to_string_lossy(), &program.to_string_lossy())
+        || real(path).is_some_and(|p| Some(p) == real(program))
+}
+
 fn links_here(places: &Places) -> bool {
     let target = shell::shortcut_target(&places.shortcut);
-    target.is_some_and(|t| same(&t.to_string_lossy(), &places.program.to_string_lossy()))
+    target.is_some_and(|t| is_at(&t, &places.program))
 }
 
 /// Puts the program in the Start menu. What somebody else has there under this name stays.

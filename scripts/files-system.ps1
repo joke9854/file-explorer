@@ -14,7 +14,8 @@ function Registry { @($places | ForEach-Object { reg query "HKCU\$_" /s 2>$null 
 function Command { (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Directory\shell\comet\command' -ErrorAction Ignore).'(default)' }
 function Waits { (Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object CommandLine -Match '--wait').ExecutablePath }
 # Folders and files with what is in them, without the folder `Programs` itself, which stays.
-function Files { @(foreach ($at in "$local\Programs", $menu) { if (Test-Path $at) { Look $at } }) -join "`n" }
+function Files { @(foreach ($at in "$local\Programs", $menu) { if (Test-Path $at) { Look $at } }) | Where-Object { $_ } | Join-String -Separator "`n" }
+function Differs($was, $now) { @(Compare-Object @($was -split "`n") @($now -split "`n")) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" } }
 function Hash($path) { (Get-FileHash $path -ErrorAction Ignore).Hash }
 function Box { [Native.Mouse]::FindWindowW('#32770', 'Comet') }
 # Everything that the box says.
@@ -154,7 +155,7 @@ Box-Says 'Remove Comet' 'it asks again'
 Press 100
 Box-Says "$local\Comet" 'it is removed and says where the settings are'
 Check ((Registry) -eq $registryBefore) "the registry is as it was before: $(@(Compare-Object ($registryBefore -split "`n") ((Registry) -split "`n")) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })"
-Check ((Files) -eq $filesBefore) 'and so are all files'
+Check ((Files) -eq $filesBefore) "and so are all files: $(Differs $filesBefore (Files))"
 Check (Test-Path "$local\Comet\settings.txt") 'the settings are still there'
 Check (-not (Waits)) 'nothing waits any more'
 Check (Test-Path $old) 'the copy from the zip was never touched'
@@ -176,7 +177,7 @@ Press 100
 Box-Says 'Comet is removed' 'it is removed'
 Press 2
 Check (((Get-ChildItem "$local\Comet" -Name) -join ', ') -eq 'mine.txt') "only what is not ours is left: $((Get-ChildItem "$local\Comet" -Name) -join ', ')"
-Check ((Registry) -eq $registryBefore -and (Files) -eq $filesBefore) 'everything else is as it was before'
+Check ((Registry) -eq $registryBefore -and (Files) -eq $filesBefore) "everything else is as it was before: $(Differs $filesBefore (Files)) $(Differs $registryBefore (Registry))"
 Remove-Item "$local\Comet" -Recurse
 Remove-Item 'HKCU:\Software\Classes\Drive\shell' -Recurse
 
