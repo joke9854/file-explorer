@@ -19,6 +19,7 @@ Both are choices in the settings, page "Look". They work at once, and Comet stay
 - **Loading pictures: Comet or Glint.** With Glint the icon is there until the picture comes, what Windows has ready comes first, and fewer new ones are made at the same time.
 - **The box with figures (F12)** says which of them are on, and for the folder opened last how long it took until the first picture and until all of them were there.
 - **Mended:** after Shift+F10 or the Alt key alone, the next key was lost. So Esc closed the right-click menu only the second time.
+- **Mended:** once in a while Esc did not close the question before deleting for good. Now it always means no.
 
 ## 0.8.9 (9345ab7): one look for all folders, and counting that goes on
 

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
@@ -1019,7 +1020,7 @@ fn ask(owner: HWND, question: &str) -> bool {
     let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
     unsafe {
         let thread = GetCurrentThreadId();
-        let hook = SetWindowsHookExW(WH_CBT, Some(before_question), None, thread).ok();
+        let hook = SetWindowsHookExW(WH_KEYBOARD, Some(esc_is_no), None, thread).ok();
         let yes = MessageBoxW(Some(owner), &text, &title, look) == IDOK;
         if let Some(hook) = hook {
             let _ = UnhookWindowsHookEx(hook);
@@ -1028,12 +1029,20 @@ fn ask(owner: HWND, question: &str) -> bool {
     }
 }
 
-/// While the question comes to the front. The key that led to it may have been let go in the window in which Windows shows how
-/// far it is, which is just gone. It would be down for this question still, and with Ctrl it ignores Esc.
-unsafe extern "system" fn before_question(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    // The tests try it without this as well, to see that it is what helps.
-    if code as u32 == HCBT_ACTIVATE && std::env::var_os("FILE_EXPLORER_TEST_STUCK_KEYS").is_none() {
-        super::forget_released_keys();
+/// Once in about 150 times the question of Windows ignored Esc, also when it was pressed again. Why was not found out, so Esc is
+/// not left to it.
+unsafe extern "system" fn esc_is_no(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let pressed = lp.0 & (1 << 31) == 0;
+    if code == HC_ACTION as i32 && wp.0 == VK_ESCAPE.0 as usize && pressed {
+        // The question is the only window of this thread that can have the keys.
+        let window = unsafe { GetActiveWindow() };
+        let mut kind = [0; 16];
+        let len = unsafe { GetClassNameW(window, &mut kind) } as usize;
+        if String::from_utf16_lossy(&kind[..len]) == "#32770" {
+            let no = WPARAM(IDCANCEL.0 as usize);
+            let _ = unsafe { PostMessageW(Some(window), WM_COMMAND, no, LPARAM(0)) };
+            return LRESULT(1);
+        }
     }
     unsafe { CallNextHookEx(None, code, wp, lp) }
 }

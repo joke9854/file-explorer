@@ -459,15 +459,14 @@ Until { (Test-Path "$stick\one.txt") -and (Test-Path "$stick\two.txt") } 'copied
 Start-Sleep 1
 $copied = Look $stick
 function In-Front { try { $e = [Windows.Automation.AutomationElement]::FocusedElement.Current; "'$($e.Name)' ($($e.ClassName), $((Get-Process -Id $e.ProcessId).Name))" } catch { "nothing: $_" } }
-# More often than something may fail.
-foreach ($no in '{ENTER}', '{ESC}', '{ENTER}', '{ESC}') {
+# More often than something may fail. Until 0.8.9 Esc did not close it once in about 150 times.
+foreach ($no in @('{ENTER}') + @('{ESC}') * 12 + '{ENTER}') {
     Send '^z'
     Asked "undoing asks first, answered with $no"
     Shot 'files-undo-asks'
     $front = In-Front
     Send $no
     Start-Sleep 1
-    # Once Esc did not close it, and nobody knows where the key went.
     if (@(Dialogs).Count) { "the question is still there: in front was $front, now $(In-Front)"; Shot 'files-undo-still-asks' }
     Check ((Look $stick) -eq $copied -and @(Dialogs).Count -eq 0) 'which means no, and nothing is deleted'
 }
