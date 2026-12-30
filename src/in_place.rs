@@ -49,14 +49,14 @@ impl Value {
         }
     }
 
-    fn number(n: u32) -> Value {
+    pub fn number(n: u32) -> Value {
         Value {
             kind: NUMBER,
             data: n.to_le_bytes().to_vec(),
         }
     }
 
-    fn as_text(&self) -> Option<String> {
+    pub fn as_text(&self) -> Option<String> {
         let (units, _) = self.data.as_chunks::<2>();
         let units = units.iter().map(|c| u16::from_le_bytes(*c));
         let units: Vec<u16> = units.take_while(|&c| c != 0).collect();
@@ -456,16 +456,16 @@ pub fn is_path(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::collections::{BTreeMap, BTreeSet};
 
     /// A registry in memory. After so many changes, it refuses all others.
     #[derive(Clone, Default, Debug, PartialEq)]
-    struct Fake {
+    pub struct Fake {
         keys: BTreeSet<String>,
         values: BTreeMap<(String, String), Value>,
-        left: Option<usize>,
+        pub left: Option<usize>,
     }
 
     impl Fake {
@@ -488,7 +488,7 @@ mod tests {
         }
 
         /// Like a Windows on which someone has worked already.
-        fn used() -> Fake {
+        pub fn used() -> Fake {
             let mut r = Fake::new();
             let run = r"Software\Microsoft\Windows\CurrentVersion\Run";
             r.set(run, "Other", &Value::text("other.exe"));
