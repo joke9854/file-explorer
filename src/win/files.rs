@@ -199,6 +199,15 @@ impl Done {
         }
     }
 
+    /// The person said no before anything was done. A step that was to be undone stays for later.
+    fn declined(left: Option<Step>) -> Done {
+        Done {
+            left,
+            declined: true,
+            ..Done::default()
+        }
+    }
+
     /// Nothing was undone, but that may work later.
     fn kept(why: String, step: Step) -> Done {
         Done {
@@ -218,8 +227,11 @@ pub struct Desk {
     /// Questions of Windows appear in front of it.
     pub owner: HWND,
     /// Asks the person something that only counts when they say yes.
-    pub ask: Box<dyn Fn(&str) -> bool>,
+    /// First the title, then the question.
+    pub ask: Box<Asks>,
 }
+
+type Asks = dyn Fn(&str, &str) -> bool;
 
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
@@ -441,8 +453,8 @@ fn protected() -> Protected {
         let path = shell::known_folder(id, KF_FLAG_DONT_VERIFY)?;
         Some(wide(path.as_os_str()))
     };
-    let whole = [
-        &FOLDERID_Windows,
+    let whole = [&FOLDERID_Windows];
+    let programs = [
         &FOLDERID_ProgramFiles,
         &FOLDERID_ProgramFilesX86,
         &FOLDERID_ProgramFilesX64,
@@ -464,6 +476,7 @@ fn protected() -> Protected {
     Protected {
         whole: whole.into_iter().filter_map(known).collect(),
         only: only.into_iter().filter_map(known).collect(),
+        programs: programs.into_iter().filter_map(known).collect(),
     }
 }
 
@@ -495,9 +508,44 @@ fn stays(path: &Path, kept: Kept) -> String {
     text.fill(&[&name_of(path), &String::from_utf16_lossy(folder)])
 }
 
-fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
+/// Items in a folder of programs, by name, and one such folder. Nothing may be done to them without a yes.
+#[derive(Debug, Default)]
+struct InPrograms(Vec<(String, String)>);
+
+impl InPrograms {
+    /// What to ask about them.
+    fn text(&self, then: &str) -> Option<String> {
+        let (name, folder) = self.0.first()?;
+        let text = match self.0.len() {
+            1 => words::files::IN_PROGRAMS_ONE,
+            _ => words::files::IN_PROGRAMS_MANY,
+        };
+        Some(format!("{}\n\n{then}", text.fill(&[name, folder])))
+    }
+
+    /// Whether the person says yes, or nothing has to be asked. The error says that something is no longer the same.
+    fn agreed(&self, then: Text, items: &[Item], desk: &Desk) -> std::result::Result<bool, String> {
+        let Some(text) = self.text(then.now()) else {
+            return Ok(true);
+        };
+        let ids: Vec<_> = items.iter().map(|i| id_of(&i.path)).collect();
+        if !(desk.ask)(words::NAME, &text) {
+            return Ok(false);
+        }
+        // The question may have been there for an hour.
+        check_same(items, &ids).map(|()| true)
+    }
+}
+
+/// The error says why one of them must stay as it is. Otherwise this tells what has to be asked about.
+fn check_protected(items: &[Item]) -> std::result::Result<InPrograms, String> {
+    look_for_protected(items, true)
+}
+
+fn look_for_protected(items: &[Item], refuses: bool) -> std::result::Result<InPrograms, String> {
     let protected = protected();
     let mut folders = Folders::default();
+    let mut programs = InPrograms::default();
     for item in items {
         // Also when the way there is a link or an extra letter of a drive, or a name is in the short form of old times.
         let mut real = folders.above(&item.path).0.clone();
@@ -509,11 +557,16 @@ fn check_protected(items: &[Item]) -> std::result::Result<(), String> {
         let path = long.as_ref().unwrap_or(&item.path);
         real.extend(path.file_name().map(wide).unwrap_or_default());
         let named = wide(item.path.as_os_str());
-        if let Some(kept) = protected.why(&named).or_else(|| protected.why(&real)) {
+        let kept = protected.why(&named).or_else(|| protected.why(&real));
+        if let Some(kept) = kept.filter(|_| refuses) {
             return Err(stays(&item.path, kept));
         }
+        if let Some(folder) = protected.asks(&named).or_else(|| protected.asks(&real)) {
+            let folder = String::from_utf16_lossy(folder);
+            programs.0.push((name_of(&item.path), folder));
+        }
     }
-    Ok(())
+    Ok(programs)
 }
 
 /// The path of something in the shell, if it is a file or folder. In very long ones, the shell
@@ -938,13 +991,12 @@ fn delete_now(items: &[&Item], desk: &Desk) -> std::result::Result<Report, Strin
 fn destroy(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     look_at_all(asked)?;
     let items = &outermost(asked)[..];
-    check_protected(items)?;
+    let programs = check_protected(items)?;
     let all: Vec<&Item> = items.iter().collect();
-    if !(desk.ask)(&question(
-        words::files::DESTROY_ONE,
-        words::files::DESTROY_MANY,
-        &all,
-    )) {
+    let text = question(words::files::DESTROY_ONE, words::files::DESTROY_MANY, &all);
+    // One question for both.
+    let text = programs.text(&text).unwrap_or(text);
+    if !(desk.ask)(words::files::DESTROY.now(), &text) {
         return Ok(Done::default());
     }
     // The question may have been there for an hour.
@@ -1060,7 +1112,10 @@ fn stopped_by(why: String, gone: usize, wanted: usize) -> String {
 fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     look_at_all(asked)?;
     let items = &outermost(asked)[..];
-    check_protected(items)?;
+    let programs = check_protected(items)?;
+    if !programs.agreed(words::files::PROGRAMS_DELETE, items, desk)? {
+        return Ok(Done::declined(None));
+    }
     let all: Vec<&Item> = items.iter().collect();
     let mut bin = Bin::default();
     // From here on some may be in the Recycle Bin, and whatever fails, that must not be forgotten.
@@ -1071,11 +1126,10 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     } = to_bin(&all, desk, &mut bin)?;
     let asks = trouble.is_none() && !cannot.is_empty();
     let agreed = asks
-        && (desk.ask)(&question(
-            words::files::NO_BIN_ONE,
-            words::files::NO_BIN_MANY,
-            &cannot,
-        ));
+        && (desk.ask)(
+            words::files::DESTROY.now(),
+            &question(words::files::NO_BIN_ONE, words::files::NO_BIN_MANY, &cannot),
+        );
     if agreed {
         // As in `destroy`, the question may have been there for an hour.
         let known: HashMap<&Path, Option<Id>> = asked
@@ -1132,14 +1186,26 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
     look_at_all(items)?;
     let alone = outermost(items);
     let items = if moving { &alone[..] } else { items };
-    let real_to = real(to);
-    let to_id = id_of(Path::new(&os_string(&real_to)));
     if !to.is_dir() || !guard::exact(&wide(to.as_os_str())) {
         return Err(words::files::NO_FOLDER.now().into());
     }
     if moving {
-        check_protected(items)?;
+        let programs = check_protected(items)?;
+        // Moving something to where it is changes nothing, so nothing is asked either.
+        let there = real(to);
+        let mut folders = Folders::default();
+        if items
+            .iter()
+            .all(|i| guard::same(&folders.above(&i.path).0, &there))
+        {
+            return Err(words::files::ALREADY_HERE.now().into());
+        }
+        if !programs.agreed(words::files::PROGRAMS_MOVE, items, desk)? {
+            return Ok(Done::declined(None));
+        }
     }
+    let real_to = real(to);
+    let to_id = id_of(Path::new(&os_string(&real_to)));
     let (mut twins, mut others) = (Vec::new(), Vec::new());
     // Whatever had one of these names before is not ours to undo.
     let mut taken = HashSet::new();
@@ -1369,7 +1435,7 @@ fn as_they_are(paths: Vec<PathBuf>) -> Vec<Item> {
 fn paste(pasted: Pasted, to: &Path, desk: &Desk) -> Outcome {
     let (items, files) = pasted?;
     let done = transfer(&items, to, files.cut, desk)?;
-    if files.cut && done.message.is_none() {
+    if files.cut && done.message.is_none() && !done.declined {
         files.used_up();
     }
     Ok(done)
@@ -1456,7 +1522,8 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
         return Err(problem.into());
     }
     look(item)?;
-    check_protected(std::slice::from_ref(item))?;
+    let only = std::slice::from_ref(item);
+    let programs = check_protected(only)?;
     let to = item.path.with_file_name(os_string(name));
     if to == item.path {
         return Ok(Done::default());
@@ -1464,6 +1531,9 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     // Only capitals may differ, and then this finds the same file.
     if exists(&to) && (id_of(&to).is_none() || id_of(&to) != id_of(&item.path)) {
         return Err(words::names::TAKEN.now().into());
+    }
+    if !programs.agreed(words::files::PROGRAMS_RENAME, only, desk)? {
+        return Ok(Done::declined(None));
     }
     let new = HSTRING::from(os_string(name));
     // Should someone take the name in this very moment, Windows adds a number to ours.
@@ -1552,6 +1622,21 @@ fn back(step: Step, desk: &Desk) -> Outcome {
             if let Some(why) = moves.iter().find_map(|m| free(&m.was, m.id).err()) {
                 return Ok(Done::kept(why, Step::Move(moves)));
             }
+            // They may have been moved into a folder of programs, or been in one all the time.
+            let items = as_they_are(moves.iter().map(|m| m.now.clone()).collect());
+            let renamed = moves.iter().all(|m| m.now.parent() == m.was.parent());
+            let then = match renamed {
+                true => words::files::PROGRAMS_RENAME,
+                false => words::files::PROGRAMS_MOVE,
+            };
+            let programs = look_for_protected(&items, false)?;
+            if !programs.agreed(then, &items, desk)? {
+                return Ok(Done::declined(Some(Step::Move(moves))));
+            }
+            // Someone may have taken the old place while that was asked.
+            if let Some(why) = moves.iter().find_map(|m| free(&m.was, m.id).err()) {
+                return Ok(Done::kept(why, Step::Move(moves)));
+            }
             let pairs: Vec<_> = moves
                 .iter()
                 .map(|m| (m.now.clone(), m.was.clone()))
@@ -1612,7 +1697,12 @@ fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
     unchanged(all.iter())?;
     let items = as_they_are(all.iter().map(|m| m.path.clone()).collect());
     look_at_all(&items)?;
-    check_protected(&items)?;
+    let programs = check_protected(&items)?;
+    if !programs.agreed(words::files::PROGRAMS_DELETE, &items, desk)? {
+        return Ok(Done::declined(Some(Step::Recycle(all, new))));
+    }
+    // Also what is in them may have changed while that was asked.
+    unchanged(all.iter())?;
     let refs: Vec<&Item> = items.iter().collect();
     let mut bin = Bin::default();
     let Binning {
@@ -1632,7 +1722,9 @@ fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
         New::Returned => None,
     };
     let asks = words.filter(|_| trouble.is_none() && !cannot.is_empty());
-    let agreed = asks.is_some_and(|(one, many)| (desk.ask)(&question(one, many, &cannot)));
+    let agreed = asks.is_some_and(|(one, many)| {
+        (desk.ask)(words::files::DESTROY.now(), &question(one, many, &cannot))
+    });
     let mut changed = None;
     if agreed {
         // The question may have been there for an hour, so everything is looked at again.

@@ -395,8 +395,16 @@ pub mod files {
         DRIVE_STAYS = "“{}” is a whole drive, so it stays as it is.", "“{}” è un’unità intera, quindi resta com’è.";
         PROTECTED = "“{}” is one of the usual folders of Windows, so it stays as it is.",
             "“{}” è una delle cartelle abituali di Windows, quindi resta com’è.";
-        LIES_IN = "“{}” stays as it is, because it lies in a folder of Windows or of installed programs: {}",
-            "“{}” resta com’è, perché si trova in una cartella di Windows o dei programmi installati: {}";
+        LIES_IN = "“{}” stays as it is, because it lies in the folder of Windows: {}",
+            "“{}” resta com’è, perché si trova nella cartella di Windows: {}";
+        /// What is asked before something changes there. One of the short questions below follows, or the one about deleting permanently.
+        IN_PROGRAMS_ONE = "“{}” is in {}\n\nInstalled programs are better removed in the settings of Windows. Otherwise parts of them stay behind.",
+            "“{}” si trova in {}\n\nÈ meglio rimuovere i programmi installati dalle impostazioni di Windows. Altrimenti ne restano delle parti.";
+        IN_PROGRAMS_MANY = "“{}” and other items are in {}\n\nInstalled programs are better removed in the settings of Windows. Otherwise parts of them stay behind.",
+            "“{}” e altri elementi si trovano in {}\n\nÈ meglio rimuovere i programmi installati dalle impostazioni di Windows. Altrimenti ne restano delle parti.";
+        PROGRAMS_DELETE = "Delete all the same?", "Eliminare lo stesso?";
+        PROGRAMS_MOVE = "Move all the same?", "Spostare lo stesso?";
+        PROGRAMS_RENAME = "Rename all the same?", "Rinominare lo stesso?";
         HOLDS = "“{}” stays as it is, because one of the usual folders of Windows lies in it: {}",
             "“{}” resta com’è, perché contiene una delle cartelle abituali di Windows: {}";
         INTO_ITSELF = "“{}” cannot be put into itself. Nothing was done.", "“{}” non può essere messo dentro se stesso. Non è stato fatto niente.";

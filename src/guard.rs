@@ -149,12 +149,15 @@ pub struct Protected {
     pub whole: Vec<Vec<u16>>,
     /// These themselves, such as the desktop, but what is in them may change.
     pub only: Vec<Vec<u16>>,
+    /// Folders of installed programs. They stay themselves, and what is in them only changes after a question.
+    pub programs: Vec<Vec<u16>>,
 }
 
 impl Protected {
     /// Why an item must not be deleted, moved or renamed, if that is so.
     pub fn why(&self, path: &[u16]) -> Option<Kept<'_>> {
-        let mut all = self.whole.iter().chain(&self.only);
+        let themselves = self.only.iter().chain(&self.programs);
+        let mut all = self.whole.iter().chain(themselves);
         if root(path) {
             return Some(Kept::Drive);
         }
@@ -166,6 +169,12 @@ impl Protected {
         }
         // A folder that contains one of them would take it along.
         all.find(|p| within(p, path)).map(|p| Kept::Holds(p))
+    }
+
+    /// The folder of programs that an item lies in, where `why` allows it.
+    pub fn asks(&self, path: &[u16]) -> Option<&[u16]> {
+        let mut all = self.programs.iter().map(Vec::as_slice);
+        all.find(|p| within(path, p) && !same(p, path))
     }
 }
 
@@ -335,6 +344,7 @@ mod tests {
         let all = Protected {
             whole: vec![w(r"C:\Windows")],
             only: vec![w(r"C:\Users\me\Desktop"), w(r"D:\Photos")],
+            programs: vec![w(r"C:\Program Files"), w(r"C:\Program Files (x86)")],
         };
         for no in [
             r"C:\",
@@ -346,8 +356,27 @@ mod tests {
             r"C:\Users\me",
             r"C:\Users\me\desktop\",
             r"\\?\D:\photos",
+            r"C:\program files\",
+            r"\\?\C:\Program Files (x86)",
         ] {
             assert!(all.why(&w(no)).is_some(), "{no}");
+        }
+        // Inside of the folders of programs it takes a yes, and nowhere else.
+        let programs = w(r"C:\Program Files");
+        for inside in [
+            r"C:\Program Files\comet-0.8.10",
+            r"\\?\c:\PROGRAM FILES\a\b.txt",
+        ] {
+            assert_eq!(all.why(&w(inside)), None);
+            assert_eq!(all.asks(&w(inside)), Some(&programs[..]));
+        }
+        for outside in [
+            r"C:\Program Files\",
+            r"C:\Program Files.old",
+            r"C:\Windows\x",
+            r"D:\a",
+        ] {
+            assert_eq!(all.asks(&w(outside)), None, "{outside}");
         }
         // The message says which one is meant.
         let desktop = w(r"C:\Users\me\Desktop");

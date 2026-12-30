@@ -665,7 +665,7 @@ impl App {
             let owner = HWND(window as *mut _);
             let desk = Desk {
                 owner,
-                ask: Box::new(move |question| ask(owner, question)),
+                ask: Box::new(move |title, question| ask(owner, title, question)),
             };
             let done = ready.run(&desk);
             post.send(News::Done(id, done));
@@ -1027,8 +1027,8 @@ impl App {
 }
 
 /// Only a clear yes counts: Enter and Esc mean no. Windows ignores Esc in boxes with "Yes" and "No".
-fn ask(owner: HWND, question: &str) -> bool {
-    let title = HSTRING::from(words::files::DESTROY.now());
+fn ask(owner: HWND, title: &str, question: &str) -> bool {
+    let title = HSTRING::from(title);
     let text = HSTRING::from(question);
     let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
     unsafe {

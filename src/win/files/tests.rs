@@ -154,7 +154,7 @@ impl Drop for Room {
 fn quiet() -> Desk {
     Desk {
         owner: HWND::default(),
-        ask: Box::new(|q| panic!("asked: {q}")),
+        ask: Box::new(|_, q| panic!("asked: {q}")),
     }
 }
 
@@ -162,7 +162,7 @@ fn answering(yes: bool, asked: &Arc<Mutex<Vec<String>>>) -> Desk {
     let asked = asked.clone();
     Desk {
         owner: HWND::default(),
-        ask: Box::new(move |q| {
+        ask: Box::new(move |_, q| {
             asked.lock().unwrap().push(q.into());
             yes
         }),
@@ -721,6 +721,7 @@ fn places_of_windows_are_protected() {
         known(&FOLDERID_Profile),
         known(&FOLDERID_Desktop),
         known(&FOLDERID_ProgramFiles),
+        known(&FOLDERID_ProgramFilesX86),
         windows.parent().unwrap().into(),
         windows.parent().unwrap().join("Users"),
     ] {
@@ -747,6 +748,7 @@ fn places_of_windows_are_protected() {
     assert!(made.unwrap().status.success());
     assert!(check(&room.path("in/c/Users")));
     assert!(check(&room.path("in/c/Windows")));
+    assert!(check(&room.path("in/c/Program Files")));
     assert!(!check(&drive.join("comet-0.8.10")));
     // In the short form of old times, where Windows still makes such names.
     let short = drive.join("PROGRA~1");
@@ -937,7 +939,7 @@ fn undoing_a_copy_without_a_bin_asks() {
         let aside = room.path("out/aside.txt");
         let desk = Desk {
             owner: HWND::default(),
-            ask: Box::new(move |_| {
+            ask: Box::new(move |_, _| {
                 match way {
                     0 => fs::write(&file, "worked on").unwrap(),
                     1 => fs::write(&inside, "new").unwrap(),
@@ -1061,7 +1063,7 @@ fn what_went_to_the_bin_is_not_forgotten() {
         let (b, aside) = (room.path("in/b.txt"), room.path("out/aside.txt"));
         let desk = Desk {
             owner: HWND::default(),
-            ask: Box::new(move |_| {
+            ask: Box::new(move |_, _| {
                 fs::rename(&b, &aside).unwrap();
                 if !gone {
                     fs::write(&b, "another one").unwrap();
@@ -1232,6 +1234,124 @@ fn undoing_a_copy_and_a_deletion_can_be_tried_again() {
     drop(held);
     good(&try_back(left));
     assert_eq!(room.all("in"), before);
+}
+
+/// Only where `scripts/files.ps1` runs, and only with a folder that is made here.
+#[test]
+fn inside_the_folder_of_programs_nothing_happens_without_a_yes() {
+    if std::env::var_os("FILE_EXPLORER_TEST_DRIVE").is_none() {
+        println!("    not here");
+        return;
+    }
+    let known = |id| shell::known_folder(id, KF_FLAG_DONT_VERIFY).unwrap();
+    for programs in [
+        known(&FOLDERID_ProgramFiles),
+        known(&FOLDERID_ProgramFilesX86),
+    ] {
+        let room = Room::at(&programs, "programs");
+        let temporary = short(&temporary());
+        let named =
+            |what| temporary.join(format!("file-explorer-test-{}-{what}", std::process::id()));
+        let (away, way) = (named("away"), named("way"));
+        fs::create_dir(&away).unwrap();
+        let made = Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([&way, &room.root])
+            .output();
+        assert!(made.unwrap().status.success());
+        let folder = room.path("in/old program");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.txt"), "one").unwrap();
+        let single = room.write("in/b.txt", "two");
+        let old = Item {
+            path: folder.clone(),
+            folder: true,
+        };
+        let through = Item {
+            path: way.join("in").join("b.txt"),
+            folder: false,
+        };
+        let before = room.all("in");
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let questions = || std::mem::take(&mut *asked.lock().unwrap());
+        let new_name = || "new".encode_utf16().collect::<Vec<u16>>();
+        for item in [&old, &single, &through] {
+            for task in [
+                Task::Recycle(vec![item.clone()]),
+                Task::Destroy(vec![item.clone()]),
+                Task::Move(vec![item.clone()], away.clone()),
+                Task::Rename(item.clone(), new_name()),
+            ] {
+                let told = format!("{task:?}");
+                let done = run(task, &answering(false, &asked));
+                assert!(done.changes.is_empty() && done.undo.is_none(), "{told}");
+                assert_eq!(done.message, None, "{told}");
+                let questions = questions();
+                assert_eq!(questions.len(), 1, "{told}");
+                let programs = programs.display().to_string();
+                assert!(questions[0].contains(&programs), "{questions:?}");
+                assert!(questions[0].contains(&name_of(&item.path)));
+                assert_eq!(room.all("in"), before, "{told}");
+            }
+        }
+        // What always stays is refused as before, also beside something that would only be asked about.
+        for never in [
+            programs.clone(),
+            known(&FOLDERID_Windows).join("System32"),
+            known(&FOLDERID_Desktop),
+        ] {
+            let never = Item {
+                path: never,
+                folder: true,
+            };
+            for task in [
+                Task::Recycle(vec![old.clone(), never.clone()]),
+                Task::Destroy(vec![old.clone(), never.clone()]),
+                Task::Move(vec![old.clone(), never.clone()], away.clone()),
+            ] {
+                let done = run(task, &quiet());
+                assert!(done.message.is_some() && done.changes.is_empty());
+                assert_eq!(room.all("in"), before);
+            }
+        }
+        // With a yes it works, and undoing asks as well.
+        let done = run(
+            Task::Rename(old.clone(), new_name()),
+            &answering(true, &asked),
+        );
+        good(&done);
+        assert_eq!((questions().len(), room.path("in/new").exists()), (1, true));
+        let no = run(Task::Back(done.undo.unwrap().0), &answering(false, &asked));
+        assert!(no.declined && no.changes.is_empty() && room.path("in/new").exists());
+        assert_eq!(questions().len(), 1);
+        good(&run(Task::Back(no.left.unwrap()), &answering(true, &asked)));
+        assert_eq!((questions().len(), room.all("in")), (1, before.clone()));
+        let done = run(
+            Task::Move(vec![old.clone()], away.clone()),
+            &answering(true, &asked),
+        );
+        good(&done);
+        assert!(!folder.exists() && away.join("old program/a.txt").exists());
+        assert_eq!(questions().len(), 1);
+        // Coming back takes nothing away there.
+        good(&undo(done));
+        assert_eq!(room.all("in"), before);
+        let done = run(Task::Recycle(vec![old.clone()]), &answering(true, &asked));
+        good(&done);
+        assert_eq!((questions().len(), folder.exists()), (1, false));
+        let back = undo(done);
+        good(&back);
+        assert_eq!(room.all("in"), before);
+        // Deleting it once more, with Ctrl+Y.
+        let no = run(Task::Back(back.undo.unwrap().0), &answering(false, &asked));
+        assert!(no.declined && no.left.is_some() && folder.exists());
+        assert_eq!(questions().len(), 1);
+        good(&run(Task::Destroy(vec![old]), &answering(true, &asked)));
+        assert_eq!((questions().len(), folder.exists()), (1, false));
+        // Only the link itself.
+        fs::remove_dir(&way).unwrap();
+        fs::remove_dir(&away).unwrap();
+    }
 }
 
 /// Folders right in the root of a drive are deleted, renamed and moved like others. Only where `scripts/files.ps1` runs, and only

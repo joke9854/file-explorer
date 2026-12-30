@@ -6,7 +6,8 @@ The code in brackets is the commit it was built from.
 ## 0.8.12: installing, and what you found in 0.8.11
 
 - **In the list, the highlight ends with the last column,** and so does what you can drag. Right of it a selection frame begins. As long as the names take all the room, nothing changes.
-- **When something must stay as it is, the message says why:** it is a drive, one of the usual folders of Windows, contains one of them, or lies in a folder of Windows or of installed programs. It names that folder.
+- **When something must stay as it is, the message says why:** it is a drive, one of the usual folders of Windows, contains one of them, or lies in the folder of Windows. It names that folder.
+- **What lies in `Program Files` can be deleted, moved and renamed now, after a question.** The two folders themselves stay as they are, and so does everything in the folder of Windows.
 - **Pictures that arrive while you scroll** are taken over a few at a time, so that less of a frame goes to them.
 - **Comet's way of loading pictures is gone,** as you decided, and with it its row in the settings. The movement still has both.
 - **Our own words in menus are never cut,** also with the largest text.
