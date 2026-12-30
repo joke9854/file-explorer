@@ -566,7 +566,7 @@ How 0.8.9 is built:
 8. **Menus are too wide:** 370 pixels at 100 %. The widest text and the widest key are added up although they are in different rows (`menu_widths`). Each row by itself counts: its text, the least gap, its key. Then a limit; a longer name ends in "…". Compare with the model. The submenu "New" is as bad.
 9. **"Show in folder" after a new Windows Explorer** still opened a window of its own on the person's PC. They want to leave it like that. Only write down that it is so.
 
-The row of tags in the menu of the model waits for the tags themselves; whether they move forward is asked of the person.
+The row of tags in the menu of the model waits for the tags themselves. They stay after 1.0: the person decided this on 30 December 2026.
 
 **How the nine points were built.** *1:* the words in the settings file are new (`comet`, `own`). Every version until 0.8.10 wrote `movement yes` and `loading comet` for whoever never chose, so nobody can tell those from a choice; both now mean Glint's. *4:* `Grid::fitted` gives the height, `on_marked` in `choose.rs` asks for it.
 *6:* folding drew every file again for each frame. With Glint's movement it now moves one picture of before and one of after, as the other movements do; the headings are drawn live, so the arrow turns, and the heading of the next group covers the files. The measurement of movements has "a group" and "list and grid with groups" now.
