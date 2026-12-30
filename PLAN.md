@@ -486,7 +486,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.8: folder sizes** | The size of a folder in its card and in the preview, and "What takes the most space" in the preview; see below. Moved forward from after 1.0 by the person on 28 December 2026 |
 | **0.8.9: after the trial of 0.8.8** | One look for all folders, smaller icons of programs, counting that goes on by itself, more lines under "What takes the most space", an option for the line of hidden files; see below. And what the person finds in 0.8.7 |
 | **0.8.10: Glint's movement and pictures, to compare** | A choice in Settings between our movement and Glint's, with Glint's four kinds, and between our way of loading pictures and Glint's; see below. Asked for by the person on 29 December 2026 |
-| **0.8.11: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
+| **0.8.11: after the trial of 0.8.10** | Glint's movement and loading are what one gets at first, ours stay as options; the grey tile also with Glint's loading; what is highlighted is what can be dragged; narrower menus; see below. Asked for by the person on 30 December 2026 |
+| **0.8.12: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
 It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
 
@@ -552,6 +553,20 @@ How 0.8.9 is built:
   and 0.8.10 needs 19.9 (13.5 against 15.5 with four tabs, 18.5 against 20.1 and 20.3), and has the one slow frame less. Probably what draws there prepares one more way of scaling for it; that step itself was not looked at. It does not grow with the number of files, and nothing changed on a normal start. It stays,
   because the size was chosen by the person. While counting C:\Windows 344 ms of processor time per second, minimised 0, afterwards 0.
 - **Once, Esc did not close the question** whether to delete copies permanently (run 52591779855). Nothing was deleted, and Enter on "Cancel" closed it. The code is that of 0.8.8, and it happened in none of the runs before and after. The cause is not known; the test now writes down which window had the keys.
+
+**After the trial of 0.8.10, in 0.8.11.** What the person wrote on 30 December 2026, with what four recordings of theirs show (75 Hz, 12 processors, Comet and Glint side by side). Everything not named here worked.
+
+1. **Glint's movement (kind: usual) and Glint's loading are the default.** Comet's stay as options. Whoever chose something keeps it; whoever never chose gets the new default.
+2. **The grey tile also with Glint's loading.** The person finds Glint's way faster but likes our grey tile better than the icons of the programs, which fill the page in white until the pictures come. So Glint's order and numbers, and our tile in place of the icon. If a picture cannot be made, the icon comes, as now.
+3. **Glint's loading is about twice as fast on this PC,** the other way round than on GitHub (about 110 new small photos a second against 55, counted in the recordings; other sizes of pictures, so only roughly). Find out why, since Comet's stays as an option: it makes 8 at once and 4 while moving, Glint's 6 always, on 6 real cores. While scrolling Comet's shows whole pages without a picture.
+4. **What is highlighted is what can be dragged.** Now a press beside the name, but inside the highlighted tile, begins a selection frame (`on_contents` in `render.rs`, used in `choose.rs`). In the grid the highlighted area becomes only as high as the picture and the lines of the name really there, as wide as now, and a press anywhere in it selects and drags. A frame begins outside of it. The same area for the mouse on it, the selection, the click, the drag and what a frame touches. In the list a row that is selected can be dragged everywhere; one that is not, by its picture and name, and beside them a frame begins, since there is no other room for it.
+5. **Between grid and list.** In Glint only the pictures fly; the names and columns stand in their places at once and the old view fades. Ours flies whole rows, so to the list the names are drawn much too large and over each other at first. The names of tiles come with their tile, as in Glint.
+6. **With groups** this and folding is not as smooth as without. Compare with Glint's and measure the missed refreshes with groups.
+7. **Files that come and go.** In the list a new folder just appears and a deleted one just disappears. To look at first: `rows_before` gives up while a name is being written, which is always so after "New folder", while anything else moves, such as the menu that fades or the message that comes, and with groups. All of these are the usual case. In Glint the tiles of the grid glide too: along their row, and what leaves a row at one end comes in at the other end of the next. Ours should do both.
+8. **Menus are too wide:** 370 pixels at 100 %. The widest text and the widest key are added up although they are in different rows (`menu_widths`). Each row by itself counts: its text, the least gap, its key. Then a limit; a longer name ends in "…". Compare with the model. The submenu "New" is as bad.
+9. **"Show in folder" after a new Windows Explorer** still opened a window of its own on the person's PC. They want to leave it like that. Only write down that it is so.
+
+The row of tags in the menu of the model waits for the tags themselves; whether they move forward is asked of the person.
 
 **Glint's movement and pictures, in 0.8.10.** The person wants to feel the difference on their own PC: Glint's animations and its settings for them as an option in ours, and the same for how it loads previews of pictures. They gave the source of Glint 1.1.0
 (MIT). Ours stays the default until the person has chosen; then the other one may go again. Numbers from `glint-kit/src/theme/motion.rs`, `stage.rs`, `kit/presence.rs`, `file_list/settle.rs`, `glint-core/src/thumbs.rs`. Whoever takes code from it adds the credit to `licences/glint.txt`.
@@ -684,7 +699,7 @@ For the page Windows in 0.8.6, read how Glint does it first (`docs/explorer-inte
 - **Only for this person, never for the whole PC,** and without administrator rights: everything below `HKEY_CURRENT_USER\Software\Classes`. What was there before is kept and put back; another program's
   entries are never touched. Checks compare the registry before and after, on a key made for that, and never on the real one.
 - **Folders must always open.** The entries name the place of the program. If it is moved or deleted, a double click on a folder fails. So each start checks them and corrects the place, the settings
-  say it plainly, and removing the program (0.8.11) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
+  say it plainly, and removing the program (0.8.12) takes them back. The person tries versions from a zip: before the switch goes on, ask, and name the folder the program is in.
 - **What we cannot show goes to Windows Explorer,** in a way that cannot come back to us and go round in circles: Control Panel, phones, network places, special folders.
 - **"Show in folder" of other programs** has to select the file, not only open the folder.
 - **Win+E:** Glint found that new builds of Windows 11 may no longer read the entry. Then only a running program can catch the keys, with a keyboard hook. Antivirus programs may dislike that in a
