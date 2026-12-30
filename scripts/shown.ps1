@@ -137,6 +137,7 @@ function Switch-On {
 
 if ($Explorer) {
     # The version before knew nothing of a new Windows Explorer. It is tried first, at the same place, to see what that meant.
+    $pulse.at = [DateTime]::UtcNow.AddMinutes(12); $pulse.step = 'building the version before'
     git fetch --depth 1 origin 4de768778add0dd8a0a934e136646f6af961e8f5
     git worktree add "$root/old" 4de768778add0dd8a0a934e136646f6af961e8f5
     Push-Location "$root/old"
@@ -159,6 +160,7 @@ public static string Place(IntPtr window) { var w = new Which(); w.size = Marsha
         $picture.Save("$folder\$name.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
         $g.Dispose(); $picture.Dispose()
     }
+    $pulse.at = [DateTime]::UtcNow
     foreach ($which in 'before', 'now') {
         "== $which"
         # What is wrong with the version before is only told.
