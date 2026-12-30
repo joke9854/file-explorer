@@ -452,7 +452,7 @@ Until { (Makers).Count -eq 0 } 'nothing is left running' 25
 # 0.8.10 that ended the movement before it could be seen. 20 times slower than usual, and seen where no menu lies above it.
 $glide = "$root\glide"
 # Seven folders fill a row, so that one more begins another, and all files below move in groups too.
-New-Item -ItemType Directory $glide, (1..7 | ForEach-Object { "$glide\other $_" }) | Out-Null
+New-Item -ItemType Directory (@($glide) + @(1..7 | ForEach-Object { "$glide\other $_" })) | Out-Null
 foreach ($n in 1..30) { 'x' | Set-Content "$glide\file $($n.ToString('00')).txt" }
 $all = Look $glide
 function Part {

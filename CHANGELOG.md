@@ -10,7 +10,7 @@ The code in brackets is the commit it was built from.
 - **New and deleted files glide into place, in the grid too.** After "New folder" and "Delete" in the program itself nothing moved before; only changes from outside did. In the grid the others go along their row, and what leaves a row at one end comes in at the end of the next. It works with groups as well.
 - **What is highlighted is what you can drag.** In the grid the highlight is only as high as the picture and the name, and you can drag from anywhere in it. Outside of it a selection frame begins. In the list a selected row can be dragged from anywhere, another one by its picture and name.
 - **From the grid to the list, only the pictures fly.** The names and columns are in their places at once.
-- **Folding and opening groups** costs less to draw and should be smoother.
+- **Folding and opening groups** costs less to draw.
 - **Menus are narrower.** Very long names of other programs end in "…".
 - **Comet's own loading** makes more pictures at a time while you scroll, on PCs with more than 9 logical processors.
 
