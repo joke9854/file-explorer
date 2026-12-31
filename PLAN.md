@@ -588,7 +588,7 @@ The box with figures (F12) on the person's PC tells the time until all pictures 
 2. **The Recycle Bin in the sidebar.** Asked for by the person on 31 December 2026. Below the usual folders, after Videos, so that it is in sight without scrolling; it can be moved like them. Its icon shows whether there is something in it, in both looks of the sidebar icons.
    - *Dropping files on it* deletes them like the key Del, with the same questions and the same undo. The words at the mouse say so.
    - *Its right-click menu:* open, and empty it, which asks first and says how many things of which size go for good. Emptying is a line in `src/win/files.rs` like every other change to files. Undo steps that lead to the Recycle Bin then say that nothing is left there.
-   - *A click opens the window of Windows* (decided by the person on 31 December 2026). Our own page, with what was deleted, from where and when, restore, delete for good and preview, comes after 1.0.
+   - *A click opens the window of Windows* (decided by the person on 31 December 2026). Since then moved forward: our own page comes in 0.8.16, see below.
    - The icon follows what other programs do, without looking again and again.
 3. **Windows that open from Comet are dark when Comet is.** The person on 31 December 2026: "Right now one of those opens it uses the light ones". Three kinds, each to be solved in its own way:
    - *Our own questions* (`MessageBoxW` in `works.rs`, `in_place.rs` and `mod.rs`): Windows draws them light whatever is set. They become a small window of our own in the look of Comet, like the settings, with the same words, keys (Enter, Esc, Tab) and the safe answer first. Only the message that Comet cannot start stays with Windows.
