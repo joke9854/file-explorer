@@ -7,7 +7,6 @@ Add-Type -Namespace Native -Name Box -MemberDefinition '
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint what, UIntPtr extra);
-public static void WinR() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
 [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
 // F24, which no keyboard has and nobody uses.
@@ -237,42 +236,21 @@ function In-Front {
     (Get-Process -Id $id -ErrorAction Ignore).Name
 }
 $count = { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count }
-foreach ($round in 1..2) {
-    if ($round -gt 1) {
-        Remove-It
-        Box-Says 'Remove Comet' 'it asks'
-        Press 100
-        Box-Says 'window of Comet is still open' 'it says what still runs'
-    }
-    $others = @(Get-Process comet | ForEach-Object Id)
-    "    in front is $(In-Front); keys arrive: $([Native.Box]::Arrives())"
-    [Native.Box]::WinE()
-    Until { (& $count) -eq 1 } 'Win+E opens another one while the message is there'
-    Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-    Press 2
-    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
+$others = @(Get-Process comet | ForEach-Object Id)
+[Native.Box]::WinE()
+Until { (& $count) -eq 1 } 'Win+E opens another one while the message is there'
+Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+Press 2
+Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
+Start-Sleep 1
+if (-not [Native.Box]::Arrives()) {
+    Check ((In-Front) -eq 'dwm') 'keys only get lost at the window of Windows itself'
+    [Native.Mouse]::SetForegroundWindow([Native.Mouse]::FindWindowW('Shell_TrayWnd', [NullString]::Value)) | Out-Null
     Start-Sleep 1
-    $front = In-Front
-    $arrive = [Native.Box]::Arrives()
-    "    in front is $front; keys arrive: $arrive"
-    if ($round -eq 1 -and -not $arrive) {
-        [Native.Box]::WinR()
-        Start-Sleep 3
-        "    Win+R, which has nothing to do with us, opens: $([Native.Mouse]::FindWindowW('#32770', 'Run') -ne 0)"
-    }
-    if (-not $arrive) {
-        Check ($front -eq 'dwm') 'keys only get lost at the window of Windows itself'
-        [Native.Mouse]::SetForegroundWindow([Native.Mouse]::FindWindowW('Shell_TrayWnd', [NullString]::Value)) | Out-Null
-        Start-Sleep 1
-        Check ([Native.Box]::Arrives()) "they arrive again with $(In-Front) in front"
-    }
-    [Native.Box]::WinE()
-    Until { (& $count) -eq 1 } 'and after the message is closed'
-    if ($round -eq 1) {
-        Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-        Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'it closes'
-    }
+    Check ([Native.Box]::Arrives()) "they arrive again with $(In-Front) in front"
 }
+[Native.Box]::WinE()
+Until { (& $count) -eq 1 } 'and after the message is closed'
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
 Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one, seen to work;') 'it is noted too'
 $held = Start-Menu

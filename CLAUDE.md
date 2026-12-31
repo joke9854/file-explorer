@@ -111,6 +111,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - The list of windows for "Show in folder" belongs to Windows Explorer and is lost when that ends. `shown.rs` enters the window again at `TaskbarCreated`. `[look explorer]` ends Explorer and tries what still works.
 - **Only `src/win/keys.rs` may see keys that are typed into other programs,** only for Win+E, only in the process that waits and only while its switch is on. It keeps and writes nothing (`tests/safety.rs` looks). Every key waits for it, so nothing slow may happen on its thread.
 - New builds of Windows open their own Explorer with Win+E whatever the registry says, PC by PC. GitHub's machines do not, so a green test of the entry says nothing about the person's PC.
+- When a window has not answered for some seconds, Windows puts one of its own (process `dwm`) in its place. While that is in front, no key that a test sends arrives anywhere, not even Win+R. `Arrives` in `files-system.ps1` tells. Keyboards are not concerned.
+- Wine lets a program open a read-only file for writing as if it were not. Real Windows refuses, so a test that makes a file read-only to have something fail later fails earlier there.
 - An entry for Win+E or folders that names a program that is gone makes Windows open nothing at all, not its own Explorer. Comparing the registry does not show that: press Win+E and open a folder after everything that gives entries back.
 - Not every process of ours has a window: `part` in `installer.rs` tells what each is there for. Whoever adds another kind adds it there.
 - Another program, a browser, is called Comet too, with the same `comet.exe` and `Comet.lnk`. `is_comet` in `installer.rs` tells them apart.
