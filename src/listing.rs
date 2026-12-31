@@ -1015,6 +1015,29 @@ mod tests {
     }
 
     #[test]
+    fn deleted_files_have_their_old_names_and_real_paths() {
+        let mut l = Listing::default();
+        let now = |n: &str| w(&format!(r"C:\$Recycle.Bin\S-1-5-21-1\{n}"));
+        for (name, folder, n, modified) in [
+            ("a.jpg", r"C:\Photos", "$RBBB.jpg", 20),
+            ("a.jpg", r"D:\Work", "$RAAA.jpg", 30),
+            ("$RCCC", "", "$RCCC", 10),
+        ] {
+            let facts = facts_from(0, (modified, 0), 1, &w(name));
+            l.push_deleted(&w(name), &w(folder), &now(n), facts);
+        }
+        assert_eq!(
+            by(&mut l, Column::Deleted, true),
+            ["a.jpg", "a.jpg", "$RCCC"]
+        );
+        assert_eq!(l.path(0), now("$RAAA.jpg"));
+        assert_eq!(l.folder(0), w(r"D:\Work"));
+        assert!(l.path(2) == now("$RCCC") && l.folder(2).is_empty());
+        by(&mut l, Column::Where, false);
+        assert_eq!(l.path(1), now("$RBBB.jpg"));
+    }
+
+    #[test]
     fn sorts_by_any_column_with_folders_first() {
         let mut l = Listing::default();
         for (n, kind, modified, size) in [

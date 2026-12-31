@@ -474,7 +474,14 @@ pub fn columns(width: f32, chosen: &Columns) -> Vec<Shown> {
         own.unwrap_or_else(|| (automatic(column) * larger).round())
     };
     let others = match chosen.set {
-        Some(set) => all_that_fit(width, set, of),
+        Some(set) => {
+            let names =
+                match set == Set::of(crate::bin::COLUMNS) && chosen.widths == Widths::default() {
+                    true => 200.0,
+                    false => at_least(Column::Name),
+                };
+            all_that_fit(width, for_the_bin(pane, set), names, of)
+        }
         None => usual_that_fit(pane, width, chosen, of),
     };
     let rest = width - others.iter().map(|s| s.1).sum::<f32>();
@@ -489,9 +496,27 @@ pub fn columns(width: f32, chosen: &Columns) -> Vec<Shown> {
     out
 }
 
+/// The Recycle Bin as nobody has changed it leaves out what matters least there, as the usual columns do elsewhere.
+fn for_the_bin(pane: f32, set: Set) -> Set {
+    let leave_out = |c: &Column| match c {
+        Column::Type => pane <= 980.0,
+        Column::Size => pane <= 600.0,
+        _ => false,
+    };
+    match set == Set::of(crate::bin::COLUMNS) {
+        true => Set::of(crate::bin::COLUMNS.into_iter().filter(|c| !leave_out(c))),
+        false => set,
+    }
+}
+
 /// Whoever chose the columns sees all of them for as long as there is any room: they become narrower, and only then the last ones
 /// are left out.
-fn all_that_fit(width: f32, set: Set, of: impl Fn(Column) -> f32) -> Vec<(Column, f32)> {
+fn all_that_fit(
+    width: f32,
+    set: Set,
+    names: f32,
+    of: impl Fn(Column) -> f32,
+) -> Vec<(Column, f32)> {
     let chosen = CHOOSABLE[1..].iter().filter(|c| set.has(**c));
     let mut all: Vec<_> = chosen.map(|&c| (c, of(c))).collect();
     let room = (width - at_least(Column::Name)).max(0.0);
@@ -499,7 +524,16 @@ fn all_that_fit(width: f32, set: Set, of: impl Fn(Column) -> f32) -> Vec<(Column
     while all.iter().map(narrow).sum::<f32>() > room + 0.5 {
         all.pop();
     }
-    let wanted: f32 = all.iter().map(|c| c.1).sum();
+    // Names get this much if the others can do with less.
+    let least: f32 = all.iter().map(narrow).sum();
+    let room = (width - names).max(least).min(room);
+    // The place of a deleted file can do with less before a date is cut off.
+    let mut wanted: f32 = all.iter().map(|c| c.1).sum();
+    if let Some(place) = all.iter_mut().find(|c| c.0 == Column::Where) {
+        let less = (wanted - room).clamp(0.0, place.1 - narrow(place));
+        place.1 -= less;
+        wanted -= less;
+    }
     if wanted > room {
         let least: f32 = all.iter().map(narrow).sum();
         let part = (wanted - room) / (wanted - least).max(0.01);
@@ -717,6 +751,22 @@ pub const CELL_BESIDES: f32 = 2.0 * CELL_PAD;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bin_keeps_names_and_dates_in_a_narrow_list() {
+        let of = |width: f32| columns(width, &crate::bin::columns());
+        let kinds = |width: f32| of(width).iter().map(|c| c.0).collect::<Vec<_>>();
+        assert_eq!(kinds(1100.0), crate::bin::COLUMNS);
+        assert_eq!(kinds(760.0).len(), 4);
+        assert!(!kinds(760.0).contains(&Column::Type) && of(760.0)[0].2 > 250.0);
+        let narrow = of(400.0);
+        assert_eq!(kinds(400.0), [Column::Name, Column::Where, Column::Deleted]);
+        assert!(narrow[0].2 > 150.0 && of(530.0)[0].2 >= 199.0);
+        for width in 150..1400 {
+            let end = columns_end(&of(width as f32)).unwrap();
+            assert!(end <= width as f32 + 0.5, "{width}: {end}");
+        }
+    }
 
     #[test]
     fn columns_fill_the_width_and_hide_when_narrow() {

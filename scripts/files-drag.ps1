@@ -330,6 +330,23 @@ $heard = Heard 'given'
 Check ("$($heard[-1])" -eq 'None') "it does not hear 'Move' here either: $heard"
 Until { -not (Test-Path "$gifts\gift.txt") } 'a file of another program goes into the Recycle Bin'
 Check ((Look $play) -eq $all) 'and nothing of ours'
+# It is the first one on the page of the Recycle Bin now. No other program gets it from there.
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Click 90 379
+Expect 'Recycle Bin' 'the page of the Recycle Bin'
+Start-Sleep 2
+$at.Deleted = 330, 172
+Lift 'Deleted'
+[Native.Mouse]::SetCursorPos(770, 530) | Out-Null
+Start-Sleep -Milliseconds 100
+Partner
+Shot 'drag-out-of-the-bin'
+LetGo
+Start-Sleep 1
+Check (-not (Test-Path "$partner\taken.txt")) 'another program gets nothing out of the Recycle Bin'
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Send '%{LEFT}'
+Expect 'play' 'back from it'
 [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
 Start-Sleep 1
 Send '^z'

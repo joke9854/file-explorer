@@ -28,6 +28,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Drag from an empty place | Draw a frame around what to select |
 | Del, or drop it on the Recycle Bin in the sidebar | Move to the Recycle Bin |
 | Shift+Del | Delete permanently, after a question |
+| A click on the Recycle Bin in the sidebar | See what is in it, with where it was; Restore puts it back there, Del deletes it permanently, after a question |
 | F2 | Rename in place: Enter is done, Esc cancels, F2 again marks the extension too |
 | Ctrl+Shift+N | New folder |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs |

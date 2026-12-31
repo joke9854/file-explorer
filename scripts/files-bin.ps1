@@ -1,4 +1,4 @@
-# The Recycle Bin in the sidebar: dropping files on it, its menu, emptying it and opening it. Loaded by files-drag.ps1. Emptying is only ever
+# The Recycle Bin in the sidebar: dropping files on it, its menu, emptying it, and its page. Loaded by files-drag.ps1. Emptying is only ever
 # tried with the Recycle Bin of the small drive that files.ps1 has made, never with that of a real one.
 . "$PSScriptRoot/files-look.ps1"
 Add-Type -AssemblyName Microsoft.VisualBasic
@@ -116,11 +116,145 @@ Send '^z'
 Start-Sleep 1
 Shot 'bin-undo-says-gone'
 Check (((Get-ChildItem $waste -Name) -join ',') -eq 'four.txt') 'undoing brings nothing back and does no harm'
-# A click opens the window of Windows.
+# A click opens it here.
+function Deleted { @(Get-ChildItem 'V:\$Recycle.Bin\*\$R*' -Force -ErrorAction Ignore).Count }
+foreach ($n in 'red', 'green', 'blue', 'grey', 'pink') { "text of $n" | Set-Content "$waste\$n.txt" }
+New-Item -ItemType Directory "$waste\sub", "$waste\old" | Out-Null
+'text of brown' | Set-Content "$waste\old\brown.txt"
+Start-Sleep 1
+$whole = Look $waste
+foreach ($n in 'red', 'green', 'old') { Send '{ESC}'; Start-Sleep -Milliseconds 700; Send $n; Send '{DEL}'; Until { -not (Get-ChildItem $waste "$n*") } "$n is deleted"; Start-Sleep 1 }
+Click 90 379
+Expect 'Recycle Bin' 'a click opens its page'
+Start-Sleep 1
+Shot 'bin-page'
+function Pick-Deleted($name) { Send '{ESC}'; Start-Sleep -Milliseconds 700; Send $name }
+function Still($what) { Start-Sleep 1; Check ((Look $waste) -eq $now -and (Deleted) -eq $count) $what }
+# Neither opened nor renamed there, and nothing comes into it by pasting or as a new folder.
+$now = Look $waste; $count = Deleted
+Check ($count -eq 3) "three are in it: $count"
+$others = @(Get-Process | Where-Object MainWindowHandle -NE 0).Count
+Pick-Deleted 'red'
+Send '{ENTER}'
+Shot 'bin-page-enter'
+Send '{F2}'
+Send '{ESC}'
+Send '^+n'
+$files = [Collections.Specialized.StringCollection]::new()
+$files.Add("$waste\four.txt") | Out-Null
+[Windows.Forms.Clipboard]::SetFileDropList($files)
+Send '^v'
+Still 'Enter, F2, a new folder and pasting do nothing there'
+Check (@(Get-Process | Where-Object MainWindowHandle -NE 0).Count -eq $others) 'and no program has started'
+Expect 'Recycle Bin' 'still on its page'
+# The button, undoing and doing it again.
+Pick-Deleted 'red'
+Click 80 102
+Until { Test-Path "$waste\red.txt" } 'the button restores'
+Start-Sleep 1
+"Left of its note: $(@(Get-ChildItem 'V:\$Recycle.Bin\*\$I*' -Force).Count) notes for $(Deleted) files"
+Shot 'bin-page-restored'
+Send '^z'
+Until { -not (Test-Path "$waste\red.txt") -and (Deleted) -eq 3 } 'undone, it is in the Recycle Bin again'
+Start-Sleep 1
+Send '^y'
+Until { Test-Path "$waste\red.txt" } 'and once more'
+Start-Sleep 1
+# The menu has nothing of other programs.
+Pick-Deleted 'old'
+Press 0x5D
+Opens 'the menu of a deleted folder'
+Start-Sleep 2
+Shot 'bin-page-menu'
+Check (((Names) -join ',') -eq 'Restore,Cut,Delete permanently') "only our own entries: $((Names) -join ', ')"
+Choose 'Restore'
+Until { Test-Path "$waste\old\brown.txt" } 'a folder comes back with what is in it'
+Start-Sleep 1
+Pick-Deleted 'green'
+Click 80 102
+Until { (Look $waste) -eq $whole } 'all is as it was'
+# What another program deletes appears, and goes back.
+Others-Delete "$waste\blue.txt"
+Start-Sleep 2
+$now = Look $waste; $count = Deleted
+'another blue' | Set-Content "$waste\blue.txt"
+$now = Look $waste
+Pick-Deleted 'blue'
+Click 80 102
+Asked 'a name that is taken is asked about'
+Shot 'bin-page-taken'
+Send '{ESC}'
+Until { @(Dialogs).Count -eq 0 } 'Esc closes the question'
+Still 'and replaces nothing'
+# For good, and only after a yes.
+foreach ($no in '{ENTER}', '{ESC}') {
+    Pick-Deleted 'blue'
+    Send '{DEL}'
+    Asked 'Del asks there'
+    if ($no -eq '{ENTER}') { Shot 'bin-page-asks' }
+    Send $no
+    Still "$no means no"
+}
+Send '{DEL}'
+Asked 'Del asks again'
+Send '{LEFT}'
+Send '{ENTER}'
+Until { (Deleted) -eq $count - 1 } 'yes deletes it'
+Start-Sleep 1
+Shot 'bin-page-deleted'
+Send '^z'
+Start-Sleep 2
+Check ((Look $waste) -eq $now -and (Deleted) -eq $count - 1) 'which cannot be undone, and nothing else is'
+# Cut there and pasted elsewhere. Other programs find no files on the clipboard.
+Others-Delete "$waste\grey.txt"
+Start-Sleep 2
+Pick-Deleted 'grey'
+Send '^x'
+Check (-not [Windows.Forms.Clipboard]::ContainsFileDropList()) 'other programs cannot take it from the clipboard'
+GoToKeeping "$waste\sub"
+Send '^v'
+Until { (Test-Path "$waste\sub\grey.txt") -and (Deleted) -eq $count - 1 } 'pasted, it is in the other folder'
+Start-Sleep 1
+Shot 'bin-pasted'
+Send '^z'
+Until { -not (Test-Path "$waste\sub\grey.txt") -and (Deleted) -eq $count } 'undone, it is back in the Recycle Bin'
+Start-Sleep 1
+Send '%{LEFT}'
+Expect 'Recycle Bin' 'back leads to its page'
+Stop-App 'on its page'
+Start-Sleep 1
+# The last session knows it. Beside it a folder, to which it can be dragged.
+(Get-Content $settings -Raw) -replace 'start home', 'start tabs' | Set-Content $settings -NoNewline
+Start-App ''
+Expect 'Recycle Bin' 'it opens again where it was'
+Stop-App 'after opening again'
+"file-explorer settings 1`nwindow 4 4 1000 700 96 normal`nspace wide`nstart tabs`nshown 0`ntab 0.5 1`npane list deleted down - - - - :bin`npane grid name up - - - - $waste\sub`n" | Set-Content $settings -NoNewline
+Start-Sized ''
+Expect 'sub' 'the page and a folder beside each other'
+Start-Sleep 1
+$at.Deleted = 330, 204
+Lift 'Deleted'
+Over 800 560 400
+Shot 'bin-page-drag'
+Send '{ESC}'
+LetGo
+Check (-not (Test-Path "$waste\sub\grey.txt") -and (Deleted) -eq $count) 'Esc leaves it there'
+Lift 'Deleted'
+Over 800 560 400
+LetGo
+Until { (Test-Path "$waste\sub\grey.txt") -and (Deleted) -eq $count - 1 } 'dragged to the folder beside it'
+Start-Sleep 1
+Shot 'bin-page-dragged'
+Check ((In-Bin 'C:') -eq $realBefore) 'the Recycle Bin of the other drive is still as it was'
+Stop-App 'after the page'
+Start-Sized "`"$waste`""
+Expect 'waste' 'once more'
+# The window of Windows is still there for those who want it.
 $explorer = New-Object -ComObject Shell.Application
 $there = @($explorer.Windows()).Count
-Click 90 379
-Until { @($explorer.Windows()).Count -gt $there } 'a click opens the window of Windows' 15
+Right 'Bin' 'the menu again'
+Choose 'Open in Windows Explorer'
+Until { @($explorer.Windows()).Count -gt $there } 'the menu opens the window of Windows' 15
 $front = { $id = [uint32]0; [Native.Under]::GetWindowThreadProcessId([Native.Mouse]::GetForegroundWindow(), [ref]$id) | Out-Null; (Get-Process -Id $id -ErrorAction Ignore).ProcessName }
 Until { (& $front) -eq 'explorer' } 'and it is in front'
 Start-Sleep 2

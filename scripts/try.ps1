@@ -1279,6 +1279,7 @@ function Bench($name, $folder, $options) {
 }
 # Needs what is above to measure.
 . ./scripts/try-columns.ps1
+. ./scripts/try-bin.ps1
 # The very first PDF on this machine, with the start of the helper. Its password asks for the same part of Windows.
 New-Item -ItemType Directory "$root/first" | Out-Null
 Copy-Item "$pane/password.pdf" "$root/first"
@@ -1914,6 +1915,7 @@ if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongSt
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongBoxes) { throw "Wrong with the boxes for selecting: $($wrongBoxes -join '; ')" }
 if ($wrongColumns) { throw "Wrong with columns: $($wrongColumns -join '; ')" }
+if ($wrongBin) { throw "Wrong on the page of the Recycle Bin: $($wrongBin -join '; ')" }
 if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
 if ($wrongIcons) { throw "Wrong with folders and icons: $($wrongIcons -join '; ')" }
 if ($wrongWeights) { throw "Wrong with the sizes of folders: $($wrongWeights -join '; ')" }
