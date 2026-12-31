@@ -194,7 +194,7 @@ Start-App "`"$weighed`""
 Start-Sleep 1
 Shot 'weights-off'
 Set-Row 'Files' 2 @('{ENTER}')
-Set-Row 'Mouse' 3 @('{ENTER}') 'settings-bars'
+Set-Row 'Mouse' 4 @('{ENTER}') 'settings-bars'
 Start-Sleep 1
 Shot 'weights-on-with-bars'
 Stop-App 'after switching folder sizes on'

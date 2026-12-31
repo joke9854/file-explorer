@@ -321,6 +321,20 @@ Answer 'Skip' 'skipped'
 "The other program heard: $(Heard 'given')"
 Check ((Look $gifts) -eq $giftsBefore -and (Look $play) -eq $both) 'then nothing has changed on either side'
 Remove-Item "$play\Alpha\gift.txt"
+# On the Recycle Bin: only what may be moved goes into it, and the other program hears nothing that would make it delete as well.
+$at.Bin = 90, 379
+Give @('Copy', "$gifts\gift.txt") 'Bin'
+Check ("$((Heard 'given')[-1])" -eq 'None' -and (Look $gifts) -eq $giftsBefore) 'what may only be copied does not go into the Recycle Bin'
+Give @('Copy, Move', "$gifts\gift.txt") 'Bin'
+$heard = Heard 'given'
+Check ("$($heard[-1])" -eq 'None') "it does not hear 'Move' here either: $heard"
+Until { -not (Test-Path "$gifts\gift.txt") } 'a file of another program goes into the Recycle Bin'
+Check ((Look $play) -eq $all) 'and nothing of ours'
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Start-Sleep 1
+Send '^z'
+Until { (Look $gifts) -eq $giftsBefore } 'undone, it is back where it was'
+Start-Sleep 1
 Give @('text') 'Alpha'
 Check ((Heard 'given')[-1] -eq 'None') 'what is no file is not taken'
 Check ((Look $play) -eq $all) 'and changes nothing'
@@ -353,3 +367,4 @@ LetGo
 Check ((Copied) -eq 'apple.txt,banana.txt,cherry.txt') 'one that reaches the rows selects them'
 Check ((Look $play) -eq $all) 'and nothing has moved'
 Stop-App 'after the narrow column'
+. "$PSScriptRoot/files-bin.ps1"

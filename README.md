@@ -24,8 +24,9 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Alt+Left, Alt+Right, or the mouse side buttons | Back, forward |
 | Any letters | Jump to a name |
 | Ctrl+click, Shift+click, Shift and the arrows, Ctrl+A | Select several items |
+| Click on the box of a file | Add it to what is selected, or take it out; with Shift up to there |
 | Drag from an empty place | Draw a frame around what to select |
-| Del | Move to the Recycle Bin |
+| Del, or drop it on the Recycle Bin in the sidebar | Move to the Recycle Bin |
 | Shift+Del | Delete permanently, after a question |
 | F2 | Rename in place: Enter is done, Esc cancels, F2 again marks the extension too |
 | Ctrl+Shift+N | New folder |

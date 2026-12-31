@@ -51,16 +51,18 @@ function Until($condition, $what, $seconds = 10) {
     Check $false $what
 }
 function Same($folder, $was, $what) { Until { (Look $folder) -eq $was } $what }
-# The windows of Windows itself, which ask what to do. They belong to the program, or are its own.
+# What asks something: the windows of Windows itself, which belong to the program or are its own, and our own question.
 function Dialogs {
     $A = [Windows.Automation.AutomationElement]
     $mine = [Windows.Automation.PropertyCondition]::new($A::ProcessIdProperty, $app.Id)
     $kind = [Windows.Automation.PropertyCondition]::new($A::ControlTypeProperty, [Windows.Automation.ControlType]::Window)
+    $ours = [Native.Mouse]::FindWindowW('FileExplorerQuestion', [NullString]::Value)
     # They may close while they are looked at.
+    if ($ours -ne 0) { try { $q = $A::FromHandle($ours); if ($q.Current.ProcessId -eq $app.Id) { $q } } catch { } }
     try { $all = @($A::RootElement.FindAll('Children', $mine)) } catch { return }
     foreach ($w in $all) {
         try {
-            if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w } else { @($w.FindAll('Children', $kind)) }
+            if ($w.Current.ClassName -in '#32770', 'OperationStatusWindow') { $w } elseif ($w.Current.ClassName -ne 'FileExplorerQuestion') { @($w.FindAll('Children', $kind) | Where-Object { $_.Current.ClassName -ne 'FileExplorerQuestion' }) }
         } catch { }
     }
 }

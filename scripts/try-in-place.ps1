@@ -28,13 +28,19 @@ $env:FILE_EXPLORER_TEST_REGISTRY = $key
 Start-App "`"$names`""
 Open-Page 1
 Send ' '
-Check ([Native.Mouse]::GetForegroundWindow() -ne (Settings)) 'before the program is named to Windows, there is a question'
+$asks = { [Native.Mouse]::FindWindowW('FileExplorerQuestion', [NullString]::Value) }
+Until 'before the program is named to Windows, there is a question' { (& $asks) -ne 0 -and [Native.Mouse]::GetForegroundWindow() -eq (& $asks) }
 Shot 'in-place-question'
 Send '{ESC}'
 Start-Sleep 1
 Check ((Registry $key).Count -eq 0) 'Esc changes nothing'
+Send ' '
+Send '{ENTER}'
+Start-Sleep 1
+Check ((Registry $key).Count -eq 0) 'nor does Enter at first'
 Check ([Native.Mouse]::GetForegroundWindow() -eq (Settings)) 'and the settings are in front again'
 Send ' '
+Send '{LEFT}'
 Send '{ENTER}'
 Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --folder `"%1`"" -and (Get-ItemProperty "HKCU:\$key\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Ignore).Comet }
 Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
@@ -63,6 +69,7 @@ $exe = "$first/comet.exe"
 Start-App "`"$names`""
 Open-Page 3
 Send ' '
+Send '{LEFT}'
 Send '{ENTER}'
 Until 'a copy in another folder is named' { (Command $key) -like '*first place*' }
 Close-Page
@@ -177,6 +184,7 @@ public static class InPlace {
     $main = $app
     Open-Page 1
     Send ' '
+    Send '{LEFT}'
     Send '{ENTER}'
     Until 'it waits beside the clock' { (Waiting) -ne 0 }
     Start-Sleep 1

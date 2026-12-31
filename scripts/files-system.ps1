@@ -80,6 +80,7 @@ function Switch-On($copy) {
     foreach ($i in 1..4) { Send '{DOWN}' }
     Send '{TAB}'
     Send ' '
+    Send '{LEFT}'
     Send '{ENTER}'
     Until { (Command) -like "*$copy*" -and (Waits) -eq $copy } "$copy is named, and waits"
     Send '{ESC}'

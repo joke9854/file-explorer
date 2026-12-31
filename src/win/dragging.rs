@@ -408,7 +408,7 @@ impl App {
             return Answer::default();
         };
         // While the window asks something, nothing can be dropped on it.
-        let free = !self.asking.is_open();
+        let free = !self.asking.is_open() && !self.questions.is_open();
         let goal = self.goal_at(at.0, at.1).filter(|_| free);
         let Some(over) = &mut self.dragging.over else {
             return Answer::default();

@@ -60,14 +60,27 @@ impl Renderer {
     }
 
     fn settings_title(&self, scene: &SettingsScene) {
-        let (t, w) = (self.theme, scene.window);
         let bar = Rect {
-            w: w.size.0,
+            w: scene.window.size.0,
             h: TITLE,
             ..Rect::default()
         };
+        let hot = scene.hover == Some(Hit::Close);
+        self.small_title(scene.title, bar, scene.window.cross(), scene.focused, hot);
+    }
+
+    /// The title of a small window, with the cross that closes it.
+    pub(super) fn small_title(
+        &self,
+        title: &str,
+        bar: Rect,
+        cross: Rect,
+        focused: bool,
+        hot: bool,
+    ) {
+        let t = self.theme;
         self.fill(bar, t.behind);
-        let rgb = if scene.focused { t.text } else { t.dim };
+        let rgb = if focused { t.text } else { t.dim };
         let side = self.snap(16.0);
         let icon = Rect {
             x: self.snap(22.0 - side / 2.0),
@@ -86,12 +99,10 @@ impl Renderer {
         }
         let text = Rect {
             x: 40.0,
-            w: 300.0,
+            w: (cross.x - 40.0).max(0.0),
             ..bar
         };
-        self.text(scene.title, &self.fonts.bar, text, rgb);
-        let cross = w.cross();
-        let hot = scene.hover == Some(Hit::Close);
+        self.text(title, &self.fonts.bar, text, rgb);
         if hot {
             self.fill(cross, chrome::CLOSE);
         }

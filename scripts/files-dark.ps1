@@ -1,6 +1,6 @@
 # Which windows of Windows come dark when they open from Comet: the questions and the progress while files are changed, Properties, the menu
-# of Windows, our own questions and the box of the installer. Each is opened with Windows light and dark, before and after Comet asks for its
-# own colours, and a picture is taken and its brightness told. Runs only when a commit message contains [look dark].
+# of Windows, our own questions and the box of the installer. Each is opened with Windows light and dark, and
+# a picture is taken and its brightness told. Runs only when a commit message contains [look dark].
 . "$PSScriptRoot/files-shared.ps1"
 . "$PSScriptRoot/files-look.ps1"
 $at = @{ apple = 377, 190 }
@@ -49,18 +49,14 @@ function Gone($find) { $end = (Get-Date).AddSeconds(60); while ((& $find) -ne 0 
 
 $before = Get-ItemProperty $personal -ErrorAction Ignore
 $cases = @(
-    @{ name = 'windows-light-comet-dark-before'; light = 1; look = 'dark'; how = 'off' }
-    @{ name = 'windows-light-comet-dark-after'; light = 1; look = 'dark' }
-    @{ name = 'windows-dark-comet-dark-before'; light = 0; look = 'dark'; how = 'off' }
-    @{ name = 'windows-dark-comet-dark-allowed'; light = 0; look = 'dark'; how = 'allow' }
-    @{ name = 'windows-dark-comet-dark-after'; light = 0; look = 'dark' }
-    @{ name = 'windows-dark-comet-light-after'; light = 0; look = 'light' })
+    @{ name = 'windows-light-comet-dark'; light = 1; look = 'dark' }
+    @{ name = 'windows-dark-comet-dark'; light = 0; look = 'dark' }
+    @{ name = 'windows-dark-comet-light'; light = 0; look = 'light' })
 foreach ($c in $cases) {
     $case = $c.name
     "--- $case"
     Choose-Look $c.light
     $env:FILE_EXPLORER_LOOK = $c.look
-    if ($c.how) { $env:FILE_EXPLORER_TEST_DARK = $c.how } else { Remove-Item env:FILE_EXPLORER_TEST_DARK -ErrorAction Ignore }
     $play, $other = "$root\$case\play", "$root\$case\other"
     New-Item -ItemType Directory "$play\folder", $other | Out-Null
     foreach ($n in 'apple', 'banana') { "text of $n" | Set-Content "$play\$n.txt" }
@@ -69,14 +65,15 @@ foreach ($c in $cases) {
     try {
         Start-Sized "`"$play`""
         Expect 'play' "start: $case"
-        # Our own question, which is a box of Windows still.
+        # Our own question.
         Send 'banana'
         In $play
         Send '+{DEL}'
         $box = { [Native.Mouse]::FindWindowW('#32770', [NullString]::Value) }
-        Tone (Wait-For $box) 'own-question'
+        $own = { [Native.Mouse]::FindWindowW('FileExplorerQuestion', [NullString]::Value) }
+        Tone (Wait-For $own) 'own-question'
         Send '{ESC}'
-        Gone $box
+        Gone $own
         # A file that another program holds.
         $held = [IO.File]::Open("$play\banana.txt", 'Open', 'Read', 'None')
         Send '{DEL}'
@@ -136,7 +133,6 @@ foreach ($c in $cases) {
     [Native.Mouse]::PostMessageW($w, 0x10, 0, 0) | Out-Null
     if (-not $setup.WaitForExit(5000)) { $setup.Kill() }
 }
-Remove-Item env:FILE_EXPLORER_TEST_DARK -ErrorAction Ignore
 foreach ($n in 'AppsUseLightTheme', 'SystemUsesLightTheme') { if ($null -ne $before.$n) { Set-ItemProperty $personal $n $before.$n -Type DWord } }
 '--- how bright each window is, from 0 to 100'
 $tones

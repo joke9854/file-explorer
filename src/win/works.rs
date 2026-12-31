@@ -5,17 +5,15 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
 use super::archives::CANCEL;
 use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
-use super::{App, News, TIMER_NOTICE, clipboard, progress, shell, weights};
+use super::{App, News, TIMER_NOTICE, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
@@ -662,10 +660,10 @@ impl App {
                 return;
             };
             let_go.into_iter().for_each(|wait| wait());
-            let owner = HWND(window as *mut _);
+            let asker = post.clone();
             let desk = Desk {
-                owner,
-                ask: Box::new(move |title, question| ask(owner, title, question)),
+                owner: HWND(window as *mut _),
+                ask: Box::new(move |title, text| question::ask(&asker, title, text)),
             };
             let done = ready.run(&desk);
             post.send(News::Done(id, done));
@@ -1032,38 +1030,4 @@ impl App {
     pub fn only_one_name(&mut self) {
         self.notify(words::works::ONE_NAME.now());
     }
-}
-
-/// Only a clear yes counts: Enter and Esc mean no. Windows ignores Esc in boxes with "Yes" and "No".
-fn ask(owner: HWND, title: &str, question: &str) -> bool {
-    let title = HSTRING::from(title);
-    let text = HSTRING::from(question);
-    let look = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2;
-    unsafe {
-        let thread = GetCurrentThreadId();
-        let hook = SetWindowsHookExW(WH_KEYBOARD, Some(esc_is_no), None, thread).ok();
-        let yes = MessageBoxW(Some(owner), &text, &title, look) == IDOK;
-        if let Some(hook) = hook {
-            let _ = UnhookWindowsHookEx(hook);
-        }
-        yes
-    }
-}
-
-/// Once in about 150 times the question of Windows ignored Esc, also when it was pressed again. Why was not found out, so Esc is
-/// not left to it.
-unsafe extern "system" fn esc_is_no(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let pressed = lp.0 & (1 << 31) == 0;
-    if code == HC_ACTION as i32 && wp.0 == VK_ESCAPE.0 as usize && pressed {
-        // The question is the only window of this thread that can have the keys.
-        let window = unsafe { GetActiveWindow() };
-        let mut kind = [0; 16];
-        let len = unsafe { GetClassNameW(window, &mut kind) } as usize;
-        if String::from_utf16_lossy(&kind[..len]) == "#32770" {
-            let no = WPARAM(IDCANCEL.0 as usize);
-            let _ = unsafe { PostMessageW(Some(window), WM_COMMAND, no, LPARAM(0)) };
-            return LRESULT(1);
-        }
-    }
-    unsafe { CallNextHookEx(None, code, wp, lp) }
 }

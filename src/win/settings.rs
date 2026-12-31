@@ -4,10 +4,7 @@
 use std::mem::size_of;
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
 use windows::Win32::Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
@@ -18,7 +15,7 @@ use windows::core::{Error, HSTRING, Result, w};
 
 use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
-use super::{App, SETTINGS, emblem, held, in_place, look, point, title, with_app};
+use super::{App, SETTINGS, emblem, held, look, point, title, with_app};
 use file_explorer::choices::{
     ACCENTS, Accent, GROUPS, Icons, LINES, Movement, SPACES, Speaks, TEXTS, Tempo, Theme, Wheel,
 };
@@ -110,13 +107,7 @@ fn create(main: HWND) -> Result<HWND> {
             Some(instance),
             None,
         )?;
-        let round = DWMWCP_ROUND;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&raw const round).cast(),
-            size_of_val(&round) as u32,
-        );
+        look::round_corners(hwnd);
         // This is what gives a window without a frame of Windows its shadow.
         let margins = MARGINS {
             cyBottomHeight: 1,
@@ -165,10 +156,6 @@ extern "system" fn settings_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 let how = SWP_NOZORDER | SWP_NOACTIVATE;
                 let _ = SetWindowPos(hwnd, None, r.left, r.top, w, h, how);
                 with_app(App::paint_settings);
-                return LRESULT(0);
-            }
-            in_place::ASK => {
-                in_place::answer(hwnd);
                 return LRESULT(0);
             }
             WM_PAINT => {
@@ -797,7 +784,7 @@ impl Settings {
     }
 }
 
-fn size_of_client(hwnd: HWND) -> (u32, u32) {
+pub fn size_of_client(hwnd: HWND) -> (u32, u32) {
     let mut r = RECT::default();
     let _ = unsafe { GetClientRect(hwnd, &mut r) };
     (r.right.max(0) as u32, r.bottom.max(0) as u32)

@@ -80,6 +80,7 @@ impl App {
             self.light_up();
             self.ask_wallpaper();
             self.settings_look();
+            self.question_look();
         }
     }
 
@@ -120,6 +121,7 @@ impl App {
         if new_size {
             self.fit();
             self.settings_look();
+            self.question_look();
         }
         for (p, top) in tops.into_iter().enumerate() {
             self.tabs.now.panes[p].view.keep_top(top);

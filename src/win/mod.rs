@@ -37,6 +37,7 @@ mod popup;
 mod preview;
 mod progress;
 mod pulling;
+mod question;
 mod recent;
 mod renaming;
 mod render;
@@ -122,6 +123,8 @@ const BASIC_MENU: u32 = WM_APP + 3;
 const SHARE: u32 = WM_APP + 6;
 /// Opens the window for the settings.
 const SETTINGS: u32 = WM_APP + 5;
+/// A question waits to be shown.
+const QUESTION: u32 = WM_APP + 8;
 /// Something changed in the Recycle Bin.
 const BIN: u32 = WM_APP + 7;
 /// Another window came to the front, perhaps one that cannot be seen.
@@ -243,6 +246,8 @@ enum News {
     /// From the process with this number that makes the right-click menu.
     Menu(u64, MenuTell),
     MenuEnded(u64),
+    /// A worker needs an answer.
+    Question(question::Question),
     /// What is in the Recycle Bin, and that Windows tells of changes from now on.
     Bin(InBin),
     BinWatched(bin::Watch),
@@ -368,6 +373,7 @@ struct App {
     /// For other programs that show a file in its folder.
     shown: Option<shown::Shown>,
     bin_watch: Option<bin::Watch>,
+    questions: question::Questions,
     focused: bool,
     show_hidden: bool,
     choices: Choices,
@@ -497,6 +503,8 @@ struct Bench {
     pulling: Option<pulling::Pulling>,
     /// Only when movement is what is measured.
     moves: Option<moving::bench::Bench>,
+    /// Everything is selected before the first frame.
+    selected: bool,
 }
 
 /// Measures thumbnails: how fast a new screen of them fills, whether slow scrolling is quick
@@ -569,6 +577,8 @@ struct Options {
     /// Measure smooth scrolling as well.
     glide: bool,
     scroll: bool,
+    /// Measure with everything selected.
+    selected: bool,
     /// Pull the slider for the size of pictures.
     sizes: bool,
     /// Only counts a folder and says how long it took.
@@ -675,6 +685,8 @@ pub fn run() {
             options.glide = true;
         } else if a == "--scroll" {
             options.scroll = true;
+        } else if a == "--selected" {
+            options.selected = true;
         } else if a == "--sizes" {
             options.sizes = true;
         } else if a == "--weigh" {
@@ -808,6 +820,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             other_settings: other_settings.clone(),
             shown: None,
             bin_watch: None,
+            questions: Default::default(),
             side: side::Side::new(session.side_width),
             sidebar: Sidebar {
                 order: session.side_order.clone(),
@@ -883,6 +896,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
                 }),
                 preview: options.preview.then(preview::bench::Bench::new),
                 moves: options.moves.then(Default::default),
+                selected: options.selected,
                 rolling: options.scroll.then(Default::default),
                 pulling: options.sizes.then(Default::default),
                 clicks: options.glide.then(|| (60, Instant::now())),
@@ -978,6 +992,10 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match msg {
             // These two wait for other programs, so the app must not be in use.
+            QUESTION => {
+                question::open(hwnd);
+                return LRESULT(0);
+            }
             BIN => {
                 bin::heard(wp, lp);
                 with_app(|app| app.ask_bin());
@@ -1996,6 +2014,7 @@ impl App {
                     self.helper_ended(id);
                 }
             }
+            News::Question(question) => self.put_question(question),
             News::Bin(found) => self.bin_is(found),
             News::BinWatched(watch) => self.bin_watch = Some(watch),
             News::Done(id, done) => self.done(id, done),
@@ -4342,9 +4361,13 @@ impl App {
             }
         }
         let n = self.bench.as_ref().map_or(0, |b| b.frames.len());
+        let selected = n == 0 && self.bench.as_ref().is_some_and(|b| b.selected);
         // Mostly steady scrolling, with a jump to somewhere new now and then.
         for pane in &mut self.tabs.now.panes {
             let view = &mut pane.view;
+            if selected {
+                view.select_all();
+            }
             if n % 40 == 39 {
                 view.jump(view.grid.max_scroll() * (n as f64 / BENCH_FRAMES as f64));
             } else {

@@ -127,6 +127,7 @@ function Switch-On {
     foreach ($i in 1..4) { Send '{DOWN}' }
     Send '{TAB}'
     Send ' '
+    Send '{LEFT}'
     Send '{ENTER}'
     Start-Sleep 3
     Shot 'shown-settings'

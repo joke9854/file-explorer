@@ -91,7 +91,10 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   About 15 ms remain in which a key can still be lost, so tests that send keys at once after Del can fail by chance.
 - When the progress window can be seen, Space presses "Pause" in it. `guard` in `progress.rs` keeps out what belongs to typing that began in our window.
 - Releasing Alt or F10 makes Windows send `SC_KEYMENU`, and it then waits in a loop of its own, takes the next key and stops our drawing. Both windows refuse it.
-- Once in about 150 times a message box of Windows ignored Esc for as long as it was open, while Enter worked. Looking at it, and letting go of Ctrl sooner or later, made no difference. So `esc_is_no` in `works.rs` answers for it.
+- Once in about 150 times a message box of Windows ignored Esc for as long as it was open, while Enter worked. Our own questions are a window of our own since 0.8.14 (`question.rs`). A worker asks through
+  `question::ask`, which waits; the window's thread must never wait for an answer. Cancel is chosen at first, so tests say yes with `{LEFT}{ENTER}`.
+- Emptying the Recycle Bin is tested only with that of the small drive of the tests: `FILE_EXPLORER_TEST_BIN=V:\` lets the program neither look at nor empty another one.
+- On build 26100 the questions and the progress of Windows stay light, whatever a program asks for; only menus come dark. `[look dark]` takes pictures of all of them. Newer builds may differ.
 - `SHCreateItemFromParsingName` refuses paths with forward slashes.
 - `$env:X = $null` or an empty value leaves the variable there in the PowerShell of GitHub. Use `Remove-Item env:X`, and compare with `1` in the program.
 - Refreshing can come at any moment (a drive, a notification) and must leave alone what is being typed.

@@ -4,6 +4,7 @@ mod art;
 mod chrome;
 mod forms;
 mod preview;
+mod question;
 mod settings;
 mod works;
 
@@ -67,6 +68,7 @@ use file_explorer::moves::{Files, LIFTS, Moves, Pose};
 use file_explorer::words::{self, Text};
 pub use forms::FormScene;
 pub use preview::{InPreview, PreviewScene};
+pub use question::AskScene;
 pub use settings::SettingsScene;
 pub use works::{QuestionScene, RenameScene};
 

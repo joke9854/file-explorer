@@ -4,25 +4,22 @@
 
 use std::path::Path;
 
-use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::{
     ASSOCF_NONE, ASSOCSTR_EXECUTABLE, AssocQueryStringW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST,
     SHChangeNotify,
 };
-use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
 
-use super::{App, News, waiting, with_app};
+use super::question::{For, Question};
+use super::{App, News, waiting};
 use file_explorer::in_place::{
     Program, Registry, State, Switch, Switches, Value, apply, correct, same, state, win_e_seen,
 };
 use file_explorer::settings::{Control, Row, What};
 use file_explorer::words::settings::*;
 use file_explorer::words::{self, Text};
-
-/// Asks the window for the settings to put the question.
-pub const ASK: u32 = WM_APP + 1;
 
 /// Tests name a key below which everything is done, instead of the real places.
 const INSTEAD: &str = "FILE_EXPLORER_TEST_REGISTRY";
@@ -34,8 +31,6 @@ pub struct InPlace {
     busy: bool,
     /// What Windows did not take the last time.
     refused: Option<Switch>,
-    /// What waits for the answer to the question.
-    wanted: Option<Switches>,
 }
 
 /// The part of the registry that belongs to this person.
@@ -400,11 +395,14 @@ impl App {
         let wanted = before.turn(switch, !state.on.is_on(switch));
         self.in_place.refused = None;
         let first = state.path.is_none() && wanted.names_program();
-        if first && let Some(settings) = &self.settings {
-            self.in_place.wanted = Some(wanted);
-            let _ = unsafe { PostMessageW(Some(settings.hwnd), ASK, WPARAM(0), LPARAM(0)) };
-        } else {
-            self.set_in_place(wanted);
+        match this_program().filter(|_| first) {
+            Some(program) => self.put_question(Question {
+                title: words::NAME.into(),
+                text: MAY_NAME.with(folder_of(&program.path)),
+                of: For::InPlace(wanted),
+            }),
+            None if first => {}
+            None => self.set_in_place(wanted),
         }
     }
 
@@ -418,7 +416,7 @@ impl App {
         }
     }
 
-    fn set_in_place(&mut self, on: Switches) {
+    pub fn set_in_place(&mut self, on: Switches) {
         let Some(program) = this_program() else {
             self.in_place.refused = Some(Switch::Main);
             return self.settings_changed();
@@ -451,23 +449,6 @@ impl App {
 fn folder_of(path: &str) -> String {
     let folder = Path::new(path).parent();
     folder.map_or(String::new(), |f| f.display().to_string())
-}
-
-/// Puts the question and does what was wanted after a clear yes. The app must not be in use, since the box
-/// lets messages through while it is open.
-pub fn answer(settings: HWND) {
-    let wanted = with_app(|app| app.in_place.wanted.take()).flatten();
-    let (Some(on), Some(program)) = (wanted, this_program()) else {
-        return;
-    };
-    let text = HSTRING::from(MAY_NAME.with(folder_of(&program.path)));
-    let title = HSTRING::from(words::NAME);
-    let yes = unsafe {
-        MessageBoxW(Some(settings), &text, &title, MB_OKCANCEL | MB_ICONQUESTION) == IDOK
-    };
-    if yes {
-        with_app(|app| app.set_in_place(on));
-    }
 }
 
 #[cfg(test)]

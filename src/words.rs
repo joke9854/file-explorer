@@ -108,6 +108,7 @@ pub mod common {
         RENAME = "Rename", "Rinomina";
         UNDO = "Undo", "Annulla";
         CANCEL = "Cancel", "Annulla";
+        OK = "OK", "OK";
         QUOTED = "“{}”", "“{}”";
         REFRESH = "Refresh", "Aggiorna";
         SETTINGS = "Settings", "Impostazioni";

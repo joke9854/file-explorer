@@ -907,10 +907,10 @@ Send 'citta'
 Click ((Width) - 50) 138
 Expect (Found 'citta') 'the button for the subfolders'
 Start-Sleep -Milliseconds 600
-Point 267 219
+Point 293 219
 Start-Sleep -Milliseconds 700
 Shot 'results-list'
-Click 267 219
+Click 293 219
 Expect 'c' 'a click on the folder of a result'
 Send '%{LEFT}'
 Click ((Width) - 24) 57
@@ -1196,6 +1196,7 @@ Stop-App 'after resting'
 . ./scripts/try-stay.ps1
 . ./scripts/try-more.ps1
 . ./scripts/try-in-place.ps1
+. ./scripts/try-boxes.ps1
 . ./scripts/try-weights.ps1
 Get-Content $settings
 Check (Select-String -Path $settings -Pattern '^pictures \d+$') 'the size of the tiles is remembered'
@@ -1553,6 +1554,7 @@ if ($dpi -ne 96) {
     Send 'quart'
     Start-Sleep 1
     Shot 'look-125'
+    Ticks-At-125
     Set-Row 'Look' 1 @() 'look-125-settings'
     Send '%p'
     Send '^p'
@@ -1887,6 +1889,8 @@ Start-Sleep 3
 Bench 'bench-sizes-more-125' "$root/more" '--sizes'
 [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
 Start-Sleep 3
+# Everything selected, with a box in each tile and row.
+Bench 'bench-selected' "$root/big" '--selected'
 Bench 'bench-find-here' "$root/big" '--find "file 49"'
 Bench 'bench-find-few' "$root/deep" '--find report'
 Bench 'bench-find-all' "$root/deep" '--find *'
@@ -1905,6 +1909,7 @@ foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
+if ($wrongBoxes) { throw "Wrong with the boxes for selecting: $($wrongBoxes -join '; ')" }
 if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
 if ($wrongIcons) { throw "Wrong with folders and icons: $($wrongIcons -join '; ')" }
 if ($wrongWeights) { throw "Wrong with the sizes of folders: $($wrongWeights -join '; ')" }

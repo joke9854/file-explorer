@@ -238,6 +238,10 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   shows where it will go, Esc leaves everything as it was. The same is in the right-click menu ("Move up", "Move down", "Move section up", "Move section down", "Reset sidebar width", "Reset
   sidebar order") and on Alt+Shift+Up and Down. The places have a heading only when they are not at the top. What moves slides to its new place in 280 ms. With undo.
   Width and order are kept with the settings.
+- **Boxes for selecting, from 0.8.14** (the person saw them as a picture and said that they look right, 31 December 2026): 18 by 18 with corners of 5, at the top left of a tile, in the list before the
+  icon, where there is always room for it so that nothing moves. Empty and only under the mouse: the ground at 90 %, a line of 1.5 in the text colour at 70 %. On what is selected, also without the mouse:
+  the accent with a tick in the colour of text on it, grey in the pane that is not active. A click adds the file to what is selected or takes it out, with Shift it selects up to there; two quick clicks open
+  nothing, dragging does not begin on it, and no details come while the mouse is on it. There at once, without fading. Smaller in tiles that are too small for it. A switch in the settings, on to begin with.
 - **Folders that open while dragging:** a panel with only the subfolders, 8 beside the folder (4 between panels), like a menu. The folder that gets the files has the
   accent; the words at the mouse name it. Panels stay where they opened and never cover the name they belong to.
 - **Settings:** a window of its own, 740 by 520, with six pages: Look, Files, Order and view, Start and Home, Right-click menu, Mouse and preview. A page or a row is only there once what it is about works. It stays in front of the main window, which

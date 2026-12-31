@@ -3,6 +3,14 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.14: boxes for selecting, and the Recycle Bin
+
+- **Boxes to select several files without Ctrl.** A file under the mouse shows a small box at its top left, in the list before its picture. A click on it adds the file to what is selected or takes it out, and everything else stays selected. With Shift it selects up to there. The settings, page "Mouse and preview", have a switch for it.
+- **The Recycle Bin is in the sidebar,** below Videos. Its icon shows whether something is in it. You can drop files on it, which is the same as the key Del, also with Ctrl+Z. A click opens it in the window of Windows. With a right click you can empty it; Comet says how much will be gone for good, and asks first.
+- **Comet's own questions look like Comet,** dark when Comet is dark. Enter means Cancel until you choose OK, now also in the settings, page "Windows".
+- **The menu of Windows is dark or light as Comet is,** also when Windows itself is set to the other one. The questions and the progress that Windows shows while it copies, "Properties", and the boxes for installing are still those of Windows, and stayed light where we tried them.
+- **Win+E:** if you let go of the E while another window had just come to the front, the next Win+E works all the same.
+
 ## 0.8.13 (4bc648b): removing works, and leaves Windows as it was
 
 - **Removing no longer stops because "Comet is still running".** Most likely, but not proven, that was the part of Comet that shows the right-click menu: entries of other programs can keep it running without a window. Now Comet ends its own helpers by itself, and asks before it ends that one. If something else is still running, it says what.
