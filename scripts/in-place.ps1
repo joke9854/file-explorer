@@ -291,7 +291,8 @@ $now = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
 Put $key "`"$stub`" E" -delegate
 Explorer-Again
 Both 'our entry, after a new start of Explorer'
-foreach ($off in @("$now\Explorer\Advanced", 'DisabledHotkeys', 'E'), @("$now\Policies\Explorer", 'NoWinKeys', 1)) {
+foreach ($off in @("$now\Explorer\Advanced", 'DisabledHotkeys', 'E'), @("$now\Policies\Explorer", 'NoWinKeys', 1), @($now.Replace('HKCU:', 'HKLM:') + '\Policies\Explorer', 'NoWinKeys', 1)) {
+    Say "  in $($off[0])"
     if (-not (Test-Path $off[0])) { New-Item $off[0] -Force | Out-Null }
     New-ItemProperty $off[0] $off[1] -Value $off[2] -Force | Out-Null
     Try-It "$($off[1]) just set: Win+E" { [Sh]::WinE() }
