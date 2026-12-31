@@ -131,6 +131,7 @@ Clean
 Try-It 'Win+E, entry gone' { [Sh]::WinE() }
 }
 
+if ($env:ALL) {
 Part 'D: a window that Windows can find, and what it is asked'
 # A window that tells Windows which folder it shows, and writes down everything it is asked for.
 $code = @"
@@ -235,6 +236,38 @@ foreach ($kind in '1p') {
     }
     Clean
 }
+
+}
+
+Part 'E: Win+E and folders after a program is gone'
+$key = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow'
+$gone = "$root\gone.exe"
+function Boxes { Get-Process | Where-Object { $_.MainWindowTitle -and $_.Name -notin 'explorer', 'WindowsTerminal' } | ForEach-Object { "$($_.Name): $($_.MainWindowTitle)" } }
+function Press($what) { Try-It $what { [Sh]::WinE() }; Say "    windows: $((Boxes) -join ' | ')"; [Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 500 }
+Add-Type -AssemblyName System.Windows.Forms
+Press 'Win+E as it is'
+Put $key "`"$stub`" E" -delegate
+Press 'our entry'
+Put $key "`"$gone`" E" -delegate
+Press 'an entry of a program that is gone'
+Remove-ItemProperty -LiteralPath "$classes\$key\command" '(default)'
+Press 'only an empty DelegateExecute is left'
+Remove-ItemProperty -LiteralPath "$classes\$key\command" DelegateExecute
+Press 'only the empty keys are left'
+Remove-Item -LiteralPath "$classes\$key\command"
+Press 'without the last key'
+Clean
+Press 'all keys gone'
+Put $key "`"$gone`" E"
+Press 'a program that is gone, without DelegateExecute'
+Clean
+foreach ($k in 'Directory', 'Drive') { Put "$k\shell\other" "`"$gone`" A `"%1`""; Set-Item -LiteralPath "$classes\$k\shell" 'other' }
+Try-It 'folder, usual verb of a program that is gone' { [Sh]::Run($null, $folder) }
+foreach ($k in 'Directory', 'Drive') { Remove-Item -LiteralPath "$classes\$k\shell\other" -Recurse }
+Try-It 'folder, usual verb that does not exist' { [Sh]::Run($null, $folder) }
+foreach ($k in 'Directory', 'Drive') { Remove-ItemProperty -LiteralPath "$classes\$k\shell" '(default)' }
+Try-It 'folder, only the empty key' { [Sh]::Run($null, $folder) }
+Clean
 
 Part 'Left as it was'
 foreach ($k in 'Directory', 'Drive', 'Folder') { Say "  ${k}: $(Test-Path "$classes\$k")" }
