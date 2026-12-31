@@ -400,23 +400,70 @@ fn links_are_never_followed() {
     fs::remove_dir(&room.places.programs).unwrap();
 }
 
+/// While the entries are given back, after all files were found to be free, another program opens one of them.
+struct Taken<'a> {
+    registry: &'a mut Fake,
+    file: &'a Path,
+    by: Option<File>,
+}
+
+impl Taken<'_> {
+    fn take(&mut self) {
+        let open = || File::options().read(true).share_mode(1).open(self.file);
+        self.by.get_or_insert_with(|| open().unwrap());
+    }
+}
+
+impl Registry for Taken<'_> {
+    fn value(&self, key: &str, name: &str) -> Option<Value> {
+        self.registry.value(key, name)
+    }
+    fn set(&mut self, key: &str, name: &str, value: &Value) -> bool {
+        self.take();
+        self.registry.set(key, name, value)
+    }
+    fn remove(&mut self, key: &str, name: &str) -> bool {
+        self.take();
+        self.registry.remove(key, name)
+    }
+    fn exists(&self, key: &str) -> bool {
+        self.registry.exists(key)
+    }
+    fn remove_empty(&mut self, key: &str) -> bool {
+        self.registry.remove_empty(key)
+    }
+    fn names(&self, key: &str) -> Vec<String> {
+        self.registry.names(key)
+    }
+    fn is_gone(&self, path: &str) -> bool {
+        self.registry.is_gone(path)
+    }
+}
+
+/// Removes it while one of its files is taken in the middle of it.
+fn take_away_while_taken(room: &mut Room, file: &Path) {
+    let mut taken = Taken {
+        registry: &mut room.registry,
+        file,
+        by: None,
+    };
+    assert!(take_away(&room.places, &mut taken, false).is_err());
+    assert!(taken.by.is_some());
+}
+
 #[test]
 fn what_is_left_without_the_program_is_repaired_by_installing() {
     let mut room = Room::new();
     let before = room.all();
     room.put("one", "1").unwrap();
     put_in_menu(&room.places).unwrap();
-    let hold = |on: bool| {
-        let mut rights = fs::metadata(&room.places.licences).unwrap().permissions();
-        rights.set_readonly(on);
-        fs::set_permissions(&room.places.licences, rights).unwrap();
-    };
-    hold(true);
-    assert!(take_away(&room.places, &mut room.registry, false).is_err());
+    let all = Switches::default().turn(Switch::Main, true);
+    apply(&mut room.registry, &room.places.as_program(), all);
+    let licences = room.places.licences.clone();
+    take_away_while_taken(&mut room, &licences);
     assert!(!room.places.program.exists());
     assert!(!room.places.shortcut.exists(), "the rest goes all the same");
     assert_eq!(room.version().as_deref(), Some("1"), "it is still listed");
-    hold(false);
     room.put("two", "2").unwrap();
     room.take_away(false).unwrap();
     fs::remove_dir(&room.places.programs).unwrap();
@@ -434,7 +481,12 @@ fn the_page_windows_is_put_back_first_or_the_program_stays() {
     apply(&mut room.registry, &ours, all);
     put_in_menu(&room.places).unwrap();
     let (on, files) = (room.registry.clone(), room.all());
-    // The program is held by another one from the moment on when it is known to be free: here it cannot be deleted at all.
+    // The program is taken by another one from the moment on when it is known to be free.
+    let program = room.places.program.clone();
+    take_away_while_taken(&mut room, &program);
+    assert_eq!(room.registry, on, "what was switched on is on again");
+    assert_eq!(room.all(), files, "settings and shortcut are there");
+    // It cannot be deleted at all.
     let mut rights = fs::metadata(&room.places.program).unwrap().permissions();
     rights.set_readonly(true);
     fs::set_permissions(&room.places.program, rights.clone()).unwrap();

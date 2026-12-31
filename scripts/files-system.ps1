@@ -7,6 +7,7 @@ Add-Type -Namespace Native -Name Box -MemberDefinition '
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint what, UIntPtr extra);
+public static void WinR() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
 public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }'
 $local = $env:LOCALAPPDATA
 $home1 = "$local\Programs\Comet"
@@ -230,8 +231,22 @@ Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWi
 Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
 Press 2
 Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
-# Pressed a tenth of a second after the window before was gone, nothing opened once (run of 0999557). Why is not known; nobody is that quick.
+# Now the window that is held still is in front. What Windows does with its own keys then has nothing to do with us, so it is only told.
 Start-Sleep 1
+$front = [Native.Mouse]::GetForegroundWindow()
+"    in front is $(if ($front -eq $window.MainWindowHandle) { 'the window held still' } else { "another window, $front" })"
+[Native.Box]::WinR()
+Start-Sleep 3
+$run = [Native.Mouse]::FindWindowW('#32770', 'Run')
+"    Win+R opens $(if ($run) { 'its box' } else { 'nothing' }) there"
+Shot 'install-held-still'
+if ($run) { [Native.Mouse]::PostMessageW($run, 0x10, 0, 0) | Out-Null; Start-Sleep 1 }
+# With the taskbar in front, as after a click on it, nothing stands in the way.
+[Native.Mouse]::SetForegroundWindow([Native.Mouse]::FindWindowW('Shell_TrayWnd', [NullString]::Value)) | Out-Null
+Start-Sleep 1
+Check ([Native.Mouse]::GetForegroundWindow() -ne $window.MainWindowHandle) 'another window is in front'
+$late = @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count
+Check ($late -eq 0) "nothing came late from the keys before: $late"
 [Native.Box]::WinE()
 Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
