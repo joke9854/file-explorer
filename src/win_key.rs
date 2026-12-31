@@ -12,6 +12,11 @@ const RIGHT_WIN: u32 = 0x5C;
 /// because letting go of it on the lock screen is not seen, and an E typed later must stay one.
 const SEEN_FOR: u32 = 1000;
 
+/// For how many milliseconds after an E that was kept another one is the same, still held. Windows repeats a held key after two
+/// seconds at the latest. Later it is a new one, because letting go of it is not seen on the lock screen or in a program with
+/// more rights.
+const HELD_FOR: u32 = 2500;
+
 /// Which of the keys that are held with a letter are down.
 #[derive(Clone, Copy, Default)]
 pub struct Held {
@@ -34,15 +39,15 @@ pub enum Heard {
 pub struct Watch {
     /// When a Windows key went down, until it is let go of.
     win: Option<u32>,
-    /// The E is down, and no other program knows of it.
-    kept: bool,
+    /// When the E that is down came last. No other program knows of it.
+    kept: Option<u32>,
 }
 
 impl Watch {
     pub const fn new() -> Watch {
         Watch {
             win: None,
-            kept: false,
+            kept: None,
         }
     }
 
@@ -55,26 +60,31 @@ impl Watch {
         if key != E {
             return Heard::Other;
         }
-        if self.kept {
-            self.kept = down;
+        // This clock begins again every 49.7 days.
+        let within = |since: Option<u32>, most| since.is_some_and(|s| time.wrapping_sub(s) <= most);
+        if !down {
+            return match self.kept.take() {
+                Some(_) => Heard::Kept,
+                None => Heard::Other,
+            };
+        }
+        if within(self.kept, HELD_FOR) {
+            self.kept = Some(time);
             return Heard::Kept;
         }
-        if !down {
-            return Heard::Other;
-        }
+        self.kept = None;
         let held = held();
-        // This clock begins again every 49.7 days.
-        let seen = self.win.is_some_and(|w| time.wrapping_sub(w) <= SEEN_FOR);
+        let seen = within(self.win, SEEN_FOR);
         if held.others || !(held.win || seen) {
             return Heard::Other;
         }
-        self.kept = true;
+        self.kept = Some(time);
         Heard::Pressed
     }
 
     /// Windows did not take what stands for it, so the E goes on as if nobody had looked.
     pub fn let_go(&mut self) {
-        self.kept = false;
+        self.kept = None;
     }
 }
 
@@ -108,6 +118,23 @@ mod tests {
         assert_eq!(w.hear(E, true, 7100, || WIN), Heard::Pressed);
         assert_eq!(w.hear(E, false, 7200, || WIN), Heard::Kept);
         assert_eq!(w.hear(E, true, 7300, || WIN), Heard::Pressed);
+    }
+
+    #[test]
+    fn an_e_that_was_let_go_of_unseen_swallows_no_other() {
+        let mut w = Watch::default();
+        assert_eq!(w.hear(E, true, u32::MAX - 100, || WIN), Heard::Pressed);
+        // Held, it is repeated, however long that goes on.
+        for n in 0..10 {
+            assert_eq!(w.hear(E, true, n * 2000, || WIN), Heard::Kept);
+        }
+        // The lock screen came. Afterwards somebody types.
+        assert_eq!(w.hear(E, true, 60_000, || NONE), Heard::Other);
+        assert_eq!(w.hear(E, false, 60_050, || NONE), Heard::Other);
+        assert_eq!(w.hear(E, true, 60_100, || WIN), Heard::Pressed);
+        // Win+E again after that opens a window again.
+        assert_eq!(w.hear(E, true, 70_000, || WIN), Heard::Pressed);
+        assert_eq!(w.hear(E, false, 70_050, || WIN), Heard::Kept);
     }
 
     #[test]
