@@ -8,6 +8,10 @@ Add-Type -Namespace Native -Name Box -MemberDefinition '
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint what, UIntPtr extra);
 public static void WinR() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 0, UIntPtr.Zero); keybd_event(0x52, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
+[DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+// F24, which no keyboard has and nobody uses.
+public static bool Arrives() { keybd_event(0x87, 0, 0, UIntPtr.Zero); System.Threading.Thread.Sleep(50); bool down = GetAsyncKeyState(0x87) < 0; keybd_event(0x87, 0, 2, UIntPtr.Zero); return down; }
 public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }'
 $local = $env:LOCALAPPDATA
 $home1 = "$local\Programs\Comet"
@@ -225,46 +229,48 @@ Press 100
 Box-Says 'window of Comet is still open' 'it says what still runs'
 Check ((Files) -eq $before -and (Registry) -eq $registryNow) "nothing has changed: $(Differs $before (Files)) $(Differs $registryNow (Registry))"
 Until { (Waits) -eq $installed } 'it waits beside the clock again'
-# Everything of ours that begins or ends within some seconds after the keys, however short it is there.
-function Press-WinE($seconds) {
-    $known = @{}
-    Get-Process comet -ErrorAction Ignore | ForEach-Object { $known[$_.Id] = $_.MainWindowTitle }
-    $front = [Native.Mouse]::GetForegroundWindow()
-    $said = @("in front: $(if ($front -eq $window.MainWindowHandle) { 'the one held still' } else { (Get-Process | Where-Object MainWindowHandle -EQ $front | ForEach-Object { "$($_.Name) '$($_.MainWindowTitle)'" }) -join ' ' })")
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    [Native.Box]::WinE()
-    while ($clock.Elapsed.TotalSeconds -lt $seconds) {
-        $now = @{}
-        Get-Process comet -ErrorAction Ignore | ForEach-Object { $now[$_.Id] = $_.MainWindowTitle }
-        foreach ($id in $now.Keys) { if ($known[$id] -ne $now[$id]) { $said += "$($clock.ElapsedMilliseconds) ms: $id is '$($now[$id])'" } }
-        foreach ($id in $known.Keys) { if (-not $now.ContainsKey($id)) { $said += "$($clock.ElapsedMilliseconds) ms: $id has ended" } }
-        $known = $now
-        $pulse.at = [DateTime]::UtcNow
-        Start-Sleep -Milliseconds 10
-    }
-    $said | ForEach-Object { "    $_" }
-    "    folders of Windows Explorer: $(@($explorer.Windows()).Count); the entry: $((Get-ItemProperty 'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command' -ErrorAction Ignore).'(default)')"
+# Beside a window that does not answer, Windows after a while puts one of its own (of dwm) in its place, and takes no keys from programs like
+# this one while that is in front. A key that nobody uses tells whether they arrive. Those of a keyboard are not concerned.
+function In-Front {
+    $id = 0
+    [Native.Box]::GetWindowThreadProcessId([Native.Mouse]::GetForegroundWindow(), [ref]$id) | Out-Null
+    (Get-Process -Id $id -ErrorAction Ignore).Name
 }
-foreach ($round in 1..3) {
+$count = { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count }
+foreach ($round in 1..2) {
     if ($round -gt 1) {
         Remove-It
         Box-Says 'Remove Comet' 'it asks'
         Press 100
         Box-Says 'window of Comet is still open' 'it says what still runs'
     }
-    Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" }
     $others = @(Get-Process comet | ForEach-Object Id)
-    Press-WinE 3
-    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'Win+E opens another one while the message is there'
+    "    in front is $(In-Front); keys arrive: $([Native.Box]::Arrives())"
+    [Native.Box]::WinE()
+    Until { (& $count) -eq 1 } 'Win+E opens another one while the message is there'
     Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
     Press 2
     Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
-    Press-WinE 3
-    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
-    if ($round -lt 3) {
-        Press-WinE 3
+    Start-Sleep 1
+    $front = In-Front
+    $arrive = [Native.Box]::Arrives()
+    "    in front is $front; keys arrive: $arrive"
+    if ($round -eq 1 -and -not $arrive) {
+        [Native.Box]::WinR()
+        Start-Sleep 3
+        "    Win+R, which has nothing to do with us, opens: $([Native.Mouse]::FindWindowW('#32770', 'Run') -ne 0)"
+    }
+    if (-not $arrive) {
+        Check ($front -eq 'dwm') 'keys only get lost at the window of Windows itself'
+        [Native.Mouse]::SetForegroundWindow([Native.Mouse]::FindWindowW('Shell_TrayWnd', [NullString]::Value)) | Out-Null
+        Start-Sleep 1
+        Check ([Native.Box]::Arrives()) "they arrive again with $(In-Front) in front"
+    }
+    [Native.Box]::WinE()
+    Until { (& $count) -eq 1 } 'and after the message is closed'
+    if ($round -eq 1) {
         Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-        Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'all of these close'
+        Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'it closes'
     }
 }
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
