@@ -94,3 +94,23 @@ pub const STICK: Lines = Lines {
         "m18 12 1-1 1 1-1 1Z",
     ],
 };
+/// Both are drawn for this program, in the way of the others.
+pub const BIN: Lines = Lines {
+    dark: 0x9DB4C8,
+    light: 0x5F7488,
+    paths: &[
+        "M3 8h18",
+        "M5 8l1.3 12.2a2 2 0 0 0 2 1.8h7.4a2 2 0 0 0 2-1.8L19 8",
+    ],
+};
+pub const FULL_BIN: Lines = Lines {
+    dark: 0x9DB4C8,
+    light: 0x5F7488,
+    paths: &[
+        "M3 8h18",
+        "M5 8l1.3 12.2a2 2 0 0 0 2 1.8h7.4a2 2 0 0 0 2-1.8L19 8",
+        "M7.5 8L6.6 4.4l4.2-1.9 2.4 2.7 3.9-1.6L16.6 8",
+        "M10 12.5l.4 5",
+        "M14 12.5l-.4 5",
+    ],
+};

@@ -156,6 +156,7 @@ pub fn glyph_of(place: Place) -> u16 {
         Place::Videos => glyph::VIDEOS,
         Place::Drive => glyph::DRIVE,
         Place::Stick => glyph::USB,
+        Place::Bin | Place::FullBin => glyph::DELETE,
     }
 }
 
@@ -213,7 +214,8 @@ fn act_glyph(act: Act) -> Option<u16> {
             Archive::Own => glyph::NEW_FOLDER,
             Archive::PackMore | Archive::UnpackMore => glyph::OPTIONS,
         },
-        Act::OpenPlace | Act::ShowIn => glyph::FOLDER_OPEN,
+        Act::EmptyBin => glyph::DELETE,
+        Act::OpenPlace | Act::OpenBin | Act::ShowIn => glyph::FOLDER_OPEN,
         Act::OpenTab => glyph::WINDOW,
         Act::CopyPath => glyph::LINK,
         Act::Pin => glyph::STAR,
@@ -970,6 +972,12 @@ impl Renderer {
                     let place = &bar.places[i];
                     self.usual_folder(&place.path, (icon, y), Size::Usual, place_rgb);
                     self.text(&place.name, &self.fonts.bar, text, rgb);
+                }
+                Spot::Bin => {
+                    let full = bar.bin.is_some_and(|b| b.items > 0);
+                    let place = if full { Place::FullBin } else { Place::Bin };
+                    self.place_icon(place, (icon, y), Size::Usual, place_rgb);
+                    self.text(words::common::BIN.now(), &self.fonts.bar, text, rgb);
                 }
                 Spot::Favourite(i) => {
                     self.shut_folder(super::art::folder_at((icon, y), 20.0), 1.0);

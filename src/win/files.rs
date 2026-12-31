@@ -23,11 +23,13 @@ use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
+use super::bin;
 use super::clipboard;
 use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
 use file_explorer::archive::{names, talk};
+use file_explorer::format;
 use file_explorer::guard::{self, Kept, Protected};
 use file_explorer::listing::{os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
@@ -44,6 +46,10 @@ pub struct Item {
 pub enum Task {
     /// To the Recycle Bin.
     Recycle(Vec<Item>),
+    /// The same with files that another program handed over.
+    Discard(Vec<PathBuf>),
+    /// Everything in the Recycle Bin, for good. Always asks first.
+    EmptyBin,
     /// For good. Always asks first.
     Destroy(Vec<Item>),
     Copy(Vec<Item>, PathBuf),
@@ -89,7 +95,7 @@ impl Task {
         let one = |path: &PathBuf| wide(path.as_os_str());
         match self {
             Task::Recycle(items) | Task::Destroy(items) | Task::Move(items, _) => of(items),
-            Task::Given(paths, _, true) => paths.iter().map(one).collect(),
+            Task::Given(paths, _, true) | Task::Discard(paths) => paths.iter().map(one).collect(),
             Task::Rename(item, _) => of(std::slice::from_ref(item)),
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
             Task::Back(Step::Recycle(all, _)) => all.iter().map(|m| one(&m.path)).collect(),
@@ -261,6 +267,7 @@ pub fn ready(task: Task, waits: bool) -> Ready {
     let task = match task {
         Task::Given(paths, to, false) => Task::Copy(as_they_are(paths), to),
         Task::Given(paths, to, true) => Task::Move(as_they_are(paths), to),
+        Task::Discard(paths) => Task::Recycle(as_they_are(paths)),
         task => task,
     };
     let pasted = match &task {
@@ -300,7 +307,8 @@ impl Ready {
             Task::Move(items, to) => transfer(&items, &to, true, desk),
             Task::Paste(to, _) => paste(self.pasted, &to, desk),
             // `ready` has made one of the others of it.
-            Task::Given(..) => Err(words::files::NOT_DONE.now().into()),
+            Task::Given(..) | Task::Discard(_) => Err(words::files::NOT_DONE.now().into()),
+            Task::EmptyBin => empty_bin(desk),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
@@ -1112,6 +1120,11 @@ fn stopped_by(why: String, gone: usize, wanted: usize) -> String {
 fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
     look_at_all(asked)?;
     let items = &outermost(asked)[..];
+    // Windows would delete it for good.
+    let there = |i: &&Item| guard::in_bin(&wide(i.path.as_os_str()));
+    if let Some(item) = items.iter().find(there) {
+        return Err(about(words::files::IN_BIN, &item.path));
+    }
     let programs = check_protected(items)?;
     if !programs.agreed(words::files::PROGRAMS_DELETE, items, desk)? {
         return Ok(Done::declined(None));
@@ -1176,6 +1189,44 @@ fn recycle(asked: &[Item], ids: &[Option<Id>], desk: &Desk) -> Outcome {
         binned if !binned.is_empty() => done.undo_by(Step::Restore(binned)),
         _ if bin.lost > 0 => done.undo_by(Step::Never(words::files::NEVER_DESTROYED.now())),
         _ => {}
+    }
+    Ok(done)
+}
+
+/// Asks with the number and size of what goes, and does nothing if that is no longer the same after the answer.
+fn empty_bin(desk: &Desk) -> Outcome {
+    let unknown = || words::files::EMPTY_UNKNOWN.now().to_owned();
+    let before = bin::look().ok_or_else(unknown)?;
+    if before.items == 0 {
+        return Err(words::files::EMPTY_ALREADY.now().into());
+    }
+    let size = format::bytes(before.bytes);
+    let text = match before.items {
+        1 => words::files::EMPTY_ONE.with(size),
+        n => words::files::EMPTY_MANY.fill(&[&format::grouped(n as usize), &size]),
+    };
+    if !(desk.ask)(words::files::EMPTY.now(), &text) {
+        return Ok(Done::declined(None));
+    }
+    if bin::look() != Some(before) {
+        return Err(words::files::EMPTY_CHANGED.now().into());
+    }
+    let progress = Progress::start();
+    let owner = (!desk.owner.is_invalid()).then_some(desk.owner);
+    let quietly = SHERB_NOCONFIRMATION | SHERB_NOSOUND;
+    let result = bin::on_drive(|root| unsafe { SHEmptyRecycleBinW(owner, root, quietly) });
+    drop(progress);
+    // Whatever it says, what counts is what is left.
+    let left = bin::look().map_or(before.items, |b| b.items);
+    let mut done = Done::nothing(match (left, result) {
+        (0, _) => words::files::EMPTIED.now().to_owned(),
+        (left, Err(e)) if left >= before.items && !CANCELLED.contains(&e.code()) => {
+            words::files::FAILED.with(reason(e.code()))
+        }
+        (left, _) => words::files::EMPTIED_SOME.fill(&[&left, &before.items]),
+    });
+    if left < before.items {
+        done.undo_by(Step::Never(words::files::NEVER_DESTROYED.now()));
     }
     Ok(done)
 }
@@ -1660,6 +1711,9 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         }
         Step::Restore(all) => {
             for b in &all {
+                if !exists(&b.bin) {
+                    return Err(about(words::files::UNDO_EMPTIED, &b.was));
+                }
                 if id_of(&b.bin) != Some(b.id) {
                     return Err(about(words::files::UNDO_CHANGED, &b.was));
                 }

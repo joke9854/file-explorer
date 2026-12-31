@@ -331,3 +331,63 @@ pub const STICK: &[Shape] = &[
         even: false,
     },
 ];
+pub const BIN: &[Shape] = &[
+    Shape {
+        path: "M4.2 7h11.6l-1 9.4a1.8 1.8 0 0 1-1.8 1.6H7a1.8 1.8 0 0 1-1.8-1.6z",
+        fill: Fill::Along {
+            from: (5.0, 6.0),
+            to: (14.0, 18.0),
+            stops: &[(0.0, 0xB9D3E6, 1.0), (1.0, 0x6F93B3, 1.0)],
+        },
+        seen: 1.0,
+        even: false,
+    },
+    Shape {
+        path: "M7.2 9.6h1.1l.4 5.8H7.8zM11.7 9.6h1.1l-.6 5.8h-.9z",
+        fill: Fill::Flat(0xFFFFFF),
+        seen: 0.55,
+        even: false,
+    },
+    Shape {
+        path: "M3.8 5.8h12.4a.8.8 0 0 1 .8.8v.4a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8v-.4a.8.8 0 0 1 .8-.8z",
+        fill: Fill::Flat(0xAFC8DC),
+        seen: 1.0,
+        even: false,
+    },
+];
+pub const FULL_BIN: &[Shape] = &[
+    Shape {
+        path: "M5.6 7L4.9 3.6l4-1.9 2 2.2V7z",
+        fill: Fill::Flat(0xE6ECF2),
+        seen: 1.0,
+        even: false,
+    },
+    Shape {
+        path: "M8.6 7l1.6-4.2 4.9.7L14.4 7z",
+        fill: Fill::Flat(0xF7C250),
+        seen: 1.0,
+        even: false,
+    },
+    Shape {
+        path: "M4.2 7h11.6l-1 9.4a1.8 1.8 0 0 1-1.8 1.6H7a1.8 1.8 0 0 1-1.8-1.6z",
+        fill: Fill::Along {
+            from: (5.0, 6.0),
+            to: (14.0, 18.0),
+            stops: &[(0.0, 0xB9D3E6, 1.0), (1.0, 0x6F93B3, 1.0)],
+        },
+        seen: 1.0,
+        even: false,
+    },
+    Shape {
+        path: "M7.2 9.6h1.1l.4 5.8H7.8zM11.7 9.6h1.1l-.6 5.8h-.9z",
+        fill: Fill::Flat(0xFFFFFF),
+        seen: 0.55,
+        even: false,
+    },
+    Shape {
+        path: "M3.8 5.8h12.4a.8.8 0 0 1 .8.8v.4a.8.8 0 0 1-.8.8H3.8a.8.8 0 0 1-.8-.8v-.4a.8.8 0 0 1 .8-.8z",
+        fill: Fill::Flat(0xAFC8DC),
+        seen: 1.0,
+        even: false,
+    },
+];

@@ -96,6 +96,7 @@ pub mod common {
     use super::Text;
     words! {
         HOME = "Home", "Home";
+        BIN = "Recycle Bin", "Cestino";
         THIS_PC = "This PC", "Questo PC";
         /// Also the name of the folder that is made.
         NEW_FOLDER = "New folder", "Nuova cartella";
@@ -188,6 +189,7 @@ pub mod controls {
         SIDE_MOVED = "“{}” moved in the sidebar.", "“{}” spostato nella barra laterale.";
         SIDE_RESET = "Sidebar order reset.", "Ordine della barra laterale ripristinato.";
         UNPIN = "Remove from favourites", "Rimuovi dai preferiti";
+        EMPTY_BIN = "Empty Recycle Bin…", "Svuota Cestino…";
         UPWARDS = "A to Z, small to large", "Dalla A alla Z, dal piccolo al grande";
         DOWNWARDS = "Z to A, large to small", "Dalla Z alla A, dal grande al piccolo";
         LIKE_ALL = "Use the order and view from settings", "Usa ordine e vista delle impostazioni";
@@ -436,6 +438,19 @@ pub mod files {
             "Qui non si può annullare, perché dei file sono stati sostituiti o delle cartelle unite.";
         NEVER_UNKNOWN = "This cannot be undone here.", "Qui non si può annullare.";
         UNDO_CHANGED = "“{}” has changed or is no longer there, so nothing was undone.", "“{}” è cambiato o non c’è più, quindi non è stato annullato niente.";
+        UNDO_EMPTIED = "“{}” is no longer in the Recycle Bin, so it cannot be brought back.", "“{}” non è più nel Cestino, quindi non si può recuperare.";
+        IN_BIN = "“{}” is in the Recycle Bin already. Nothing was done.", "“{}” è già nel Cestino. Non è stato fatto niente.";
+        /// The title of the two questions below.
+        EMPTY = "Empty the Recycle Bin", "Svuota il Cestino";
+        EMPTY_ONE = "Delete what is in the Recycle Bin permanently?\n\n1 item of {} will be gone for good and cannot be brought back.",
+            "Eliminare definitivamente il contenuto del Cestino?\n\n1 elemento di {} sparirà per sempre e non si potrà recuperare.";
+        EMPTY_MANY = "Delete everything in the Recycle Bin permanently?\n\n{} items of {} in all will be gone for good and cannot be brought back.",
+            "Eliminare definitivamente tutto il contenuto del Cestino?\n\n{} elementi, in tutto {}, spariranno per sempre e non si potranno recuperare.";
+        EMPTY_CHANGED = "Something in the Recycle Bin has changed meanwhile. Nothing was deleted.", "Nel frattempo qualcosa nel Cestino è cambiato. Non è stato eliminato niente.";
+        EMPTY_ALREADY = "There is nothing in the Recycle Bin.", "Nel Cestino non c’è niente.";
+        EMPTY_UNKNOWN = "Windows does not say what is in the Recycle Bin. Nothing was deleted.", "Windows non dice che cosa c’è nel Cestino. Non è stato eliminato niente.";
+        EMPTIED = "The Recycle Bin is empty now.", "Ora il Cestino è vuoto.";
+        EMPTIED_SOME = "{} of {} items are still in the Recycle Bin: Windows did not delete them.", "{} elementi su {} sono ancora nel Cestino: Windows non li ha eliminati.";
         UNDO_TAKEN = "There is something else at “{}” now, so nothing was undone.", "Al posto di “{}” ora c’è qualcos’altro, quindi non è stato annullato niente.";
         UNDO_NO_FOLDER = "The folder of “{}” is no longer there, so nothing was undone.", "La cartella di “{}” non c’è più, quindi non è stato annullato niente.";
         UNDO_COPY = "Delete the copy “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The copy cannot be brought back.",
@@ -685,6 +700,8 @@ pub mod dragging {
         COPY_ONE = "Copy to %1", "Copia in %1";
         MOVE_MANY = "Move {} items to %1", "Sposta {} elementi in %1";
         COPY_MANY = "Copy {} items to %1", "Copia {} elementi in %1";
+        BIN_ONE = "Delete, to the %1", "Elimina, nel %1";
+        BIN_MANY = "Delete {} items, to the %1", "Elimina {} elementi, nel %1";
         SURPRISED = "Something else had just come under the mouse, so nothing was done with the files.",
             "Sotto il mouse era appena arrivato qualcos’altro, quindi con i file non è stato fatto niente.";
         NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so it cannot be dragged.",

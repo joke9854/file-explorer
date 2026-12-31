@@ -40,6 +40,9 @@ pub enum Act {
     /// Gives the sidebar its usual width and order back.
     SideWidth,
     SideOrder,
+    /// Shows the Recycle Bin, or empties it after a question.
+    OpenBin,
+    EmptyBin,
     /// Something for exactly those files that the menu was opened on.
     Own(Own),
     /// Opens the folder that it was opened on here, in a new tab or in the other pane.

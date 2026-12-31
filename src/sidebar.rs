@@ -79,10 +79,20 @@ pub const SECTIONS: [Section; 3] = [Section::Places, Section::Favourites, Sectio
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Order {
     pub sections: Vec<Section>,
-    /// Paths, and an empty one for Home.
+    /// Paths, an empty one for Home, and `BIN`.
     pub places: Vec<Vec<u16>>,
     pub drives: Vec<Vec<u16>>,
 }
+
+/// What is in the Recycle Bin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InBin {
+    pub items: u64,
+    pub bytes: u64,
+}
+
+/// The name of the Recycle Bin among the places. No path can be called that.
+const BIN: &str = ":bin";
 
 /// What can be moved to another place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +132,8 @@ pub struct Sidebar {
     pub recent: Vec<Vec<u16>>,
     /// The person's own folder, which is not on the Home page unless it is a favourite.
     pub own: Option<PathBuf>,
+    /// Unknown until it was looked at.
+    pub bin: Option<InBin>,
     pub scroll: f32,
 }
 
@@ -129,6 +141,8 @@ pub struct Sidebar {
 pub enum Spot {
     Home,
     Place(usize),
+    /// The Recycle Bin, which is no folder and opens in a window of Windows.
+    Bin,
     /// The title above the drives, which leads to the list of them.
     Drives,
     Drive(usize),
@@ -168,7 +182,10 @@ impl Sidebar {
             Section::Places => {
                 let places = (0..self.places.len()).map(Spot::Place);
                 (
-                    std::iter::once(Spot::Home).chain(places).collect(),
+                    std::iter::once(Spot::Home)
+                        .chain(places)
+                        .chain([Spot::Bin])
+                        .collect(),
                     &self.order.places,
                 )
             }
@@ -189,6 +206,7 @@ impl Sidebar {
     fn name(&self, spot: Spot) -> Vec<u16> {
         match spot {
             Spot::Home | Spot::Drives => Vec::new(),
+            Spot::Bin => BIN.encode_utf16().collect(),
             Spot::Place(i) => (self.places.get(i)).map_or(Vec::new(), |p| wide(p.path.as_os_str())),
             Spot::Favourite(i) => self
                 .favourites
@@ -203,7 +221,7 @@ impl Sidebar {
 
     fn section_of(spot: Spot) -> Section {
         match spot {
-            Spot::Home | Spot::Place(_) => Section::Places,
+            Spot::Home | Spot::Place(_) | Spot::Bin => Section::Places,
             Spot::Favourite(_) => Section::Favourites,
             Spot::Drive(_) | Spot::Drives => Section::Drives,
         }
@@ -623,25 +641,25 @@ mod tests {
     fn everything_can_be_moved() {
         use Part::{Entry, Section as Whole};
         let mut s = full();
-        assert_eq!(shown(&s), "home me docs music a b c | C:\\ E:\\");
+        assert_eq!(shown(&s), "home me docs music :bin a b c | C:\\ E:\\");
         assert!(!s.arranged());
         let before = s.before();
         // Music in front of Home, and nothing for the places on both sides of where it is.
         assert!(!s.put(Entry(Spot::Place(2)), 3) && !s.put(Entry(Spot::Place(2)), 4));
         assert!(s.put(Entry(Spot::Place(2)), 0));
-        assert_eq!(shown(&s), "music home me docs a b c | C:\\ E:\\");
+        assert_eq!(shown(&s), "music home me docs :bin a b c | C:\\ E:\\");
         assert!(s.put(Entry(Spot::Home), 4));
-        assert_eq!(shown(&s), "music me docs home a b c | C:\\ E:\\");
+        assert_eq!(shown(&s), "music me docs home :bin a b c | C:\\ E:\\");
         // Files among the favourites stay where they are.
         assert!(s.put(Entry(Spot::Favourite(0)), 3));
-        assert_eq!(shown(&s), "music me docs home b c a | C:\\ E:\\");
+        assert_eq!(shown(&s), "music me docs home :bin b c a | C:\\ E:\\");
         assert_eq!(
             s.favourites[1].path,
             "f.txt".encode_utf16().collect::<Vec<_>>()
         );
         assert!(s.put(Entry(Spot::Drive(1)), 0));
         assert!(s.put(Whole(Section::Drives), 0));
-        assert_eq!(shown(&s), "| E:\\ C:\\ music me docs home b c a");
+        assert_eq!(shown(&s), "| E:\\ C:\\ music me docs home :bin b c a");
         assert!(s.arranged());
         // Further down the places have a title.
         let titles: Vec<_> = s.layout(200.0).titles.iter().map(|t| t.0).collect();
@@ -654,7 +672,7 @@ mod tests {
         assert!(shown(&s).starts_with("| C:\\ D:\\ music"));
         s.set_drives(vec![drive("C:\\"), drive("E:\\")]);
         s.put_back(before);
-        assert_eq!(shown(&s), "home me docs music a b c | C:\\ E:\\");
+        assert_eq!(shown(&s), "home me docs music :bin a b c | C:\\ E:\\");
         assert!(!s.put(Entry(Spot::Drive(7)), 0));
     }
 
@@ -682,17 +700,17 @@ mod tests {
         let s = full();
         let part = Part::Entry(Spot::Place(0));
         let gaps = s.gaps(part, 200.0);
-        assert_eq!(gaps, [7.0, 37.0, 67.0, 97.0, 127.0]);
+        assert_eq!(gaps, [7.0, 37.0, 67.0, 97.0, 127.0, 157.0]);
         assert_eq!(s.gap_at(part, 60.0, 200.0), 2);
         assert_eq!(
             (s.gap_at(part, -9.0, 200.0), s.gap_at(part, 900.0, 200.0)),
-            (0, 4)
+            (0, 5)
         );
         let gaps = s.gaps(Part::Section(Section::Places), 200.0);
-        assert_eq!(gaps, [7.0, 127.0, 253.0, 401.0]);
-        let title = s.part_at(20.0, 140.0, 200.0);
+        assert_eq!(gaps, [7.0, 157.0, 283.0, 431.0]);
+        let title = s.part_at(20.0, 170.0, 200.0);
         assert_eq!(title, Some(Part::Section(Section::Favourites)));
-        assert_eq!(s.marks(200.0).len(), 4 + 1 + 3 + 1 + 2);
+        assert_eq!(s.marks(200.0).len(), 5 + 1 + 3 + 1 + 2);
     }
 
     #[test]

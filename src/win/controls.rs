@@ -10,6 +10,7 @@ use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use super::files::Task;
 use super::measures::Which;
 use super::moving::slowly;
 use super::pane::{self, Pane};
@@ -569,6 +570,7 @@ impl App {
             Hit::Answer(yes) => self.answer(yes),
             Hit::Form(part) => self.form_click(part),
             Hit::NoticeButton(id) => self.undo_only(id),
+            Hit::Side(Spot::Bin) => self.open_bin(),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}
         }
@@ -815,7 +817,7 @@ impl App {
         let (was, now) = (self.controls.menu_for.take(), self.about());
         let same = match act {
             Act::SideMove(..) | Act::SideWidth | Act::SideOrder => Some(self.side_same()),
-            Act::Programs => Some(true),
+            Act::OpenBin | Act::EmptyBin | Act::Programs => Some(true),
             _ => was.map(|was| match act {
                 Act::Favourite => was == now,
                 Act::NewFolder | Act::SelectAll | Act::LikeAll | Act::Size(_) => {
@@ -869,6 +871,11 @@ impl App {
             Act::SideMove(part, up) => self.side_shift(part, up),
             Act::SideWidth => self.side_usual(),
             Act::SideOrder => self.side_reset_order(),
+            Act::OpenBin => self.open_bin(),
+            Act::EmptyBin => {
+                self.works.pressed += 1;
+                self.start(Task::EmptyBin);
+            }
             // Those are done above.
             _ => {}
         }

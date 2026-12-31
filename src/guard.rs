@@ -190,6 +190,14 @@ pub enum Kept<'a> {
     Holds(&'a [u16]),
 }
 
+/// Whether something lies in the Recycle Bin of a drive, or in a folder that is called like it.
+pub fn in_bin(path: &[u16]) -> bool {
+    let name = "$RECYCLE.BIN".encode_utf16();
+    let path = folded(path);
+    let mut parts = path.split(|&c| c == BACKSLASH);
+    parts.any(|part| part.iter().copied().eq(name.clone()))
+}
+
 /// Whether a path is a drive or a share of a server.
 pub fn root(path: &[u16]) -> bool {
     let path = folded(path);
@@ -262,6 +270,13 @@ mod tests {
 
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    #[test]
+    fn what_is_in_the_recycle_bin() {
+        let in_it = |s: &str| in_bin(&s.encode_utf16().collect::<Vec<_>>());
+        assert!(in_it(r"C:\$Recycle.Bin\S-1-5\$R12.txt") && in_it(r"\\?\d:\$RECYCLE.BIN\x"));
+        assert!(!in_it(r"C:\Recycle.Bin\a") && !in_it(r"C:\my $Recycle.Bin\a"));
     }
 
     #[test]

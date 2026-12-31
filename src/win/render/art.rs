@@ -42,6 +42,8 @@ enum Drawn {
     /// One of the places, in colours for light or dark ground.
     Full(Place),
     Lines(Place, bool),
+    /// The same lines in the one colour that is wanted, for what the font has no picture of.
+    Plain(Place, u32),
     /// What is in the folders of the settings.
     Sample(usize),
 }
@@ -265,9 +267,8 @@ impl Renderer {
         }
     }
 
-    fn colour_lines(&self, on: &ID2D1DeviceContext, place: Place, light: bool) -> Result<()> {
+    fn colour_lines(&self, on: &ID2D1DeviceContext, place: Place, rgb: u32) -> Result<()> {
         let art = place.lines();
-        let rgb = if light { art.light } else { art.dark };
         unsafe {
             let brush = on.CreateSolidColorBrush(&color(rgb), None)?;
             let round = D2D1_STROKE_STYLE_PROPERTIES {
@@ -294,7 +295,7 @@ impl Renderer {
         let (wide, high) = match what {
             Drawn::Back | Drawn::Front(_) | Drawn::Shut => (WIDE, HIGH),
             Drawn::Full(_) => (20.0, 20.0),
-            Drawn::Lines(..) => (24.0, 24.0),
+            Drawn::Lines(..) | Drawn::Plain(..) => (24.0, 24.0),
             Drawn::Sample(_) => (30.0, 22.0),
         };
         unsafe {
@@ -332,7 +333,11 @@ impl Renderer {
                     .and_then(|_| self.shapes(on, Looks::Shut.front())),
                 Drawn::Sample(n) => self.shapes(on, SAMPLES[n]),
                 Drawn::Full(place) => self.shapes(on, place.full()),
-                Drawn::Lines(place, light) => self.colour_lines(on, place, light),
+                Drawn::Lines(place, light) => {
+                    let art = place.lines();
+                    self.colour_lines(on, place, if light { art.light } else { art.dark })
+                }
+                Drawn::Plain(place, rgb) => self.colour_lines(on, place, rgb),
             };
             let ended = on.EndDraw(None, None);
             on.SetTarget(None);
@@ -420,6 +425,7 @@ impl Renderer {
         rgb: u32,
     ) {
         let what = match style {
+            Icons::One if matches!(place, Place::Bin | Place::FullBin) => Drawn::Plain(place, rgb),
             Icons::One => return self.glyph(chrome::glyph_of(place), size, middle, rgb),
             Icons::Lines => Drawn::Lines(place, self.theme.light),
             Icons::Full => Drawn::Full(place),

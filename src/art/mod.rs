@@ -45,9 +45,12 @@ pub enum Place {
     Drive,
     /// One that can be taken out.
     Stick,
+    /// The Recycle Bin, empty and with something in it.
+    Bin,
+    FullBin,
 }
 
-pub const PLACES: [Place; 9] = [
+pub const PLACES: [Place; 11] = [
     Place::Home,
     Place::Desktop,
     Place::Downloads,
@@ -57,6 +60,8 @@ pub const PLACES: [Place; 9] = [
     Place::Videos,
     Place::Drive,
     Place::Stick,
+    Place::Bin,
+    Place::FullBin,
 ];
 
 impl Place {
@@ -85,6 +90,8 @@ impl Place {
             Place::Videos => full::VIDEOS,
             Place::Drive => full::DRIVE,
             Place::Stick => full::STICK,
+            Place::Bin => full::BIN,
+            Place::FullBin => full::FULL_BIN,
         }
     }
 
@@ -100,6 +107,8 @@ impl Place {
             Place::Videos => &lines::VIDEOS,
             Place::Drive => &lines::DRIVE,
             Place::Stick => &lines::STICK,
+            Place::Bin => &lines::BIN,
+            Place::FullBin => &lines::FULL_BIN,
         }
     }
 }

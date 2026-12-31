@@ -102,6 +102,13 @@ struct Goal {
     place: Rect,
 }
 
+impl Goal {
+    /// The Recycle Bin has no folder.
+    fn is_bin(&self) -> bool {
+        self.spot == Spot::On(Hit::Side(Side::Bin))
+    }
+}
+
 /// A list of the subfolders of a folder.
 struct Panel {
     /// What it belongs to.
@@ -416,6 +423,10 @@ impl App {
         over.goal = goal;
         let does = match &over.goal {
             None => None,
+            Some(goal) if goal.is_bin() => {
+                over.asked = None;
+                held::bins(over.keys, over.offer, &over.paths).then_some(Does::Bin)
+            }
             Some(goal) => {
                 let same_drive = over.drive.as_ref() == Some(&listing::volume(&goal.folder));
                 let wanted = held::does(over.keys, over.offer, same_drive);
@@ -489,6 +500,7 @@ impl App {
                 let name = match spot {
                     Side::Place(i) => self.sidebar.places.get(i)?.name.clone(),
                     Side::Drive(i) => self.sidebar.drives.get(i)?.title(),
+                    Side::Bin => words::common::BIN.now().into(),
                     Side::Favourite(i) => {
                         let path = &self.sidebar.favourites.get(i)?.path;
                         String::from_utf16_lossy(listing::last_part(path))
@@ -530,8 +542,11 @@ impl App {
             }
             _ => return None,
         };
-        let Location::Folder(folder) = self.place_of(spot)? else {
-            return None;
+        let folder = match self.place_of(spot) {
+            Some(Location::Folder(folder)) => folder,
+            // It is no folder.
+            None if spot == Hit::Side(Side::Bin) => PathBuf::new(),
+            _ => return None,
         };
         Some(Goal {
             spot: Spot::On(spot),
@@ -585,10 +600,14 @@ impl App {
             match does {
                 Does::Copy => Task::Copy(items, goal.folder),
                 Does::Move => Task::Move(items, goal.folder),
+                Does::Bin => Task::Recycle(items),
             }
         } else {
             let paths = over.paths.iter().map(|p| os_string(p).into()).collect();
-            Task::Given(paths, goal.folder, does == Does::Move)
+            match does {
+                Does::Bin => Task::Discard(paths),
+                _ => Task::Given(paths, goal.folder, does == Does::Move),
+            }
         };
         self.works.pressed += 1;
         // What is new there will be selected.
@@ -701,7 +720,7 @@ impl App {
         let goal = over
             .goal
             .clone()
-            .filter(|g| !matches!(g.spot, Spot::Pane(_)));
+            .filter(|g| !matches!(g.spot, Spot::Pane(_)) && !g.is_bin());
         let Some(goal) = goal.filter(|_| !over.paths.is_empty()) else {
             return;
         };
@@ -807,6 +826,8 @@ impl Over {
             (Does::Copy, 1) => words::dragging::COPY_ONE.now().into(),
             (Does::Move, n) => words::dragging::MOVE_MANY.with(n),
             (Does::Copy, n) => words::dragging::COPY_MANY.with(n),
+            (Does::Bin, 1) => words::dragging::BIN_ONE.now().into(),
+            (Does::Bin, n) => words::dragging::BIN_MANY.with(n),
         };
         Answer {
             does: Some(does),

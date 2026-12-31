@@ -745,6 +745,11 @@ impl App {
             works.running.iter_mut().for_each(|r| r.outdated = true);
         }
         let some = done.undo.is_some() || !done.changes.is_empty();
+        // Windows tells of changes in the Recycle Bin too, but not always at once.
+        let binned = match &done.undo {
+            Some((Step::Restore(_) | Step::Never(_), _)) => true,
+            _ => running.way != Way::New,
+        };
         let mut told = None;
         if let Some((step, items)) = done.undo {
             told = match running.way {
@@ -768,6 +773,9 @@ impl App {
             if let Some(hint) = hint {
                 message = Some(message.map_or(hint.into(), |m| format!("{m} {hint}")));
             }
+        }
+        if binned {
+            self.ask_bin();
         }
         if let Some(loader) = &mut self.loader {
             loader.resume();

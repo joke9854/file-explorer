@@ -5,6 +5,7 @@ mod archiver;
 mod archives;
 mod arriving;
 mod asking;
+mod bin;
 mod choose;
 mod choosing;
 mod clipboard;
@@ -94,7 +95,7 @@ use file_explorer::motion::{Clock, Pace};
 use file_explorer::moves;
 use file_explorer::path;
 use file_explorer::session::{self, Session};
-use file_explorer::sidebar::{Drive, Place, Sidebar, Spot};
+use file_explorer::sidebar::{Drive, InBin, Place, Sidebar, Spot};
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
 use file_explorer::view::Move;
 use file_explorer::walk::End;
@@ -121,6 +122,8 @@ const BASIC_MENU: u32 = WM_APP + 3;
 const SHARE: u32 = WM_APP + 6;
 /// Opens the window for the settings.
 const SETTINGS: u32 = WM_APP + 5;
+/// Something changed in the Recycle Bin.
+const BIN: u32 = WM_APP + 7;
 /// Another window came to the front, perhaps one that cannot be seen.
 const KEEP_KEYS: u32 = WM_APP + 4;
 const TIMER_LOADING: usize = 1;
@@ -240,6 +243,9 @@ enum News {
     /// From the process with this number that makes the right-click menu.
     Menu(u64, MenuTell),
     MenuEnded(u64),
+    /// What is in the Recycle Bin, and that Windows tells of changes from now on.
+    Bin(InBin),
+    BinWatched(bin::Watch),
     /// What is to be shared, or why that does not work.
     Share(menu::Shared),
 }
@@ -361,6 +367,7 @@ struct App {
     other_settings: Option<PathBuf>,
     /// For other programs that show a file in its folder.
     shown: Option<shown::Shown>,
+    bin_watch: Option<bin::Watch>,
     focused: bool,
     show_hidden: bool,
     choices: Choices,
@@ -800,6 +807,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             in_place: Default::default(),
             other_settings: other_settings.clone(),
             shown: None,
+            bin_watch: None,
             side: side::Side::new(session.side_width),
             sidebar: Sidebar {
                 order: session.side_order.clone(),
@@ -930,7 +938,10 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
         dropping::register(hwnd);
         if !measuring {
             in_place::at_start(options.reason == Reason::WinE, other_settings);
-            with_app(|app| archives::at_start(app.post.clone()));
+            with_app(|app| {
+                archives::at_start(app.post.clone());
+                app.watch_bin(BIN);
+            });
             if let Some(folder) = for_folder {
                 with_app(|app| app.shown = shown::Shown::new(folder, app.post.clone()));
             }
@@ -967,6 +978,11 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match msg {
             // These two wait for other programs, so the app must not be in use.
+            BIN => {
+                bin::heard(wp, lp);
+                with_app(|app| app.ask_bin());
+                return LRESULT(0);
+            }
             DRAG => {
                 dropping::drag_out(hwnd);
                 return LRESULT(0);
@@ -1198,6 +1214,9 @@ impl App {
             WM_ACTIVATE => {
                 if wp.0 & 0xFFFF != 0 {
                     self.ask_drives();
+                    if self.bin_watch.is_none() {
+                        self.ask_bin();
+                    }
                     // Not every program that changes it tells the others.
                     self.ask_wallpaper();
                 }
@@ -1977,6 +1996,8 @@ impl App {
                     self.helper_ended(id);
                 }
             }
+            News::Bin(found) => self.bin_is(found),
+            News::BinWatched(watch) => self.bin_watch = Some(watch),
             News::Done(id, done) => self.done(id, done),
             News::Archive(id, say) => self.archive_says(id, say),
             News::Seven(there) => self.seven_is(there),

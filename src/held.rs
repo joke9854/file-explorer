@@ -20,6 +20,8 @@ pub const SURPRISE: Duration = Duration::from_millis(400);
 pub enum Does {
     Copy,
     Move,
+    /// Into the Recycle Bin.
+    Bin,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,6 +64,13 @@ pub fn does(keys: Keys, offer: Offer, same_drive: bool) -> Option<Does> {
         Does::Move if offer.moves => Some(Does::Move),
         _ => offer.copy.then_some(Does::Copy),
     }
+}
+
+/// What letting go over the Recycle Bin does: the same as the key Del. A key that is held asks for something else, and
+/// what may only be copied has to stay where it is.
+pub fn bins(keys: Keys, offer: Offer, items: &[Vec<u16>]) -> bool {
+    let free = keys == Keys::default() && offer.moves && !offer.right;
+    free && !items.is_empty() && !items.iter().any(|i| guard::in_bin(i))
 }
 
 /// Whether these items can go to this folder: none of them into itself, and moving has to change something.
@@ -277,6 +286,39 @@ mod tests {
             control,
             alt,
         }
+    }
+
+    #[test]
+    fn the_recycle_bin_takes_what_may_be_moved() {
+        let item = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let all = [item(r"C:\a"), item(r"C:\b")];
+        let offer = Offer {
+            copy: true,
+            moves: true,
+            ..Offer::default()
+        };
+        let none = Keys::default();
+        assert!(bins(none, offer, &all));
+        for keys in [
+            Keys {
+                control: true,
+                ..none
+            },
+            Keys {
+                shift: true,
+                ..none
+            },
+        ] {
+            assert!(!bins(keys, offer, &all));
+        }
+        let only_copies = Offer {
+            moves: false,
+            ..offer
+        };
+        assert!(!bins(none, only_copies, &all) && !bins(none, offer, &[]));
+        // Windows would delete those for good.
+        let there = [item(r"C:\$Recycle.Bin\S-1\$RA.txt")];
+        assert!(!bins(none, offer, &there));
     }
 
     #[test]

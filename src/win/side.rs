@@ -253,6 +253,7 @@ impl App {
                 Some(common::THIS_PC.now().into())
             }
             Part::Entry(Spot::Home) => Some(common::HOME.now().into()),
+            Part::Entry(Spot::Bin) => Some(common::BIN.now().into()),
             Part::Entry(Spot::Place(i)) => side.places.get(i).map(|p| p.name.clone()),
             Part::Entry(Spot::Drive(i)) => side.drives.get(i).map(|d| d.title()),
             Part::Entry(Spot::Favourite(i)) => side
@@ -343,6 +344,15 @@ impl App {
 
     /// The rows for the place that something in the sidebar leads to.
     fn spot_rows(&mut self, spot: Spot) -> Vec<Row> {
+        if spot == Spot::Bin {
+            // Grey only when it is known to be empty.
+            let some = self.sidebar.bin.is_none_or(|b| b.items > 0);
+            return vec![
+                Row::new(Act::OpenBin, common::OPEN.now(), ""),
+                Row::new(Act::EmptyBin, words::EMPTY_BIN.now(), "").only_if(some),
+                Row::Line,
+            ];
+        }
         let favourite = match spot {
             Spot::Favourite(i) => self.sidebar.favourites.get(i),
             _ => None,

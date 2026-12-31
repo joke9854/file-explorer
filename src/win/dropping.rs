@@ -90,7 +90,7 @@ fn effect_of(does: Option<Does>) -> DROPEFFECT {
     match does {
         None => DROPEFFECT_NONE,
         Some(Does::Copy) => DROPEFFECT_COPY,
-        Some(Does::Move) => DROPEFFECT_MOVE,
+        Some(Does::Move | Does::Bin) => DROPEFFECT_MOVE,
     }
 }
 
@@ -214,7 +214,7 @@ impl IDropTarget_Impl for Target_Impl {
             wait_for(id);
         }
         // We move files ourselves. Whoever they came from is told so, and deletes nothing.
-        let result = if does == Some(Does::Move) {
+        let result = if matches!(does, Some(Does::Move | Does::Bin)) {
             put_number(data, "Performed DropEffect", DROPEFFECT_NONE.0);
             put_number(data, "Logical Performed DropEffect", DROPEFFECT_MOVE.0);
             DROPEFFECT_NONE
@@ -274,7 +274,7 @@ fn say(answer: &Answer) {
             // The picture that the source has for that.
             None => DROPIMAGE_INVALID,
             Some(Does::Copy) => DROPIMAGE_COPY,
-            Some(Does::Move) => DROPIMAGE_MOVE,
+            Some(Does::Move | Does::Bin) => DROPIMAGE_MOVE,
         },
         szMessage: text(&answer.message),
         szInsert: text(&answer.name),
