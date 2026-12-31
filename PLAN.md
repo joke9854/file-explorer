@@ -621,6 +621,7 @@ On This PC only name, type, size and date can be chosen. A column that was chose
 
 *Measured on GitHub's machine, twice, with 10,000 photos in the list, without such columns, with dimensions and date taken, and in order by date taken:* first picture after 34 to 36 ms in all cases, reading the folder 8 to 9 ms, a frame 1.7, 1.7 and 2.5 ms, memory 19 to 20, 20.5 and 21 to 22 MB. Scrolling through them read 174 files. The order reads all 10,000 in 12 seconds, and what they say takes 0.89 MB.
 *Found by the first full run:* with one row more, the menu of an empty place reached over the title in a small window, and Windows took clicks there for clicks on the title.
+*Second full run (97f3a81), on a slower machine:* the same picture, first picture 42 to 44 ms in all cases, a frame 1.9 to 2.1, 2.1 and 3.4 ms. Against 0.8.14 in the same run nothing differs by more than chance; memory with 50,000 files is about 0.3 MB higher. All jobs passed but the one of the module that changes files, where the test of a copy that is stopped had stopped it before Windows had copied anything. The program said "Nothing was done", which was right; the test had taken for granted that something is there. It now checks this case too and tries again, stopping later.
 
 **For 0.8.16: the Recycle Bin as a page of Comet.** Moved here from after 1.0 by the person on 31 December 2026: until now a click in the sidebar opens the window of Windows, while Glint shows it itself. Begun when 0.8.15 is done.
 

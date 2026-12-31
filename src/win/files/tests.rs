@@ -822,23 +822,34 @@ fn stopped_halfway() {
         .unwrap();
     }
     let before = room.all("in");
-    let started = Instant::now();
-    let items = vec![room.item("in/many")];
-    let closer = Closer::start(Duration::from_millis(100));
-    let done = run(Task::Copy(items, room.path("out")), &quiet());
-    println!("    {:?}, {:?}, {done:?}", started.elapsed(), closer.seen());
-    assert_eq!(room.all("in"), before);
-    let copied = room.all("out");
-    println!("    {} of {} were copied", copied.len(), before.len());
-    // Every file that is there is a whole one.
     let files: HashSet<&String> = before.iter().collect();
-    assert!(copied.iter().all(|c| files.contains(c)));
-    if copied.len() < before.len() {
+    // Windows counts first, for longer at some times than at others. Stopped while it does, it has
+    // copied nothing, and then it is tried again and stopped later.
+    for wait in [100, 300, 600, 1000, 1500] {
+        let started = Instant::now();
+        let items = vec![room.item("in/many")];
+        let closer = Closer::start(Duration::from_millis(wait));
+        let done = run(Task::Copy(items, room.path("out")), &quiet());
+        println!("    {:?}, {:?}, {done:?}", started.elapsed(), closer.seen());
+        assert_eq!(room.all("in"), before);
+        let copied = room.all("out");
+        println!("    {} of {} were copied", copied.len(), before.len());
+        // Every file that is there is a whole one.
+        assert!(copied.iter().all(|c| files.contains(c)));
+        if copied.len() == before.len() {
+            return;
+        }
         assert!(done.message.is_some());
+        if room.names("out").is_empty() {
+            assert!(done.undo.is_none() && done.changes.is_empty());
+            continue;
+        }
         // The part that is there can go away again.
         good(&undo(done));
         assert!(room.names("out").is_empty());
+        return;
     }
+    panic!("it was always stopped before anything was copied");
 }
 
 /// A server has no Recycle Bin. This one is the same machine.
