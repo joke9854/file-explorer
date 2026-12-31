@@ -13,6 +13,7 @@ use windows::Win32::UI::Shell::{DROPFILES, DragQueryFileW, HDROP};
 use windows::core::w;
 
 use file_explorer::guard;
+use file_explorer::held;
 use file_explorer::listing::{os_string, wide};
 use file_explorer::tries;
 
@@ -28,6 +29,11 @@ const LINK: u32 = 4;
 /// Whether the files are meant to be moved or copied.
 fn effect_format() -> u32 {
     unsafe { RegisterClipboardFormatW(w!("Preferred DropEffect")) }
+}
+
+/// What was cut in the Recycle Bin. No other program knows this, so none can take files out of it by their made-up names.
+pub fn deleted_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("comet deleted files")) }
 }
 
 /// Changes whenever someone puts something on the clipboard.
@@ -165,6 +171,14 @@ impl Content {
         }
     }
 
+    /// Files in the Recycle Bin, to be restored to where they are pasted.
+    pub fn deleted(paths: &[PathBuf]) -> Content {
+        let mut whole = Content::files(paths, true);
+        whole.formats.truncate(1);
+        whole.formats[0].0 = deleted_format();
+        whole
+    }
+
     pub fn text(text: &[u16]) -> Content {
         let units = text.iter().copied().chain([0]);
         Content {
@@ -220,6 +234,8 @@ pub fn text(window: HWND, seen: &Seen) -> Result<Option<Vec<u16>>, Failed> {
 pub struct Files {
     pub paths: Vec<PathBuf>,
     pub cut: bool,
+    /// They lie in the Recycle Bin and were cut there.
+    pub deleted: bool,
     number: u32,
 }
 
@@ -231,6 +247,21 @@ pub fn files(seen: &Seen) -> Result<Option<Files>, Failed> {
         return Err(Failed::Newer);
     }
     unsafe {
+        if let Ok(found) = GetClipboardData(deleted_format()) {
+            let memory = HGLOBAL(found.0);
+            let start = GlobalLock(memory) as *const u8;
+            let paths = match start.is_null() {
+                true => None,
+                false => held::paths(std::slice::from_raw_parts(start, GlobalSize(memory))),
+            };
+            let _ = GlobalUnlock(memory);
+            return Ok(paths.map(|paths| Files {
+                paths: paths.iter().map(|p| os_string(p).into()).collect(),
+                cut: true,
+                deleted: true,
+                number: number(),
+            }));
+        }
         let Ok(found) = GetClipboardData(FILES) else {
             return Ok(None);
         };
@@ -255,6 +286,7 @@ pub fn files(seen: &Seen) -> Result<Option<Files>, Failed> {
         Ok((!paths.is_empty()).then(|| Files {
             paths,
             cut,
+            deleted: false,
             number: number(),
         }))
     }

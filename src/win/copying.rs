@@ -8,7 +8,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 use super::clipboard::{self, Content, Failed, Seen};
-use super::files::Task;
+use super::files::{Deleted, Task};
 use super::{App, TIMER_CLIPBOARD};
 use file_explorer::field::Field;
 use file_explorer::tries;
@@ -44,6 +44,14 @@ impl App {
     pub fn copy_files(&mut self, paths: Vec<PathBuf>, cut: bool) {
         let content = Content::files(&paths, cut);
         self.when_free(What::Files(content, cut.then_some(paths)));
+    }
+
+    /// What was cut in the Recycle Bin can only be pasted here.
+    pub fn cut_deleted(&mut self, deleted: Vec<Deleted>) {
+        let paths: Vec<PathBuf> = deleted.into_iter().map(|d| d.item.path).collect();
+        if !paths.is_empty() {
+            self.when_free(What::Files(Content::deleted(&paths), Some(paths)));
+        }
     }
 
     pub fn copy_text(&mut self, text: &[u16]) {

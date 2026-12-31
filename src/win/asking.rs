@@ -101,7 +101,8 @@ impl App {
     pub fn view_again(&mut self) {
         let pane = self.tabs.now.pane();
         let place = pane.here().clone();
-        if pane.shows_results() || pane.loading || place == Location::Home {
+        let alone = matches!(place, Location::Home | Location::Bin);
+        if pane.shows_results() || pane.loading || alone {
             return;
         }
         self.ask_inside(choices::Inside::List(pane.view.grid.list));

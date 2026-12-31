@@ -17,6 +17,8 @@ pub enum Own {
     NewFolder,
     Undo,
     Redo,
+    /// Out of the Recycle Bin, to where it was.
+    Restore,
 }
 
 /// What Windows calls them. These words are the same in every language.

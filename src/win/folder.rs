@@ -17,6 +17,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result};
 
+use super::bin;
 use super::gathering::{self, Store};
 use super::grouping;
 use super::search::{self, Disk};
@@ -63,6 +64,8 @@ pub struct Request {
     pub known: bool,
     /// Looks for this in the folder and everything below it, instead of showing the folder.
     pub query: Option<Query>,
+    /// What is known of the Recycle Bin already, so that not every note in it has to be read again.
+    pub before: Listing,
 }
 
 /// More than one, because most of the time goes into waiting for the drive.
@@ -101,6 +104,8 @@ struct Shared {
     /// Both say the same. Looking at the flag costs nothing, and the event can be waited for.
     stopped: AtomicBool,
     stop: Event,
+    /// Something in the Recycle Bin has changed, which only the window hears of.
+    again: Event,
     /// The folder as Windows knows it while it is being watched, or zero.
     handle: AtomicUsize,
 }
@@ -123,6 +128,7 @@ impl Folder {
         let shared = Arc::new(Shared {
             stopped: AtomicBool::new(false),
             stop: Event::new(true)?,
+            again: Event::new(false)?,
             handle: AtomicUsize::new(0),
         });
         let (alive, ended) = channel();
@@ -132,6 +138,11 @@ impl Folder {
             drop(alive);
         });
         Ok(Folder { shared, ended })
+    }
+
+    /// Reads the Recycle Bin again.
+    pub fn look_again(&self) {
+        self.shared.again.set();
     }
 
     /// Whether this is the open folder Windows means.
@@ -175,6 +186,9 @@ pub fn sort(list: &mut Listing, order: Order, details: &Store) -> Order {
 fn work(post: &Post, request: &Request, shared: &Shared) {
     let stop = &shared.stop;
     let cancelled = || shared.stopped.load(Ordering::Relaxed);
+    if request.location == Location::Bin {
+        return read_bin(post, request, shared);
+    }
     let Location::Folder(path) = &request.location else {
         post.send(News::Loaded(Loaded {
             generation: request.generation,
@@ -278,6 +292,38 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
             }
         }
         listening = watch.as_mut().is_some_and(|w| w.listen().is_ok());
+    }
+}
+
+/// Shows what was deleted, and again whenever the window hears that something there has changed.
+fn read_bin(post: &Post, request: &Request, shared: &Shared) {
+    let cancelled = || shared.stopped.load(Ordering::Relaxed);
+    let mut before = request.before.clone();
+    let mut update = request.known;
+    loop {
+        let started = Instant::now();
+        let order = *request.order.lock().unwrap();
+        let Some(mut list) = bin::read(&before, &cancelled) else {
+            return;
+        };
+        let order = sort(&mut list, order, &request.details);
+        before = list.clone();
+        let took = started.elapsed();
+        post.send(News::Loaded(Loaded {
+            generation: request.generation,
+            update,
+            order,
+            result: Ok(list),
+            took,
+            above: None,
+        }));
+        update = true;
+        let events = [shared.stop.0, shared.again.0];
+        let woken = unsafe { WaitForMultipleObjects(&events, false, INFINITE) };
+        // Changes come in rows here too.
+        if woken.0 != WAIT_OBJECT_0.0 + 1 || shared.stop.wait(SETTLE.max(took * 5)) {
+            return;
+        }
     }
 }
 

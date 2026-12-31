@@ -12,7 +12,7 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer}
 
 use super::choose::SLIP;
 use super::dropping::Load;
-use super::files::{Item, Task};
+use super::files::{Deleted, Item, Task};
 use super::render::{Hit, On, shown_name};
 use super::shell::Com;
 use super::{App, DRAG, News, TIMER_HELD, folder, icons};
@@ -58,6 +58,8 @@ struct Out {
     items: Vec<Item>,
     /// On the Home page things are only shown and not kept, so they can only be copied.
     may_move: bool,
+    /// The same when they lie in the Recycle Bin. Then they can only be restored to a folder.
+    deleted: Vec<Deleted>,
 }
 
 /// What came over the window.
@@ -122,6 +124,8 @@ struct Panel {
 pub struct Over {
     paths: Vec<Vec<u16>>,
     ours: bool,
+    /// They come out of the Recycle Bin.
+    deleted: bool,
     /// The drive that all of them are on.
     drive: Option<String>,
     offer: Offer,
@@ -253,6 +257,7 @@ impl App {
         let may_move = match self.tabs.now.panes[p].here() {
             Location::Folder(_) => true,
             Location::Home => false,
+            Location::Bin => return self.lift_deleted(),
             Location::Drives => return,
         };
         let items = self.chosen();
@@ -269,12 +274,44 @@ impl App {
         let (post, paths) = (self.post.clone(), items.iter().map(|i| i.path.clone()));
         let paths: Vec<PathBuf> = paths.collect();
         let pixels = (PICTURE * self.dpi() / 96.0).round() as u32;
-        self.dragging.waiting = Some((ticket, Out { items, may_move }));
+        self.dragging.waiting = Some((
+            ticket,
+            Out {
+                items,
+                may_move,
+                deleted: Vec::new(),
+            },
+        ));
         std::thread::spawn(move || {
             let _com = Com::start();
             let name = first.path.file_name().map(wide).unwrap_or_default();
             let picture = icons::plain(first.folder, &name, pixels);
             post.send(News::Lifted(ticket, Load::new(&paths, picture)));
+        });
+    }
+
+    /// The same with what lies in the Recycle Bin.
+    fn lift_deleted(&mut self) {
+        let deleted = self.chosen_deleted();
+        let Some(first) = deleted.first() else {
+            return;
+        };
+        self.hide_tip();
+        self.tickets += 1;
+        let ticket = self.tickets;
+        let (post, folder) = (self.post.clone(), first.item.folder);
+        let name: Vec<u16> = first.name.encode_utf16().collect();
+        let pixels = (PICTURE * self.dpi() / 96.0).round() as u32;
+        let out = Out {
+            items: deleted.iter().map(|d| d.item.clone()).collect(),
+            may_move: true,
+            deleted,
+        };
+        self.dragging.waiting = Some((ticket, out));
+        std::thread::spawn(move || {
+            let _com = Com::start();
+            let load = Load::only_here(icons::plain(folder, &name, pixels));
+            post.send(News::Lifted(ticket, Ok(load)));
         });
     }
 
@@ -355,6 +392,12 @@ impl App {
             drive: drive_of(&paths),
             paths,
             ours,
+            deleted: ours
+                && self
+                    .dragging
+                    .out
+                    .as_ref()
+                    .is_some_and(|o| !o.deleted.is_empty()),
             offer,
             keys,
             at: self.in_view(at),
@@ -545,7 +588,7 @@ impl App {
         let folder = match self.place_of(spot) {
             Some(Location::Folder(folder)) => folder,
             // It is no folder.
-            None if spot == Hit::Side(Side::Bin) => PathBuf::new(),
+            _ if spot == Hit::Side(Side::Bin) => PathBuf::new(),
             _ => return None,
         };
         Some(Goal {
@@ -596,8 +639,11 @@ impl App {
         }
         let wait = !over.ours && over.paths.iter().any(|p| temporary(p));
         let task = if over.ours {
-            let items = self.dragging.out.as_ref()?.items.clone();
+            let out = self.dragging.out.as_ref()?;
+            let (items, deleted) = (out.items.clone(), out.deleted.clone());
             match does {
+                Does::Move if !deleted.is_empty() => Task::Restore(deleted, Some(goal.folder)),
+                _ if !deleted.is_empty() => return None,
                 Does::Copy => Task::Copy(items, goal.folder),
                 Does::Move => Task::Move(items, goal.folder),
                 Does::Bin => Task::Recycle(items),
@@ -822,6 +868,8 @@ impl Over {
             return Answer::default();
         };
         let message = match (does, self.paths.len()) {
+            (_, 1) if self.deleted => words::bin::RESTORE_ONE.now().into(),
+            (_, n) if self.deleted => words::bin::RESTORE_MANY.with(n),
             (Does::Move, 1) => words::dragging::MOVE_ONE.now().into(),
             (Does::Copy, 1) => words::dragging::COPY_ONE.now().into(),
             (Does::Move, n) => words::dragging::MOVE_MANY.with(n),

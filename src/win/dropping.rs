@@ -474,6 +474,14 @@ pub fn items_of(ids: &[Vec<u8>]) -> Result<IShellItemArray> {
 }
 
 impl Load {
+    /// For what lies in the Recycle Bin: only this window knows what is dragged, and no other program gets a file.
+    pub fn only_here(picture: Option<Picture>) -> Load {
+        Load {
+            ids: Vec::new(),
+            picture,
+        }
+    }
+
     /// The error is the item that the shell does not find. Needs `Com`.
     pub fn new(paths: &[PathBuf], picture: Option<Picture>) -> std::result::Result<Load, PathBuf> {
         let ids = ids_of(paths)?;
@@ -493,13 +501,17 @@ pub fn drag_out(window: HWND) {
 
 fn carry(window: HWND, load: &Load, may_move: bool) -> Result<()> {
     unsafe {
-        let items = items_of(&load.ids)?;
-        let data: IDataObject = items.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?;
+        let data: IDataObject = match load.ids.is_empty() {
+            true => SHCreateDataObject(None, None, None::<&IDataObject>)?,
+            false => items_of(&load.ids)?.BindToHandler(None::<&IBindCtx>, &BHID_DataObject)?,
+        };
         if let Some(picture) = &load.picture {
             show(&data, picture);
         }
         let mut allowed = DROPEFFECT_COPY | DROPEFFECT_LINK;
-        if may_move {
+        if load.ids.is_empty() {
+            allowed = DROPEFFECT_MOVE;
+        } else if may_move {
             allowed |= DROPEFFECT_MOVE;
         }
         // Should the other program want us to delete what it has copied, that does not happen.

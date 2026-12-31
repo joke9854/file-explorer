@@ -25,7 +25,7 @@ use file_explorer::listing::{Location, last_part, wide};
 use file_explorer::menu::Own;
 use file_explorer::popup::{Act, Archive, Menu, Row, Sub};
 use file_explorer::programs::{self, Known, NEW, OPEN_WITH, Offer};
-use file_explorer::words::{archives as texts, common, controls, groups, keys, menus};
+use file_explorer::words::{archives as texts, bin, common, controls, files, groups, keys, menus};
 
 /// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
 pub const TIMER_BESIDE: usize = 30;
@@ -350,6 +350,15 @@ impl App {
     }
 
     fn item_rows(&self, asked: &Asked) -> Vec<Row> {
+        if !asked.deleted.is_empty() {
+            let own = |own, text: &'static str, key| Row::new(Act::Own(own), text, key);
+            return vec![
+                own(Own::Restore, bin::RESTORE.now(), ""),
+                Row::Line,
+                own(Own::Cut, common::CUT.now(), "Ctrl+X"),
+                own(Own::Delete, files::DESTROY.now(), keys::DELETE.now()),
+            ];
+        }
         let items = &asked.items;
         let one = items.len() == 1;
         let folder = one && items[0].folder;
@@ -505,6 +514,11 @@ impl App {
             Row::new(Act::SelectAll, controls::SELECT_ALL.now(), "Ctrl+A").only_if(some),
             Row::new(Act::Refresh, common::REFRESH.now(), "F5"),
         ]);
+        if *pane.here() == Location::Bin {
+            let some = self.sidebar.bin.is_none_or(|b| b.items > 0);
+            rows.push(Row::Line);
+            rows.push(Row::new(Act::EmptyBin, controls::EMPTY_BIN.now(), "").only_if(some));
+        }
         if let Some(asked) = &self.menus.asked {
             rows.push(Row::Line);
             self.program_rows(asked, &mut rows);

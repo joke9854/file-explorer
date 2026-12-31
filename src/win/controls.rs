@@ -15,7 +15,7 @@ use super::measures::Which;
 use super::moving::slowly;
 use super::pane::{self, Pane};
 use super::render::{self, Hit, InPreview, On, Seen, StatusScene, TabIcon, TipScene};
-use super::{App, Tab, held, look, system};
+use super::{App, Tab, clipboard, held, look, system};
 use file_explorer::bar::{Act, Bar, Menu, Row, Sub, Tool, Words};
 use file_explorer::choices::Tempo;
 use file_explorer::details;
@@ -45,7 +45,7 @@ pub struct Controls {
     pub look: Look,
     /// Where the buttons for files are, and the words that this was made for.
     pub bar: Bar,
-    pub words: Option<(&'static str, String, Words)>,
+    pub words: Option<(&'static str, String, Words, bool)>,
     pub menu: Option<Menu>,
     /// What the entries were for when it opened.
     menu_for: Option<About>,
@@ -198,7 +198,8 @@ impl Controls {
 }
 
 fn something_to_paste() -> bool {
-    unsafe { IsClipboardFormatAvailable(CF_HDROP.0 as u32) }.is_ok()
+    let there = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
+    there(CF_HDROP.0 as u32) || there(clipboard::deleted_format())
 }
 
 fn utf16(s: &str) -> Vec<u16> {
@@ -246,14 +247,15 @@ impl App {
     pub fn fit_tools(&mut self) {
         let sort = render::title(self.tabs.now.pane().order().by);
         let group = self.group_word();
+        let bin = *self.tabs.now.pane().here() == Location::Bin;
         let Some(r) = &self.renderer else { return };
         let known = self.controls.words.as_ref();
-        if known.is_none_or(|w| w.0 != sort || w.1 != group) {
-            let words = r.words(sort, &group);
-            self.controls.words = Some((sort, group, words));
+        if known.is_none_or(|w| w.0 != sort || w.1 != group || w.3 != bin) {
+            let words = r.words(sort, &group, bin);
+            self.controls.words = Some((sort, group, words, bin));
         }
-        if let Some((_, _, words)) = self.controls.words {
-            self.controls.bar = Bar::new(&self.frame(), &words);
+        if let Some((_, _, words, _)) = self.controls.words {
+            self.controls.bar = Bar::new(&self.frame(), &words, bin);
         }
     }
 
@@ -265,8 +267,9 @@ impl App {
     pub fn usable(&self) -> Vec<Tool> {
         let pane = self.tabs.now.pane();
         let folder = matches!(pane.here(), Location::Folder(_));
+        let bin = *pane.here() == Location::Bin;
         let own = folder && !pane.shows_results();
-        let chosen = if folder && pane.message.is_none() {
+        let chosen = if (folder || bin) && pane.message.is_none() {
             pane.view.count_selected()
         } else {
             0
@@ -278,14 +281,15 @@ impl App {
             }
         };
         add(Tool::New, own);
+        add(Tool::Restore, bin && chosen > 0);
         add(Tool::Cut, chosen > 0);
-        add(Tool::Copy, chosen > 0);
+        add(Tool::Copy, folder && chosen > 0);
         add(Tool::Paste, own && self.controls.can_paste);
-        add(Tool::Rename, chosen == 1);
+        add(Tool::Rename, folder && chosen == 1);
         add(Tool::Delete, chosen > 0);
         add(Tool::Undo, self.works.can_undo());
-        add(Tool::Sort, folder);
-        add(Tool::Group, folder);
+        add(Tool::Sort, folder || bin);
+        add(Tool::Group, folder || bin);
         add(Tool::Preview, self.can_preview());
         out
     }
@@ -300,6 +304,7 @@ impl App {
         match pane.here() {
             _ if pane.shows_results() => TabIcon::Lens,
             Location::Home => TabIcon::Home,
+            Location::Bin => TabIcon::Bin,
             Location::Drives => TabIcon::Icon(What::Computer),
             Location::Folder(path) => {
                 let drive = self.sidebar.drive(&listing::wide(path.as_os_str()));
@@ -346,6 +351,7 @@ impl App {
             let size = format::bytes(chosen.bytes);
             let rest = match chosen.folders {
                 n if n == chosen.items => String::new(),
+                _ if *pane.here() == Location::Bin => format!(", {size}"),
                 0 => format!(", {size}"),
                 _ => words::controls::SIZE_IN_FILES.with(size),
             };
@@ -575,7 +581,6 @@ impl App {
             Hit::Answer(yes) => self.answer(yes),
             Hit::Form(part) => self.form_click(part),
             Hit::NoticeButton(id) => self.undo_only(id),
-            Hit::Side(Spot::Bin) => self.open_bin(),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}
         }
@@ -587,6 +592,7 @@ impl App {
         }
         match tool {
             Tool::New | Tool::Sort | Tool::Group | Tool::More => self.open_menu(tool),
+            Tool::Restore => self.restore_selected(),
             Tool::Cut => self.copy_selected(true),
             Tool::Copy => self.copy_selected(false),
             Tool::Paste => self.paste(),
@@ -686,6 +692,7 @@ impl App {
         let pane = self.tabs.now.pane();
         let order = pane.visible_order();
         let mut rows = Vec::new();
+        let bin = *pane.here() == Location::Bin;
         let columns = [
             (Column::Name, "Alt+1"),
             (Column::Date, "Alt+2"),
@@ -693,6 +700,14 @@ impl App {
             (Column::Size, "Alt+4"),
             (Column::Created, ""),
         ];
+        let in_bin = [
+            (Column::Name, "Alt+1"),
+            (Column::Deleted, "Alt+2"),
+            (Column::Type, "Alt+3"),
+            (Column::Size, "Alt+4"),
+            (Column::Where, ""),
+        ];
+        let columns = if bin { in_bin } else { columns };
         let folder = pane.shows_results().then_some(Column::Folder);
         let more = folder.into_iter().chain(self.read_columns(pane.order().by));
         for (column, key) in columns.into_iter().chain(more.map(|c| (c, ""))) {
@@ -721,6 +736,9 @@ impl App {
 
     /// Those that some file here has something for, and the one that is in use anyway.
     pub fn read_columns(&self, used: Column) -> Vec<Column> {
+        if *self.tabs.now.pane().here() == Location::Bin {
+            return Vec::new();
+        }
         let fitting = details::fitting(self.tabs.now.pane().whole());
         let all = Column::READ.into_iter();
         all.filter(|c| *c == used || fitting.contains(c)).collect()
@@ -757,6 +775,9 @@ impl App {
     /// whether it is a folder, and whether it is a favourite already.
     fn pinned(&self) -> Option<(Vec<u16>, bool, bool)> {
         let pane = self.tabs.now.pane();
+        if *pane.here() == Location::Bin {
+            return None;
+        }
         let (path, folder) = match pane.view.selected {
             Some(i) => {
                 let (kind, path) = pane.item(i)?;
@@ -794,7 +815,10 @@ impl App {
         let Some(Hit::Pane(q, on)) = self.hover else {
             return None;
         };
-        let (kind, path) = self.tabs.now.panes[p].item(on.item().filter(|_| p == q)?)?;
+        let pane = &self.tabs.now.panes[p];
+        let (kind, path) = pane
+            .item(on.item().filter(|_| p == q)?)
+            .filter(|_| *pane.here() != Location::Bin)?;
         let path = listing::wide(path.as_os_str());
         pane::can_be_pinned(kind).then(|| favourites::contains(&self.sidebar.favourites, &path))
     }
@@ -894,7 +918,7 @@ impl App {
             Act::SideMove(part, up) => self.side_shift(part, up),
             Act::SideWidth => self.side_usual(),
             Act::SideOrder => self.side_reset_order(),
-            Act::OpenBin => self.open_bin(),
+            Act::OpenBin => self.open_bin_of_windows(),
             Act::EmptyBin => {
                 self.works.pressed += 1;
                 self.start(Task::EmptyBin);
@@ -1269,10 +1293,14 @@ impl App {
                     words::common::NEW_FOLDER.now(),
                     words::keys::NEW_FOLDER.now(),
                 ),
+                Tool::Restore => (words::bin::RESTORE_TIP.now(), ""),
                 Tool::Cut => (words::common::CUT.now(), "Ctrl+X"),
                 Tool::Copy => (words::common::COPY.now(), "Ctrl+C"),
                 Tool::Paste => (words::common::PASTE.now(), "Ctrl+V"),
                 Tool::Rename => (words::common::RENAME.now(), "F2"),
+                Tool::Delete if *self.tabs.now.pane().here() == Location::Bin => {
+                    (words::files::DESTROY.now(), words::keys::DELETE.now())
+                }
                 Tool::Delete => (words::common::DELETE.now(), words::keys::DELETE.now()),
                 Tool::Undo => (words::common::UNDO.now(), "Ctrl+Z"),
                 Tool::More => (words::controls::MORE.now(), ""),
@@ -1350,6 +1378,9 @@ impl App {
                     out.push((words::controls::FREE.now(), drive.free_of()));
                 }
             }
+            _ if view.items.is_bin() => {
+                out.push((words::common::SIZE.now(), format::bytes(facts.size)));
+            }
             _ => {}
         }
         if let Some(contains) = contains {
@@ -1361,7 +1392,15 @@ impl App {
             out.push((words::common::SIZE.now(), weight.text));
         }
         if facts.modified != 0 {
-            out.push((words::common::CHANGED.now(), system::date(facts.modified)));
+            let what = match view.items.is_bin() {
+                true => words::bin::DELETED_ON.now(),
+                false => words::common::CHANGED.now(),
+            };
+            out.push((what, system::date(facts.modified)));
+        }
+        if view.items.is_bin() && !view.items.folder(i).is_empty() {
+            let folder = String::from_utf16_lossy(view.items.folder(i));
+            out.push((words::bin::WHERE.now(), folder));
         }
         if pane.shows_results() || facts.kind.pinned() {
             let (_, path) = pane.item(i)?;
@@ -1373,7 +1412,7 @@ impl App {
                 ));
             }
         }
-        let how = (!facts.kind.is_file())
+        let how = (!facts.kind.is_file() && !view.items.is_bin())
             .then_some((words::controls::OPENS_TAB.now(), words::keys::MIDDLE.now()));
         if let (Some(ext), Some(r)) = (wanted, &mut self.renderer) {
             r.want(super::icons::Want::TypeName(ext));

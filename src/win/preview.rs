@@ -499,8 +499,11 @@ impl App {
             free: drive.flatten().map_or(String::new(), |d| d.free_of()),
             contains: None,
             weight: None,
-            folder: (pane.shows_results() || kind.pinned())
-                .then(|| listing::folder_of(&listing::wide(path.as_os_str())).to_vec()),
+            folder: match items.is_bin() {
+                true => Some(items.folder(i).to_vec()).filter(|f| !f.is_empty()),
+                false => (pane.shows_results() || kind.pinned())
+                    .then(|| listing::folder_of(&listing::wide(path.as_os_str())).to_vec()),
+            },
             here: false,
             several: None,
             kind: match kind.is_file() {
@@ -541,7 +544,7 @@ impl App {
         let path = match pane.here() {
             Location::Folder(path) => path.clone(),
             Location::Drives => PathBuf::new(),
-            Location::Home => return None,
+            Location::Home | Location::Bin => return None,
         };
         let drive = self.sidebar.drive(&listing::wide(path.as_os_str()));
         let kind = match pane.here() {

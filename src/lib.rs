@@ -4,6 +4,7 @@ pub mod archive;
 pub mod art;
 pub mod bar;
 pub mod below;
+pub mod bin;
 pub mod cache;
 pub mod choices;
 pub mod crash;

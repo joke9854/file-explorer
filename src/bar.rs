@@ -10,6 +10,8 @@ pub use crate::popup::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tool {
     New,
+    /// In the Recycle Bin, in the place of `New`.
+    Restore,
     Cut,
     Copy,
     Paste,
@@ -82,7 +84,8 @@ fn width(tool: Tool, word: Option<f32>) -> f32 {
 }
 
 impl Bar {
-    pub fn new(frame: &Frame, words: &Words) -> Bar {
+    /// `bin` is for the page of the Recycle Bin, where nothing new can be made.
+    pub fn new(frame: &Frame, words: &Words, bin: bool) -> Bar {
         // Longer words of another language may need more room than there is. Then those at the right go first.
         let right = frame.width > NO_WORDS;
         let new = frame.width > NO_NEW;
@@ -93,7 +96,9 @@ impl Bar {
             (false, false, group),
             (false, false, false),
         ];
-        let tried = wishes.map(|(new, right, group)| Self::with(frame, words, new, right, group));
+        let first = if bin { Tool::Restore } else { Tool::New };
+        let tried =
+            wishes.map(|(new, right, group)| Self::with(frame, words, first, (new, right, group)));
         let last = tried[3].clone();
         tried.into_iter().find(Self::fits).unwrap_or(last)
     }
@@ -109,14 +114,19 @@ impl Bar {
         }
     }
 
-    fn with(frame: &Frame, words: &Words, new: bool, right: bool, group: bool) -> Bar {
+    fn with(
+        frame: &Frame,
+        words: &Words,
+        first: Tool,
+        (new, right, group): (bool, bool, bool),
+    ) -> Bar {
         use Tool::*;
         let rare = frame.width > NO_RARE;
         let y = frame.tools().y + (frame.tools().h - 1.0 - BUTTON) / 2.0;
         let mut bar = Bar::default();
         let mut x = BAR_PAD;
         let left: &[&[Tool]] = &[
-            &[New],
+            &[first],
             &[Cut, Copy, Paste, Rename, Delete],
             if rare { &[Undo, More] } else { &[More] },
         ];
@@ -127,7 +137,7 @@ impl Bar {
                 x += 1.0 + LINE_GAP;
             }
             for &tool in *group {
-                let word = tool == New && new;
+                let word = tool == first && new;
                 let w = width(tool, word.then_some(words.new));
                 bar.buttons.push(Button {
                     tool,
@@ -200,7 +210,7 @@ mod tests {
             dual: WORDS.dual * longer,
             preview: WORDS.preview * longer,
         };
-        Bar::new(&frame, &words)
+        Bar::new(&frame, &words, false)
     }
 
     #[test]

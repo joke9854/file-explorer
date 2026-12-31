@@ -7,6 +7,7 @@
 #                                    WALL=<picture> as wallpaper for the frosted themes.
 #                                    With SAYS=it in Italian.
 #                                    With REGISTRY='Software\Test' the page Windows of the settings works below that key
+#                                    With BIN='V:\' the Recycle Bin is that of this drive of Wine
 #                                    With SLOW=20 everything that moves takes 20 times as long
 #   scripts/wine.sh do <xdotool...>  send input, e.g. `do key Down` or `do mousemove 80 90 click 1`
 #   scripts/wine.sh shot <file.png>  take a picture of the screen
@@ -24,6 +25,7 @@ clean() {
         FILE_EXPLORER_LOOK="${LOOK:-dark}" ${WALL:+"FILE_EXPLORER_TEST_WALLPAPER=Z:$(realpath "$WALL")"} \
         ${SAYS:+"FILE_EXPLORER_TEST_LANGUAGE=$SAYS"} \
         ${REGISTRY:+"FILE_EXPLORER_TEST_REGISTRY=$REGISTRY"} \
+        ${BIN:+"FILE_EXPLORER_TEST_BIN=$BIN"} \
         ${SLOW:+"FILE_EXPLORER_TEST_SLOW_MOVES=$SLOW"} "$@"
 }
 case ${1:-} in

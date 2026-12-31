@@ -19,13 +19,15 @@ pub enum Location {
     Home,
     /// The list of drives, above every drive root.
     Drives,
+    /// What was deleted, from all drives together.
+    Bin,
     Folder(PathBuf),
 }
 
 impl Location {
     pub fn parent(&self) -> Option<Location> {
         match self {
-            Location::Home | Location::Drives => None,
+            Location::Home | Location::Drives | Location::Bin => None,
             Location::Folder(p) => Some(match p.parent() {
                 Some(up) if !up.as_os_str().is_empty() => Location::Folder(up.to_path_buf()),
                 _ => Location::Drives,
@@ -48,7 +50,7 @@ impl Location {
     /// The name this location has inside its parent.
     pub fn name(&self) -> Option<Vec<u16>> {
         match self {
-            Location::Home | Location::Drives => None,
+            Location::Home | Location::Drives | Location::Bin => None,
             Location::Folder(p) => Some(wide(p.file_name().unwrap_or(p.as_os_str()))),
         }
     }
@@ -101,6 +103,9 @@ pub enum Column {
     /// Where something was found. Only results of a search have it.
     Folder,
     Created,
+    /// Where a deleted file was, and when it was deleted. Only the Recycle Bin has them, and there `Facts::modified` is the latter.
+    Where,
+    Deleted,
     /// From here on they are in the files themselves, and have to be read from there: `details.rs`.
     Length,
     Pixels,
@@ -113,7 +118,7 @@ pub enum Column {
 }
 
 impl Column {
-    pub const COUNT: usize = 13;
+    pub const COUNT: usize = 15;
     /// Those that are read from the files.
     pub const READ: [Column; 7] = [
         Column::Length,
@@ -245,6 +250,8 @@ pub struct Listing {
     origins: Arc<Vec<Origin>>,
     /// The paths of those folders.
     paths: Arc<Vec<u16>>,
+    /// Only for the Recycle Bin: where each deleted file is now, in the same way. There an origin is the whole path of where it was.
+    bins: Arc<Vec<Origin>>,
     /// The groups, one after the other. There are none unless it was sorted that way.
     parts: Arc<Vec<Part>>,
 }
@@ -328,6 +335,31 @@ impl Listing {
         paths.extend_from_slice(path);
     }
 
+    /// Adds a deleted file or folder: the name it had, the folder it was in, and the whole path that it has now in the Recycle Bin.
+    pub fn push_deleted(&mut self, name: &[u16], folder: &[u16], now: &[u16], facts: Facts) {
+        let start = self.origins.last().map(|o| o.path_start as usize);
+        let same = start.is_some_and(|s| {
+            let last = self.origins[self.origins.len() - 1];
+            &self.paths[s..s + last.path_len as usize] == folder
+        });
+        if !same {
+            self.start_folder(folder);
+        }
+        let paths = Arc::make_mut(&mut self.paths);
+        Arc::make_mut(&mut self.bins).push(Origin {
+            names_from: self.names.len() as u32,
+            path_start: paths.len() as u32,
+            path_len: now.len() as u16,
+        });
+        paths.extend_from_slice(now);
+        self.push(name, facts);
+    }
+
+    /// Whether these are deleted files, whose paths are not made of their names.
+    pub fn is_bin(&self) -> bool {
+        !self.bins.is_empty()
+    }
+
     /// Adds more results behind the ones that are there.
     pub fn append(&mut self, more: &Listing) {
         // What comes later belongs anywhere in them.
@@ -339,11 +371,13 @@ impl Listing {
             name_start: e.name_start + names,
             ..*e
         }));
-        Arc::make_mut(&mut self.origins).extend(more.origins.iter().map(|o| Origin {
+        let moved = |o: &Origin| Origin {
             names_from: o.names_from + names,
             path_start: o.path_start + paths,
             ..*o
-        }));
+        };
+        Arc::make_mut(&mut self.origins).extend(more.origins.iter().map(moved));
+        Arc::make_mut(&mut self.bins).extend(more.bins.iter().map(moved));
     }
 
     /// How much memory it takes, about.
@@ -352,6 +386,7 @@ impl Listing {
             + size_of_val(&**self.entries)
             + size_of_val(&**self.origins)
             + size_of_val(&**self.paths)
+            + size_of_val(&**self.bins)
     }
 
     /// The items for which `keep` says yes. They share their names with this list.
@@ -441,6 +476,18 @@ impl Listing {
         let kept: Vec<u32> = (0..self.len() as u32)
             .filter(|&i| answers[i as usize] != Some(None))
             .collect();
+        if self.is_bin() {
+            // What lies there never gets another name. It can only go, back to where it was or for good.
+            let left = (0..self.len() as u32).filter(|&i| answers[i as usize].is_none());
+            let parts = self.parts_with(&left.collect::<Vec<_>>());
+            let stay = answers.iter().zip(self.entries.iter());
+            let entries = stay.filter(|(answer, _)| answer.is_none()).map(|(_, e)| *e);
+            return Some(Listing {
+                entries: Arc::new(entries.collect()),
+                parts,
+                ..self.clone()
+            });
+        }
         let mut out = Listing {
             parts: self.parts_with(&kept),
             ..Listing::default()
@@ -469,27 +516,33 @@ impl Listing {
     }
 
     fn origin(&self, e: &Entry) -> &[u16] {
-        let after = self
-            .origins
-            .partition_point(|o| o.names_from <= e.name_start);
+        self.path_in(&self.origins, e)
+    }
+
+    fn path_in(&self, all: &[Origin], e: &Entry) -> &[u16] {
+        let after = all.partition_point(|o| o.names_from <= e.name_start);
         after.checked_sub(1).map_or(&[], |i| {
-            let o = &self.origins[i];
+            let o = &all[i];
             &self.paths[o.path_start as usize..][..o.path_len as usize]
         })
     }
 
     /// The folder a result was found in, a path from where the search began. Empty for that
-    /// folder itself, and for everything that is no result.
+    /// folder itself, and for everything that is no result. In the Recycle Bin it is where a file was, empty if that is not known.
     pub fn folder(&self, i: usize) -> &[u16] {
         self.origin(&self.entries[i])
     }
 
-    /// The path of an item from the folder that is shown: its name, unless it is a result.
+    /// The path of an item from the folder that is shown: its name, unless it is a result. In the Recycle Bin it is the whole path of where
+    /// it is now, which is not where it was, and no two have the same.
     pub fn path(&self, i: usize) -> Cow<'_, [u16]> {
         self.path_of(&self.entries[i])
     }
 
     fn path_of(&self, e: &Entry) -> Cow<'_, [u16]> {
+        if self.is_bin() {
+            return self.path_in(&self.bins, e).into();
+        }
         let (folder, name) = (self.origin(e), self.name_of(e));
         if folder.is_empty() {
             name.into()
@@ -548,6 +601,9 @@ impl Listing {
 
     /// The item with this path from the folder that is shown.
     pub fn find(&self, path: &[u16]) -> Option<usize> {
+        if self.is_bin() {
+            return (0..self.len()).find(|&i| *self.path(i) == *path);
+        }
         if self.origins.is_empty() {
             return (0..self.len()).find(|&i| self.name(i) == path);
         }
@@ -612,7 +668,7 @@ impl Listing {
             false => HashMap::new(),
         };
         let days = match order.group {
-            Some(Column::Date | Column::Created) => days(),
+            Some(Column::Date | Column::Created | Column::Deleted) => days(),
             Some(Column::Taken) => days().by_the_clock(),
             _ => Days::default(),
         };
@@ -641,9 +697,9 @@ impl Listing {
             let file = e.kind == Kind::File;
             let folders = || (groups::folders_at(order.dirs), Some(Label::Folders), None);
             match order.group {
-                None | Some(Column::Folder) => (0, None, None),
+                None | Some(Column::Folder | Column::Where) => (0, None, None),
                 Some(Column::Name) => (0, Some(Label::of_name(key(e))), None),
-                Some(Column::Date) => (0, Some(days.of(e.modified)), None),
+                Some(Column::Date | Column::Deleted) => (0, Some(days.of(e.modified)), None),
                 Some(Column::Size | Column::Type) if !file => folders(),
                 Some(Column::Size) => (0, Some(Label::of_size(e.size)), None),
                 Some(Column::Type) => (0, None, rank(e)),
@@ -656,7 +712,9 @@ impl Listing {
             }
         };
         let backwards = groups::reversed(order);
-        let grouped = order.group.is_some_and(|g| g != Column::Folder);
+        let grouped = order
+            .group
+            .is_some_and(|g| !matches!(g, Column::Folder | Column::Where));
         let by_group = |a: &Entry, b: &Entry| {
             if !grouped {
                 return Ordering::Equal;
@@ -673,10 +731,14 @@ impl Listing {
                 || sort::natural(key(a), key(b)).then_with(|| self.name_of(a).cmp(self.name_of(b)));
             let chosen = match order.by {
                 Column::Name => by_name(),
-                Column::Date => a.modified.cmp(&b.modified),
+                Column::Date | Column::Deleted => a.modified.cmp(&b.modified),
                 Column::Type => rank(a).cmp(&rank(b)),
                 Column::Size => a.size.cmp(&b.size),
                 Column::Folder => self.origin(a).cmp(self.origin(b)),
+                Column::Where => {
+                    let folded = |e| self.origin(e).iter().map(|&c| sort::fold(c));
+                    folded(a).cmp(folded(b))
+                }
                 Column::Created => a.created.cmp(&b.created),
                 _ => match (said.get(&a.name_start), said.get(&b.name_start)) {
                     (Some(a), Some(b)) => a.cmp(b),
@@ -789,7 +851,7 @@ impl Listing {
         ranks
     }
 
-    fn shrink(&mut self) {
+    pub fn shrink(&mut self) {
         Arc::make_mut(&mut self.names).shrink_to_fit();
         Arc::make_mut(&mut self.entries).shrink_to_fit();
     }

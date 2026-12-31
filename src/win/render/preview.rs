@@ -561,6 +561,7 @@ impl Renderer {
         if let Some(contains) = &subject.contains {
             out.push((words::controls::CONTAINS.now(), contains.clone()));
         }
+        let bin = subject.place == Location::Bin;
         // Its line is there from the start too.
         if let Some(weight) = &subject.weight {
             out.push((words::common::SIZE.now(), weight.text.clone()));
@@ -568,7 +569,7 @@ impl Renderer {
         if !subject.free.is_empty() {
             out.push((words::controls::FREE.now(), subject.free.clone()));
         }
-        if facts.kind.is_file() && facts.modified != 0 {
+        if (facts.kind.is_file() || bin) && facts.modified != 0 {
             out.push((words::common::SIZE.now(), format::bytes(facts.size)));
         }
         let mut size = |size: (u32, u32)| {
@@ -598,13 +599,19 @@ impl Renderer {
         }
         if facts.modified != 0 {
             out.push((
-                words::common::CHANGED.now(),
+                match bin {
+                    true => words::bin::DELETED_ON.now(),
+                    false => words::common::CHANGED.now(),
+                },
                 system::long_date(facts.modified),
             ));
         }
         if let Some(folder) = &subject.folder {
             out.push((
-                words::common::FOLDER.now(),
+                match bin {
+                    true => words::bin::WHERE.now(),
+                    false => words::common::FOLDER.now(),
+                },
                 String::from_utf16_lossy(folder),
             ));
         }

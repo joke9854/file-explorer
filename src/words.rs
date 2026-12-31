@@ -477,6 +477,19 @@ pub mod files {
         UNDO_CHANGED = "“{}” has changed or is no longer there, so nothing was undone.", "“{}” è cambiato o non c’è più, quindi non è stato annullato niente.";
         UNDO_EMPTIED = "“{}” is no longer in the Recycle Bin, so it cannot be brought back.", "“{}” non è più nel Cestino, quindi non si può recuperare.";
         IN_BIN = "“{}” is in the Recycle Bin already. Nothing was done.", "“{}” è già nel Cestino. Non è stato fatto niente.";
+        INTO_BIN = "Nothing can be put here. Deleting something moves it to the Recycle Bin.",
+            "Qui non si può mettere niente. Quando si elimina qualcosa, va nel Cestino.";
+        NOT_IN_BIN = "“{}” is not in your Recycle Bin. Nothing was done.", "“{}” non è nel tuo Cestino. Non è stato fatto niente.";
+        NO_NOTE = "Windows does not say where “{}” was, so it cannot be restored here. Nothing was done.",
+            "Windows non dice dove si trovava “{}”, quindi qui non si può ripristinare. Non è stato fatto niente.";
+        NO_WAY_BACK = "The folder {} is not there and cannot be made again. Nothing was restored.",
+            "La cartella {} non c’è e non si può ricreare. Non è stato ripristinato niente.";
+        RESTORED_ONE = "1 item restored.", "1 elemento ripristinato.";
+        RESTORED = "{} items restored.", "{} elementi ripristinati.";
+        PURGE_ONE = "Delete “{}” permanently?\n\n{} will be gone for good and cannot be brought back.",
+            "Eliminare definitivamente “{}”?\n\n{} spariranno per sempre e non si potranno recuperare.";
+        PURGE_MANY = "Delete these {} items permanently?\n\n{} in all will be gone for good and cannot be brought back.",
+            "Eliminare definitivamente questi {} elementi?\n\nIn tutto {}: spariranno per sempre e non si potranno recuperare.";
         /// The title of the two questions below.
         EMPTY = "Empty the Recycle Bin", "Svuota il Cestino";
         EMPTY_ONE = "Delete what is in the Recycle Bin permanently?\n\n1 item of {} will be gone for good and cannot be brought back.",
@@ -744,6 +757,21 @@ pub mod dragging {
         NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so it cannot be dragged.",
             "“{}” ha un nome che Windows non può gestire esattamente, quindi non si può trascinare.";
         NOT_FOUND = "Windows does not find “{}”, so it cannot be dragged.", "Windows non trova “{}”, quindi non si può trascinare.";
+    }
+}
+
+/// The page of the Recycle Bin.
+pub mod bin {
+    use super::Text;
+    words! {
+        WHERE = "Where it was", "Dov’era";
+        DELETED_ON = "Deleted on", "Eliminato il";
+        RESTORE = "Restore", "Ripristina";
+        RESTORE_TIP = "Put it back where it was", "Rimetti dov’era";
+        ITEMS = "What is in the Recycle Bin has to be restored first.", "Quello che è nel Cestino va prima ripristinato.";
+        IN_EXPLORER = "Open in Windows Explorer", "Apri in Esplora file";
+        RESTORE_ONE = "Restore to %1", "Ripristina in %1";
+        RESTORE_MANY = "Restore {} items to %1", "Ripristina {} elementi in %1";
     }
 }
 

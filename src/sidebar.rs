@@ -4,6 +4,7 @@
 use crate::words::common as words;
 use std::path::PathBuf;
 
+use crate::choices::BIN;
 use crate::favourites::Favourite;
 use crate::grid::Rect;
 use crate::listing::{Facts, Kind, Listing, wide};
@@ -91,9 +92,6 @@ pub struct InBin {
     pub bytes: u64,
 }
 
-/// The name of the Recycle Bin among the places. No path can be called that.
-const BIN: &str = ":bin";
-
 /// What can be moved to another place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -141,7 +139,7 @@ pub struct Sidebar {
 pub enum Spot {
     Home,
     Place(usize),
-    /// The Recycle Bin, which is no folder and opens in a window of Windows.
+    /// The Recycle Bin, which is a place of its own and no folder.
     Bin,
     /// The title above the drives, which leads to the list of them.
     Drives,

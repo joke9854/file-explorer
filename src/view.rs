@@ -540,7 +540,8 @@ impl View {
             let facts = self.items.facts(i);
             total.items += 1;
             total.folders += (facts.kind != Kind::File) as usize;
-            total.bytes += if facts.kind == Kind::File {
+            // Windows has noted how large the folders in the Recycle Bin are.
+            total.bytes += if facts.kind == Kind::File || self.items.is_bin() {
                 facts.size
             } else {
                 0

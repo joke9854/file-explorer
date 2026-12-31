@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::listing::{Location, os_string, wide};
 use crate::words::{
     self,
-    common::{HOME, THIS_PC},
+    common::{BIN, HOME, THIS_PC},
 };
 
 /// The short name of a place.
@@ -13,6 +13,7 @@ pub fn label(place: &Location) -> String {
     match place {
         Location::Home => HOME.now().into(),
         Location::Drives => THIS_PC.now().into(),
+        Location::Bin => BIN.now().into(),
         Location::Folder(p) => p
             .file_name()
             .unwrap_or(p.as_os_str())
@@ -28,6 +29,7 @@ pub fn full(place: &Location) -> Vec<u16> {
     match place {
         Location::Home => HOME.now().encode_utf16().collect(),
         Location::Drives => THIS_PC.now().encode_utf16().collect(),
+        Location::Bin => BIN.now().encode_utf16().collect(),
         Location::Folder(p) => wide(p.as_os_str()),
     }
 }
@@ -56,11 +58,15 @@ pub fn first_part(widths: &[f32], room: f32) -> usize {
     widths.len() - fitting.count().max(1).min(widths.len())
 }
 
-/// Whether someone typed the name of the Home page. A folder with that name goes first.
-pub fn is_home(text: &[u16]) -> bool {
-    String::from_utf16_lossy(text)
-        .trim()
-        .eq_ignore_ascii_case(HOME.now())
+/// Whether someone typed the name of the Home page or of the Recycle Bin. A folder with that name goes first.
+pub fn named(text: &[u16]) -> Option<Location> {
+    let text = String::from_utf16_lossy(text);
+    let is = |name: words::Text| words::is(name, text.trim());
+    match () {
+        _ if is(HOME) => Some(Location::Home),
+        _ if is(BIN) => Some(Location::Bin),
+        _ => None,
+    }
 }
 
 /// What someone typed or pasted. `None` if there is nothing in it.
@@ -74,6 +80,12 @@ pub fn typed(text: &[u16], here: &Location) -> Option<Location> {
     }
     if words::is(THIS_PC, text) {
         return Some(Location::Drives);
+    }
+    // The last one is what Windows Explorer calls it.
+    if words::is(BIN, text) && !matches!(here, Location::Folder(_))
+        || text.eq_ignore_ascii_case("shell:RecycleBinFolder")
+    {
+        return Some(Location::Bin);
     }
     if words::is(HOME, text) && !matches!(here, Location::Folder(_)) {
         return Some(Location::Home);
@@ -157,7 +169,9 @@ mod tests {
         let here = Location::Folder("a".into());
         let there = Location::Folder(PathBuf::from("a").join("home"));
         assert_eq!(typed(&w("home"), &here), Some(there));
-        assert!(is_home(&w(" Home ")) && !is_home(&w("home/a")));
+        assert_eq!(named(&w(" Home ")), Some(Location::Home));
+        assert_eq!(named(&w("cestino")), Some(Location::Bin));
+        assert_eq!(named(&w("home/a")), None);
         assert!(labels("a").ends_with(&["a".into()]));
     }
 

@@ -418,8 +418,11 @@ pub struct Columns {
 }
 
 /// All columns that can be chosen, in the order in which they are shown.
-pub const CHOOSABLE: [Column; 12] = [
+pub const CHOOSABLE: [Column; 14] = [
     Column::Name,
+    // These two only in the Recycle Bin.
+    Column::Where,
+    Column::Deleted,
     Column::Date,
     Column::Type,
     Column::Size,
@@ -439,7 +442,7 @@ pub type Shown = (Column, f32, f32);
 fn at_least(column: Column) -> f32 {
     match column {
         Column::Name => 120.0,
-        Column::Folder => 80.0,
+        Column::Folder | Column::Where => 80.0,
         Column::Size | Column::Length => 50.0,
         _ => 60.0,
     }
@@ -455,8 +458,9 @@ fn automatic(column: Column) -> f32 {
         Column::Pixels => 120.0,
         Column::Rate => 130.0,
         Column::Artist | Column::Album | Column::Folder => 150.0,
+        Column::Where => 220.0,
         Column::Title => 180.0,
-        Column::Date | Column::Created | Column::Taken => 142.0,
+        Column::Date | Column::Created | Column::Taken | Column::Deleted => 142.0,
     }
 }
 

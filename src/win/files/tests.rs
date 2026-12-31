@@ -335,6 +335,213 @@ fn to_the_bin_and_back() {
     assert_eq!(room.all("in"), before);
 }
 
+/// What the page of the Recycle Bin knows about files that were just deleted.
+fn deleted(done: &Done) -> Vec<Deleted> {
+    let Some((Step::Restore(all), _)) = &done.undo else {
+        panic!("not in the Recycle Bin: {done:?}");
+    };
+    let one = |b: &Binned| Deleted {
+        item: Item {
+            path: b.bin.clone(),
+            folder: b.bin.is_dir(),
+        },
+        name: name_of(&b.was),
+        size: bin::note_of(&b.bin).expect("a note").size,
+    };
+    all.iter().map(one).collect()
+}
+
+#[test]
+fn restored_from_the_page_of_the_bin() {
+    let room = Room::new("restored");
+    room.write("in/sub/a.txt", "one");
+    room.write("in/sub/deep/b.txt", "twelve bytes");
+    let before = room.all("in");
+    let gone = run(Task::Recycle(vec![room.item("in/sub/a.txt")]), &quiet());
+    let mut all = deleted(&gone);
+    let note = bin::note_of(&all[0].item.path).unwrap();
+    assert_eq!(os_string(&note.was), room.path("in/sub/a.txt").as_os_str());
+    assert_eq!((note.size, all[0].name.as_str()), (3, "a.txt"));
+    println!("    in the bin with one more: {:?}", bin::look());
+    let gone = run(Task::Recycle(vec![room.item("in/sub")]), &quiet());
+    all.extend(deleted(&gone));
+    assert_eq!(all[1].size, 12);
+    assert!(room.names("in").is_empty());
+    // The folder comes first, although the file in it was deleted before.
+    let done = run(Task::Restore(all.clone(), None), &quiet());
+    good(&done);
+    println!("    after restoring: {:?}", bin::look());
+    assert_eq!(room.all("in"), before);
+    assert!(all.iter().all(|d| !d.item.path.exists()));
+    assert_eq!(
+        done.undo.as_ref().unwrap().0.tells(2).unwrap(),
+        "2 items restored."
+    );
+    // Back into the bin, and out of it once more.
+    let done = undo(done);
+    good(&done);
+    let done = undo(done);
+    good(&done);
+    assert_eq!(room.all("in"), before);
+    // Without the folder, that is made again. Nothing else is in it then.
+    let gone = run(
+        Task::Recycle(vec![room.item("in/sub/deep/b.txt")]),
+        &quiet(),
+    );
+    fs::remove_file(room.path("in/sub/a.txt")).unwrap();
+    fs::remove_dir(room.path("in/sub/deep")).unwrap();
+    fs::remove_dir(room.path("in/sub")).unwrap();
+    good(&run(Task::Restore(deleted(&gone), None), &quiet()));
+    assert_eq!(room.names("in/sub"), ["deep"]);
+    assert_eq!(room.names("in/sub/deep"), ["b.txt"]);
+    // To another folder, as after cutting or dragging.
+    let gone = run(
+        Task::Recycle(vec![room.item("in/sub/deep/b.txt")]),
+        &quiet(),
+    );
+    let to = Some(room.path("out"));
+    good(&run(Task::Restore(deleted(&gone), to), &quiet()));
+    assert_eq!(room.names("out"), ["b.txt"]);
+    assert!(room.names("in/sub/deep").is_empty());
+}
+
+#[test]
+fn restoring_replaces_nothing() {
+    let room = Room::new("taken");
+    room.write("in/a.txt", "old");
+    let first = deleted(&run(Task::Recycle(vec![room.item("in/a.txt")]), &quiet()));
+    room.write("in/a.txt", "now");
+    let before = room.all("in");
+    // Windows asks, and closing that means no.
+    let (done, seen) = run_closing(Task::Restore(first.clone(), None), &quiet());
+    assert!(!seen.is_empty() && done.changes.is_empty() && done.undo.is_none());
+    assert_eq!(room.all("in"), before);
+    assert!(first[0].item.path.exists());
+    // Two that had the same name: the one deleted last gets it.
+    std::thread::sleep(Duration::from_millis(50));
+    let second = deleted(&run(Task::Recycle(vec![room.item("in/a.txt")]), &quiet()));
+    let both = [first, second].concat();
+    good(&run(Task::Restore(both, None), &quiet()));
+    assert_eq!(room.names("in").len(), 2);
+    assert_eq!(fs::read_to_string(room.path("in/a.txt")).unwrap(), "now");
+}
+
+#[test]
+fn deleting_for_good_out_of_the_bin_asks() {
+    let room = Room::new("purge");
+    room.write("in/a.txt", "one");
+    room.write("in/b.txt", "three");
+    let gone = |names: &[&str]| {
+        let items = names
+            .iter()
+            .map(|n| room.item(&format!("in/{n}")))
+            .collect();
+        deleted(&run(Task::Recycle(items), &quiet()))
+    };
+    let all = gone(&["a.txt", "b.txt"]);
+    let there = |n| all.iter().filter(|d| d.item.path.exists()).count() == n;
+    let asked = Arc::default();
+    let done = run(Task::Purge(all.clone()), &answering(false, &asked));
+    assert!(done.declined && done.changes.is_empty() && there(2));
+    assert!(
+        asked.lock().unwrap()[0].contains("these 2 items")
+            && asked.lock().unwrap()[0].contains("8 B")
+    );
+    // Something else is at one of these places when the person says yes.
+    let other = all[1].item.path.clone();
+    let aside = room.path("out/aside.txt");
+    let (from, to) = (other.clone(), aside.clone());
+    let sly = Desk {
+        owner: HWND::default(),
+        ask: Box::new(move |_, _| {
+            fs::rename(&from, &to).unwrap();
+            fs::write(&from, "new").unwrap();
+            true
+        }),
+    };
+    let done = run(Task::Purge(all.clone()), &sly);
+    assert!(done.message.unwrap().contains("changed") && there(2));
+    fs::remove_file(&other).unwrap();
+    fs::rename(&aside, &other).unwrap();
+    let (done, seen) = run_closing(Task::Purge(all.clone()), &answering(true, &asked));
+    good(&done);
+    assert!(seen.is_empty() && there(0));
+    assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
+/// What lies in the Recycle Bin is only read, except by restoring and deleting for good.
+#[test]
+fn everything_else_leaves_the_bin_alone() {
+    let room = Room::new("bin-alone");
+    room.write("in/a.txt", "one");
+    room.write("in/folder/b.txt", "two");
+    let own = room.write("in/own.txt", "own");
+    let items = vec![room.item("in/a.txt"), room.item("in/folder")];
+    let all = deleted(&run(Task::Recycle(items), &quiet()));
+    let inside = Item {
+        path: all[1].item.path.join("b.txt"),
+        folder: false,
+    };
+    let part = all[0].item.path.parent().unwrap().to_path_buf();
+    let count = || fs::read_dir(&part).unwrap().count();
+    let (before, was) = (room.all("in"), count());
+    let new = || "new.txt".encode_utf16().collect::<Vec<u16>>();
+    for item in [&all[0].item, &all[1].item, &inside] {
+        for task in [
+            Task::Recycle(vec![item.clone()]),
+            Task::Discard(vec![item.path.clone()]),
+            Task::Destroy(vec![item.clone()]),
+            Task::Destroy(vec![own.clone(), item.clone()]),
+            Task::Copy(vec![item.clone()], room.path("out")),
+            Task::Move(vec![item.clone()], room.path("out")),
+            Task::Given(vec![item.path.clone()], room.path("out"), true),
+            Task::Rename(item.clone(), new()),
+        ] {
+            let done = run(task, &quiet());
+            assert!(done.message.is_some() && done.changes.is_empty() && done.undo.is_none());
+        }
+    }
+    for to in [&part, &all[1].item.path] {
+        for task in [
+            Task::Copy(vec![own.clone()], to.clone()),
+            Task::Move(vec![own.clone()], to.clone()),
+            Task::NewFolder(to.clone()),
+            Task::Restore(vec![all[0].clone()], Some(to.clone())),
+        ] {
+            let done = run(task, &quiet());
+            assert!(done.message.is_some() && done.changes.is_empty() && done.undo.is_none());
+        }
+    }
+    // Only a deleted file itself, never something in a deleted folder, or somewhere else.
+    for item in [inside, own.clone()] {
+        let not = Deleted {
+            item,
+            name: "x".into(),
+            size: 1,
+        };
+        for task in [
+            Task::Restore(vec![not.clone()], None),
+            Task::Purge(vec![not]),
+        ] {
+            let done = run(task, &quiet());
+            assert!(done.message.is_some() && done.changes.is_empty());
+        }
+    }
+    assert_eq!((room.all("in"), count()), (before, was));
+    assert!(room.names("out").is_empty() && all.iter().all(|d| d.item.path.exists()));
+    // Without its note nobody knows where it was. It can still be deleted.
+    fs::remove_file(bin::note_beside(&all[0].item.path).unwrap()).unwrap();
+    let done = run(Task::Restore(all.clone(), None), &quiet());
+    assert!(done.message.unwrap().contains("where") && done.changes.is_empty());
+    good(&run(Task::Restore(vec![all[1].clone()], None), &quiet()));
+    let asked = Arc::default();
+    good(&run(
+        Task::Purge(vec![all[0].clone()]),
+        &answering(true, &asked),
+    ));
+    assert!(!all[0].item.path.exists());
+}
+
 /// As when search results from many folders are selected.
 #[test]
 fn a_folder_and_what_is_in_it() {

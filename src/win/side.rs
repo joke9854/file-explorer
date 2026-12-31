@@ -10,11 +10,11 @@ use super::render::{Hit, SideMoves};
 use super::works::{Joins, Kept};
 use file_explorer::bar::{Act, Row};
 use file_explorer::frame::SIDE_LEAST;
-use file_explorer::listing;
+use file_explorer::listing::{self, Location};
 use file_explorer::moves::ease;
 use file_explorer::sidebar::{Mark, Part, Section, Sidebar, Spot};
 use file_explorer::words::controls as words;
-use file_explorer::words::{common, keys};
+use file_explorer::words::{bin, common, keys};
 
 /// Less than this is a click.
 const STARTS_AFTER: f32 = 4.0;
@@ -347,11 +347,14 @@ impl App {
         if spot == Spot::Bin {
             // Grey only when it is known to be empty.
             let some = self.sidebar.bin.is_none_or(|b| b.items > 0);
-            return vec![
-                Row::new(Act::OpenBin, common::OPEN.now(), ""),
+            let mut rows = self.place_only(Some(Location::Bin), None);
+            rows.extend([
+                Row::new(Act::OpenBin, bin::IN_EXPLORER.now(), ""),
+                Row::Line,
                 Row::new(Act::EmptyBin, words::EMPTY_BIN.now(), "").only_if(some),
                 Row::Line,
-            ];
+            ]);
+            return rows;
         }
         let favourite = match spot {
             Spot::Favourite(i) => self.sidebar.favourites.get(i),

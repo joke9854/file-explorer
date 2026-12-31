@@ -10,9 +10,10 @@ use super::App;
 use super::pane::Change;
 use super::render::{Hit, On, Taken, title};
 use file_explorer::bar::{Act, Row};
+use file_explorer::bin;
 use file_explorer::choices::GROUPS;
 use file_explorer::groups::{Day, Days, Folds, Label};
-use file_explorer::listing::{Column, Order};
+use file_explorer::listing::{Column, Location, Order};
 use file_explorer::view::View;
 use file_explorer::words;
 
@@ -89,8 +90,12 @@ impl App {
             Row::new(Act::GroupBy(group), group_word(group), "").checked(group == by)
         };
         let fits = self.read_columns(by.unwrap_or_default());
-        let there =
-            |g: &&(Option<Column>, _)| g.0.is_none_or(|c| !c.is_read() || fits.contains(&c));
+        let in_bin = *pane.here() == Location::Bin;
+        let there = |g: &&(Option<Column>, _)| match g.0 {
+            None => true,
+            Some(c) if in_bin => bin::COLUMNS.contains(&c),
+            Some(c) => !bin::ONLY.contains(&c) && (!c.is_read() || fits.contains(&c)),
+        };
         let mut rows: Vec<Row> = GROUPS.iter().filter(there).copied().map(entry).collect();
         rows.insert(1, Row::Line);
         let shut = words::groups::FOLD_ALL.now();

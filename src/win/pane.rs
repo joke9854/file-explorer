@@ -448,6 +448,10 @@ impl Pane {
         }
         let request = folder::Request {
             generation: self.generation,
+            before: match self.shown.1 {
+                Location::Bin => self.whole().clone(),
+                _ => Listing::default(),
+            },
             location: self.here().clone(),
             show_hidden,
             order: self.order.clone(),
@@ -653,7 +657,7 @@ impl Pane {
         let name = PathBuf::from(listing::os_string(&self.view.items.path(i)));
         let path = match self.here() {
             // There the names are whole paths.
-            Location::Home | Location::Drives => name,
+            Location::Home | Location::Drives | Location::Bin => name,
             Location::Folder(p) => p.join(name),
         };
         Some((self.view.items.kind(i), path))
@@ -723,7 +727,7 @@ impl Pane {
 
     /// Picks the items to show, on a worker if there are many.
     fn filter(&mut self, how: How, post: &Post, sidebar: &Sidebar) -> Change {
-        let on_disk = matches!(self.here(), Location::Folder(_));
+        let on_disk = matches!(self.here(), Location::Folder(_) | Location::Bin);
         let Some(s) = &mut self.search else {
             return Change::Nothing;
         };
@@ -864,7 +868,7 @@ impl Pane {
     /// Gets ready to search the subfolders too, for what is in the box. Returns false if there is
     /// nothing to look for or nowhere to look.
     pub fn search_below(&mut self) -> bool {
-        let on_disk = matches!(self.here(), Location::Folder(_));
+        let on_disk = matches!(self.here(), Location::Folder(_) | Location::Bin);
         let Some(s) = self.search.as_mut().filter(|_| on_disk) else {
             return false;
         };
@@ -1055,11 +1059,17 @@ impl Pane {
         };
         match self.message.as_ref()? {
             Message::Loading => Some(State::Loading),
-            Message::Empty if self.sortable() => says(
+            Message::Empty if matches!(self.here(), Location::Folder(_)) => says(
                 glyph::FOLDER,
                 words::pane::EMPTY.now().into(),
                 words::pane::EMPTY_HOW.now().into(),
                 Some(words::common::NEW_FOLDER),
+            ),
+            Message::Empty if *self.here() == Location::Bin => says(
+                glyph::DELETE,
+                words::files::EMPTY_ALREADY.now().into(),
+                String::new(),
+                None,
             ),
             Message::Empty => says(
                 glyph::PC,
@@ -1136,7 +1146,7 @@ impl Pane {
 
     /// Usual folders and drives have an order of their own.
     fn sortable(&self) -> bool {
-        matches!(self.here(), Location::Folder(_))
+        matches!(self.here(), Location::Folder(_) | Location::Bin)
     }
 
     pub fn sort_by(&mut self, column: Column, post: &Post) {

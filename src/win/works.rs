@@ -12,7 +12,7 @@ use windows::core::HSTRING;
 
 use super::archives::CANCEL;
 use super::controls::Fresh;
-use super::files::{self, Desk, Done, Item, Step, Task};
+use super::files::{self, Deleted, Desk, Done, Item, New, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
 use file_explorer::frame::Columns;
@@ -452,10 +452,44 @@ impl App {
             .collect()
     }
 
+    /// What is selected in the Recycle Bin, if the active pane shows that.
+    pub fn chosen_deleted(&self) -> Vec<Deleted> {
+        let pane = self.tabs.now.pane();
+        let items = &pane.view.items;
+        if *pane.here() != Location::Bin || !items.is_bin() {
+            return Vec::new();
+        }
+        let marks = pane.view.all_selected();
+        let deleted = marks.iter().filter_map(|i| {
+            let (kind, path) = pane.item(i)?;
+            Some(Deleted {
+                item: Item {
+                    path,
+                    folder: !kind.is_file(),
+                },
+                name: String::from_utf16_lossy(items.name(i)),
+                size: items.facts(i).size,
+            })
+        });
+        deleted.collect()
+    }
+
+    /// Puts what is selected in the Recycle Bin back to where it was.
+    pub fn restore_selected(&mut self) {
+        let deleted = self.chosen_deleted();
+        if !deleted.is_empty() {
+            self.start(Task::Restore(deleted, None));
+        }
+    }
+
     /// The folder that the active pane shows, or nothing and a message.
     fn this_folder(&mut self) -> Option<PathBuf> {
         let pane = self.tabs.now.pane();
         match pane.here() {
+            Location::Bin => {
+                self.notify(words::files::INTO_BIN.now());
+                None
+            }
             Location::Folder(folder) if !pane.shows_results() && !pane.loading => {
                 Some(folder.clone())
             }
@@ -478,12 +512,20 @@ impl App {
             Location::Folder(_) => return true,
             Location::Home => words::works::HOME_ITEMS.now(),
             Location::Drives => words::works::DRIVE_ITEMS.now(),
+            Location::Bin => words::bin::ITEMS.now(),
         };
         self.notify(why);
         false
     }
 
     pub fn delete_selected(&mut self, for_good: bool) {
+        if *self.tabs.now.pane().here() == Location::Bin {
+            let deleted = self.chosen_deleted();
+            if !deleted.is_empty() {
+                self.start(Task::Purge(deleted));
+            }
+            return;
+        }
         if self.tabs.now.pane().view.selected.is_none() || !self.can_change() {
             return;
         }
@@ -505,6 +547,9 @@ impl App {
     }
 
     pub fn copy_selected(&mut self, cut: bool) {
+        if cut && *self.tabs.now.pane().here() == Location::Bin {
+            return self.cut_deleted(self.chosen_deleted());
+        }
         if self.tabs.now.pane().view.selected.is_none() || (cut && !self.can_change()) {
             return;
         }
@@ -765,7 +810,7 @@ impl App {
         let some = done.undo.is_some() || !done.changes.is_empty();
         // Windows tells of changes in the Recycle Bin too, but not always at once.
         let binned = match &done.undo {
-            Some((Step::Restore(_) | Step::Never(_), _)) => true,
+            Some((Step::Restore(_) | Step::Never(_) | Step::Recycle(_, New::Returned), _)) => true,
             _ => running.way != Way::New,
         };
         let mut told = None;
@@ -1030,6 +1075,10 @@ impl App {
         let pane = self.tabs.now.pane();
         if pane.view.count_selected() < 2 {
             return false;
+        }
+        if *pane.here() == Location::Bin {
+            self.can_change();
+            return true;
         }
         let generation = pane.generation;
         let files: Vec<Item> = self.chosen();

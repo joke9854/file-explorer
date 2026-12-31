@@ -40,6 +40,8 @@ pub mod glyph {
     pub const MINIMIZE: u16 = 0xE921;
     pub const MAXIMIZE: u16 = 0xE922;
     pub const RESTORE: u16 = 0xE923;
+    /// Out of the Recycle Bin.
+    pub const BRING_BACK: u16 = 0xE777;
     pub const HOME: u16 = 0xE80F;
     pub const FOLDER: u16 = 0xE8B7;
     pub const FILE: u16 = 0xE8A5;
@@ -103,6 +105,7 @@ const PART_HEIGHT: f32 = 26.0;
 
 pub enum TabIcon {
     Home,
+    Bin,
     Lens,
     Icon(What),
 }
@@ -163,6 +166,7 @@ pub fn glyph_of(place: Place) -> u16 {
 fn tool_glyph(tool: Tool) -> u16 {
     match tool {
         Tool::New => glyph::ADD,
+        Tool::Restore => glyph::BRING_BACK,
         Tool::Cut => glyph::CUT,
         Tool::Copy => glyph::COPY,
         Tool::Paste => glyph::PASTE,
@@ -199,6 +203,7 @@ fn act_glyph(act: Act) -> Option<u16> {
             Own::Paste => glyph::PASTE,
             Own::NewFolder => glyph::NEW_FOLDER,
             Own::Undo => glyph::UNDO,
+            Own::Restore => glyph::BRING_BACK,
             Own::Redo => return None,
         },
         Act::Known(known) => match known {
@@ -575,6 +580,7 @@ impl Renderer {
         let y = r.y + r.h / 2.0;
         match icon {
             TabIcon::Home => self.place_icon(Place::Home, (left + 8.0, y), Size::Usual, rgb),
+            TabIcon::Bin => self.place_icon(Place::Bin, (left + 8.0, y), Size::Usual, rgb),
             TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (left + 8.0, y), rgb),
             TabIcon::Icon(what) => self.small_icon(what, (left + 8.0, y), rgb),
         }
@@ -862,10 +868,10 @@ impl Renderer {
     }
 
     /// The widths of the words on the buttons.
-    pub fn words(&self, sort: &str, group: &str) -> bar::Words {
+    pub fn words(&self, sort: &str, group: &str, bin: bool) -> bar::Words {
         let w = |tool| self.text_width(tool_word(tool, sort, group));
         bar::Words {
-            new: w(Tool::New),
+            new: w(if bin { Tool::Restore } else { Tool::New }),
             sort: w(Tool::Sort),
             group: w(Tool::Group),
             dual: w(Tool::Dual),
@@ -924,7 +930,9 @@ impl Renderer {
             }
             let bar = scene.sidebar;
             let here = match (spot, scene.here) {
-                (Spot::Home, Location::Home) | (Spot::Drives, Location::Drives) => true,
+                (Spot::Home, Location::Home)
+                | (Spot::Drives, Location::Drives)
+                | (Spot::Bin, Location::Bin) => true,
                 (Spot::Place(i), Location::Folder(p)) => bar.places[i].path == *p,
                 (Spot::Favourite(i), Location::Folder(p)) => {
                     bar.favourites[i].path == listing::wide(p.as_os_str())
@@ -1605,6 +1613,7 @@ impl Renderer {
 fn tool_word<'a>(tool: Tool, sort: &'a str, group: &'a str) -> &'a str {
     match tool {
         Tool::New => words::controls::NEW.now(),
+        Tool::Restore => words::bin::RESTORE.now(),
         Tool::Sort => sort,
         Tool::Group => group,
         Tool::Dual => words::common::TWO_PANES.now(),

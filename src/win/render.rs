@@ -1403,12 +1403,14 @@ impl Renderer {
             let text: Cow<[u16]> = match column {
                 Column::Name => shown_name(view, sidebar, i).0,
                 Column::Date => system::date(facts.modified).encode_utf16().collect(),
-                Column::Size if facts.kind == Kind::File => {
+                Column::Size if facts.kind == Kind::File || view.items.is_bin() => {
                     format::bytes(facts.size).encode_utf16().collect()
                 }
                 Column::Size => continue,
                 // It has no column of its own.
                 Column::Folder => continue,
+                Column::Where => view.items.folder(i).into(),
+                Column::Deleted => system::date(facts.modified).encode_utf16().collect(),
                 Column::Created => system::date(facts.created).encode_utf16().collect(),
                 read if read.is_read() => {
                     let text = details.text(&view.items.path(i), read, system::date_by_the_clock);
@@ -1592,9 +1594,9 @@ impl Renderer {
             icon,
             own_icon,
             cut: match &pane.shown.1 {
-                Location::Folder(folder) if pane.cut.is_some() => {
-                    let path = folder.join(listing::os_string(&view.items.path(i)));
-                    pane.cut.is_some_and(|c| c.has(&path))
+                place @ (Location::Folder(_) | Location::Bin) => {
+                    let path = || path_in(place, &view.items.path(i));
+                    pane.cut.is_some_and(|c| c.has(&path()))
                 }
                 _ => false,
             },
@@ -1635,13 +1637,21 @@ impl Renderer {
                 Column::Date => {
                     out.date = Some(self.cell(&utf16(system::date(facts.modified)), w)?)
                 }
-                Column::Size if facts.kind == Kind::File => {
+                Column::Size if facts.kind == Kind::File || view.items.is_bin() => {
                     let size = self.cell(&utf16(format::bytes(facts.size)), w)?;
                     unsafe { size.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)? };
                     out.size = Some(size);
                 }
-                Column::Created => {
-                    let date = self.cell(&utf16(system::date(facts.created)), w)?;
+                Column::Where => {
+                    let folder = self.cell(view.items.folder(i), w)?;
+                    out.more.push((column, Some(folder)));
+                }
+                Column::Created | Column::Deleted => {
+                    let time = match column {
+                        Column::Created => facts.created,
+                        _ => facts.modified,
+                    };
+                    let date = self.cell(&utf16(system::date(time)), w)?;
                     out.more.push((column, Some(date)));
                 }
                 Column::Type if facts.kind == Kind::Drive => {
@@ -2680,6 +2690,9 @@ impl Renderer {
                     (What::Own(_, name), Some(Location::Folder(p))) => {
                         Some(p.join(listing::os_string(name)))
                     }
+                    (What::Own(_, whole), Some(Location::Bin)) => {
+                        Some(PathBuf::from(listing::os_string(whole)))
+                    }
                     _ => None,
                 };
                 let want = Want::Icon(icon, path);
@@ -3541,6 +3554,7 @@ impl Renderer {
         let x = r.x + 12.0;
         match &pane.icon {
             TabIcon::Home => self.place_icon(Place::Home, (x + 8.0, y), Size::Usual, rgb),
+            TabIcon::Bin => self.place_icon(Place::Bin, (x + 8.0, y), Size::Usual, rgb),
             TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (x + 8.0, y), rgb),
             TabIcon::Icon(what) => self.small_icon(what, (x + 8.0, y), rgb),
         }
@@ -4470,6 +4484,8 @@ pub fn title(column: Column) -> &'static str {
         Column::Type => words::common::TYPE.now(),
         Column::Size => words::common::SIZE.now(),
         Column::Created => words::columns::CREATED.now(),
+        Column::Where => words::bin::WHERE.now(),
+        Column::Deleted => words::bin::DELETED_ON.now(),
         Column::Length => words::columns::LENGTH.now(),
         Column::Pixels => words::columns::PIXELS.now(),
         Column::Taken => words::columns::TAKEN.now(),

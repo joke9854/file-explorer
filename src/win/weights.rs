@@ -17,6 +17,8 @@ use super::search::Disk;
 use super::{App, News, Post, store};
 use file_explorer::choices::Movement;
 use file_explorer::frame::PREVIEW;
+use file_explorer::guard;
+use file_explorer::listing::wide;
 use file_explorer::sidebar::DriveKind;
 use file_explorer::weigh::{self, Part, Queue, Step, Wanted, Weighing, Weight};
 use file_explorer::{format, words};
@@ -453,6 +455,8 @@ impl App {
     /// Whether the size of this folder can be found out: not that of a whole drive, and only on this PC.
     pub fn can_weigh(&self, path: &Path) -> bool {
         self.choices.weigh
+            // What Windows has noted about those is enough.
+            && !guard::in_bin(&wide(path.as_os_str()))
             && path.parent().is_some()
             && self
                 .sidebar

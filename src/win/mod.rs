@@ -1523,7 +1523,11 @@ impl App {
                     }
                 }
                 VK_1 => self.sort_by(self.tabs.now.active, Column::Name),
-                VK_2 => self.sort_by(self.tabs.now.active, Column::Date),
+                VK_2 => {
+                    let bin = *self.tabs.now.pane().here() == Location::Bin;
+                    let by = if bin { Column::Deleted } else { Column::Date };
+                    self.sort_by(self.tabs.now.active, by)
+                }
                 VK_3 => self.sort_by(self.tabs.now.active, Column::Type),
                 VK_4 => self.sort_by(self.tabs.now.active, Column::Size),
                 _ => return None,
@@ -1825,6 +1829,7 @@ impl App {
             Hit::Part(i) => self.parts.get(i).map(|p| p.1.clone()),
             Hit::Side(Spot::Home) => Some(Location::Home),
             Hit::Side(Spot::Drives) => Some(Location::Drives),
+            Hit::Side(Spot::Bin) => Some(Location::Bin),
             Hit::Side(Spot::Place(i)) => {
                 let place = self.sidebar.places.get(i)?;
                 Some(Location::Folder(place.path.clone()))
@@ -1839,7 +1844,9 @@ impl App {
             }
             Hit::Pane(p, On::Item(i)) => {
                 let (kind, path) = self.tabs.now.panes[p].item(i)?;
-                (!kind.is_file()).then(|| pane::leads_to(kind, path))
+                // Folders in the Recycle Bin have to be restored first.
+                let opens = !kind.is_file() && *self.tabs.now.panes[p].here() != Location::Bin;
+                opens.then(|| pane::leads_to(kind, path))
             }
             _ => None,
         }
@@ -2431,7 +2438,7 @@ impl App {
         for p in 0..self.tabs.now.panes.len() {
             let pane = &mut self.tabs.now.panes[p];
             match pane.here() {
-                Location::Folder(_) => continue,
+                Location::Folder(_) | Location::Bin => continue,
                 Location::Home => {
                     let loaded = pane.at_hand(self.sidebar.home(self.narrow), true);
                     pane.loaded(loaded, &self.post, &self.sidebar);
@@ -2568,6 +2575,12 @@ impl App {
 
     fn open_selected(&mut self) {
         let pane = self.tabs.now.pane();
+        if *pane.here() == Location::Bin {
+            if pane.view.selected.is_some() {
+                self.can_change();
+            }
+            return;
+        }
         let Some((kind, path)) = pane.view.selected.and_then(|i| pane.item(i)) else {
             return;
         };
@@ -3142,6 +3155,8 @@ impl App {
         self.controls.focus = None;
         let text = match self.tabs.now.pane().here() {
             Location::Home | Location::Drives => Vec::new(),
+            // It can be typed too.
+            bin @ Location::Bin => path::label(bin).encode_utf16().collect(),
             Location::Folder(p) => listing::wide(p.as_os_str()),
         };
         self.edit = Some(Edit {
@@ -3511,6 +3526,10 @@ impl App {
             VK_N => self.new_folder(),
             VK_C if self.copy_preview() => {}
             VK_INSERT if ctrl => self.copy_selected(false),
+            // Their names there are made up.
+            VK_C if *self.tabs.now.pane().here() == Location::Bin => {
+                self.can_change();
+            }
             VK_C if shift && ctrl => {
                 let paths = self.chosen().into_iter().map(|i| i.path);
                 self.copy_paths(paths.collect());

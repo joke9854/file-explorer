@@ -24,7 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
-use super::files::{Item, Task};
+use super::files::{Deleted, Item, Task};
 use super::render::{Hit, On};
 use super::{App, BASIC_MENU, News, Post, SHARE, TIMER_MENU, look, store, with_app};
 use file_explorer::guard;
@@ -57,6 +57,8 @@ struct Link {
 pub struct Asked {
     pub ticket: u64,
     pub items: Vec<Item>,
+    /// The same when they lie in the Recycle Bin.
+    pub deleted: Vec<Deleted>,
     /// The folder, when it is for the empty place in it.
     pub inside: Option<PathBuf>,
     /// The place, when it is for one in the sidebar or the path. No program is asked then.
@@ -93,6 +95,7 @@ impl Asked {
         Asked {
             ticket: 0,
             items: item.into_iter().collect(),
+            deleted: Vec::new(),
             inside: None,
             only: place,
             here: Location::Home,
@@ -341,6 +344,9 @@ impl App {
         let generation = pane.generation;
         let below = pane.shows_results() || pane.view.grid.below;
         let (items, folder) = if inside {
+            if here == Location::Bin {
+                return self.open_right_click(at, by_key);
+            }
             let Location::Folder(folder) = &here else {
                 return;
             };
@@ -356,6 +362,7 @@ impl App {
             }
             (self.chosen(), None)
         };
+        let deleted = self.chosen_deleted();
         let paths = items.iter().map(|i| &i.path).chain(&folder);
         let paths: Vec<Vec<u16>> = paths.map(|p| wide(p.as_os_str())).collect();
         if paths.is_empty() {
@@ -379,7 +386,12 @@ impl App {
             ..Asked::about(None, None)
         });
         if let Some(asked) = &mut self.menus.asked {
-            asked.items = items;
+            (asked.items, asked.deleted) = (items, deleted);
+            // No other program has anything to do with those.
+            if !asked.deleted.is_empty() {
+                asked.made = true;
+                return self.open_right_click(at, by_key);
+            }
         }
         // One that is stuck in another program does not get better by waiting.
         let late = Duration::from_millis(PATIENCE.into());
@@ -739,6 +751,7 @@ impl App {
         self.works.pressed += 1;
         let Asked {
             items,
+            deleted,
             inside,
             here,
             pane,
@@ -749,6 +762,14 @@ impl App {
         let same = still_here && self.chosen() == items;
         let mut paths = items.iter().map(|i| i.path.clone());
         match own {
+            Own::Restore if !deleted.is_empty() => {
+                self.start(Task::Restore(deleted, None));
+            }
+            Own::Restore => {}
+            Own::Delete if !deleted.is_empty() => {
+                self.start(Task::Purge(deleted));
+            }
+            Own::Cut if !deleted.is_empty() => self.cut_deleted(deleted),
             Own::Open => self.open_items(items, still_here, pane),
             Own::OpenTab => {
                 if let Some(path) = paths.next() {

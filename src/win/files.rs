@@ -29,9 +29,10 @@ use super::progress::Progress;
 use super::search;
 use super::shell::{self, Com};
 use file_explorer::archive::{names, talk};
+use file_explorer::bin::Note;
 use file_explorer::format;
 use file_explorer::guard::{self, Kept, Protected};
-use file_explorer::listing::{os_string, wide};
+use file_explorer::listing::{last_part, os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
 use file_explorer::words::{self, Text};
 
@@ -63,8 +64,22 @@ pub enum Task {
     NewFolder(PathBuf),
     /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
     Place(Vec<Placed>, PathBuf, Told),
+    /// Takes files out of the Recycle Bin, to where they were or to this folder.
+    Restore(Vec<Deleted>, Option<PathBuf>),
+    /// Deletes files in the Recycle Bin for good. Always asks first.
+    Purge(Vec<Deleted>),
     /// Undoes something, or does it again.
     Back(Step),
+}
+
+/// Something in the Recycle Bin, as the person saw it there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deleted {
+    /// Its place in the bin, with a made-up name.
+    pub item: Item,
+    /// The name that it had, which is what the person knows.
+    pub name: String,
+    pub size: u64,
 }
 
 /// Something finished in the working folder of `archiver.rs`.
@@ -97,6 +112,9 @@ impl Task {
             Task::Recycle(items) | Task::Destroy(items) | Task::Move(items, _) => of(items),
             Task::Given(paths, _, true) | Task::Discard(paths) => paths.iter().map(one).collect(),
             Task::Rename(item, _) => of(std::slice::from_ref(item)),
+            Task::Restore(all, _) | Task::Purge(all) => {
+                all.iter().map(|d| one(&d.item.path)).collect()
+            }
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
             Task::Back(Step::Recycle(all, _)) => all.iter().map(|m| one(&m.path)).collect(),
             _ => Vec::new(),
@@ -133,6 +151,9 @@ impl Step {
                 Some(count(words::files::COPIED_ONE, words::files::COPIED))
             }
             Step::Restore(_) => Some(count(words::files::BINNED_ONE, words::files::BINNED)),
+            Step::Recycle(_, New::Returned) => {
+                Some(count(words::files::RESTORED_ONE, words::files::RESTORED))
+            }
             Step::Recycle(..) | Step::Never(_) => None,
         }
     }
@@ -278,10 +299,15 @@ pub fn ready(task: Task, waits: bool) -> Ready {
         Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
         Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
         Task::Paste(to, _) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
-        Task::Place(_, to, _) if waits => (&[][..], Some(to)),
+        Task::Place(_, to, _) | Task::Restore(_, Some(to)) if waits => (&[][..], Some(to)),
         _ => (&[][..], None),
     };
-    let ids = items.iter().map(|i| id_of(&i.path)).collect();
+    let ids = match &task {
+        Task::Restore(all, _) | Task::Purge(all) => {
+            all.iter().map(|d| id_of(&d.item.path)).collect()
+        }
+        _ => items.iter().map(|i| id_of(&i.path)).collect(),
+    };
     let to = to.and_then(|to| id_of(to));
     Ready {
         task,
@@ -300,6 +326,7 @@ impl Ready {
         } else {
             Ok(())
         };
+        let checked = checked.and_then(|()| self.leaves_bin_alone());
         let result = checked.and_then(|()| match self.task {
             Task::Recycle(items) => recycle(&items, &self.ids, desk),
             Task::Destroy(items) => destroy(&items, &self.ids, desk),
@@ -309,6 +336,8 @@ impl Ready {
             // `ready` has made one of the others of it.
             Task::Given(..) | Task::Discard(_) => Err(words::files::NOT_DONE.now().into()),
             Task::EmptyBin => empty_bin(desk),
+            Task::Restore(all, to) => restore(&all, &self.ids, to.as_deref(), desk),
+            Task::Purge(all) => purge(&all, &self.ids, desk),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
@@ -318,16 +347,53 @@ impl Ready {
         result.unwrap_or_else(Done::nothing)
     }
 
+    /// What lies in a Recycle Bin is only ever restored or deleted for good, and nothing else is put there. Whatever else is asked for
+    /// about a path in one is refused here, in one place for all.
+    fn leaves_bin_alone(&self) -> std::result::Result<(), String> {
+        // Those that were cut in the Recycle Bin are restored.
+        let others = self.pasted.as_ref().ok().filter(|p| !p.1.deleted);
+        let pasted = || others.map_or(&[][..], |p| &p.0[..]);
+        let (items, to) = match &self.task {
+            Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+            Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
+            Task::Paste(to, _) => (pasted(), Some(to)),
+            Task::Rename(item, _) => (std::slice::from_ref(item), None),
+            Task::NewFolder(to) | Task::Place(_, to, _) => (&[][..], Some(to)),
+            Task::Restore(_, to) => (&[][..], to.as_ref()),
+            // Undoing knows its files by their numbers, and some of them are in the bin.
+            Task::Purge(_) | Task::EmptyBin | Task::Back(_) => return Ok(()),
+            // `ready` has made one of the others of it.
+            Task::Given(..) | Task::Discard(_) => return Ok(()),
+        };
+        let there = |path: &Path| {
+            guard::in_bin(&wide(path.as_os_str()))
+                || guard::in_bin(&real(path.parent().unwrap_or(path)))
+        };
+        let mut folders = HashSet::new();
+        // Most are in the same folder, and looking where that really is takes a while.
+        let mut new = |path: &Path| folders.insert(path.parent().map(Path::to_path_buf));
+        if let Some(item) = items.iter().find(|i| new(&i.path) && there(&i.path)) {
+            return Err(about(words::files::IN_BIN, &item.path));
+        }
+        match to {
+            Some(to) if there(&to.join("x")) => Err(words::files::INTO_BIN.now().into()),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether everything is still the same after waiting.
     fn check_again(&self) -> std::result::Result<(), String> {
         let (items, to) = match &self.task {
             Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
             Task::Paste(to, _) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
-            Task::Place(_, to, _) => (&[][..], Some(to)),
+            Task::Place(_, to, _) | Task::Restore(_, Some(to)) => (&[][..], Some(to)),
             _ => return Ok(()),
         };
-        check_same(items, &self.ids)?;
+        // Those in the Recycle Bin are compared by what restores and deletes them.
+        if !matches!(self.task, Task::Restore(..)) {
+            check_same(items, &self.ids)?;
+        }
         match to {
             Some(to) if id_of(to) != self.to => Err(words::files::NO_FOLDER.now().into()),
             _ => Ok(()),
@@ -1231,6 +1297,222 @@ fn empty_bin(desk: &Desk) -> Outcome {
     Ok(done)
 }
 
+// Out of the Recycle Bin ----------------------------------------------------
+
+/// Makes sure that these are still the very same files in the person's own Recycle Bin, and says what Windows noted about them.
+fn look_in_bin(
+    all: &[Deleted],
+    ids: &[Option<Id>],
+) -> std::result::Result<Vec<Option<Note>>, String> {
+    let mut notes = Vec::with_capacity(all.len());
+    for (d, id) in all.iter().zip(ids) {
+        let path = &d.item.path;
+        if !file_explorer::bin::is_deleted(&wide(path.as_os_str())) {
+            return Err(words::files::NOT_IN_BIN.with(&d.name));
+        }
+        if !exists(path) {
+            return Err(words::files::GONE.with(&d.name));
+        }
+        if look(&d.item).is_err() || id.is_none() || id_of(path) != *id {
+            return Err(words::files::CHANGED.with(&d.name));
+        }
+        notes.push(bin::note_of(path));
+    }
+    Ok(notes)
+}
+
+/// Makes a folder that is gone, and those above it.
+fn make_again(folder: &Path, desk: &Desk) -> std::result::Result<(), String> {
+    let failed = || words::files::NO_WAY_BACK.with(folder.display());
+    let missing: Vec<&Path> = folder.ancestors().take_while(|f| !exists(f)).collect();
+    for new in missing.into_iter().rev() {
+        let (at, name) = new.parent().zip(new.file_name()).ok_or_else(failed)?;
+        if !at.is_dir() {
+            return Err(failed());
+        }
+        perform(desk, FOF_NOCONFIRMMKDIR, &[], |op| {
+            let (at, name) = (bind(at)?, HSTRING::from(name));
+            unsafe { op.NewItem(&at, FILE_ATTRIBUTE_DIRECTORY.0, &name, None, None) }.map_err(said)
+        })?;
+    }
+    match folder.is_dir() {
+        true => Ok(()),
+        false => Err(failed()),
+    }
+}
+
+/// Moves deleted files to where they were, or to a folder that the person chose, under the names they had. When one of them is taken, Windows
+/// asks, and nothing is replaced without a yes.
+fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) -> Outcome {
+    let notes = look_in_bin(all, ids)?;
+    // The last one deleted gets the name, if several had the same. The others get a number.
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(notes[i].as_ref().map(|n| n.deleted)));
+    let mut names = HashSet::new();
+    let mut drives: HashMap<PathBuf, Option<u64>> = HashMap::new();
+    let (mut firsts, mut twins) = (Vec::new(), Vec::new());
+    for i in order {
+        let Some(note) = &notes[i] else {
+            return Err(words::files::NO_NOTE.with(&all[i].name));
+        };
+        let was = PathBuf::from(os_string(&note.was));
+        let goal = match (to, was.file_name()) {
+            (Some(to), Some(name)) => to.join(name),
+            _ => was,
+        };
+        if guard::in_bin(&wide(goal.as_os_str())) || !guard::exact(&wide(goal.as_os_str())) {
+            return Err(words::files::NO_NOTE.with(&all[i].name));
+        }
+        // Windows would put an empty folder in the place of a link on the way to another drive.
+        let there = goal.ancestors().skip(1).find(|f| exists(f));
+        let there = there.unwrap_or(&goal).to_path_buf();
+        let drive = drives
+            .entry(there)
+            .or_insert_with_key(|f| id_of(f).map(|i| i.volume));
+        if *drive != ids[i].map(|i| i.volume)
+            && (look(&all[i].item)?.is_symlink()
+                || all[i].item.folder && has_link(&all[i].item.path))
+        {
+            return Err(words::files::LINK_INSIDE.with(&all[i].name));
+        }
+        let pair = (all[i].item.path.clone(), goal);
+        match names.insert(folded(&pair.1)) {
+            true => firsts.push(pair),
+            false => twins.push(pair),
+        }
+    }
+    if let Some(to) = to.filter(|to| !to.is_dir()) {
+        return Err(words::files::NO_WAY_BACK.with(to.display()));
+    }
+    // A folder comes before what was deleted out of it earlier.
+    let mut groups: Vec<Vec<(PathBuf, PathBuf)>> = Vec::new();
+    for pair in firsts {
+        let above = pair.1.ancestors().skip(1);
+        let level = above.filter(|f| names.contains(&folded(f))).count();
+        groups.resize_with(groups.len().max(level + 1), Vec::new);
+        groups[level].push(pair);
+    }
+    let levels = groups.len();
+    groups.push(twins);
+    let mut taken = HashSet::new();
+    let (mut results, mut last) = (Vec::new(), None);
+    let mut trouble = None;
+    let beside = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
+    for (n, group) in groups.into_iter().enumerate() {
+        if group.is_empty() || last.as_ref().is_some_and(|r: &Report| r.stopped) {
+            continue;
+        }
+        let mut folders = HashSet::new();
+        let mut made_all = Ok(());
+        for (_, goal) in &group {
+            let folder = goal.parent().unwrap_or(goal);
+            if made_all.is_ok() && folders.insert(folded(folder)) && !folder.is_dir() {
+                made_all = make_again(folder, desk);
+            }
+            // Whatever had one of these names before is not ours to undo.
+            if n < levels && exists(goal) {
+                taken.insert(folded(goal));
+            }
+        }
+        let flags = match n < levels {
+            true => Default::default(),
+            false => beside,
+        };
+        let given: Vec<&Path> = group.iter().map(|p| p.0.as_path()).collect();
+        let performed = made_all.and_then(|()| {
+            perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
+                let mut bound: HashMap<&Path, IShellItem> = HashMap::new();
+                for (from, goal) in &group {
+                    let folder = goal.parent().unwrap_or(goal);
+                    if !bound.contains_key(folder) {
+                        bound.insert(folder, bind(folder)?);
+                    }
+                    let name = HSTRING::from(goal.file_name().unwrap_or_default());
+                    let added = unsafe { op.MoveItem(&bind(from)?, &bound[folder], &name, None) };
+                    added.map_err(said)?;
+                }
+                Ok(())
+            })
+        });
+        let report = match performed {
+            Ok(report) => report,
+            Err(why) if results.is_empty() => return Err(why),
+            Err(why) => {
+                trouble = Some(why);
+                break;
+            }
+        };
+        let mut told: Vec<_> = report
+            .done()
+            .into_iter()
+            .filter_map(|(from, to)| Some((from, to?)))
+            .collect();
+        // Between drives Windows does not always say it, so what counts is what is where.
+        let known: HashSet<_> = told.iter().map(|t| folded(&t.0)).collect();
+        let silent = group.into_iter().filter(|(from, goal)| {
+            !known.contains(&folded(from)) && !taken.contains(&folded(goal))
+        });
+        told.extend(silent);
+        results.extend(
+            told.into_iter()
+                .filter(|(from, to)| exists(to) && !exists(from)),
+        );
+        last = Some(report);
+    }
+    let mut tally = last.map(|r| r.tally(results.len(), all.len()));
+    if let (Some(tally), Some(why)) = (&mut tally, trouble) {
+        let prefix = words::files::FAILED.now().trim_end_matches("{}");
+        tally.why = Some(why.strip_prefix(prefix).unwrap_or(&why).to_owned());
+    }
+    let mut done = Done {
+        message: tally.and_then(|t| t.message(Verb::Moved)),
+        ..Done::default()
+    };
+    // With a folder goes what is in it.
+    let paths: Vec<_> = results.iter().map(|r| wide(r.1.as_os_str())).collect();
+    let alone = guard::outermost(&paths);
+    if !results.is_empty() {
+        done.undo_by(
+            match results.iter().any(|r| taken.contains(&folded(&r.1))) {
+                true => Step::Never(words::files::NEVER_REPLACED.now()),
+                false => made(alone.iter().map(|&i| results[i].1.as_path()), New::Returned),
+            },
+        );
+    }
+    done.changes = results
+        .into_iter()
+        .map(|(from, to)| (Some(from), Some(to)))
+        .collect();
+    Ok(done)
+}
+
+/// Deletes files in the Recycle Bin for good, after asking with their number and size.
+fn purge(all: &[Deleted], ids: &[Option<Id>], desk: &Desk) -> Outcome {
+    look_in_bin(all, ids)?;
+    let size = format::bytes(all.iter().map(|d| d.size).sum());
+    let text = match all {
+        [one] => words::files::PURGE_ONE.fill(&[&one.name, &size]),
+        _ => words::files::PURGE_MANY.fill(&[&format::grouped(all.len()), &size]),
+    };
+    if !(desk.ask)(words::files::DESTROY.now(), &text) {
+        return Ok(Done::declined(None));
+    }
+    // The question may have been there for an hour.
+    look_in_bin(all, ids)?;
+    let items: Vec<&Item> = all.iter().map(|d| &d.item).collect();
+    let report = delete_now(&items, desk)?;
+    let gone: Vec<_> = items.iter().filter(|i| !exists(&i.path)).collect();
+    let mut done = Done {
+        message: report.message(Verb::Deleted, gone.len(), items.len()),
+        ..Done::default()
+    };
+    done.changes = gone.iter().map(|i| (Some(i.path.clone()), None)).collect();
+    if !gone.is_empty() {
+        done.undo_by(Step::Never(words::files::NEVER_DESTROYED.now()));
+    }
+    Ok(done)
+}
+
 // Copying and moving --------------------------------------------------------
 
 fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
@@ -1483,9 +1765,27 @@ fn as_they_are(paths: Vec<PathBuf>) -> Vec<Item> {
     paths.into_iter().map(item).collect()
 }
 
+/// Something in the Recycle Bin of which only the place is known.
+fn as_deleted(item: Item) -> Deleted {
+    let note = bin::note_of(&item.path);
+    let name = note.map(|n| String::from_utf16_lossy(last_part(&n.was)));
+    Deleted {
+        name: name.unwrap_or_else(|| name_of(&item.path)),
+        size: 0,
+        item,
+    }
+}
+
 fn paste(pasted: Pasted, to: &Path, desk: &Desk) -> Outcome {
     let (items, files) = pasted?;
-    let done = transfer(&items, to, files.cut, desk)?;
+    let done = match files.deleted {
+        true => {
+            let ids: Vec<_> = items.iter().map(|i| id_of(&i.path)).collect();
+            let deleted: Vec<_> = items.into_iter().map(as_deleted).collect();
+            restore(&deleted, &ids, Some(to), desk)?
+        }
+        false => transfer(&items, to, files.cut, desk)?,
+    };
     if files.cut && done.message.is_none() && !done.declined {
         files.used_up();
     }

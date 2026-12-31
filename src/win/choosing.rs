@@ -3,6 +3,7 @@
 use super::render::title;
 use super::works::{Joins, Kept};
 use super::{App, look, shell};
+use file_explorer::bin;
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
 use file_explorer::frame::CHOOSABLE;
 use file_explorer::grid;
@@ -249,7 +250,12 @@ impl App {
         for column in CHOOSABLE {
             // Drives have no other ones.
             let few = [Column::Name, Column::Type, Column::Size, Column::Date];
-            if *pane.here() == Location::Drives && !few.contains(&column) {
+            let here = match pane.here() {
+                Location::Drives => few.contains(&column),
+                Location::Bin => bin::COLUMNS.contains(&column),
+                _ => !bin::ONLY.contains(&column),
+            };
+            if !here {
                 continue;
             }
             let chosen = pane.chosen.chosen(&now, column);

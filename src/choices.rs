@@ -5,6 +5,7 @@ use crate::words::Language;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use crate::bin;
 use crate::folders::Looks;
 use crate::frame::Columns;
 use crate::grid::{self, Sizes, Space};
@@ -245,7 +246,7 @@ const DIRS: [(Dirs, &str); 3] = [
     (Dirs::Last, "last"),
 ];
 /// Until 0.8.14 there were only the first four, and settings offer the first five: the others are not in every folder.
-pub const COLUMNS: [(Column, &str); 12] = [
+pub const COLUMNS: [(Column, &str); 14] = [
     (Column::Name, "name"),
     (Column::Date, "date"),
     (Column::Type, "type"),
@@ -258,12 +259,15 @@ pub const COLUMNS: [(Column, &str); 12] = [
     (Column::Album, "album"),
     (Column::Title, "title"),
     (Column::Rate, "rate"),
+    // Only in the Recycle Bin.
+    (Column::Where, "where"),
+    (Column::Deleted, "deleted"),
 ];
 /// Those that every file has.
 pub const EVERYWHERE: usize = 5;
 
 /// Without groups, and then as in `COLUMNS`.
-pub const GROUPS: [(Option<Column>, &str); 13] = [
+pub const GROUPS: [(Option<Column>, &str); 14] = [
     (None, "none"),
     (Some(Column::Name), "name"),
     (Some(Column::Date), "date"),
@@ -277,6 +281,8 @@ pub const GROUPS: [(Option<Column>, &str); 13] = [
     (Some(Column::Album), "album"),
     (Some(Column::Title), "title"),
     (Some(Column::Rate), "rate"),
+    // Only in the Recycle Bin.
+    (Some(Column::Deleted), "deleted"),
 ];
 
 pub fn word<T: PartialEq>(all: &[(T, &'static str)], value: &T) -> &'static str {
@@ -602,11 +608,15 @@ impl Views {
     }
 }
 
+/// Stands for the Recycle Bin here and in the settings file. No path can be called that.
+pub const BIN: &str = ":bin";
+
 /// What stands for a place here. Home has no order; the list of drives is the empty path.
 pub fn key(place: &Location) -> Option<Vec<u16>> {
     match place {
         Location::Home => None,
         Location::Drives => Some(Vec::new()),
+        Location::Bin => Some(BIN.encode_utf16().collect()),
         Location::Folder(path) => Some(wide(path.as_os_str())),
     }
 }
@@ -691,6 +701,14 @@ impl Owns {
         let Some(key) = key(place) else {
             return settings;
         };
+        // What the settings say about the order is for folders.
+        let settings = match place {
+            Location::Bin => Look {
+                list: true,
+                order: bin::order(),
+            },
+            _ => settings,
+        };
         let own = self.own(&key);
         let above = || self.above(&key, |b| b.list).filter(|_| !own.plain);
         Look {
@@ -717,7 +735,10 @@ impl Owns {
     /// The columns of a folder, when these are the standard ones.
     pub fn columns(&self, place: &Location, standard: Columns) -> Columns {
         let own = key(place).and_then(|key| self.own(&key).columns);
-        own.unwrap_or(standard)
+        own.unwrap_or(match place {
+            Location::Bin => bin::columns(),
+            _ => standard,
+        })
     }
 
     /// Folders have moved or have another name now, which `new` tells for every path. They keep what they had.

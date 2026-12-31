@@ -383,6 +383,7 @@ impl Pane {
         match &self.place {
             Location::Home => out.push_str(HOME),
             Location::Drives => {}
+            Location::Bin => out.push_str(choices::BIN),
             Location::Folder(path) => out.push_str(&escape(&wide(path.as_os_str()))),
         }
         out.push('\n');
@@ -400,6 +401,7 @@ impl Pane {
         }
         let place = match words.next()? {
             HOME => Location::Home,
+            choices::BIN => Location::Bin,
             "" => Location::Drives,
             path => Location::Folder(PathBuf::from(os_string(&unescape(path)))),
         };

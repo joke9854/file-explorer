@@ -331,7 +331,7 @@ pub fn find(typed: Vec<u16>, here: Location, post: Post, ticket: u64) {
         let answer = match path::typed(&super::system::expand(&typed), &here) {
             None => Ok((here, None)),
             Some(Location::Folder(p)) => match find_folder(p) {
-                Err(_) if path::is_home(&typed) => Ok((Location::Home, None)),
+                Err(why) => path::named(&typed).map_or(Err(why), |place| Ok((place, None))),
                 found => found,
             },
             Some(place) => Ok((place, None)),
