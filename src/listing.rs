@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::details::{Details, Value};
 use crate::groups::{self, Days, Label, Part};
 use crate::marks::Marks;
 use crate::sort;
@@ -99,6 +100,34 @@ pub enum Column {
     Size,
     /// Where something was found. Only results of a search have it.
     Folder,
+    Created,
+    /// From here on they are in the files themselves, and have to be read from there: `details.rs`.
+    Length,
+    Pixels,
+    Taken,
+    Artist,
+    Album,
+    Title,
+    /// How many pictures a second a film has.
+    Rate,
+}
+
+impl Column {
+    pub const COUNT: usize = 13;
+    /// Those that are read from the files.
+    pub const READ: [Column; 7] = [
+        Column::Length,
+        Column::Pixels,
+        Column::Taken,
+        Column::Artist,
+        Column::Album,
+        Column::Title,
+        Column::Rate,
+    ];
+
+    pub fn is_read(self) -> bool {
+        self as usize >= Column::Length as usize
+    }
 }
 
 /// Where folders are among the files.
@@ -120,6 +149,33 @@ pub struct Order {
 }
 
 impl Order {
+    /// Whether it needs what is in the files themselves.
+    pub fn reads(self) -> bool {
+        self.by.is_read() || self.group.is_some_and(Column::is_read)
+    }
+
+    /// The columns it goes by that are read from the files.
+    pub fn read_columns(self) -> Vec<Column> {
+        let both = [Some(self.by), self.group];
+        both.into_iter().flatten().filter(|c| c.is_read()).collect()
+    }
+
+    /// The order to use for as long as the files were not read.
+    pub fn unread(self) -> Order {
+        let plain = Order {
+            group: self.group.filter(|g| !g.is_read()),
+            ..self
+        };
+        match self.by.is_read() {
+            true => Order {
+                by: Column::Name,
+                descending: false,
+                ..plain
+            },
+            false => plain,
+        }
+    }
+
     /// What clicking a column's title does: the same column again turns the order around.
     pub fn click(self, by: Column) -> Order {
         Order {
@@ -128,7 +184,7 @@ impl Order {
                 !self.descending
             } else {
                 // The newest and the largest are what people look for.
-                matches!(by, Column::Date | Column::Size)
+                groups::large_first(by)
             },
             ..self
         }
@@ -145,6 +201,8 @@ pub struct Facts {
     pub hidden: bool,
     /// In Windows' unit: 100 nanoseconds since 1601. Zero if unknown.
     pub modified: u64,
+    /// The same for when it was made.
+    pub created: u64,
     pub size: u64,
 }
 
@@ -155,6 +213,7 @@ impl Facts {
             own_icon: false,
             hidden: false,
             modified: 0,
+            created: 0,
             size: 0,
         }
     }
@@ -164,6 +223,7 @@ impl Facts {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Entry {
     modified: u64,
+    created: u64,
     size: u64,
     name_start: u32,
     name_len: u16,
@@ -171,7 +231,7 @@ struct Entry {
     marks: u8,
 }
 
-/// What `marks` of an entry says. Together they leave it at 24 bytes.
+/// What `marks` of an entry says. Together they leave it at 32 bytes.
 const OWN_ICON: u8 = 1;
 const HIDDEN: u8 = 2;
 
@@ -229,11 +289,19 @@ pub fn folder_of(path: &[u16]) -> &[u16] {
 /// Gives the name people see for a type, from a folded extension; `None` means folders.
 pub type TypeNames<'a> = &'a mut dyn FnMut(Option<&[u16]>) -> Vec<u16>;
 
+/// What files are put in order by.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Sorting {
+    Number(u64),
+    Text(Vec<u16>),
+}
+
 impl Listing {
     pub fn push(&mut self, name: &[u16], facts: Facts) {
         let names = Arc::make_mut(&mut self.names);
         Arc::make_mut(&mut self.entries).push(Entry {
             modified: facts.modified,
+            created: facts.created,
             size: facts.size,
             name_start: names.len() as u32,
             name_len: name.len() as u16,
@@ -418,7 +486,11 @@ impl Listing {
 
     /// The path of an item from the folder that is shown: its name, unless it is a result.
     pub fn path(&self, i: usize) -> Cow<'_, [u16]> {
-        let (folder, name) = (self.folder(i), self.name(i));
+        self.path_of(&self.entries[i])
+    }
+
+    fn path_of(&self, e: &Entry) -> Cow<'_, [u16]> {
+        let (folder, name) = (self.origin(e), self.name_of(e));
         if folder.is_empty() {
             name.into()
         } else {
@@ -441,6 +513,7 @@ impl Listing {
             own_icon: e.marks & OWN_ICON != 0,
             hidden: e.marks & HIDDEN != 0,
             modified: e.modified,
+            created: e.created,
             size: e.size,
         }
     }
@@ -521,8 +594,15 @@ impl Listing {
 
     /// Folders are where `order.dirs` says, whatever the rest; equal items are ordered by name, in the way a
     /// person would expect.
-    /// `days` says what is today, for groups by date.
-    pub fn sort(&mut self, order: Order, type_names: TypeNames, days: &dyn Fn() -> Days) {
+    /// `days` says what is today, for groups by date, and `details` what was read from the files. Those that say nothing about
+    /// what they are ordered by come last, whichever way the others go.
+    pub fn sort(
+        &mut self,
+        order: Order,
+        type_names: TypeNames,
+        days: &dyn Fn() -> Days,
+        details: &Details,
+    ) {
         let mut keys = Vec::with_capacity(self.names.len());
         sort::fold_into(&self.names, &mut keys);
         let key = |e: &Entry| &keys[e.name_start as usize..][..e.name_len as usize];
@@ -532,9 +612,26 @@ impl Listing {
             false => HashMap::new(),
         };
         let days = match order.group {
-            Some(Column::Date) => days(),
+            Some(Column::Date | Column::Created) => days(),
+            Some(Column::Taken) => days().by_the_clock(),
             _ => Days::default(),
         };
+        let read = |column: Column| match column.is_read() {
+            true => self.read_ranks(column, details),
+            false => HashMap::new(),
+        };
+        let (said, said_by_group) = (read(order.by), order.group.map(read).unwrap_or_default());
+        let of_group = |e: &Entry| said_by_group.get(&e.name_start).copied();
+        // Of the group it is in, while the rest is put in order.
+        let mut labels: HashMap<u32, Label> = HashMap::new();
+        if let Some(by) = order.group.filter(|g| g.is_read()) {
+            for e in self.entries.iter() {
+                if said_by_group.contains_key(&e.name_start) {
+                    let value = details.value(&self.path_of(e), by);
+                    labels.insert(e.name_start, Label::of_value(by, value, &days));
+                }
+            }
+        }
         let rank = |e: &Entry| match e.kind {
             Kind::File => types.get(extension(key(e))).copied(),
             _ => None,
@@ -550,6 +647,12 @@ impl Listing {
                 Some(Column::Size | Column::Type) if !file => folders(),
                 Some(Column::Size) => (0, Some(Label::of_size(e.size)), None),
                 Some(Column::Type) => (0, None, rank(e)),
+                Some(Column::Created) => (0, Some(days.of(e.created)), None),
+                Some(_) if !file => folders(),
+                // After everything else, also after the folders.
+                Some(_) if of_group(e).is_none() => (2, Some(Label::Unknown), None),
+                Some(Column::Artist | Column::Album | Column::Rate) => (0, None, of_group(e)),
+                Some(_) => (0, labels.get(&e.name_start).cloned(), None),
             }
         };
         let backwards = groups::reversed(order);
@@ -574,6 +677,13 @@ impl Listing {
                 Column::Type => rank(a).cmp(&rank(b)),
                 Column::Size => a.size.cmp(&b.size),
                 Column::Folder => self.origin(a).cmp(self.origin(b)),
+                Column::Created => a.created.cmp(&b.created),
+                _ => match (said.get(&a.name_start), said.get(&b.name_start)) {
+                    (Some(a), Some(b)) => a.cmp(b),
+                    // Turned around with the others, they are last either way.
+                    (a, b) if order.descending => a.is_some().cmp(&b.is_some()),
+                    (a, b) => b.is_some().cmp(&a.is_some()),
+                },
             };
             let folders = (a.kind == Kind::File).cmp(&(b.kind == Kind::File));
             let folders = match order.dirs {
@@ -602,6 +712,9 @@ impl Listing {
             if now != last {
                 let label = match (&now, e.kind) {
                     (Some((_, Some(label), _)), _) => label.clone(),
+                    _ if order.group.is_some_and(Column::is_read) => {
+                        labels.get(&e.name_start).cloned().unwrap_or(Label::Unknown)
+                    }
                     _ => Label::Type(type_names(Some(extension(key(e)))).into()),
                 };
                 parts.push(Part {
@@ -618,6 +731,35 @@ impl Listing {
         }
         self.parts = Arc::new(parts);
         self.entries = entries;
+    }
+
+    /// The place of each file when all are in order by what they say, by where its name starts. Those that say the same have the
+    /// same place, and those that say nothing have none.
+    fn read_ranks(&self, column: Column, details: &Details) -> HashMap<u32, usize> {
+        let mut said: Vec<(Sorting, u32)> = Vec::new();
+        for e in self.entries.iter().filter(|e| e.kind == Kind::File) {
+            let key = match details.value(&self.path_of(e), column) {
+                Some(Value::Number(n)) => Sorting::Number(n),
+                Some(Value::Text(text)) => {
+                    let mut folded = Vec::new();
+                    sort::fold_into(text, &mut folded);
+                    Sorting::Text(folded)
+                }
+                None => continue,
+            };
+            said.push((key, e.name_start));
+        }
+        said.sort_unstable_by(|a, b| match (&a.0, &b.0) {
+            (Sorting::Text(a), Sorting::Text(b)) => sort::natural(a, b).then_with(|| a.cmp(b)),
+            (a, b) => a.cmp(b),
+        });
+        let mut rank = 0;
+        let mut ranks = HashMap::with_capacity(said.len());
+        for i in 0..said.len() {
+            rank += (i > 0 && said[i].0 != said[i - 1].0) as usize;
+            ranks.insert(said[i].1, rank);
+        }
+        ranks
     }
 
     /// The place of each extension when their type names are in order.
@@ -716,14 +858,16 @@ pub fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
 }
 
 /// What Windows says about an item in the list of a folder.
-pub fn facts_from(attributes: u32, modified: u64, size: u64, name: &[u16]) -> Facts {
+/// `times` are those of the last change and of when it was made.
+pub fn facts_from(attributes: u32, times: (u64, u64), size: u64, name: &[u16]) -> Facts {
     const DIRECTORY: u32 = 0x10;
     let folder = attributes & DIRECTORY != 0;
     Facts {
         kind: if folder { Kind::Folder } else { Kind::File },
         own_icon: has_own_icon(attributes, name),
         hidden: hidden(attributes),
-        modified,
+        modified: times.0,
+        created: times.1,
         size: if folder { 0 } else { size },
     }
 }
@@ -741,7 +885,8 @@ fn facts(e: &std::fs::DirEntry, name: &[u16]) -> Facts {
         return Facts::new(Kind::File);
     };
     let attributes = m.file_attributes();
-    facts_from(attributes, m.last_write_time(), m.file_size(), name)
+    let times = (m.last_write_time(), m.creation_time());
+    facts_from(attributes, times, m.file_size(), name)
 }
 
 #[cfg(not(windows))]
@@ -802,6 +947,7 @@ mod tests {
                 None => vec![],
             },
             &Days::default,
+            &Details::default(),
         );
         names(l)
     }
@@ -881,7 +1027,7 @@ mod tests {
                 dirs,
                 group: None,
             };
-            l.sort(order, &mut |_| vec![], &Days::default);
+            l.sort(order, &mut |_| vec![], &Days::default, &Details::default());
             assert_eq!(names(&l), expected, "{dirs:?}");
         }
         // Sorting a copy leaves the one on screen alone.
@@ -915,6 +1061,7 @@ mod tests {
                 order,
                 &mut |e| e.map_or(vec![], <[u16]>::to_vec),
                 &Days::default,
+                &Details::default(),
             );
             let parts = l.parts().iter();
             let heads: Vec<_> = parts.map(|p| (p.label.clone(), p.start, p.count)).collect();
@@ -946,6 +1093,74 @@ mod tests {
         assert_eq!(heads.last().unwrap().0, Label::Folders);
         let (all, ..) = sorted(Column::Size, true, Column::Size, Dirs::Last);
         assert_eq!(all, ["a.jpeg", "b.txt", "12.txt", "Be.jpg", "beta"]);
+    }
+
+    #[test]
+    fn files_go_by_what_they_say() {
+        use crate::messages::Detail;
+        let mut l = Listing::default();
+        let mut d = Details::default();
+        for (n, artist, seconds) in [
+            ("1.mp3", "mina", 200.0),
+            ("2.mp3", "", 0.0),
+            ("3.mp3", "Lucio", 30.0),
+            ("4.mp3", "Mina", 30.0),
+            ("5.txt", "", 0.0),
+        ] {
+            l.push(&w(n), Facts::new(Kind::File));
+            let artist = w(artist);
+            let said = Detail {
+                artist,
+                seconds,
+                ..Detail::default()
+            };
+            d.put(&w(n), (0, 0), &said);
+        }
+        l.push(&w("sub"), Facts::new(Kind::Folder));
+        let mut sorted = |by, descending, group| {
+            let order = Order {
+                by,
+                descending,
+                group,
+                ..Order::default()
+            };
+            l.sort(order, &mut |_| vec![], &Days::default, &d);
+            let parts = l.parts().iter().map(|p| (p.label.text(), p.count));
+            (names(&l), parts.collect::<Vec<_>>())
+        };
+        use Column::*;
+        let (all, _) = sorted(Length, false, None);
+        assert_eq!(all, ["sub", "3.mp3", "4.mp3", "1.mp3", "2.mp3", "5.txt"]);
+        // Those that say nothing are last this way too.
+        let (all, _) = sorted(Length, true, None);
+        assert_eq!(all, ["sub", "1.mp3", "3.mp3", "4.mp3", "2.mp3", "5.txt"]);
+        for descending in [false, true] {
+            let (all, parts) = sorted(Artist, descending, Some(Artist));
+            assert_eq!(all[4..], ["2.mp3", "5.txt"], "{all:?}");
+            let counts: Vec<_> = parts.iter().map(|p| p.1).collect();
+            let expected = if descending {
+                [1, 2, 1, 2]
+            } else {
+                [1, 1, 2, 2]
+            };
+            assert_eq!(counts, expected, "{parts:?}");
+            assert_eq!(parts[1 + !descending as usize].0.to_lowercase(), "mina");
+        }
+        let (_, parts) = sorted(Name, false, Some(Length));
+        assert_eq!(parts.len(), 4);
+        assert_eq!((parts[1].1, parts[2].1), (1, 2));
+
+        let order = Order {
+            by: Length,
+            descending: true,
+            group: Some(Size),
+            ..Order::default()
+        };
+        assert!(order.reads() && !order.unread().reads());
+        assert_eq!(
+            (order.unread().by, order.unread().group),
+            (Name, Some(Size))
+        );
     }
 
     #[test]
@@ -1007,7 +1222,7 @@ mod tests {
         let again = found(&[(r"x\y", &["b"])]);
         assert_eq!(again.find_from(&l, 3), Some(0));
         assert!(l.filter(|_| true, || true).is_none());
-        assert!(l.bytes() >= 5 * 24);
+        assert!(l.bytes() >= 5 * 32);
     }
 
     #[test]

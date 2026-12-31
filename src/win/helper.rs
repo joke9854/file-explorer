@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::*;
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::Diagnostics::Debug::*;
 use windows::Win32::System::LibraryLoader::{
@@ -26,6 +27,7 @@ use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::{Owned, PCSTR, PCWSTR};
 
 use super::store;
+use super::system::terminated;
 use documents::Document;
 use file_explorer::listing;
 use file_explorer::messages::{Ask, Message, Tell, Why};
@@ -33,6 +35,9 @@ use player::Input;
 
 /// The first word on the command line of the helper.
 pub const HELPER: &str = "--preview-helper";
+
+/// So many files are read at once for the columns.
+const READERS: usize = 3;
 
 /// How many page sizes are told at once. A long document has thousands.
 const SHAPES: u32 = 200;
@@ -88,6 +93,7 @@ pub fn run() {
     std::thread::spawn(move || work(&worker, &tells));
     let mut player: Option<Sender<Input>> = None;
     let mut measurer: Option<Sender<Ask>> = None;
+    let mut details: Option<Sender<Ask>> = None;
     let mut from = BufReader::new(std::io::stdin());
     while let Ok(ask) = Ask::receive(&mut from) {
         match &ask {
@@ -111,6 +117,18 @@ pub fn run() {
                     work.width = *width;
                     shared.more.notify_one();
                 }
+            }
+            Ask::Detail { .. } => {
+                let details = details.get_or_insert_with(|| {
+                    let (sender, asks) = channel();
+                    let asks = Arc::new(Mutex::new(asks));
+                    for _ in 0..READERS {
+                        let (asks, tells) = (asks.clone(), out.clone());
+                        std::thread::spawn(move || read_details(&asks, &tells));
+                    }
+                    sender
+                });
+                let _ = details.send(ask);
             }
             Ask::Measure { .. } | Ask::Cover { .. } => {
                 let measurer = measurer.get_or_insert_with(|| {
@@ -231,6 +249,45 @@ fn measure(asks: Receiver<Ask>, out: &Out) {
             });
         }
     }
+}
+
+/// Reads what files say about themselves, together with others of its kind.
+fn read_details(asks: &Mutex<Receiver<Ask>>, out: &Out) {
+    static SLOW: Mutex<()> = Mutex::new(());
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    loop {
+        let ask = asks.lock().unwrap().recv();
+        let Ok(ask) = ask else { return };
+        let Ask::Detail {
+            ticket,
+            picture,
+            path,
+        } = ask
+        else {
+            continue;
+        };
+        let path = to_path(&path);
+        // In the network and on drives that can be taken out, several at once would only be in each other's way.
+        let _one = (!is_fixed(&path)).then(|| SLOW.lock().unwrap());
+        let said = match picture {
+            true => images::detail(&path),
+            false => player::detail(&path),
+        };
+        out.tell(Tell::Detail {
+            ticket,
+            said: said.unwrap_or_default(),
+        });
+    }
+}
+
+/// Whether a file is on a disk in this computer.
+fn is_fixed(path: &std::path::Path) -> bool {
+    const FIXED: u32 = 3;
+    let place = listing::Location::Folder(path.to_owned());
+    place.drive().is_some_and(|letter| {
+        let root = terminated(format!("{letter}:\\").as_ref());
+        unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == FIXED }
+    })
 }
 
 enum Next {

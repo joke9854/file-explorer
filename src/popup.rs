@@ -26,6 +26,11 @@ pub enum Act {
     FoldAll(bool),
     /// The folder follows the settings again.
     LikeAll,
+    /// Shows a column of the list, or no longer.
+    Toggle(Column),
+    /// Makes one as wide as what is in it, or all of them.
+    Fit(Column),
+    FitAll,
     Favourite,
     SelectAll,
     Refresh,
@@ -138,6 +143,7 @@ pub enum Sub {
     New,
     Sort,
     Group,
+    Columns,
     /// The programs for a file.
     OpenWith,
     /// What Windows and other programs have for these files.

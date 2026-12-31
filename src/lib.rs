@@ -7,6 +7,7 @@ pub mod below;
 pub mod cache;
 pub mod choices;
 pub mod crash;
+pub mod details;
 pub mod favourites;
 pub mod field;
 pub mod folders;

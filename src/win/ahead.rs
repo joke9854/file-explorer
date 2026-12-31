@@ -132,7 +132,8 @@ impl App {
             let items = (!stopped() && may_be_read(&path))
                 .then(|| listing::read_folder(&path, hidden, stopped).ok().flatten());
             let read = items.flatten().map(|mut items| {
-                folder::sort(&mut items, order);
+                // Nobody reads files for a folder that may never be opened.
+                let order = folder::sort(&mut items, order, &Default::default());
                 Read {
                     path,
                     hidden,

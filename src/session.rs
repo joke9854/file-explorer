@@ -185,7 +185,7 @@ impl Session {
     pub fn understand(text: &str) -> Option<Session> {
         let mut out = Session::default();
         let mut lines = text.lines();
-        let (mut new, mut sizes) = (false, Vec::new());
+        let (mut new, mut standard, mut sizes) = (false, false, Vec::new());
         if lines.next() != Some(FIRST_LINE) {
             return None;
         }
@@ -219,6 +219,7 @@ impl Session {
                 }
                 "own" => out.owns.read(rest),
                 "grouped" => out.owns.read_grouped(rest),
+                "columns" => out.owns.read_columns(rest),
                 "below" => out.owns.read_below(rest),
                 "sized" => out.owns.read_sized(rest, false),
                 "below-size" => out.owns.read_sized(rest, true),
@@ -249,12 +250,19 @@ impl Session {
                 }
                 _ => {
                     new |= what == "look";
+                    standard |= what == "standard";
                     out.choices.read(what, rest);
                 }
             }
         }
         if !new {
             out.bring_over(&sizes);
+        }
+        if !standard {
+            // Before 0.8.15 every pane had widths. Those of the one used last are what all folders begin with.
+            let last = out.tabs.get(out.shown);
+            let last = last.and_then(|t| t.panes.get(t.active));
+            out.choices.columns.widths = last.map_or(Widths::default(), |p| p.widths);
         }
         out.tabs.retain(|t| !t.panes.is_empty());
         for tab in &mut out.tabs {
@@ -349,18 +357,22 @@ impl Window {
     }
 }
 
+/// So many columns there were before 0.8.15.
+const OLD: usize = 4;
+
 impl Pane {
     fn write(&self, out: &mut String) {
         let view = if self.look.list { "list" } else { "grid" };
-        let by = choices::word(&COLUMNS, &self.look.order.by);
+        // They would not know what to do with a pane in an order that is new to them.
+        let by = choices::word(&COLUMNS[..OLD], &self.look.order.by);
         let way = if self.look.order.descending {
             "down"
         } else {
             "up"
         };
         let _ = write!(out, "pane {view} {by} {way}");
-        // The last one is only for results of a search, which are not kept.
-        for width in &self.widths.0[..COLUMNS.len()] {
+        // Since 0.8.15 every folder has its own. These are for older versions.
+        for width in &self.widths.0[..OLD] {
             let _ = match width {
                 Some(w) => write!(out, " {w}"),
                 None => write!(out, " -"),
@@ -383,7 +395,7 @@ impl Pane {
         let by = choices::meant(&COLUMNS, by)?;
         let descending = words.next()? == "down";
         let mut widths = Widths::default();
-        for width in &mut widths.0[..COLUMNS.len()] {
+        for width in &mut widths.0[..OLD] {
             *width = number(words.next()?, 20.0, 10_000.0);
         }
         let place = match words.next()? {
@@ -521,7 +533,11 @@ mod tests {
                                     ..Order::default()
                                 },
                             },
-                            widths: Widths([None, Some(133.25), None, Some(61.0), None]),
+                            widths: {
+                                let mut widths = Widths::default();
+                                (widths.0[1], widths.0[3]) = (Some(133.25), Some(61.0));
+                                widths
+                            },
                         },
                     ],
                 },

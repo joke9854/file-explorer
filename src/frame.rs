@@ -393,7 +393,45 @@ impl Frame {
 
 /// Widths someone chose for the columns of the list. The others are automatic.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Widths(pub(crate) [Option<f32>; 5]);
+pub struct Widths(pub(crate) [Option<f32>; Column::COUNT]);
+
+/// Some of the columns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Set(u16);
+
+impl Set {
+    pub fn of(columns: impl IntoIterator<Item = Column>) -> Set {
+        Set(columns.into_iter().fold(0, |set, c| set | 1 << c as u16))
+    }
+
+    pub fn has(self, column: Column) -> bool {
+        self.0 & (1 << column as u16) != 0
+    }
+}
+
+/// The columns of a list as someone chose them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Columns {
+    /// `None` for the usual ones, of which those are left out that have no room.
+    pub set: Option<Set>,
+    pub widths: Widths,
+}
+
+/// All columns that can be chosen, in the order in which they are shown.
+pub const CHOOSABLE: [Column; 12] = [
+    Column::Name,
+    Column::Date,
+    Column::Type,
+    Column::Size,
+    Column::Created,
+    Column::Length,
+    Column::Pixels,
+    Column::Taken,
+    Column::Artist,
+    Column::Album,
+    Column::Title,
+    Column::Rate,
+];
 
 /// A column that is shown, with its place from the left edge of the items.
 pub type Shown = (Column, f32, f32);
@@ -402,29 +440,87 @@ fn at_least(column: Column) -> f32 {
     match column {
         Column::Name => 120.0,
         Column::Folder => 80.0,
-        Column::Date | Column::Type => 60.0,
-        Column::Size => 50.0,
+        Column::Size | Column::Length => 50.0,
+        _ => 60.0,
+    }
+}
+
+/// How wide a column is with text of the usual size, until someone changes it.
+fn automatic(column: Column) -> f32 {
+    match column {
+        Column::Name => 140.0,
+        Column::Type => 146.0,
+        Column::Size => 100.0,
+        Column::Length => 90.0,
+        Column::Pixels => 120.0,
+        Column::Rate => 130.0,
+        Column::Artist | Column::Album | Column::Folder => 150.0,
+        Column::Title => 180.0,
+        Column::Date | Column::Created | Column::Taken => 142.0,
     }
 }
 
 /// The columns that fit in a list of this width.
-pub fn columns(width: f32, chosen: &Widths) -> Vec<Shown> {
+pub fn columns(width: f32, chosen: &Columns) -> Vec<Shown> {
     let pane = width + SCROLLBAR;
     let width = room(width);
+    let larger = grid::text_size() / grid::USUAL_TEXT;
+    let of = |column: Column| {
+        let own = chosen.widths.0[column as usize];
+        own.unwrap_or_else(|| (automatic(column) * larger).round())
+    };
+    let others = match chosen.set {
+        Some(set) => all_that_fit(width, set, of),
+        None => usual_that_fit(pane, width, chosen, of),
+    };
+    let rest = width - others.iter().map(|s| s.1).sum::<f32>();
+    let name = chosen.widths.0[Column::Name as usize];
+    let name = name.unwrap_or(rest).min(rest);
+    let mut x = LIST_MARGIN + name;
+    let mut out = vec![(Column::Name, LIST_MARGIN, name)];
+    for (column, w) in others {
+        out.push((column, x, w));
+        x += w;
+    }
+    out
+}
+
+/// Whoever chose the columns sees all of them for as long as there is any room: they become narrower, and only then the last ones
+/// are left out.
+fn all_that_fit(width: f32, set: Set, of: impl Fn(Column) -> f32) -> Vec<(Column, f32)> {
+    let chosen = CHOOSABLE[1..].iter().filter(|c| set.has(**c));
+    let mut all: Vec<_> = chosen.map(|&c| (c, of(c))).collect();
+    let room = (width - at_least(Column::Name)).max(0.0);
+    let narrow = |c: &(Column, f32)| at_least(c.0).min(c.1);
+    while all.iter().map(narrow).sum::<f32>() > room + 0.5 {
+        all.pop();
+    }
+    let wanted: f32 = all.iter().map(|c| c.1).sum();
+    if wanted > room {
+        let least: f32 = all.iter().map(narrow).sum();
+        let part = (wanted - room) / (wanted - least).max(0.01);
+        for c in &mut all {
+            c.1 -= (c.1 - narrow(c)) * part;
+        }
+    }
+    all
+}
+
+fn usual_that_fit(
+    pane: f32,
+    width: f32,
+    chosen: &Columns,
+    of: impl Fn(Column) -> f32,
+) -> Vec<(Column, f32)> {
     // Someone who made another column wider accepts a shorter name.
-    let name_at_least = if *chosen == Widths::default() {
+    let name_at_least = if chosen.widths == Widths::default() {
         140.0
     } else {
         at_least(Column::Name)
     };
-    let larger = grid::text_size() / grid::USUAL_TEXT;
-    let of = |column: Column, automatic: f32| {
-        let own = chosen.0[column as usize];
-        own.unwrap_or_else(|| (automatic * larger).round())
-    };
-    let date = of(Column::Date, 142.0);
-    let kind = of(Column::Type, 146.0);
-    let size = of(Column::Size, 100.0);
+    let date = of(Column::Date);
+    let kind = of(Column::Type);
+    let size = of(Column::Size);
     // Half a unit of tolerance, because sums of fractions are not exact.
     let left = width - name_at_least + 0.5;
     let shown = [
@@ -436,27 +532,19 @@ pub fn columns(width: f32, chosen: &Widths) -> Vec<Shown> {
         ),
         (Column::Size, size, pane > 300.0 && left >= size),
     ];
-    let others = shown.iter().filter(|s| s.2);
-    let rest = width - others.clone().map(|s| s.1).sum::<f32>();
-    let name = chosen.0[Column::Name as usize].unwrap_or(rest).min(rest);
-    let mut x = LIST_MARGIN + name;
-    let mut out = vec![(Column::Name, LIST_MARGIN, name)];
-    for (column, w, _) in others {
-        out.push((*column, x, *w));
-        x += w;
-    }
-    out
+    let shown = shown.into_iter().filter(|s| s.2);
+    shown.map(|s| (s.0, s.1)).collect()
 }
 
 fn room(width: f32) -> f32 {
     (width - LIST_MARGIN).max(0.0)
 }
 
-impl Widths {
+impl Columns {
     /// The widths after dragging the line at the right of a column until it is `wanted` wide.
     /// The columns behind it move along, and give up room when they reach the edge.
     /// `now` is what was shown when the dragging began.
-    pub fn drag(&self, now: &[Shown], column: Column, wanted: f32, width: f32) -> Widths {
+    pub fn drag(&self, now: &[Shown], column: Column, wanted: f32, width: f32) -> Columns {
         let Some(k) = now.iter().position(|c| c.0 == column) else {
             return *self;
         };
@@ -470,22 +558,22 @@ impl Widths {
         let part = missing / (needed - least).max(0.01);
         let mut out = *self;
         for c in &now[..k] {
-            out.0[c.0 as usize] = Some(c.2);
+            out.widths.0[c.0 as usize] = Some(c.2);
         }
-        out.0[column as usize] = Some(w);
+        out.widths.0[column as usize] = Some(w);
         for c in behind {
-            out.0[c.0 as usize] = Some(c.2 - (c.2 - at_least(c.0).min(c.2)) * part);
+            out.widths.0[c.0 as usize] = Some(c.2 - (c.2 - at_least(c.0).min(c.2)) * part);
         }
         // While everything fills the window, the name keeps following the window's size.
         if before + w + needed - missing >= room(width) - 1.0 {
-            out.0[Column::Name as usize] = None;
+            out.widths.0[Column::Name as usize] = None;
         }
         out
     }
 
     /// Makes a column as wide as its contents, as far as there is room. For a long name the
     /// type, which has room to spare, becomes narrower; date and size stay readable.
-    pub fn fit(&self, now: &[Shown], column: Column, contents: f32, width: f32) -> Widths {
+    pub fn fit(&self, now: &[Shown], column: Column, contents: f32, width: f32) -> Columns {
         const SHORT_TYPE: f32 = 100.0;
         let mut out = *self;
         let others = now.iter().filter(|c| c.0 != column && c.0 != Column::Name);
@@ -495,15 +583,96 @@ impl Widths {
         } else if contents > most {
             if let Some(kind) = now.iter().find(|c| c.0 == Column::Type) {
                 let given = (contents - most).min(kind.2 - SHORT_TYPE).max(0.0);
-                out.0[Column::Type as usize] = Some(kind.2 - given);
+                out.widths.0[Column::Type as usize] = Some(kind.2 - given);
             }
-            out.0[Column::Name as usize] = None;
+            out.widths.0[Column::Name as usize] = None;
             return out;
         }
-        out.0[column as usize] = Some(contents.min(most).max(at_least(column)));
+        out.widths.0[column as usize] = Some(contents.min(most).max(at_least(column)));
+        out
+    }
+
+    /// Makes all columns as wide as their contents. The name gets what is left when that is less, and if even that is too little,
+    /// the others give up room, too.
+    pub fn fit_all(&self, now: &[Shown], contents: &[f32], width: f32) -> Columns {
+        let mut out = *self;
+        let wanted = |i: usize| contents[i].max(at_least(now[i].0));
+        let others: f32 = (1..now.len()).map(wanted).sum();
+        let least: f32 = now[1..].iter().map(|c| at_least(c.0)).sum();
+        // As much as the usual columns need to all be shown.
+        let most = (room(width) - automatic(Column::Name)).max(least);
+        let part = ((others - most) / (others - least).max(0.01)).clamp(0.0, 1.0);
+        let mut taken = 0.0;
+        for (i, c) in now.iter().enumerate().skip(1) {
+            let w = wanted(i) - (wanted(i) - at_least(c.0)) * part;
+            out.widths.0[c.0 as usize] = Some(w);
+            taken += w;
+        }
+        let name = wanted(0);
+        out.widths.0[Column::Name as usize] = (name <= room(width) - taken).then_some(name);
+        out
+    }
+
+    /// Shows a column, or no longer. The first time, it begins with those that are shown `now`.
+    pub fn toggle(&self, now: &[Shown], column: Column) -> Columns {
+        let mut out = *self;
+        let set = self.set.unwrap_or(Set::of(now.iter().map(|c| c.0)));
+        if column != Column::Name {
+            out.set = Some(Set(set.0 ^ (1 << column as u16)));
+            out.widths.0[column as usize] = None;
+        }
+        out
+    }
+
+    /// Whether a column was chosen, even when it has no room now.
+    pub fn chosen(&self, now: &[Shown], column: Column) -> bool {
+        match self.set {
+            Some(set) => set.has(column),
+            None => now.iter().any(|c| c.0 == column),
+        }
+    }
+
+    /// For the settings file: the names of the columns with the widths that were chosen.
+    pub(crate) fn write(&self, name: impl Fn(Column) -> &'static str) -> String {
+        let mut parts = Vec::new();
+        if self.set.is_none() {
+            parts.push(USUAL.to_owned());
+        }
+        for column in CHOOSABLE {
+            let width = self.widths.0[column as usize];
+            let there = self.set.is_some_and(|s| s.has(column));
+            match width {
+                Some(w) if there || self.set.is_none() => {
+                    parts.push(format!("{}:{}", name(column), (w * 10.0).round() / 10.0));
+                }
+                _ if there => parts.push(name(column).into()),
+                _ => {}
+            }
+        }
+        parts.join(",")
+    }
+
+    pub(crate) fn read(text: &str, meant: impl Fn(&str) -> Option<Column>) -> Columns {
+        let mut out = Columns::default();
+        let mut set = vec![Column::Name];
+        let mut usual = false;
+        for part in text.split(',') {
+            let (name, width) = part.split_once(':').unwrap_or((part, ""));
+            usual |= name == USUAL;
+            if let Some(column) = meant(name) {
+                set.push(column);
+                let width = width.parse().ok().filter(|w| (20.0..=10_000.0).contains(w));
+                out.widths.0[column as usize] = width;
+            }
+        }
+        // Only the name is what is left when nothing of it is understood.
+        out.set = (!usual && set.len() > 1).then(|| Set::of(set));
         out
     }
 }
+
+/// Stands for the usual columns in the settings file.
+const USUAL: &str = "~";
 
 /// Room for the text of a name in the list.
 pub fn list_name_width(columns: &[Shown], grid: &Grid) -> f32 {
@@ -557,7 +726,7 @@ mod tests {
             (100.0, 1),
             (0.0, 1),
         ] {
-            let c = columns(width, &Widths::default());
+            let c = columns(width, &Columns::default());
             assert_eq!(c.len(), count, "{width}");
             let last = c[c.len() - 1];
             assert!((last.1 + last.2 - width.max(LIST_MARGIN)).abs() < 0.01);
@@ -575,7 +744,7 @@ mod tests {
 
     #[test]
     fn dragging_a_line_moves_what_is_behind_it() {
-        let auto = Widths::default();
+        let auto = Columns::default();
         let now = columns(1008.0, &auto);
         let name = now[0].2;
 
@@ -608,7 +777,7 @@ mod tests {
 
     #[test]
     fn fitting_a_column_to_its_contents() {
-        let auto = Widths::default();
+        let auto = Columns::default();
         let now = columns(1008.0, &auto);
         let fit = |column, contents| {
             let c = columns(1008.0, &auto.fit(&now, column, contents, 1008.0));
@@ -623,6 +792,47 @@ mod tests {
         assert_eq!(fit(Column::Type, 260.0), 260.0);
         assert!(fit(Column::Type, 5000.0) > 260.0);
         assert_eq!(fit(Column::Size, 1.0), 50.0);
+    }
+
+    #[test]
+    fn chosen_columns_stay_for_as_long_as_there_is_room() {
+        use Column::*;
+        let shown = |c: &[Shown]| c.iter().map(|c| c.0).collect::<Vec<_>>();
+        let auto = Columns::default();
+        let now = columns(700.0, &auto);
+        assert_eq!(shown(&now), [Name, Date, Size]);
+        let more = auto.toggle(&now, Artist).toggle(&now, Length);
+        assert_eq!(
+            shown(&columns(700.0, &more)),
+            [Name, Date, Size, Length, Artist]
+        );
+        // A wider window does not bring others by itself.
+        assert_eq!(columns(1900.0, &more).len(), 5);
+        for width in [0.0, 100.0, 200.0, 330.0, 345.0, 400.0, 500.0] {
+            let c = columns(width, &more);
+            assert!((end(&c) - width.max(LIST_MARGIN)).abs() < 0.6, "{width}");
+            assert!(c.iter().skip(1).all(|c| c.2 >= at_least(c.0) - 0.1));
+        }
+        assert_eq!(columns(400.0, &more).len(), 5);
+        assert_eq!(shown(&columns(300.0, &more)), [Name, Date, Size, Length]);
+        assert!(more.chosen(&columns(300.0, &more), Artist));
+        // The name stays whatever happens.
+        assert_eq!(auto.toggle(&now, Name), auto);
+        let none = auto.toggle(&now, Date).toggle(&now, Size);
+        assert_eq!(shown(&columns(1900.0, &none)), [Name]);
+
+        let now = columns(1000.0, &more);
+        let c = columns(
+            1000.0,
+            &more.fit_all(&now, &[200.0, 80.0, 9.0, 70.0, 90.0], 1000.0),
+        );
+        let widths: Vec<f32> = c.iter().map(|c| c.2).collect();
+        assert_eq!(widths, [200.0, 80.0, 50.0, 70.0, 90.0]);
+        let c = columns(1000.0, &more.fit_all(&now, &[5000.0; 5], 1000.0));
+        assert!(c.len() == 5 && c[0].2 >= 139.0 && (end(&c) - 1000.0).abs() < 0.6);
+        let now = columns(1008.0, &auto);
+        let c = columns(1008.0, &auto.fit_all(&now, &[5000.0; 4], 1008.0));
+        assert_eq!(c.len(), 4);
     }
 
     #[test]

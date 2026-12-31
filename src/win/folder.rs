@@ -17,6 +17,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result};
 
+use super::gathering::{self, Store};
 use super::grouping;
 use super::search::{self, Disk};
 use super::shell;
@@ -56,6 +57,8 @@ pub struct Request {
     pub location: Location,
     pub show_hidden: bool,
     pub order: Arc<Mutex<Order>>,
+    /// What is known about its files.
+    pub details: Store,
     /// Its list was read a moment ago and is on screen. It is only read to see what has changed since.
     pub known: bool,
     /// Looks for this in the folder and everything below it, instead of showing the folder.
@@ -150,10 +153,23 @@ impl Folder {
     }
 }
 
-pub fn sort(list: &mut Listing, order: Order) {
+/// Returns the order that they are in now. That is another one until all files were read for what they are ordered by.
+pub fn sort(list: &mut Listing, order: Order, details: &Store) -> Order {
     let types = order.by == Column::Type || order.group == Some(Column::Type);
     let _com = types.then(shell::Com::start);
-    list.sort(order, &mut shell::type_name_for_sorting(), &grouping::days);
+    let known = gathering::now(details);
+    let columns = order.read_columns();
+    let order = match columns.is_empty() || known.is_settled(&columns) {
+        true => order,
+        false => order.unread(),
+    };
+    list.sort(
+        order,
+        &mut shell::type_name_for_sorting(),
+        &grouping::days,
+        &known,
+    );
+    order
 }
 
 fn work(post: &Post, request: &Request, shared: &Shared) {
@@ -179,9 +195,9 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
         }
         let disk = Disk::new(path, request.show_hidden);
         walk::run(&disk, query, SEARCHERS, &cancelled, &mut |mut part| {
-            let order = *request.order.lock().unwrap();
+            let mut order = *request.order.lock().unwrap();
             if !part.items.is_empty() {
-                sort(&mut part.items, order);
+                order = sort(&mut part.items, order, &request.details);
             }
             post.send(News::Results(Results {
                 generation: request.generation,
@@ -209,12 +225,12 @@ fn work(post: &Post, request: &Request, shared: &Shared) {
     let mut update = request.known;
     loop {
         let started = Instant::now();
-        let order = *request.order.lock().unwrap();
+        let mut order = *request.order.lock().unwrap();
         let result = listing::read_folder(path, request.show_hidden, cancelled);
         let result = match result.transpose() {
             None => return,
             Some(r) => r.map(|mut list| {
-                sort(&mut list, order);
+                order = sort(&mut list, order, &request.details);
                 list
             }),
         };

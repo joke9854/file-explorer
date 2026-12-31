@@ -3,7 +3,14 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.14: boxes for selecting, and the Recycle Bin
+## 0.8.15: columns of your choice
+
+- **A right click on the titles of the columns** opens a menu: fit this column or all, and choose which columns there are. New are created, length, dimensions, date taken, artist, album, title and frame rate. The same is under "Columns" in the menu with three dots, for the keyboard.
+- **"Order by" and "Group by" offer these too,** where a folder has photos, videos or music. To put a folder in such an order Comet has to look into every file. Until that is done the files stay as they are, and the bottom line says how far it is. Files that do not say anything come last.
+- **Each folder keeps its own columns, widths, order and groups.** All others have the standard view. "Use the standard view", in the menu of the titles, of an empty place and of the order, lets a folder forget its own; the settings, page "Order and view", can do that for all. Comet remembers up to 1,000 folders, and takes it along when you rename or move a folder in Comet.
+- Nothing is read from your files unless you choose such a column, order or group. Files that are only online are never fetched for it.
+
+## 0.8.14 (8ab3dd7): boxes for selecting, and the Recycle Bin
 
 - **Boxes to select several files without Ctrl.** A file under the mouse shows a small box at its top left, in the list before its picture. A click on it adds the file to what is selected or takes it out, and everything else stays selected. With Shift it selects up to there. The settings, page "Mouse and preview", have a switch for it.
 - **The Recycle Bin is in the sidebar,** below Videos. Its icon shows whether something is in it. You can drop files on it, which is the same as the key Del, also with Ctrl+Z. A click opens it in the window of Windows. With a right click you can empty it; Comet says how much will be gone for good, and asks first.

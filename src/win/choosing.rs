@@ -1,12 +1,15 @@
 //! What was chosen in the settings, and what a folder has of its own, applied to what is on screen.
 
+use super::render::title;
 use super::works::{Joins, Kept};
 use super::{App, look, shell};
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
+use file_explorer::frame::CHOOSABLE;
 use file_explorer::grid;
 use file_explorer::listing::{Column, Dirs, Location};
+use file_explorer::popup::{Act, Row};
 use file_explorer::theme::{self, Theme};
-use file_explorer::words;
+use file_explorer::words::{self, columns};
 
 impl App {
     /// How a folder looks.
@@ -20,7 +23,8 @@ impl App {
         self.owns.open(here);
         let look = self.look_of(here);
         let pane = &mut self.tabs.now.panes[p];
-        pane.will_look(look);
+        pane.will_look(look, true);
+        pane.will_have(self.owns.columns(pane.here(), self.choices.columns));
         let sizes = self.owns.sizes(pane.here(), self.choices.sizes);
         pane.view.set_sizes(sizes);
     }
@@ -145,7 +149,13 @@ impl App {
         for p in 0..self.tabs.now.panes.len() {
             let look = self.look_of(self.tabs.now.panes[p].here());
             let sizes = (self.owns).sizes(self.tabs.now.panes[p].here(), self.choices.sizes);
+            let columns = (self.owns).columns(self.tabs.now.panes[p].here(), self.choices.columns);
             let pane = &mut self.tabs.now.panes[p];
+            if pane.loading {
+                pane.will_have(columns);
+            } else if !pane.shows_results() {
+                pane.set_columns(columns);
+            }
             let turned = pane.look_now(look, &self.post);
             let sized = pane.view.set_sizes(sizes);
             if turned && p == active {
@@ -174,10 +184,60 @@ impl App {
 
     /// The order of this pane was changed. Only results can be in order by folder, and that is not kept.
     pub fn keep_order(&mut self, p: usize) {
-        let order = self.tabs.now.panes[p].order();
-        if order.by != Column::Folder && *self.tabs.now.panes[p].here() != Location::Drives {
+        let pane = &self.tabs.now.panes[p];
+        let (order, here) = (pane.order(), pane.here());
+        // Nor what all files of the folder would have to be read for, only because results were in that order once.
+        let only_results = order.by == Column::Folder || pane.shows_results() && order.by.is_read();
+        if !only_results && *here != Location::Drives {
             self.keep(p, |own| own.order = Some((order.by, order.descending)));
         }
+    }
+
+    /// The columns of this pane were changed. Those of results are only there for as long as these are shown.
+    pub fn keep_columns(&mut self, p: usize) {
+        let pane = &self.tabs.now.panes[p];
+        let (here, columns) = (pane.here().clone(), pane.chosen);
+        if pane.shows_results() || self.owns.columns(&here, self.choices.columns) == columns {
+            return;
+        }
+        self.keep(p, |own| own.columns = Some(columns));
+    }
+
+    /// Shows a column, or no longer.
+    pub fn toggle_column(&mut self, p: usize, column: Column) {
+        let pane = &mut self.tabs.now.panes[p];
+        pane.set_columns(pane.chosen.toggle(&pane.columns(), column));
+        self.keep_columns(p);
+        self.redraw();
+    }
+
+    /// The menu of the titles. `on` is the one that it was opened on.
+    pub fn column_rows(&self, on: Option<Column>) -> Vec<Row> {
+        let pane = self.tabs.now.pane();
+        let now = pane.columns();
+        let list = !now.is_empty();
+        let mut rows = Vec::new();
+        if let Some(on) = on {
+            rows.push(Row::new(Act::Fit(on), columns::FIT.now(), ""));
+        }
+        rows.push(Row::new(Act::FitAll, columns::FIT_ALL.now(), "").only_if(list));
+        rows.push(Row::Line);
+        for column in CHOOSABLE {
+            // Drives have no other ones.
+            let few = [Column::Name, Column::Type, Column::Size, Column::Date];
+            if *pane.here() == Location::Drives && !few.contains(&column) {
+                continue;
+            }
+            let chosen = pane.chosen.chosen(&now, column);
+            let room = !chosen || !list || now.iter().any(|c| c.0 == column);
+            let note = if room { "" } else { columns::NO_ROOM.now() };
+            let row = Row::new(Act::Toggle(column), title(column), note).checked(chosen);
+            rows.push(row.only_if(column != Column::Name && list));
+        }
+        rows.push(Row::Line);
+        let own = self.has_own();
+        rows.push(Row::new(Act::LikeAll, words::controls::LIKE_ALL.now(), "").only_if(own));
+        rows
     }
 
     pub fn keep_dirs(&mut self, p: usize, dirs: Dirs) {

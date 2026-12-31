@@ -15,7 +15,7 @@ use windows::core::{HSTRING, w};
 use super::controls::Fresh;
 use super::files::Item;
 use super::menu::Asked;
-use super::render::Hit;
+use super::render::{Hit, On};
 use super::{App, archives, shell};
 use file_explorer::archive::{self, KINDS, Kind};
 use file_explorer::favourites;
@@ -500,6 +500,7 @@ impl App {
             group,
             Row::new(Act::View(false), common::GRID.now(), "").checked(!list),
             Row::new(Act::View(true), common::LIST.now(), "").checked(list),
+            Row::new(Act::LikeAll, controls::LIKE_ALL.now(), "").only_if(self.has_own()),
             Row::Line,
             Row::new(Act::SelectAll, controls::SELECT_ALL.now(), "Ctrl+A").only_if(some),
             Row::new(Act::Refresh, common::REFRESH.now(), "F5"),
@@ -515,6 +516,7 @@ impl App {
         match sub {
             Sub::Sort => return self.sort_rows(),
             Sub::Group => return self.group_rows(),
+            Sub::Columns => return self.column_rows(None),
             Sub::Pack | Sub::Unpack => return self.archive_rows(sub),
             Sub::New | Sub::OpenWith | Sub::Programs | Sub::Theirs(_) => {}
         }
@@ -767,6 +769,10 @@ impl App {
                     Hit::Path => rows.into_iter().filter(|r| *r != open_place()).collect(),
                     _ => rows,
                 }
+            }
+            Hit::Pane(p, On::Column(column) | On::Line(column)) => {
+                self.activate(p);
+                self.column_rows(Some(column))
             }
             _ => return false,
         };

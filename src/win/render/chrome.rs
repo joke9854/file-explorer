@@ -231,6 +231,7 @@ fn act_glyph(act: Act) -> Option<u16> {
             Sub::Sort => glyph::SORT,
             Sub::OpenWith => glyph::PROGRAMS,
             Sub::Programs => glyph::MORE,
+            Sub::Columns => glyph::LIST,
             Sub::Group | Sub::Theirs(_) => return None,
         },
         _ => return None,

@@ -738,7 +738,7 @@ impl App {
             };
             let only_folders = all.filter(|i| all.kind(i) == Kind::Folder, || false);
             let mut names = only_folders.unwrap_or_default();
-            folder::sort(&mut names, Order::default());
+            folder::sort(&mut names, Order::default(), &Default::default());
             post.send(News::Below(ticket, names));
         });
     }

@@ -681,7 +681,12 @@ mod tests {
             group: Some(crate::listing::Column::Name),
             ..Default::default()
         };
-        items.sort(order, &mut |_| vec![], &Default::default);
+        items.sort(
+            order,
+            &mut |_| vec![],
+            &Default::default,
+            &Default::default(),
+        );
         items
     }
 

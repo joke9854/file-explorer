@@ -142,10 +142,10 @@ impl Reader for Disk {
             let itself = matches!(name, [46] | [46, 46]);
             if !itself && (self.show_hidden || !listing::hidden(attributes)) {
                 let both = |high: u32, low: u32| (high as u64) << 32 | low as u64;
-                let time = data.ftLastWriteTime;
+                let time = |t: FILETIME| both(t.dwHighDateTime, t.dwLowDateTime);
                 let mut facts = listing::facts_from(
                     attributes,
-                    both(time.dwHighDateTime, time.dwLowDateTime),
+                    (time(data.ftLastWriteTime), time(data.ftCreationTime)),
                     both(data.nFileSizeHigh, data.nFileSizeLow),
                     name,
                 );

@@ -6,12 +6,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::folder::{self, Folder, Loaded, Results};
+use super::gathering::{self, Store};
 use super::grouping::with_folds;
 use super::render::{self, On, State, glyph};
 use super::{News, Post};
 use file_explorer::choices::{self, Look};
+use file_explorer::details::Round;
 use file_explorer::field::Field;
-use file_explorer::frame::{self, Area, Shown, Widths};
+use file_explorer::frame::{self, Area, Columns, Shown};
 use file_explorer::grid::Rect;
 use file_explorer::groups::{Label, Part};
 use file_explorer::history::{self, History, Visit};
@@ -48,7 +50,13 @@ pub struct Pane {
     pub folder: Option<Folder>,
     pub loading: bool,
     pub message: Option<Message>,
-    pub widths: Widths,
+    /// Which columns there are and how wide. While loading they are still those of what is on screen.
+    pub chosen: Columns,
+    /// The columns of what is being loaded, and what is known about its files.
+    coming: (Columns, Store),
+    pub details: Store,
+    /// The way through all files for an order that needs what is in them, with the version of the items it is about.
+    pub round: Option<(u64, Round)>,
     /// Whether what is being loaded will be a list. What is on screen until then stays as it is.
     list: bool,
     /// How long reading the folder took, in milliseconds.
@@ -221,7 +229,10 @@ impl Pane {
             folder: None,
             loading: false,
             message: None,
-            widths: Widths::default(),
+            chosen: Columns::default(),
+            coming: Default::default(),
+            details: Default::default(),
+            round: None,
             list: false,
             took: 0.0,
             search: None,
@@ -232,8 +243,11 @@ impl Pane {
 
     pub fn restore(state: &session::Pane) -> Self {
         let mut pane = Pane::new(Visit::new(state.place.clone()));
-        pane.widths = state.widths;
-        pane.will_look(state.look);
+        pane.set_columns(Columns {
+            widths: state.widths,
+            ..Columns::default()
+        });
+        pane.will_look(state.look, true);
         pane
     }
 
@@ -247,26 +261,55 @@ impl Pane {
                     .filter(|o| o.by != Column::Folder)
                     .unwrap_or_default(),
             },
-            widths: self.widths,
+            widths: self.chosen.widths,
         }
     }
 
-    /// How the place looks that is about to be loaded.
-    pub fn will_look(&mut self, look: Look) {
+    /// How the place looks that is about to be loaded, or, when it is not `new`, that is on screen.
+    pub fn will_look(&mut self, look: Look, new: bool) {
         self.list = look.list;
         let mut order = self.order.lock().unwrap();
-        // Results that are in order by folder stay in it, which only they can be.
-        let by_folder = order.by == Column::Folder && self.shows_results();
-        *order = Order {
-            by: if by_folder { order.by } else { look.order.by },
-            ..look.order
-        };
+        let before = *order;
+        *order = look.order;
+        if self.shows_results() {
+            // Not all files that a search finds are read only because the folder is in such an order. Whoever wants that can
+            // still ask for it.
+            *order = look.order.unread();
+            let theirs = before.by == Column::Folder || !new && before.by.is_read();
+            if theirs {
+                // Only they can be in order by folder, and stay in it.
+                order.by = before.by;
+                order.descending = look.order.descending;
+            }
+            if !new && before.group.is_some_and(Column::is_read) && look.order.group == before.group
+            {
+                order.group = before.group;
+            }
+        }
+    }
+
+    /// The columns of what is on screen.
+    pub fn set_columns(&mut self, columns: Columns) {
+        self.chosen = columns;
+        self.coming.0 = columns;
+    }
+
+    /// Those of what is about to be loaded.
+    pub fn will_have(&mut self, columns: Columns) {
+        self.coming.0 = columns;
+    }
+
+    /// What was being loaded is on screen from now on.
+    fn arrives(&mut self) {
+        self.view.grid.list = self.list;
+        self.chosen = self.coming.0;
+        self.details = self.coming.1.clone();
     }
 
     /// Lets what is on screen look different. Returns whether that changed anything but the order, which
     /// takes a moment.
     pub fn look_now(&mut self, look: Look, post: &Post) -> bool {
-        self.will_look(look);
+        self.will_look(look, false);
         self.sort_if_needed(post, false);
         let new = !self.loading && !self.view.grid.cards && self.view.grid.list != look.list;
         if new {
@@ -290,6 +333,7 @@ impl Pane {
             self.loading = true;
             self.sorting = false;
             self.folder = None;
+            self.coming.1 = Default::default();
         }
         Loaded {
             generation: self.generation,
@@ -315,6 +359,8 @@ impl Pane {
         }
         self.message = None;
         self.shown = (0, Location::Drives);
+        (self.details, self.round) = Default::default();
+        self.coming.1 = Default::default();
         self.view.show(Listing::default(), None, None);
     }
 
@@ -365,6 +411,12 @@ impl Pane {
         self.loading = true;
         self.sorting = false;
         self.late = Vec::new();
+        self.round = None;
+        // What was read of its files is still good when the same folder is only read again, or searched.
+        self.coming.1 = match self.shown.1 == *self.here() {
+            true => self.details.clone(),
+            false => Store::default(),
+        };
         let visit = self.history.current();
         let mut query = None;
         if let Some(wanted) = &visit.search {
@@ -399,6 +451,7 @@ impl Pane {
             location: self.here().clone(),
             show_hidden,
             order: self.order.clone(),
+            details: self.coming.1.clone(),
             known,
             query,
         };
@@ -515,7 +568,8 @@ impl Pane {
         let visit = self.history.current();
         self.shown = (loaded.generation, visit.location.clone());
         self.view.grid.below = false;
-        self.view.grid.list = self.list;
+        self.arrives();
+        let visit = self.history.current();
         let (place, selected) = (visit.place, visit.selected.clone());
         self.replace(|view| match again {
             true => view.update(items),
@@ -759,7 +813,7 @@ impl Pane {
                 Change::Updated
             }
             How::Typed => {
-                self.view.grid.list = self.list;
+                self.arrives();
                 self.replace(|view| view.show_same(items));
                 Change::Opened { reveal: true }
             }
@@ -800,7 +854,7 @@ impl Pane {
         self.message = None;
         self.shown = (self.generation, self.here().clone());
         self.view.grid.below = self.shows_results();
-        self.view.grid.list = self.list;
+        self.arrives();
         self.replace(|view| view.show(items, place, selected.as_deref()));
         Change::Opened {
             reveal: place.is_none(),
@@ -1116,7 +1170,46 @@ impl Pane {
 
     /// The order that the items on screen are in.
     pub fn visible_order(&self) -> Option<Order> {
-        self.shown_order.map(|_| self.order())
+        // While files are read for the next one, they stay in this.
+        let waits = self.waits_for_files();
+        self.shown_order
+            .map(|shown| if waits { shown } else { self.order() })
+    }
+
+    /// Whether they can only be put in order once more files were read.
+    fn waits_for_files(&self) -> bool {
+        let columns = self.order().read_columns();
+        !columns.is_empty()
+            && self.shown_order != Some(self.order())
+            && !gathering::now(&self.details).is_settled(&columns)
+    }
+
+    /// How far that is, in words.
+    pub fn progress(&self) -> Option<String> {
+        let (_, round) = self.round.as_ref().filter(|_| self.waits_for_files())?;
+        Some(round.progress())
+    }
+
+    /// Whether all its items are here, as far as they are known at all.
+    pub fn is_complete(&self) -> bool {
+        let search = self.search.as_ref();
+        self.sortable() && !self.loading && search.is_none_or(|s| !s.running())
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// All files were read, and `new` says whether any of them since they were put in order the last time. Returns whether they
+    /// are put in order now.
+    pub fn sort_read(&mut self, new: bool, post: &Post) -> bool {
+        if new && self.shown_order == Some(self.order()) {
+            // With what is known by now, some have another place.
+            self.start_sorting(post);
+        } else {
+            self.sort_if_needed(post, true);
+        }
+        self.sorting
     }
 
     /// Sorts in the background if the items are not in the order that was asked for. Those that are
@@ -1124,14 +1217,22 @@ impl Pane {
     pub fn sort_if_needed(&mut self, post: &Post, all: bool) {
         let order = self.order();
         let needed = self.shown_order.map_or(all, |shown| shown != order);
-        if self.loading || self.sorting || !self.sortable() || !needed {
+        if !needed || !self.sortable() || self.waits_for_files() {
             return;
         }
+        self.start_sorting(post);
+    }
+
+    fn start_sorting(&mut self, post: &Post) {
+        if self.loading || self.sorting {
+            return;
+        }
+        let (order, details) = (self.order(), self.details.clone());
         self.sorting = true;
         let (generation, version) = (self.generation, self.version);
         let (mut items, post) = (self.whole().clone(), post.clone());
         std::thread::spawn(move || {
-            folder::sort(&mut items, order);
+            let order = folder::sort(&mut items, order, &details);
             post.send(News::Sorted {
                 generation,
                 version,
@@ -1155,7 +1256,11 @@ impl Pane {
         if version != self.version || self.loading {
             return Change::Nothing;
         }
-        self.version = number();
+        let before = std::mem::replace(&mut self.version, number());
+        if let Some((version, _)) = self.round.as_mut().filter(|r| r.0 == before) {
+            // They are the same files.
+            *version = self.version;
+        }
         self.shown_order = Some(order);
         if let Some(s) = self.search.as_mut().filter(|s| s.whole.is_some()) {
             s.whole = Some(items);
@@ -1183,7 +1288,7 @@ impl Pane {
         if !grid.rows_only() {
             return Vec::new();
         }
-        frame::columns(grid.width, &self.widths)
+        frame::columns(grid.width, &self.chosen)
     }
 
     /// What is at a place. `note` is the width of the button beside what is said about a search, and `state` where

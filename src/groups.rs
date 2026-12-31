@@ -4,9 +4,11 @@ use std::cell::{Ref, RefCell};
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::details::{self, Value};
 use crate::guard;
 use crate::listing::{Column, Dirs, Order};
-use crate::words::{Text, groups as words};
+use crate::sort;
+use crate::words::{Text, columns, groups as words};
 
 /// What a heading says.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -28,6 +30,15 @@ pub enum Label {
     /// From these numbers of bytes on: a place in `SIZES`.
     Size(u8),
     Type(Arc<[u16]>),
+    /// Places in `LENGTHS` and `PIXELS`.
+    Length(u8),
+    Pixels(u8),
+    /// Who made it, or what it belongs to.
+    Text(Arc<[u16]>),
+    /// In thousandths of pictures a second.
+    Rate(u32),
+    /// The files say nothing about it.
+    Unknown,
 }
 
 const MB: u64 = 1 << 20;
@@ -39,6 +50,26 @@ const SIZES: [(u64, Text); 6] = [
     (100 * MB, words::UNDER_1_GB),
     (1024 * MB, words::OVER_1_GB),
 ];
+
+const MINUTE: u64 = 60_000;
+const LENGTHS: [(u64, Text); 5] = [
+    (0, columns::UNDER_1_MIN),
+    (MINUTE, columns::UNDER_5_MIN),
+    (5 * MINUTE, columns::UNDER_20_MIN),
+    (20 * MINUTE, columns::UNDER_1_H),
+    (60 * MINUTE, columns::OVER_1_H),
+];
+const PIXELS: [(u64, Text); 4] = [
+    (0, columns::UNDER_1_MP),
+    (1_000_000, columns::UNDER_5_MP),
+    (5_000_000, columns::UNDER_15_MP),
+    (15_000_000, columns::OVER_15_MP),
+];
+
+/// The last one that begins at this number or before.
+fn step(all: &[(u64, Text)], number: u64) -> u8 {
+    all.partition_point(|s| s.0 <= number).saturating_sub(1) as u8
+}
 
 impl Label {
     pub fn text(&self) -> String {
@@ -56,7 +87,11 @@ impl Label {
             Label::Today => words::TODAY,
             Label::Folders => words::FOLDERS,
             Label::Size(n) => SIZES[*n as usize].1,
-            Label::Type(name) => return String::from_utf16_lossy(name),
+            Label::Type(name) | Label::Text(name) => return String::from_utf16_lossy(name),
+            Label::Length(n) => LENGTHS[*n as usize].1,
+            Label::Pixels(n) => PIXELS[*n as usize].1,
+            Label::Rate(n) => return details::rate(*n),
+            Label::Unknown => columns::UNKNOWN,
         };
         text.now().into()
     }
@@ -70,8 +105,24 @@ impl Label {
     }
 
     pub fn of_size(bytes: u64) -> Label {
-        let n = SIZES.partition_point(|s| s.0 <= bytes);
-        Label::Size(n.saturating_sub(1) as u8)
+        Label::Size(step(&SIZES, bytes))
+    }
+
+    /// For what was read from a file.
+    pub fn of_value(by: Column, value: Option<Value>, days: &Days) -> Label {
+        match (by, value) {
+            (Column::Length, Some(Value::Number(n))) => Label::Length(step(&LENGTHS, n)),
+            (Column::Pixels, Some(Value::Number(n))) => Label::Pixels(step(&PIXELS, n)),
+            (Column::Rate, Some(Value::Number(n))) => Label::Rate(n as u32),
+            (Column::Taken, Some(Value::Number(n))) => days.of(n),
+            (Column::Title, Some(Value::Text(text))) => {
+                let mut folded = Vec::new();
+                sort::fold_into(&text[..1], &mut folded);
+                Label::of_name(&folded)
+            }
+            (_, Some(Value::Text(text))) => Label::Text(text.into()),
+            _ => Label::Unknown,
+        }
     }
 }
 
@@ -80,13 +131,14 @@ impl Label {
 pub struct Days {
     /// The earliest first.
     starts: Vec<(u64, Label)>,
+    today: Day,
 }
 
 /// Dates from before this year are of files that have none, more likely than not.
 const FIRST_YEAR: u16 = 1980;
 
 /// A day as people write it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Day {
     pub year: u16,
     pub month: u8,
@@ -154,7 +206,13 @@ impl Days {
             }
             starts.push((start, label));
         }
-        Days { starts }
+        Days { starts, today }
+    }
+
+    /// The same for times that were written down by the clock of wherever that was, as cameras do.
+    pub fn by_the_clock(&self) -> Days {
+        const DAY: i64 = 864_000_000_000;
+        Days::new(self.today, |day| (day.number() * DAY) as u64)
     }
 
     pub fn of(&self, modified: u64) -> Label {
@@ -180,8 +238,14 @@ pub struct Part {
 pub fn reversed(order: Order) -> bool {
     match order.group {
         Some(by) if by == order.by => order.descending,
-        by => matches!(by, Some(Column::Date | Column::Size)),
+        by => by.is_some_and(large_first),
     }
+}
+
+/// Whether people look for the newest or the largest first.
+pub fn large_first(by: Column) -> bool {
+    use Column::*;
+    matches!(by, Date | Created | Taken | Size | Length | Pixels | Rate)
 }
 
 /// Where a group of nothing but folders goes, before or after all others, whichever way those go. Zero is among them.

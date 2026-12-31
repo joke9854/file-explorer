@@ -62,7 +62,7 @@ impl Renderer {
         const LEAST: f32 = 116.0;
         let (area, grid) = (pane.area.items, &pane.view.grid);
         let (x, w) = if grid.list {
-            let columns = frame::columns(grid.width, pane.widths);
+            let columns = frame::columns(grid.width, pane.chosen);
             let width = frame::list_name_width(&columns, grid).max(LEAST);
             (tile.x + frame::name_left(grid) - PAD, width + 2.0 * PAD)
         } else {

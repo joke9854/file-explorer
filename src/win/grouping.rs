@@ -88,7 +88,10 @@ impl App {
         let entry = |(group, _): (Option<Column>, _)| {
             Row::new(Act::GroupBy(group), group_word(group), "").checked(group == by)
         };
-        let mut rows: Vec<Row> = GROUPS.map(entry).into();
+        let fits = self.read_columns(by.unwrap_or_default());
+        let there =
+            |g: &&(Option<Column>, _)| g.0.is_none_or(|c| !c.is_read() || fits.contains(&c));
+        let mut rows: Vec<Row> = GROUPS.iter().filter(there).copied().map(entry).collect();
         rows.insert(1, Row::Line);
         let shut = words::groups::FOLD_ALL.now();
         let open = words::groups::OPEN_ALL.now();
@@ -109,6 +112,10 @@ impl App {
             ..pane.order()
         };
         pane.sort_as(order, &self.post);
+        if self.tabs.now.panes[p].shows_results() && group.is_some_and(Column::is_read) {
+            // As with the order, that is only for these results.
+            return self.redraw();
+        }
         self.keep(p, |own| own.group = Some(group));
     }
 

@@ -36,6 +36,12 @@ pub enum Ask {
         picture: bool,
         path: Vec<u16>,
     },
+    /// What a file says about itself, for the columns of a list. Several are answered at a time, in any order.
+    Detail {
+        ticket: u64,
+        picture: bool,
+        path: Vec<u16>,
+    },
     /// The first page of a document as a thumbnail that fits in this room. In one row with `Measure`, and answered with
     /// `Picture` or `Failed`.
     Cover {
@@ -70,6 +76,20 @@ pub enum Ask {
     Taken,
     /// Nothing is needed any more: let go of all files.
     Stop,
+}
+
+/// What a file says about itself. Zero or empty for whatever it does not say.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Detail {
+    pub size: (u32, u32),
+    pub seconds: f64,
+    /// By the clock where it was, in Windows' unit.
+    pub taken: u64,
+    /// Thousandths of pictures a second.
+    pub rate: u32,
+    pub artist: Vec<u16>,
+    pub album: Vec<u16>,
+    pub title: Vec<u16>,
 }
 
 /// Why something cannot be shown.
@@ -112,6 +132,11 @@ pub enum Tell {
         ticket: u64,
         size: (u32, u32),
         seconds: f64,
+    },
+    /// The answer to `Ask::Detail`, always.
+    Detail {
+        ticket: u64,
+        said: Detail,
     },
     /// The document is open. The shape of a page is its height divided by its width.
     Document {
@@ -615,6 +640,11 @@ impl Message for Ask {
                 path,
             } => out.u8(11).u64(*ticket).u8(*picture as u8).path(path),
             Ask::Cover { ticket, path, room } => out.u8(12).u64(*ticket).pair(*room).path(path),
+            Ask::Detail {
+                ticket,
+                picture,
+                path,
+            } => out.u8(13).u64(*ticket).u8(*picture as u8).path(path),
         }
         .0
     }
@@ -661,6 +691,11 @@ impl Message for Ask {
             12 => Ask::Cover {
                 ticket: b.u64()?,
                 room: b.pair()?,
+                path: b.path()?,
+            },
+            13 => Ask::Detail {
+                ticket: b.u64()?,
+                picture: b.flag()?,
                 path: b.path()?,
             },
             _ => return None,
@@ -738,6 +773,11 @@ impl Message for Tell {
                 out.u8(9).u64(*ticket).u8(why as u8).u32(*code)
             }
             Tell::Crashed(place, message) => out.u8(10).path(place).path(message),
+            Tell::Detail { ticket, said } => {
+                let out = out.u8(12).u64(*ticket).pair(said.size).f64(said.seconds);
+                let out = out.u64(said.taken).u32(said.rate);
+                out.path(&said.artist).path(&said.album).path(&said.title)
+            }
         }
         .0
     }
@@ -795,6 +835,18 @@ impl Message for Tell {
                 ticket: b.u64()?,
                 size: b.pair()?,
                 seconds: b.f64()?,
+            },
+            12 => Tell::Detail {
+                ticket: b.u64()?,
+                said: Detail {
+                    size: b.pair()?,
+                    seconds: b.f64()?,
+                    taken: b.u64()?,
+                    rate: b.u32()?,
+                    artist: b.path()?,
+                    album: b.path()?,
+                    title: b.path()?,
+                },
             },
             _ => return None,
         })
@@ -931,6 +983,11 @@ mod tests {
                 path: path.clone(),
                 room: (96, 48),
             },
+            Ask::Detail {
+                ticket,
+                picture: false,
+                path: path.clone(),
+            },
             Ask::Document {
                 ticket,
                 path: path.clone(),
@@ -976,6 +1033,18 @@ mod tests {
                 ticket,
                 size: (4000, 3000),
                 seconds: 0.0,
+            },
+            Tell::Detail {
+                ticket,
+                said: Detail {
+                    size: (1920, 1080),
+                    seconds: 61.5,
+                    taken: 1 << 57,
+                    rate: 29_970,
+                    artist: path.clone(),
+                    album: vec![],
+                    title: path.clone(),
+                },
             },
             Tell::Document {
                 ticket,

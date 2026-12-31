@@ -16,6 +16,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIAdapter3, IDXGIDevice};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::Storage::EnhancedStorage::*;
+use windows::Win32::System::Com::StructuredStorage::PropVariantToString;
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Result, implement, s, w};
@@ -24,7 +25,7 @@ use super::Out;
 use super::files;
 use crate::win::system::{attributes, graphics_memory, terminated};
 use file_explorer::listing;
-use file_explorer::messages::{Ask, Pixels, Tell, Why};
+use file_explorer::messages::{Ask, Detail, Pixels, Tell, Why};
 use file_explorer::picture;
 
 /// How often the time is told.
@@ -36,6 +37,11 @@ type Facts = ((u32, u32), f64);
 
 /// Dimensions and length, as Windows knows them without playing. Zero if it does not.
 pub fn facts(path: &Path) -> std::result::Result<Facts, Why> {
+    detail(path).map(|d| (d.size, d.seconds))
+}
+
+/// The same, and who made it.
+pub fn detail(path: &Path) -> std::result::Result<Detail, Why> {
     if listing::only_online(attributes(path).ok_or(Why::Unreadable)?) {
         return Err(Why::Online);
     }
@@ -43,7 +49,7 @@ pub fn facts(path: &Path) -> std::result::Result<Facts, Why> {
     let store: Result<IPropertyStore> =
         unsafe { SHGetPropertyStoreFromParsingName(PCWSTR(name.as_ptr()), None, GPS_BESTEFFORT) };
     let Ok(store) = store else {
-        return Ok(((0, 0), 0.0));
+        return Ok(Detail::default());
     };
     let get = |key| unsafe { store.GetValue(key) }.unwrap_or_default();
     let number = |key| u32::try_from(&get(key)).unwrap_or(0);
@@ -54,7 +60,22 @@ pub fn facts(path: &Path) -> std::result::Result<Facts, Why> {
     );
     let turned = matches!(number(&PKEY_Video_Orientation), 90 | 270);
     let size = if turned { (size.1, size.0) } else { size };
-    Ok((size, ticks as f64 / 1e7))
+    // Several artists are in it one after the other, and more than fits is cut.
+    let text = |key| {
+        let mut text = [0u16; 256];
+        let _ = unsafe { PropVariantToString(&get(key), &mut text) };
+        let end = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+        text[..end].to_vec()
+    };
+    Ok(Detail {
+        size,
+        seconds: ticks as f64 / 1e7,
+        taken: 0,
+        rate: number(&PKEY_Video_FrameRate),
+        artist: text(&PKEY_Music_Artist),
+        album: text(&PKEY_Music_AlbumTitle),
+        title: text(&PKEY_Title),
+    })
 }
 
 pub enum Input {

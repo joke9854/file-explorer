@@ -285,7 +285,7 @@ fn texts_for_the_person_are_in_one_place() {
         "NtQueryInformationProcess",
     ];
     // The box with figures.
-    const FIGURES: [&str; 7] = [
+    const FIGURES: [&str; 8] = [
         "Version {}",
         "Last folder on screen",
         "Last archive: {by}",
@@ -293,6 +293,7 @@ fn texts_for_the_person_are_in_one_place() {
         "Programs for the menu",
         "Pictures of the last folder",
         "Movement: {movement}",
+        "Read for columns: {}",
     ];
     let mut all = Vec::new();
     sources(Path::new("src/win"), &mut all);

@@ -610,6 +610,11 @@ impl App {
         true
     }
 
+    /// Whether files are being changed.
+    pub fn works_go_on(&self) -> bool {
+        !self.works.running.is_empty()
+    }
+
     /// Whether this operation has not ended yet.
     pub fn goes_on(&self, id: u64) -> bool {
         self.works.running.iter().any(|r| r.id == id)
@@ -708,6 +713,7 @@ impl App {
         waits.push(Box::new(self.weights.let_go(weights::LETS_GO)));
         self.ahead.stop();
         self.next_let_go();
+        self.gather_let_go();
         let about = |path: &Path| {
             let path = wide(path.as_os_str());
             sources.iter().any(|s| guard::within(&path, s))
@@ -942,6 +948,8 @@ impl App {
             }
             _ => None,
         };
+        // What folders have of their own goes with them.
+        self.owns.follow(|path| new(path)?);
         for f in &mut self.sidebar.favourites {
             // Those that were deleted stay, and say that they lead nowhere.
             if let Some(Some(path)) = new(&f.path) {

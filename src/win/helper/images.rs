@@ -7,12 +7,16 @@ use windows::Win32::Foundation::{
     WINCODEC_ERR_UNKNOWNIMAGEFORMAT,
 };
 use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::StructuredStorage::{
+    PROPVARIANT, PropVariantToFileTime, PropVariantToString,
+};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IStream};
+use windows::Win32::System::Variant::PSTF_LOCAL;
 use windows::core::{Interface, Result, w};
 
 use super::files;
-use file_explorer::messages::{Pixels, Why};
+use file_explorer::details;
+use file_explorer::messages::{Detail, Pixels, Why};
 use file_explorer::picture::{self, Shrinker};
 
 /// The largest panorama of a phone has 200 million pixels.
@@ -54,6 +58,11 @@ pub fn open(
 
 /// The size of a picture as it is seen, from the first few parts of the file.
 pub fn size(path: &Path) -> std::result::Result<(u32, u32), Why> {
+    detail(path).map(|d| d.size)
+}
+
+/// The same, and when it was taken.
+pub fn detail(path: &Path) -> std::result::Result<Detail, Why> {
     let stream = files::open(path)?;
     let look = || unsafe {
         let factory: IWICImagingFactory =
@@ -62,9 +71,13 @@ pub fn size(path: &Path) -> std::result::Result<(u32, u32), Why> {
         let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), how)?;
         let frame = decoder.GetFrame(0)?;
         let size = size_of(&frame)?;
-        Ok(match picture::is_on_its_side(orientation(&frame)) {
-            true => (size.1, size.0),
-            false => size,
+        Ok(Detail {
+            size: match picture::is_on_its_side(orientation(&frame)) {
+                true => (size.1, size.0),
+                false => size,
+            },
+            taken: taken(&frame).unwrap_or(0),
+            ..Detail::default()
         })
     };
     look().map_err(|_: windows::core::Error| Why::Unknown)
@@ -206,6 +219,33 @@ fn orientation(frame: &IWICBitmapFrameDecode) -> u16 {
         }
     }
     u16::try_from(&value).unwrap_or(1)
+}
+
+/// By the clock where it was, as the camera wrote it. Windows would take that for the time zone of this PC and move it.
+fn taken(frame: &IWICBitmapFrameDecode) -> Option<u64> {
+    // In JPEG, and in the kinds that are made like TIFF.
+    let places = [
+        w!("/app1/ifd/exif/{ushort=36867}"),
+        w!("/ifd/exif/{ushort=36867}"),
+    ];
+    unsafe {
+        let reader = frame.GetMetadataQueryReader().ok()?;
+        for place in places {
+            let (mut value, mut text) = (PROPVARIANT::default(), [0u16; 40]);
+            if reader.GetMetadataByName(place, &mut value).is_ok()
+                && PropVariantToString(&value, &mut text).is_ok()
+                && let Some(time) = details::taken(&String::from_utf16_lossy(&text))
+            {
+                return Some(time);
+            }
+        }
+        // Wherever else it may be, Windows finds it, and here it is moved back.
+        let mut value = PROPVARIANT::default();
+        let name = w!("System.Photo.DateTaken");
+        reader.GetMetadataByName(name, &mut value).ok()?;
+        let time = PropVariantToFileTime(&value, PSTF_LOCAL).ok()?;
+        Some((time.dwHighDateTime as u64) << 32 | time.dwLowDateTime as u64)
+    }
 }
 
 /// The pixels of a finished picture in memory, such as a page.

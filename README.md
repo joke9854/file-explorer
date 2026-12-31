@@ -42,11 +42,12 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+G, or the two buttons at the bottom right | Switch between grid and list |
 | Ctrl and the mouse wheel, or Ctrl and + or -, or the slider at the bottom right | Larger or smaller pictures, in the grid and in the list |
 | The number beside that slider | Type a size, 48 to 512 in the grid and 16 to 96 in the list, for this folder, the folders inside too, or all folders |
-| The button beside the one for sorting | Show files in groups by name, date, type or size; a click on a heading, or Enter on it, folds the group |
+| The button beside the one for sorting | Show files in groups by name, date, type or size, or by what is in photos, videos and music; a click on a heading, or Enter on it, folds the group |
 | Right mouse button, "Compress to" or "Extract" | ZIP, TAR, and 7z if 7-Zip is installed; Esc cancels it, Ctrl+Z takes it back |
 | Ctrl+D, a click on the star of an item, or the menu with three dots | Add to the favourites on the Home page, or take off |
 | Alt+1, 2, 3, 4, or the button with two arrows, or a click on a column title | Sort by name, date, type or size; again to reverse |
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |
+| Right mouse button on a column title, or "Columns" in the menu with three dots | Choose the columns of this folder: also date created, length, dimensions, date taken, artist, album, title and frame rate |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close tab, open the last closed one again |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 to 9 | Next tab, previous tab, tab by number (9 is the last) |
 | Middle click | On a folder, open it in a new tab, like Ctrl with a double click; on a tab, close it |
@@ -77,7 +78,7 @@ Folders on the drives of this PC show their newest pictures; how, or whether at 
 Tabs can be dragged into another order, and the line between two panes can be dragged too, and so can the edge of the preview.
 The page Windows of the settings lets Windows open folders with this program, all off to begin with. Switch it off there before you delete the program. While it waits beside the clock, its file is in use: quit it there before you replace it.
 
-The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own order or view.
+The app starts with the Home page, or with the tabs from last time if you choose that in the settings. All folders are shown and sorted as chosen there; a folder where you change that keeps its own columns, order, groups or view. "Use the standard view" lets it forget them.
 The window, view, sorting, size of the pictures, sidebar, favourites, tabs and panes are remembered in `%LOCALAPPDATA%\Comet\settings.txt`; delete that file to start afresh.
 
 ## For development

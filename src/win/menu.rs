@@ -231,7 +231,10 @@ impl App {
         }
         self.close_menu();
         let hit = self.hit(x, y);
-        self.menus.pressed = hit.filter(|h| matches!(h, Hit::Title(_) | Hit::Part(_) | Hit::Path));
+        self.menus.pressed = hit.filter(|h| {
+            let title = matches!(h, Hit::Pane(_, On::Column(_) | On::Line(_)));
+            title || matches!(h, Hit::Title(_) | Hit::Part(_) | Hit::Path)
+        });
         if self.menus.pressed.is_some() {
             return;
         }
@@ -279,7 +282,9 @@ impl App {
             return self.side_menu_at(x, y);
         }
         let (pressed, on) = match self.menus.pressed.take() {
-            Some(Hit::Pane(pressed, on)) => (pressed, on),
+            Some(Hit::Pane(pressed, on)) if !matches!(on, On::Column(_) | On::Line(_)) => {
+                (pressed, on)
+            }
             Some(hit) if self.hit(x, y) == Some(hit) && self.edit.is_none() => {
                 self.bar_menu(hit, x, y);
                 return;

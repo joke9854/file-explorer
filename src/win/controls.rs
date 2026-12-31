@@ -16,8 +16,9 @@ use super::moving::slowly;
 use super::pane::{self, Pane};
 use super::render::{self, Hit, InPreview, On, Seen, StatusScene, TabIcon, TipScene};
 use super::{App, Tab, held, look, system};
-use file_explorer::bar::{Act, Bar, Menu, Row, Tool, Words};
+use file_explorer::bar::{Act, Bar, Menu, Row, Sub, Tool, Words};
 use file_explorer::choices::Tempo;
+use file_explorer::details;
 use file_explorer::favourites;
 use file_explorer::format;
 use file_explorer::glints;
@@ -349,6 +350,8 @@ impl App {
                 _ => words::controls::SIZE_IN_FILES.with(size),
             };
             out.selected = Some((number, rest));
+        } else if let Some(progress) = pane.progress() {
+            out.text = Some(progress);
         } else if shown != all {
             let (shown, all) = (format::grouped(shown), format::grouped(all));
             out.text = Some(words::controls::SOME_ITEMS.fill(&[&shown, &all]));
@@ -688,13 +691,13 @@ impl App {
             (Column::Date, "Alt+2"),
             (Column::Type, "Alt+3"),
             (Column::Size, "Alt+4"),
-            (Column::Folder, ""),
+            (Column::Created, ""),
         ];
-        for (column, key) in columns {
-            if column != Column::Folder || pane.shows_results() {
-                let on = order.is_some_and(|o| o.by == column);
-                rows.push(Row::new(Act::SortBy(column), render::title(column), key).checked(on));
-            }
+        let folder = pane.shows_results().then_some(Column::Folder);
+        let more = folder.into_iter().chain(self.read_columns(pane.order().by));
+        for (column, key) in columns.into_iter().chain(more.map(|c| (c, ""))) {
+            let on = order.is_some_and(|o| o.by == column);
+            rows.push(Row::new(Act::SortBy(column), render::title(column), key).checked(on));
         }
         rows.push(Row::Line);
         for (down, text) in [
@@ -716,6 +719,13 @@ impl App {
         rows
     }
 
+    /// Those that some file here has something for, and the one that is in use anyway.
+    pub fn read_columns(&self, used: Column) -> Vec<Column> {
+        let fitting = details::fitting(self.tabs.now.pane().whole());
+        let all = Column::READ.into_iter();
+        all.filter(|c| *c == used || fitting.contains(c)).collect()
+    }
+
     fn more_rows(&self) -> Vec<Row> {
         let pane = self.tabs.now.pane();
         let text = match self.pinned() {
@@ -727,6 +737,8 @@ impl App {
             Row::new(Act::Favourite, text, "Ctrl+D").only_if(self.pinned().is_some()),
             Row::new(Act::SelectAll, words::controls::SELECT_ALL.now(), "Ctrl+A").only_if(list),
             Row::new(Act::Refresh, words::common::REFRESH.now(), "F5"),
+            Row::new(Act::Sub(Sub::Columns), words::columns::COLUMNS.now(), "")
+                .only_if(!pane.columns().is_empty()),
             Row::Line,
             Row::new(Act::Hidden, words::common::HIDDEN_FILES.now(), "Ctrl+H")
                 .checked(self.show_hidden),
@@ -822,9 +834,13 @@ impl App {
             Act::OpenBin | Act::EmptyBin | Act::Programs => Some(true),
             _ => was.map(|was| match act {
                 Act::Favourite => was == now,
-                Act::NewFolder | Act::SelectAll | Act::LikeAll | Act::Size(_) => {
-                    was.place == now.place && was.results == now.results
-                }
+                Act::NewFolder
+                | Act::SelectAll
+                | Act::LikeAll
+                | Act::Size(_)
+                | Act::Toggle(_)
+                | Act::Fit(_)
+                | Act::FitAll => was.place == now.place && was.results == now.results,
                 _ => true,
             }),
         };
@@ -847,6 +863,9 @@ impl App {
             Act::GroupBy(group) => self.group_by(p, group),
             Act::FoldAll(shut) => self.fold_all(p, shut),
             Act::LikeAll => self.follow_settings(),
+            Act::Toggle(column) => self.toggle_column(p, column),
+            Act::Fit(column) => self.fit_column(p, column),
+            Act::FitAll => self.fit_columns(p),
             Act::Favourite => self.pin_chosen(),
             Act::SelectAll => self.select_all(),
             Act::Refresh => self.refresh(),

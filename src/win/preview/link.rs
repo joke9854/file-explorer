@@ -89,6 +89,7 @@ fn run(id: u64, post: &Post, state: &Arc<Mutex<State>>, asks: Receiver<Ask>) -> 
         .arg(match id >> 62 {
             0 => "for-preview",
             1 => "for-details",
+            3 => "for-columns",
             _ => "for-wallpaper",
         })
         .stdin(Stdio::piped())

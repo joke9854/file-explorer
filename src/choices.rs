@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 
 use crate::folders::Looks;
+use crate::frame::Columns;
 use crate::grid::{self, Sizes, Space};
 use crate::guard;
 use crate::listing::{Column, Dirs, Location, Order, wide};
@@ -122,6 +123,8 @@ pub struct Choices {
     pub sizes: Sizes,
     /// For every folder that has nothing of its own.
     pub look: Look,
+    /// The standard view of the list, for every folder that has no columns of its own.
+    pub columns: Columns,
     /// Recent files on Home.
     pub recent: bool,
     pub wheel: Wheel,
@@ -156,6 +159,7 @@ impl Default for Choices {
             space: Space::default(),
             sizes: Sizes::default(),
             look: Look::default(),
+            columns: Columns::default(),
             recent: false,
             wheel: Wheel::default(),
             movement: Movement::default(),
@@ -240,19 +244,39 @@ const DIRS: [(Dirs, &str); 3] = [
     (Dirs::Mixed, "mixed"),
     (Dirs::Last, "last"),
 ];
-pub const COLUMNS: [(Column, &str); 4] = [
+/// Until 0.8.14 there were only the first four, and settings offer the first five: the others are not in every folder.
+pub const COLUMNS: [(Column, &str); 12] = [
     (Column::Name, "name"),
     (Column::Date, "date"),
     (Column::Type, "type"),
     (Column::Size, "size"),
+    (Column::Created, "created"),
+    (Column::Length, "length"),
+    (Column::Pixels, "dimensions"),
+    (Column::Taken, "taken"),
+    (Column::Artist, "artist"),
+    (Column::Album, "album"),
+    (Column::Title, "title"),
+    (Column::Rate, "rate"),
 ];
+/// Those that every file has.
+pub const EVERYWHERE: usize = 5;
 
-pub const GROUPS: [(Option<Column>, &str); 5] = [
+/// Without groups, and then as in `COLUMNS`.
+pub const GROUPS: [(Option<Column>, &str); 13] = [
     (None, "none"),
     (Some(Column::Name), "name"),
     (Some(Column::Date), "date"),
     (Some(Column::Type), "type"),
     (Some(Column::Size), "size"),
+    (Some(Column::Created), "created"),
+    (Some(Column::Length), "length"),
+    (Some(Column::Pixels), "dimensions"),
+    (Some(Column::Taken), "taken"),
+    (Some(Column::Artist), "artist"),
+    (Some(Column::Album), "album"),
+    (Some(Column::Title), "title"),
+    (Some(Column::Rate), "rate"),
 ];
 
 pub fn word<T: PartialEq>(all: &[(T, &'static str)], value: &T) -> &'static str {
@@ -315,6 +339,8 @@ impl Choices {
         if self.programs_chosen {
             *out += "programs chosen\n";
         }
+        // Always, since without it the widths of a pane are taken over.
+        let _ = writeln!(out, "standard {}", write_columns(&self.columns));
         programs::write(&self.programs, out);
     }
 
@@ -360,6 +386,7 @@ impl Choices {
             // Before 0.8.5 pictures only looked out of folders under the mouse. Whoever had turned that off gets none now.
             "peek" if rest == "no" => self.folders = Looks::Shut,
             "program" => programs::read(&mut self.programs, rest),
+            "standard" => self.columns = read_columns(rest),
             "programs" => self.programs_chosen = rest == "chosen",
             "movement" => self.movement = meant(&MOVEMENTS, rest).unwrap_or(self.movement),
             "tempo" => self.tempo = meant(&TEMPOS, rest).unwrap_or(self.tempo),
@@ -370,6 +397,14 @@ impl Choices {
             _ => {}
         }
     }
+}
+
+fn write_columns(columns: &Columns) -> String {
+    columns.write(|c| word(&COLUMNS, &c))
+}
+
+fn read_columns(text: &str) -> Columns {
+    Columns::read(text, |name| meant(&COLUMNS, name))
 }
 
 /// The size of pictures that a folder has of its own, for the grid or for the list.
@@ -402,7 +437,7 @@ impl Size {
 }
 
 /// What a folder has of its own. The rest follows the settings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Own {
     pub list: Option<bool>,
     /// The view follows the settings, whatever was chosen for all folders inside one above.
@@ -414,6 +449,8 @@ pub struct Own {
     pub group: Option<Option<Column>>,
     /// In the grid and in the list.
     pub sizes: [Size; 2],
+    /// Which ones and how wide.
+    pub columns: Option<Columns>,
 }
 
 /// What was chosen for all folders inside one.
@@ -473,7 +510,7 @@ impl Own {
 }
 
 /// So many folders keep something of their own. Of more, those that were not opened for longest go.
-const MOST: usize = 500;
+const MOST: usize = 1000;
 
 /// So many times a view for all folders inside is kept.
 const MOST_BELOW: usize = 100;
@@ -511,6 +548,23 @@ impl Change {
     }
 }
 
+/// The first that is found for one of the folders above this, from the nearest to the farthest.
+fn above<T>(key: &[u16], find: impl Fn(&[u16]) -> Option<T>) -> Option<T> {
+    const BACKSLASH: u16 = b'\\' as u16;
+    let mut path = guard::folded(key);
+    while !path.is_empty() {
+        let end = path.iter().rposition(|&c| c == BACKSLASH).unwrap_or(0);
+        path.truncate(end);
+        while path.last() == Some(&BACKSLASH) {
+            path.pop();
+        }
+        if let Some(found) = find(&path) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// The view of every folder, for looking up many of them.
 pub struct Views {
     own: HashMap<Vec<u16>, Own>,
@@ -518,29 +572,16 @@ pub struct Views {
 }
 
 impl Views {
-    /// What was chosen for all folders inside one above this.
+    fn own(&self, key: &[u16]) -> Own {
+        let own = self.own.get(&guard::folded(key));
+        own.copied().unwrap_or_default()
+    }
+
     fn above<T>(&self, key: &[u16], what: impl Fn(&Below) -> Option<T>) -> Option<T> {
         if self.below.is_empty() {
             return None;
         }
-        const BACKSLASH: u16 = b'\\' as u16;
-        let mut path = guard::folded(key);
-        while !path.is_empty() {
-            let end = path.iter().rposition(|&c| c == BACKSLASH).unwrap_or(0);
-            path.truncate(end);
-            while path.last() == Some(&BACKSLASH) {
-                path.pop();
-            }
-            if let Some(found) = self.below.get(&path).and_then(&what) {
-                return Some(found);
-            }
-        }
-        None
-    }
-
-    fn own(&self, key: &[u16]) -> Own {
-        let own = self.own.get(&guard::folded(key));
-        own.copied().unwrap_or_default()
+        above(key, |path| self.below.get(path).and_then(&what))
     }
 
     /// Whether this folder shows as a list, when that is what the settings say.
@@ -650,25 +691,66 @@ impl Owns {
         let Some(key) = key(place) else {
             return settings;
         };
-        let views = self.views();
+        let own = self.own(&key);
+        let above = || self.above(&key, |b| b.list).filter(|_| !own.plain);
         Look {
-            list: views.list(&key, settings.list),
-            ..views.own(&key).over(settings)
+            list: own.list.or_else(above).unwrap_or(settings.list),
+            ..own.over(settings)
         }
+    }
+
+    fn own(&self, key: &[u16]) -> Own {
+        self.at(key).map_or(Own::default(), |at| self.own[at].1)
+    }
+
+    /// What was chosen for all folders inside one above this.
+    fn above<T>(&self, key: &[u16], what: impl Fn(&Below) -> Option<T>) -> Option<T> {
+        if self.below.is_empty() {
+            return None;
+        }
+        above(key, |path| {
+            let found = self.below.iter().find(|b| guard::same(&b.0, path));
+            found.and_then(|b| what(&b.1))
+        })
+    }
+
+    /// The columns of a folder, when these are the standard ones.
+    pub fn columns(&self, place: &Location, standard: Columns) -> Columns {
+        let own = key(place).and_then(|key| self.own(&key).columns);
+        own.unwrap_or(standard)
+    }
+
+    /// Folders have moved or have another name now, which `new` tells for every path. They keep what they had.
+    pub fn follow(&mut self, new: impl Fn(&[u16]) -> Option<Vec<u16>>) {
+        fn all<T>(now: &mut Vec<(Vec<u16>, T)>, new: impl Fn(&[u16]) -> Option<Vec<u16>>) {
+            for i in (0..now.len()).rev() {
+                let Some(path) = now.get(i).and_then(|n| new(&n.0)) else {
+                    continue;
+                };
+                let (_, what) = now.remove(i);
+                // One of that name that is gone since has nothing to say any more.
+                let old = now.iter().position(|n| guard::same(&n.0, &path));
+                now.insert(i, (path, what));
+                if let Some(old) = old {
+                    now.remove(old + (old >= i) as usize);
+                }
+            }
+        }
+        all(&mut self.own, &new);
+        all(&mut self.below, &new);
     }
 
     /// Whether the settings are all that counts for this folder.
     pub fn follows(&self, place: &Location) -> bool {
         let Some(key) = key(place) else { return true };
-        let views = self.views();
-        let own = views.own(&key);
+        let own = self.own(&key);
         // The size is given up by itself.
         let bare = Own {
             plain: own.plain,
             sizes: own.sizes,
             ..Own::default()
         };
-        own == bare && (own.plain || views.above(&key, |b| b.list).is_none())
+        own == bare && (own.plain || self.above(&key, |b| b.list).is_none())
     }
 
     /// How large pictures are in a folder, when this is what the settings say.
@@ -676,22 +758,26 @@ impl Owns {
         let Some(key) = key(place) else {
             return settings;
         };
-        let views = self.views();
+        let own = self.own(&key);
+        let size = |n: usize, settings: u32| match own.sizes[n] {
+            Size::Is(size) => size,
+            Size::Settings => settings,
+            Size::Above => self.above(&key, |b| b.sizes[n]).unwrap_or(settings),
+        };
         Sizes {
-            grid: views.size(&key, false, settings.grid),
-            list: views.size(&key, true, settings.list),
+            grid: size(0, settings.grid),
+            list: size(1, settings.list),
         }
     }
 
     /// Whether the settings are all that counts for the size of pictures there.
     pub fn follows_size(&self, place: &Location, list: bool) -> bool {
         let Some(key) = key(place) else { return true };
-        let views = self.views();
         let n = list as usize;
-        match views.own(&key).sizes[n] {
+        match self.own(&key).sizes[n] {
             Size::Is(_) => false,
             Size::Settings => true,
-            Size::Above => views.above(&key, |b| b.sizes[n]).is_none(),
+            Size::Above => self.above(&key, |b| b.sizes[n]).is_none(),
         }
     }
 
@@ -701,7 +787,7 @@ impl Owns {
             return false;
         };
         let n = list as usize;
-        let above = self.views().above(&key, |b| b.sizes[n]).is_some();
+        let above = self.above(&key, |b| b.sizes[n]).is_some();
         let size = if above { Size::Settings } else { Size::Above };
         self.keep(place, |own| own.sizes[n] = size);
         self.tidy();
@@ -800,7 +886,7 @@ impl Owns {
         let Some(key) = key(place).filter(|_| !self.follows(place)) else {
             return false;
         };
-        let above = self.views().above(&key, |b| b.list).is_some();
+        let above = self.above(&key, |b| b.list).is_some();
         self.keep(place, |own| {
             *own = Own {
                 plain: above,
@@ -814,7 +900,10 @@ impl Owns {
 
     pub fn write(&self, out: &mut String) {
         for (path, own) in &self.own {
-            let _ = writeln!(out, "own {} {}", own.write(), escape(path));
+            let first = own.write();
+            if first != Own::default().write() {
+                let _ = writeln!(out, "own {first} {}", escape(path));
+            }
             // On a line of its own, as versions before 0.8.4 know only the other one.
             if let Some(group) = own.group {
                 let _ = writeln!(out, "grouped {} {}", word(&GROUPS, &group), escape(path));
@@ -823,6 +912,9 @@ impl Owns {
             if own.sizes != [Size::Above; 2] {
                 let [grid, list] = own.sizes.map(Size::write);
                 let _ = writeln!(out, "sized {grid} {list} {}", escape(path));
+            }
+            if let Some(columns) = &own.columns {
+                let _ = writeln!(out, "columns {} {}", write_columns(columns), escape(path));
             }
         }
         for (path, below) in &self.below {
@@ -886,6 +978,29 @@ impl Owns {
         }
     }
 
+    /// Takes one line about the columns of a folder, which comes last.
+    pub fn read_columns(&mut self, rest: &str) {
+        let Some((columns, path)) = rest.split_once(' ') else {
+            return;
+        };
+        let (columns, path) = (Some(read_columns(columns)), unescape(path));
+        if columns == Some(Columns::default()) {
+            return;
+        }
+        let room = self.own.len() < MOST;
+        match self.own.last_mut().filter(|o| o.0 == path) {
+            Some(own) => own.1.columns = columns,
+            None if room => {
+                let own = Own {
+                    columns,
+                    ..Own::default()
+                };
+                self.own.push((path, own));
+            }
+            None => {}
+        }
+    }
+
     /// Takes one line about the groups of a folder, which comes after that about the rest.
     pub fn read_grouped(&mut self, rest: &str) {
         let Some((group, path)) = rest.split_once(' ') else {
@@ -915,9 +1030,13 @@ impl Owns {
         let Some((at, _)) = rest.match_indices(' ').nth(3) else {
             return;
         };
-        let own = Own::read(&rest[..at]);
+        let (mut own, path) = (Own::read(&rest[..at]), unescape(&rest[at + 1..]));
+        // That about its columns usually comes after this, but whoever wrote it by hand may have turned them round.
+        if let Some((_, before)) = self.own.pop_if(|o| o.0 == path) {
+            own.columns = before.columns;
+        }
         if own != Own::default() && self.own.len() < MOST {
-            self.own.push((unescape(&rest[at + 1..]), own));
+            self.own.push((path, own));
         }
     }
 }
@@ -1028,6 +1147,8 @@ mod tests {
         (c.recent, c.bars) = (true, true);
         check(&c);
         (c.weigh, c.hidden_line) = (false, false);
+        check(&c);
+        c.columns = Columns::read("~,date:133.5", |_| Some(Column::Date));
         check(&c);
         for (by, _) in COLUMNS {
             for (dirs, _) in DIRS {
@@ -1210,6 +1331,60 @@ mod tests {
             owns.keep_below(&folder(&format!(r"D:\{n}")), Inside::List(false));
         }
         assert_eq!(owns.below.len(), MOST_BELOW);
+    }
+
+    #[test]
+    fn columns_are_kept_for_a_folder_and_go_with_it() {
+        use Column::*;
+        let standard = Columns::default();
+        let now = crate::frame::columns(1000.0, &standard);
+        let photos = standard.toggle(&now, Taken).toggle(&now, Type);
+        let wide = standard.drag(&now, Size, 133.333, 1000.0);
+        let mut owns = Owns::default();
+        owns.keep(&folder(r"C:\a\Foto  è"), |o| o.columns = Some(photos));
+        owns.keep(&folder(r"C:\a"), |o| o.columns = Some(wide));
+        owns.keep(&folder(r"C:\a"), |o| o.order = Some((Artist, false)));
+        owns.keep_below(&folder(r"C:\a"), Inside::List(true));
+        assert_eq!(owns.columns(&folder(r"c:\A\foto  è"), standard), photos);
+        assert_eq!(owns.columns(&folder(r"C:\a\b"), standard), standard);
+
+        let mut text = String::new();
+        owns.write(&mut text);
+        assert!(
+            text.contains("columns name,date,size,taken C:\\a\\Foto  è\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(",size:") && !text.contains("- - - -"),
+            "{text}"
+        );
+        let mut back = Owns::default();
+        for line in text.lines() {
+            match line.split_once(' ').unwrap() {
+                ("own", rest) => back.read(rest),
+                ("below", rest) => back.read_below(rest),
+                ("columns", rest) => back.read_columns(rest),
+                other => panic!("{other:?}"),
+            }
+        }
+        let mut again = String::new();
+        back.write(&mut again);
+        assert_eq!((again, back.len()), (text, 3));
+        for bad in ["", "x", r"x C:\x", r"~ C:\x", r",, C:\x"] {
+            back.read_columns(bad);
+        }
+        assert_eq!(back.len(), 3);
+
+        // Renamed by the program, a folder and those in it keep theirs. One that had the new name before is forgotten.
+        owns.keep(&folder(r"C:\b"), |o| o.columns = Some(photos));
+        let from: Vec<u16> = r"C:\A".encode_utf16().collect();
+        let to: Vec<u16> = r"C:\b".encode_utf16().collect();
+        owns.follow(|path| guard::moved(path, &from, &to));
+        assert_eq!(owns.columns(&folder(r"C:\b"), standard), wide);
+        assert_eq!(owns.columns(&folder(r"C:\b\foto  è"), standard), photos);
+        assert!(owns.look(&folder(r"C:\b\new"), Look::default()).list);
+        assert!(owns.follows(&folder(r"C:\a")) && owns.len() == 3);
+        assert!(owns.give_up(&folder(r"C:\b")) && owns.follows(&folder(r"C:\b")));
     }
 
     #[test]

@@ -1211,6 +1211,7 @@ impl App {
 
     /// Someone wants to take out this drive.
     pub fn preview_let_go(&mut self, volume: String) {
+        self.gather_let_go();
         self.measure_let_go();
         self.next_let_go();
         let subject = self.preview.subject.as_ref();
@@ -1231,6 +1232,7 @@ impl App {
     }
 
     pub fn preview_resume(&mut self) {
+        self.gather_resume();
         self.preview.held = None;
     }
 

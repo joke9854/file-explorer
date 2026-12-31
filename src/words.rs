@@ -193,7 +193,7 @@ pub mod controls {
         EMPTY_BIN = "Empty Recycle Bin…", "Svuota Cestino…";
         UPWARDS = "A to Z, small to large", "Dalla A alla Z, dal piccolo al grande";
         DOWNWARDS = "Z to A, large to small", "Dalla Z alla A, dal grande al piccolo";
-        LIKE_ALL = "Use the order and view from settings", "Usa ordine e vista delle impostazioni";
+        LIKE_ALL = "Use the standard view", "Usa la vista standard";
         READING = "Reading the folder", "Lettura della cartella";
         FOLDER_ONE = "1 folder", "1 cartella";
         FOLDERS = "{} folders", "{} cartelle";
@@ -220,6 +220,39 @@ pub mod controls {
 }
 
 /// Files in groups: the headings, the button and its menu.
+/// The columns of the list that are not there by themselves, and what is said about them.
+pub mod columns {
+    use super::Text;
+    words! {
+        CREATED = "Created", "Data creazione";
+        LENGTH = "Length", "Durata";
+        PIXELS = "Dimensions", "Risoluzione";
+        TAKEN = "Date taken", "Data scatto";
+        ARTIST = "Artist", "Artista";
+        ALBUM = "Album", "Album";
+        TITLE = "Title", "Titolo";
+        RATE = "Frame rate", "Fotogrammi";
+        /// Pictures of a film.
+        A_SECOND = "{} per second", "{} al secondo";
+        COLUMNS = "Columns", "Colonne";
+        FIT = "Size column to fit", "Adatta la colonna";
+        FIT_ALL = "Size all columns to fit", "Adatta tutte le colonne";
+        /// Beside a column that was chosen but has no room.
+        NO_ROOM = "no room", "non c’è spazio";
+        READING = "Reading details for the order: {} of {}", "Lettura dei dettagli per l’ordine: {} di {}";
+        UNKNOWN = "Not known", "Non noto";
+        UNDER_1_MIN = "Under 1 minute", "Meno di 1 minuto";
+        UNDER_5_MIN = "1 to 5 minutes", "Da 1 a 5 minuti";
+        UNDER_20_MIN = "5 to 20 minutes", "Da 5 a 20 minuti";
+        UNDER_1_H = "20 minutes to 1 hour", "Da 20 minuti a 1 ora";
+        OVER_1_H = "Over 1 hour", "Più di 1 ora";
+        UNDER_1_MP = "Under 1 megapixel", "Meno di 1 megapixel";
+        UNDER_5_MP = "1 to 5 megapixels", "Da 1 a 5 megapixel";
+        UNDER_15_MP = "5 to 15 megapixels", "Da 5 a 15 megapixel";
+        OVER_15_MP = "Over 15 megapixels", "Più di 15 megapixel";
+    }
+}
+
 pub mod groups {
     use super::Text;
     words! {
@@ -374,7 +407,7 @@ pub mod view {
         SIZE_GRID_EVERYWHERE = "All folders now have the size {} in the grid.", "Tutte le cartelle ora hanno la dimensione {} nella griglia.";
         SIZE_LIST_EVERYWHERE = "All folders now have the size {} in the list.", "Tutte le cartelle ora hanno la dimensione {} nell’elenco.";
         SIZE_FOLLOWS = "The size follows the settings again.", "La dimensione segue di nuovo le impostazioni.";
-        FOLLOWS = "Order and view follow the settings again.", "Ordine e vista seguono di nuovo le impostazioni.";
+        FOLLOWS = "This folder has the standard view again.", "Questa cartella ha di nuovo la vista standard.";
     }
 }
 
@@ -875,7 +908,7 @@ pub mod settings {
         UPWARDS = "A to Z", "A – Z";
         DOWNWARDS = "Z to A", "Z – A";
         FOLDERS_AND_FILES = "Folders and files", "Cartelle e file";
-        RESET_WHAT = "Folders with their own order, view or size", "Cartelle con ordine, vista o dimensione propri";
+        RESET_WHAT = "Folders with their own columns, order, view or size", "Cartelle con colonne, ordine, vista o dimensione propri";
         RESET = "Reset all", "Reimposta tutte";
         AT_START = "When the program starts", "All’avvio del programma";
         OPEN_HOME = "Open Home", "Apri Home";

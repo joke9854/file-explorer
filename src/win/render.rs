@@ -40,9 +40,10 @@ use file_explorer::art::Place;
 use file_explorer::bar::{self, Tool};
 use file_explorer::cache::Cache;
 use file_explorer::choices::Tempo;
+use file_explorer::details::Details;
 use file_explorer::field::Field;
 use file_explorer::format;
-use file_explorer::frame::{self, Area, CELL_BESIDES, Frame, Shown, Widths};
+use file_explorer::frame::{self, Area, CELL_BESIDES, Columns, Frame, Shown};
 use file_explorer::glints::{self, Moved, Settle, Way};
 use file_explorer::glow::Glow;
 use file_explorer::grid::SMALL_ICON;
@@ -301,7 +302,9 @@ pub struct PaneScene<'a> {
     pub star: Option<bool>,
     /// How many things are in the places on Home.
     pub counts: Vec<String>,
-    pub widths: &'a Widths,
+    pub chosen: &'a Columns,
+    /// What is known about its files.
+    pub details: Arc<Details>,
     /// The line being dragged.
     pub dragged: Option<Column>,
     /// Whether the keys were used last, so that the item they are at gets a line around it.
@@ -388,6 +391,10 @@ struct Prepared {
     date: Option<IDWriteTextLayout>,
     kind: Option<IDWriteTextLayout>,
     size: Option<IDWriteTextLayout>,
+    /// Those that only some folders show, once it is known what is in them.
+    more: Vec<(Column, Option<IDWriteTextLayout>)>,
+    /// Some of them are about the file as it was, and are looked up again.
+    passing: bool,
     /// The name of the folder it is in and how wide that is, for results only.
     folder: Option<(IDWriteTextLayout, f32)>,
 }
@@ -1033,9 +1040,9 @@ impl Renderer {
     }
 
     /// Adapts to grid or list and its columns. Returns whether names have to be measured again.
-    pub fn set_shape(&mut self, p: usize, grid: &Grid, widths: &Widths) -> bool {
+    pub fn set_shape(&mut self, p: usize, grid: &Grid, chosen: &Columns) -> bool {
         let (columns, width) = if grid.rows_only() {
-            (frame::columns(grid.width, widths), grid.list_box() as u32)
+            (frame::columns(grid.width, chosen), grid.list_box() as u32)
         } else {
             (Vec::new(), grid.text_width() as u32 + grid.cards as u32)
         };
@@ -1382,6 +1389,7 @@ impl Renderer {
         &mut self,
         view: &View,
         sidebar: &Sidebar,
+        details: &Details,
         column: Column,
     ) -> Result<f32> {
         const NAMES: usize = 60;
@@ -1401,7 +1409,12 @@ impl Renderer {
                 Column::Size => continue,
                 // It has no column of its own.
                 Column::Folder => continue,
-                Column::Type => match known_type(view, i) {
+                Column::Created => system::date(facts.created).encode_utf16().collect(),
+                read if read.is_read() => {
+                    let text = details.text(&view.items.path(i), read, system::date_by_the_clock);
+                    text.encode_utf16().collect()
+                }
+                _ => match known_type(view, i) {
                     Some(name) => name.to_vec().into(),
                     None => continue,
                 },
@@ -1424,9 +1437,9 @@ impl Renderer {
         p: usize,
         view: &View,
         sidebar: &Sidebar,
-        widths: &Widths,
+        chosen: &Columns,
     ) -> Result<f32> {
-        self.set_shape(p, &view.grid, widths);
+        self.set_shape(p, &view.grid, chosen);
         let Some(i) = view
             .selected
             .filter(|_| !view.grid.list && !view.grid.cards)
@@ -1589,6 +1602,8 @@ impl Renderer {
             date: None,
             kind: None,
             size: None,
+            more: Vec::new(),
+            passing: false,
             folder: None,
         };
         if view.grid.cards {
@@ -1624,6 +1639,10 @@ impl Renderer {
                     let size = self.cell(&utf16(format::bytes(facts.size)), w)?;
                     unsafe { size.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING)? };
                     out.size = Some(size);
+                }
+                Column::Created => {
+                    let date = self.cell(&utf16(system::date(facts.created)), w)?;
+                    out.more.push((column, Some(date)));
                 }
                 Column::Type if facts.kind == Kind::Drive => {
                     let free = scene
@@ -3044,6 +3063,10 @@ impl Renderer {
             return self.home_card(p, pane, i, r);
         }
         let list = grid.list;
+        if let Some(item) = self.texts[p].items.get_mut(&i).filter(|item| item.passing) {
+            item.passing = false;
+            item.more.retain(|m| !m.0.is_read());
+        }
         let prepared = &self.texts[p].items[&i];
         let mut what = prepared.icon.clone();
         let own_icon = prepared.own_icon.clone();
@@ -3113,6 +3136,7 @@ impl Renderer {
         }
         let columns = self.texts[p].shape.1.clone();
         self.type_cell(p, pane, i, &columns);
+        self.read_cells(p, pane, i, &columns);
         let left = r.x - grid::LIST_MARGIN + frame::CELL_PAD;
         let y = r.y + (r.h - list_row()) / 2.0;
         let rgb = if pane.view.is_selected(i) {
@@ -3127,6 +3151,10 @@ impl Renderer {
                 Column::Type => &item.kind,
                 Column::Size => &item.size,
                 Column::Name | Column::Folder => continue,
+                more => match item.more.iter().find(|m| m.0 == more) {
+                    Some((_, cell)) => cell,
+                    None => continue,
+                },
             };
             if let Some(cell) = cell {
                 self.layout(cell, left + x, y, rgb);
@@ -3228,6 +3256,39 @@ impl Renderer {
                 if !self.wants.contains(&want) {
                     self.wants.push(want);
                 }
+            }
+        }
+    }
+
+    /// What is in the files themselves comes a little later, too.
+    fn read_cells(&mut self, p: usize, pane: &PaneScene, i: usize, columns: &[Shown]) {
+        let items = &pane.view.items;
+        let mut path = None;
+        for &(column, _, w) in columns.iter().filter(|c| c.0.is_read()) {
+            let there = self.texts[p].items.get(&i);
+            if items.kind(i) != Kind::File
+                || there.is_none_or(|item| item.more.iter().any(|m| m.0 == column))
+            {
+                continue;
+            }
+            let path = path.get_or_insert_with(|| items.path(i));
+            let value = pane.details.value(path, column);
+            let known = pane.details.knows(path, &items.facts(i));
+            if !known && value.is_none() {
+                continue;
+            }
+            let text = pane.details.text(path, column, system::date_by_the_clock);
+            let text: Vec<u16> = text.encode_utf16().collect();
+            let cell = value.and_then(|_| self.cell(&text, w - CELL_BESIDES).ok());
+            if let Some(cell) = &cell
+                && matches!(column, Column::Length | Column::Rate)
+            {
+                let _ = unsafe { cell.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_TRAILING) };
+            }
+            if let Some(item) = self.texts[p].items.get_mut(&i) {
+                item.more.push((column, cell));
+                // It was changed since it was read, so there may be something else soon.
+                item.passing |= !known;
             }
         }
     }
@@ -3544,7 +3605,7 @@ impl Renderer {
         let pane = &scene.panes[p];
         let view = pane.view;
         let area = pane.area.items;
-        self.set_shape(p, &view.grid, pane.widths);
+        self.set_shape(p, &view.grid, pane.chosen);
         // Whole pixels keep text crisp while scrolling.
         let scale = self.dpi as f64 / 96.0;
         let scroll = (view.scroll * scale).round() / scale;
@@ -3966,7 +4027,7 @@ impl Renderer {
         if !t.frosted {
             self.fill(area, t.ground);
         }
-        for (column, x, w) in frame::columns(pane.view.grid.width, pane.widths) {
+        for (column, x, w) in frame::columns(pane.view.grid.width, pane.chosen) {
             let r = Rect {
                 x: area.x + x,
                 y: area.y + 2.0,
@@ -4408,6 +4469,14 @@ pub fn title(column: Column) -> &'static str {
         Column::Date => words::common::CHANGED.now(),
         Column::Type => words::common::TYPE.now(),
         Column::Size => words::common::SIZE.now(),
+        Column::Created => words::columns::CREATED.now(),
+        Column::Length => words::columns::LENGTH.now(),
+        Column::Pixels => words::columns::PIXELS.now(),
+        Column::Taken => words::columns::TAKEN.now(),
+        Column::Artist => words::columns::ARTIST.now(),
+        Column::Album => words::columns::ALBUM.now(),
+        Column::Title => words::columns::TITLE.now(),
+        Column::Rate => words::columns::RATE.now(),
     }
 }
 

@@ -159,6 +159,23 @@ pub fn date(modified: u64) -> String {
     date_as(modified, DATE_SHORTDATE, " ")
 }
 
+/// The same for a time that was written down by the clock of wherever that was.
+pub fn date_by_the_clock(time: u64) -> String {
+    let time = filetime(time);
+    let mut clock = SYSTEMTIME::default();
+    match unsafe { FileTimeToSystemTime(&time, &mut clock) } {
+        Ok(()) => written(&clock, DATE_SHORTDATE, " "),
+        Err(_) => String::new(),
+    }
+}
+
+fn filetime(time: u64) -> FILETIME {
+    FILETIME {
+        dwLowDateTime: time as u32,
+        dwHighDateTime: (time >> 32) as u32,
+    }
+}
+
 /// The same with the names of the day and the month.
 pub fn long_date(modified: u64) -> String {
     date_as(modified, DATE_LONGDATE, ", ")
@@ -168,22 +185,25 @@ fn date_as(modified: u64, how: ENUM_DATE_FORMATS_FLAGS, between: &str) -> String
     if modified == 0 {
         return String::new();
     }
-    let time = FILETIME {
-        dwLowDateTime: modified as u32,
-        dwHighDateTime: (modified >> 32) as u32,
-    };
+    let time = filetime(modified);
     let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-    let (mut day, mut clock) = ([0u16; 80], [0u16; 80]);
     unsafe {
         if FileTimeToSystemTime(&time, &mut utc).is_err()
             || SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).is_err()
         {
             return String::new();
         }
+    }
+    written(&local, how, between)
+}
+
+fn written(local: &SYSTEMTIME, how: ENUM_DATE_FORMATS_FLAGS, between: &str) -> String {
+    let (mut day, mut clock) = ([0u16; 80], [0u16; 80]);
+    unsafe {
         GetDateFormatEx(
             PCWSTR::null(),
             how,
-            Some(&local),
+            Some(local),
             PCWSTR::null(),
             Some(&mut day),
             PCWSTR::null(),
@@ -191,7 +211,7 @@ fn date_as(modified: u64, how: ENUM_DATE_FORMATS_FLAGS, between: &str) -> String
         GetTimeFormatEx(
             PCWSTR::null(),
             TIME_NOSECONDS,
-            Some(&local),
+            Some(local),
             PCWSTR::null(),
             Some(&mut clock),
         );

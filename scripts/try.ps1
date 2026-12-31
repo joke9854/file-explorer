@@ -1277,6 +1277,8 @@ function Bench($name, $folder, $options) {
     $report
     "::notice title=Measured on a GitHub machine without a graphics card, $name::$($report.Trim() -replace "`r?`n", '%0A')"
 }
+# Needs what is above to measure.
+. ./scripts/try-columns.ps1
 # The very first PDF on this machine, with the start of the helper. Its password asks for the same part of Windows.
 New-Item -ItemType Directory "$root/first" | Out-Null
 Copy-Item "$pane/password.pdf" "$root/first"
@@ -1910,6 +1912,7 @@ if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }
 if ($wrongBoxes) { throw "Wrong with the boxes for selecting: $($wrongBoxes -join '; ')" }
+if ($wrongColumns) { throw "Wrong with columns: $($wrongColumns -join '; ')" }
 if ($wrongInPlace) { throw "Wrong in place of Windows Explorer: $($wrongInPlace -join '; ')" }
 if ($wrongIcons) { throw "Wrong with folders and icons: $($wrongIcons -join '; ')" }
 if ($wrongWeights) { throw "Wrong with the sizes of folders: $($wrongWeights -join '; ')" }

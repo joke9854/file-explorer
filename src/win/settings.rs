@@ -17,7 +17,7 @@ use super::recent::Kept;
 use super::render::{Renderer, SettingsScene};
 use super::{App, SETTINGS, emblem, held, look, point, title, with_app};
 use file_explorer::choices::{
-    ACCENTS, Accent, GROUPS, Icons, LINES, Movement, SPACES, Speaks, TEXTS, Tempo, Theme, Wheel,
+    ACCENTS, Accent, EVERYWHERE, Icons, LINES, Movement, SPACES, Speaks, TEXTS, Tempo, Theme, Wheel,
 };
 use file_explorer::folders::Looks;
 use file_explorer::listing::{Column, Dirs};
@@ -30,7 +30,7 @@ use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
 use file_explorer::words::groups::{GROUP_BY, NONE, WHY};
 use file_explorer::words::settings::*;
-use file_explorer::words::{self, Language, Text, common};
+use file_explorer::words::{self, Language, Text, columns, common};
 
 /// How far a click of the wheel moves a page here.
 const WHEEL: f32 = 60.0;
@@ -614,8 +614,8 @@ impl App {
                         GROUP_BY,
                         Some(WHY),
                         picker(
-                            &GROUPS.map(|g| group_text(g.0)),
-                            place(&GROUPS.map(|g| g.0), order.group),
+                            &COLUMN_GROUPS.map(group_text),
+                            place(&COLUMN_GROUPS, order.group),
                         ),
                     ),
                     Row {
@@ -739,7 +739,7 @@ impl App {
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),
             What::Direction => self.choose(|c| c.look.order.descending = n == 1),
-            What::Group => self.choose(|c| c.look.order.group = GROUPS[n].0),
+            What::Group => self.choose(|c| c.look.order.group = COLUMN_GROUPS[n]),
             What::Dirs => self.choose(|c| c.look.order.dirs = DIRS[n].0),
             What::Reset => self.reset_owns(),
             What::Start => self.restore = n == 1,
@@ -848,12 +848,24 @@ fn group_text(by: Option<Column>) -> Text {
     let named = COLUMNS.iter().find(|c| Some(c.0) == by);
     named.map_or(NONE, |c| c.1)
 }
-const COLUMNS: [(Column, Text); 4] = [
+/// Those that every file has something for.
+const COLUMNS: [(Column, Text); EVERYWHERE] = [
     (Column::Name, common::NAME),
     (Column::Date, common::CHANGED),
     (Column::Type, common::TYPE),
     (Column::Size, common::SIZE),
+    (Column::Created, columns::CREATED),
 ];
+/// The first of `GROUPS`, which are the same ones, and none.
+const COLUMN_GROUPS: [Option<Column>; EVERYWHERE + 1] = {
+    let mut out = [None; EVERYWHERE + 1];
+    let mut n = 1;
+    while n <= EVERYWHERE {
+        out[n] = Some(COLUMNS[n - 1].0);
+        n += 1;
+    }
+    out
+};
 const DIRS: [(Dirs, Text); 3] = [
     (Dirs::First, common::FOLDERS_FIRST),
     (Dirs::Mixed, common::MIXED),

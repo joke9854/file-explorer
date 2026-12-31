@@ -25,7 +25,12 @@ fn main() {
                 ..Order::default()
             };
             let start = Instant::now();
-            list.sort(order, &mut |e| e.map_or(vec![], <[u16]>::to_vec), &days);
+            list.sort(
+                order,
+                &mut |e| e.map_or(vec![], <[u16]>::to_vec),
+                &days,
+                &Default::default(),
+            );
             let (sorted, start) = (start.elapsed(), Instant::now());
             let parts = list.parts().to_vec();
             let one = parts.first().map(|p| p.label.clone());

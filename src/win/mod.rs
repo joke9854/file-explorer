@@ -20,6 +20,7 @@ mod filling;
 mod first;
 mod folder;
 mod forms;
+mod gathering;
 mod grouping;
 mod helper;
 mod icons;
@@ -439,6 +440,7 @@ struct App {
     weights: weights::Weights,
     ahead: ahead::Ahead,
     measures: measures::Measures,
+    gatherer: gathering::Gatherer,
     mouse: (f32, f32),
     tracking: bool,
     /// The same for the title bar.
@@ -862,6 +864,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             weights: Default::default(),
             ahead: Default::default(),
             measures: Default::default(),
+            gatherer: Default::default(),
             mouse: (-1.0, -1.0),
             tracking: false,
             tracking_title: false,
@@ -1182,6 +1185,8 @@ impl App {
                 return None;
             }
             WM_TIMER if wp.0 == measures::TIMER_MEASURE => self.measure_timer(),
+            WM_TIMER if wp.0 == gathering::TIMER_GATHER => self.gather_timer(),
+            WM_TIMER if wp.0 == gathering::TIMER_GATHERED => self.gather_drawn(),
             WM_TIMER if wp.0 == wallpaper::TIMER_WALLPAPER => self.wallpaper_timer(),
             WM_TIMER if wp.0 == controls::TIMER_LOOK => self.look_again(false),
             WM_ENDSESSION => {
@@ -2003,14 +2008,15 @@ impl App {
             News::Show(file, alone) => self.show_file(file, alone),
             News::Wallpaper(which) => self.wallpaper_is(which),
             News::Helper(id, tell) => {
-                if !self.wallpaper_told(id, &tell)
+                if !self.gather_told(id, &tell)
+                    && !self.wallpaper_told(id, &tell)
                     && let Some(tell) = self.measure_told(id, tell)
                 {
                     self.helper_told(id, tell);
                 }
             }
             News::HelperEnded(id) => {
-                if !self.wallpaper_ended(id) && !self.measure_ended(id) {
+                if !self.gather_ended(id) && !self.wallpaper_ended(id) && !self.measure_ended(id) {
                     self.helper_ended(id);
                 }
             }
@@ -2710,8 +2716,8 @@ impl App {
                 .find(|c| c.0 == d.column)
                 .map_or(0.0, |c| c.1);
             let wanted = x + d.offset - items.x - start;
-            let widths = &mut self.tabs.now.panes[d.pane].widths;
-            *widths = widths.drag(&d.began, d.column, wanted, items.w);
+            let pane = &mut self.tabs.now.panes[d.pane];
+            pane.set_columns(pane.chosen.drag(&d.began, d.column, wanted, items.w));
             self.redraw();
             return;
         }
@@ -2965,7 +2971,11 @@ impl App {
         let dragging = self.tab_drag.take().is_some()
             || self.divider_drag.take().is_some()
             || self.controls.sliding.take().is_some();
-        if self.grab.take().is_some() || self.drag.take().is_some() || dragging || selecting {
+        let dragged = self.drag.take().map(|d| d.pane);
+        if let Some(p) = dragged {
+            self.keep_columns(p);
+        }
+        if self.grab.take().is_some() || dragged.is_some() || dragging || selecting {
             // Also ends selecting, in WM_CAPTURECHANGED or right here.
             let _ = unsafe { ReleaseCapture() };
             self.stop_selecting();
@@ -3010,14 +3020,38 @@ impl App {
 
     /// Makes a column as wide as its contents.
     fn fit_column(&mut self, p: usize, column: Column) {
+        let Some(contents) = self.contents_width(p, column) else {
+            return;
+        };
+        let pane = &mut self.tabs.now.panes[p];
+        let (now, width) = (pane.columns(), pane.view.grid.width);
+        pane.set_columns(pane.chosen.fit(&now, column, contents, width));
+        self.keep_columns(p);
+        self.redraw();
+    }
+
+    /// The same for all of them.
+    fn fit_columns(&mut self, p: usize) {
+        let now = self.tabs.now.panes[p].columns();
+        let each = now.iter().map(|c| self.contents_width(p, c.0));
+        let Some(contents) = each.collect::<Option<Vec<f32>>>() else {
+            return;
+        };
         let pane = &mut self.tabs.now.panes[p];
         let width = pane.view.grid.width;
-        let Some(r) = &mut self.renderer else { return };
-        if let Ok(contents) = r.contents_width(&pane.view, &self.sidebar, column) {
-            let now = pane.columns();
-            pane.widths = pane.widths.fit(&now, column, contents, width);
+        if !now.is_empty() {
+            pane.set_columns(pane.chosen.fit_all(&now, &contents, width));
+            self.keep_columns(p);
             self.redraw();
         }
+    }
+
+    fn contents_width(&mut self, p: usize, column: Column) -> Option<f32> {
+        let pane = &self.tabs.now.panes[p];
+        let known = gathering::now(&pane.details);
+        let r = self.renderer.as_mut()?;
+        r.contents_width(&pane.view, &self.sidebar, &known, column)
+            .ok()
     }
 
     /// What there is to say about something that is not a button.
@@ -3575,7 +3609,7 @@ impl App {
         let pane = &mut self.tabs.now.panes[p];
         let overflow = match &mut self.renderer {
             Some(r) => r
-                .select(p, &pane.view, &self.sidebar, &pane.widths)
+                .select(p, &pane.view, &self.sidebar, &pane.chosen)
                 .unwrap_or(0.0),
             None => 0.0,
         };
@@ -3661,7 +3695,7 @@ impl App {
             if let Some(r) = &mut r {
                 r.set_query(p, pane.looked_for());
             }
-            if r.is_some_and(|r| r.set_shape(p, &pane.view.grid, &pane.widths)) {
+            if r.is_some_and(|r| r.set_shape(p, &pane.view.grid, &pane.chosen)) {
                 self.measure_selection(p);
             }
         }
@@ -3853,13 +3887,13 @@ impl App {
             };
             let glides = self.pace_text();
             format!(
-                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\n{}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}",
+                "Version {}\nStart to first picture: {:.0} ms\nReading this folder: {:.1} ms\nDrawing a frame: {:.2} ms\nMemory: {:.1} MB\nMemory of the helper for previews: {:.1} MB\nMemory for graphics: {:.1} MB\nThumbnails kept: {} ({:.1} MB)\n{}\n{}\n{}\nLast scroll: {scroll}\nScreen: {:.1} refreshes a second\n{glides}\n{}\n{}",
                 env!("CARGO_PKG_VERSION"),
                 self.stats.startup.unwrap_or(0.0),
                 active.took,
                 self.stats.frame,
                 system::memory() as f64 / 1_048_576.0,
-                self.preview.memory() as f64 / 1_048_576.0,
+                (self.preview.memory() + self.gatherer.memory()) as f64 / 1_048_576.0,
                 graphics.0,
                 graphics.1.0,
                 graphics.1.1 as f64 / 1_048_576.0,
@@ -3868,6 +3902,7 @@ impl App {
                 thumbs::failures(),
                 1.0 / self.pace.period(self.period),
                 self.moving_text(),
+                self.gather_text(),
             )
         });
         let frame = self.frame();
@@ -3901,7 +3936,8 @@ impl App {
             frame: self.frame_place(p),
             rename: renaming.and_then(|r| r.scene(pane)),
             cut,
-            widths: &pane.widths,
+            chosen: &pane.chosen,
+            details: gathering::now(&pane.details),
             star: self.star_of(p),
             counts: std::mem::take(&mut counts[p]),
             dragged: self.drag.as_ref().filter(|d| d.pane == p).map(|d| d.column),
@@ -4010,6 +4046,7 @@ impl App {
         self.opened_shown();
         self.pictures_drawn();
         self.measure(unmeasured, covers);
+        self.gather();
         shown
     }
 
@@ -4332,6 +4369,12 @@ impl App {
             && b.frames.len() == BENCH_FRAMES
         {
             self.take_over();
+            // All files are being read for the order.
+            if self.tabs.now.pane().progress().is_some() {
+                self.paint();
+                std::thread::sleep(Duration::from_millis(1));
+                return true;
+            }
             if self.bench_rolls()
                 || self.bench_pulls()
                 || self.bench_photos()
@@ -4469,7 +4512,7 @@ impl App {
             return true;
         }
         self.bench_select();
-        self.bench_end()
+        self.tabs.now.pane().progress().is_some() || self.bench_end()
     }
 
     /// Selecting all items, and what finding out their paths takes, as every command on them does.
@@ -4495,7 +4538,11 @@ impl App {
     }
 
     fn bench_end(&mut self) -> bool {
-        if let Some(b) = self.bench.take() {
+        let read = self.gather_text();
+        if let Some(mut b) = self.bench.take() {
+            if !gathering::now(&self.tabs.now.pane().details).is_empty() {
+                b.report += &format!("{read}\n");
+            }
             store::report(&b.output, &b.report);
         }
         let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
