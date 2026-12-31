@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -13,7 +14,8 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
 
-use super::{emblem, look, store};
+use super::keys::Catching;
+use super::{emblem, in_place, look, store};
 use file_explorer::in_place::TO_WAIT;
 use file_explorer::session::Session;
 use file_explorer::words::{self, settings};
@@ -23,12 +25,20 @@ const CLASS: PCWSTR = w!("CometWaiting");
 const ICON: u32 = WM_APP + 1;
 /// The icon was chosen with the keys. It is missing in the `windows` crate.
 const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
+/// The switch for catching Win+E may have been used.
+const FOLLOW: u32 = WM_APP + 2;
+/// Whether Win+E is being caught: `YES` or `NO`. An older version answers with 0.
+const CATCHES: u32 = WM_APP + 3;
+const CAUGHT: u32 = WM_APP + 4;
+const YES: isize = 1;
+const NO: isize = 2;
 const OPEN: usize = 1;
 const QUIT: usize = 2;
 
 thread_local! {
     /// The settings file, if it is not the usual one, and what Windows says when the taskbar was started again.
     static ABOUT: RefCell<(Option<PathBuf>, u32)> = const { RefCell::new((None, 0)) };
+    static CATCHING: RefCell<Option<Catching>> = const { RefCell::new(None) };
 }
 
 fn there() -> Option<HWND> {
@@ -55,6 +65,54 @@ pub fn process() -> Option<u32> {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
     (process != 0).then_some(process)
+}
+
+fn ask(window: HWND, what: u32) -> Option<isize> {
+    let mut answer = 0;
+    let (how, most) = (SMTO_ABORTIFHUNG | SMTO_BLOCK, 3000);
+    let none = (WPARAM(0), LPARAM(0));
+    let sent =
+        unsafe { SendMessageTimeoutW(window, what, none.0, none.1, how, most, Some(&mut answer)) };
+    (sent.0 != 0).then_some(answer as isize)
+}
+
+/// Tells it to look at the switch for Win+E again, also if it was started only now. Not for the window's thread.
+pub fn follow() {
+    for _ in 0..40 {
+        if let Some(window) = there() {
+            ask(window, FOLLOW);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Whether it can catch Win+E. `None` if it does not wait. Not for the window's thread.
+pub fn catches() -> Option<bool> {
+    there().map(|window| ask(window, CATCHES) == Some(YES))
+}
+
+/// Begins or stops catching Win+E, as the switch is.
+fn catch(window: HWND) {
+    let shall = in_place::shall_catch();
+    CATCHING.with(|c| {
+        let mut now = c.borrow_mut();
+        if !shall {
+            *now = None;
+        } else if now.is_none() {
+            *now = Catching::start(window, CAUGHT);
+        }
+    });
+}
+
+/// Whether it works. If Windows has stopped it, it is begun once more.
+fn works(window: HWND) -> bool {
+    let good = || CATCHING.with(|c| c.borrow().as_ref().is_some_and(Catching::works));
+    good() || {
+        CATCHING.with(|c| *c.borrow_mut() = None);
+        catch(window);
+        good()
+    }
 }
 
 /// Ends it. It has nothing that could get lost.
@@ -103,6 +161,7 @@ pub fn run(settings: Option<PathBuf>) {
         );
         let Ok(window) = made else { return };
         show(window);
+        catch(window);
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&message);
@@ -202,7 +261,11 @@ extern "system" fn proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 }
                 _ => {}
             },
+            FOLLOW => catch(window),
+            CATCHES => return LRESULT(if works(window) { YES } else { NO }),
+            CAUGHT => open_window(),
             WM_DESTROY => {
+                CATCHING.with(|c| *c.borrow_mut() = None);
                 let _ = Shell_NotifyIconW(NIM_DELETE, &icon(window));
                 PostQuitMessage(0);
             }

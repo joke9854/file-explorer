@@ -248,7 +248,13 @@ fn now(registry: &Real) -> State {
         };
         now.on.folders = ours(w!("Directory")) && ours(w!("Drive"));
     }
+    now.catch_fails = now.on.catch && waiting::catches() == Some(false);
     now
+}
+
+/// Whether the program that waits shall catch Win+E.
+pub fn shall_catch() -> bool {
+    state(&Real::new()).on.catch
 }
 
 /// For the version of Windows that Win+E was seen with.
@@ -344,10 +350,26 @@ impl App {
                 WIN_E,
                 Some(match (state.on.win_e, state.keys_off) {
                     (true, true) => WIN_E_OFF,
-                    (true, false) if !seen => WIN_E_TRY,
+                    // If it is caught, nobody asks Windows any more.
+                    (true, false) if !seen && !state.on.catch => WIN_E_TRY,
                     _ => WIN_E_WHY,
                 }),
             ),
+            Row {
+                control: match state.on.can_catch() {
+                    true => Control::Switch(state.on.catch),
+                    false => Control::NoSwitch,
+                },
+                ..row(
+                    Switch::Catch,
+                    CATCH,
+                    Some(match (state.on.can_catch(), state.catch_fails) {
+                        (false, _) => CATCH_NEEDS,
+                        (_, true) => CATCH_FAILS,
+                        _ => CATCH_WHY,
+                    }),
+                )
+            },
             headed(BACKGROUND, row(Switch::Keep, KEEP, Some(KEEP_WHY))),
             row(
                 Switch::Start,
@@ -412,6 +434,8 @@ impl App {
             }
             if now.on.keep {
                 waiting::start(settings.as_deref());
+                waiting::follow();
+                now = self::now(&registry);
             } else {
                 waiting::stop();
             }

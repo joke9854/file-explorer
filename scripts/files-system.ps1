@@ -230,6 +230,8 @@ Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWi
 Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
 Press 2
 Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
+# Pressed a tenth of a second after the window before was gone, nothing opened once (run of 0999557). Why is not known; nobody is that quick.
+Start-Sleep 1
 [Native.Box]::WinE()
 Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null

@@ -762,12 +762,19 @@ pub mod settings {
         FOLDERS_HERE_WHY = "When you double-click a folder on the desktop, or another program opens one. Some programs start Windows Explorer directly, and that stays so.",
             "Quando fai doppio clic su una cartella del desktop o un altro programma ne apre una. Alcuni programmi avviano direttamente Esplora file, e per loro non cambia.";
         WIN_E = "Win+E opens this program", "Win+E apre questo programma";
-        WIN_E_WHY = "So does starting Windows Explorer without a folder. Some new versions of Windows open their own Explorer all the same.",
-            "Lo stesso vale quando si avvia Esplora file senza una cartella. Alcune versioni nuove di Windows aprono comunque il proprio Esplora file.";
-        WIN_E_TRY = "Not seen to work yet: press Win+E once. If Windows Explorer opens instead, this Windows starts it directly, without asking which program to use. If nothing opens, another program may be taking the keys, or they are swapped on the keyboard.",
-            "Non ha ancora funzionato: premi una volta Win+E. Se invece si apre Esplora file, questo Windows lo avvia direttamente, senza chiedere quale programma usare. Se non si apre nulla, forse un altro programma intercetta i tasti, oppure sono scambiati sulla tastiera.";
+        WIN_E_WHY = "So does starting Windows Explorer without a folder. Some new versions of Windows open their own Explorer all the same; then the next switch helps.",
+            "Lo stesso vale quando si avvia Esplora file senza una cartella. Alcune versioni nuove di Windows aprono comunque il proprio Esplora file: allora serve l’opzione qui sotto.";
+        WIN_E_TRY = "Not seen to work yet: press Win+E once. If Windows Explorer opens instead, this Windows does not ask which program to use, and the next switch helps. If nothing opens, another program may be taking the keys, or they are swapped on the keyboard.",
+            "Non ha ancora funzionato: premi una volta Win+E. Se invece si apre Esplora file, questo Windows non chiede quale programma usare e serve l’opzione qui sotto. Se non si apre nulla, forse un altro programma intercetta i tasti, oppure sono scambiati sulla tastiera.";
         WIN_E_OFF = "Win+E is switched off in Windows, so it opens nothing. This program does not change that.",
             "In Windows la combinazione Win+E è disattivata, quindi non apre nulla. Questo programma non lo cambia.";
+        CATCH = "Catch Win+E while waiting beside the clock", "Intercetta Win+E mentre aspetta accanto all’orologio";
+        CATCH_WHY = "For when Windows opens its own Explorer all the same. For this, Windows shows Comet every key that is pressed; Comet only looks for Win+E and keeps nothing. Some antivirus programs or games may not like it.",
+            "Per quando Windows apre comunque il proprio Esplora file. Per farlo, Windows mostra a Comet ogni tasto premuto; Comet cerca solo Win+E e non conserva nulla. Ad alcuni antivirus o giochi potrebbe non piacere.";
+        CATCH_NEEDS = "For this, “Win+E opens this program” and “Keep running when the window is closed” have to be on.",
+            "Per questo devono essere attivi “Win+E apre questo programma” e “Resta in esecuzione quando la finestra è chiusa”.";
+        CATCH_FAILS = "Windows does not allow it, or has stopped it. Switch it off and on again.",
+            "Windows non lo permette o l’ha interrotto. Disattivalo e attivalo di nuovo.";
         BACKGROUND = "In the background", "In background";
         KEEP = "Keep running when the window is closed", "Resta in esecuzione quando la finestra è chiusa";
         KEEP_WHY = "It waits beside the clock, where a click opens a window, and uses a little memory.", "Aspetta accanto all’orologio, dove un clic apre una finestra, e usa un po’ di memoria.";

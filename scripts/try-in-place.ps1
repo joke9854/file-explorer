@@ -40,12 +40,13 @@ Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --fold
 Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
 Start-Sleep 1
 Shot 'in-place-on'
-foreach ($i in 1..4) { Send '{TAB}' }
+foreach ($i in 1..5) { Send '{TAB}' }
 Shot 'in-place-on-below'
 # Turning off what waits beside the clock turns off starting with Windows as well.
 Send ' '
 Until 'it no longer waits' { (Waiting) -eq 0 }
 Check (-not (Get-ItemProperty "HKCU:\$key\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Ignore).Comet) 'nor does it start with Windows'
+# The row about catching Win+E cannot be reached any more, because nothing waits.
 foreach ($i in 1..3) { Send '+{TAB}' }
 Send ' '
 Until 'without the entry in the menu everything is gone' { (Registry $key).Count -eq 0 }
@@ -140,6 +141,10 @@ public static class InPlace {
         t.SetApartmentState(ApartmentState.STA); t.Start(); t.Join(30000); return took;
     }
     public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }
+    // All of them down, one after the other, and up again the other way round.
+    public static void Keys(params byte[] all) { foreach (var k in all) keybd_event(k, 0, 0, UIntPtr.Zero); Array.Reverse(all); foreach (var k in all) keybd_event(k, 0, 2, UIntPtr.Zero); }
+    [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+    [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 }
 '@
     $places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Comet'
@@ -269,6 +274,101 @@ public static class InPlace {
     $used = (Get-Counter "\Process V2(comet:$id)\Working Set - Private" -ErrorAction Ignore).CounterSamples.CookedValue
     "::notice title=Waiting beside the clock::$([Math]::Round($used / 1MB, 1)) MB, $((Get-Process -Id $id).Threads.Count) threads"
     Check ($used -gt 0 -and $used -lt 10MB) "waiting takes $([Math]::Round($used / 1MB, 1)) MB"
+    # Catching Win+E in the process that waits, for a Windows that does not follow the entry.
+    $entry = 'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command'
+    $noted = 'HKCU:\Software\Comet'
+    function Catch-Switch($on) {
+        $script:app = $main
+        Open-Page 5
+        Start-Sleep 1
+        Send ' '
+        Until "catching is switched $(if ($on) { 'on' } else { 'off' })" { [bool](Get-ItemProperty $noted).Catch -eq $on }
+        Start-Sleep 1
+        Shot "in-place-catch-$(if ($on) { 'on' } else { 'off' })"
+        Close-Page
+    }
+    # One new window in front, and by which way it came.
+    function By-WinE($what, $caught) {
+        $many = (Windows-Now).Count
+        Comes $what 'Home' { [InPlace]::WinE() }
+        Start-Sleep 2
+        Check ((Windows-Now).Count -eq $many + 1) "${what}: only one window"
+        Check ([Native.Mouse]::GetForegroundWindow() -eq (Window)) "${what}: it is in front, and no Start menu"
+        $line = (Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)").CommandLine
+        Check (($line -notmatch '--win-e') -eq $caught) "${what}: $(if ($caught) { 'caught' } else { 'by the entry' }): $line"
+        Stop-App $what
+    }
+    # A window in which one can type.
+    Add-Type -AssemblyName System.Windows.Forms
+    $form = [Windows.Forms.Form]@{ Text = 'typed'; Width = 300; Height = 200; TopMost = $true }
+    $box = [Windows.Forms.TextBox]@{ Dock = 'Fill'; Multiline = $true }
+    $form.Controls.Add($box)
+    $form.Show()
+    function Serve($ms) { $w = [Diagnostics.Stopwatch]::StartNew(); while ($w.ElapsedMilliseconds -lt $ms) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 5 } }
+    function Front { [Native.Mouse]::SetForegroundWindow($form.Handle) | Out-Null; $form.Activate(); $box.Focus() | Out-Null; $box.Text = ''; Serve 500 }
+    # How long 300 letters take until they are there, in ms for each.
+    function Typing {
+        Front
+        $w = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($i in 1..300) { [InPlace]::Keys(0x45); [Windows.Forms.Application]::DoEvents() }
+        while ($box.Text.Length -lt 300 -and $w.Elapsed.TotalSeconds -lt 10) { [Windows.Forms.Application]::DoEvents() }
+        $took = $w.Elapsed.TotalMilliseconds
+        Check ($box.Text -eq 'e' * 300) "all letters arrive: $($box.Text.Length)"
+        $took / 300
+    }
+    $without = @(1..3 | ForEach-Object { Typing | Where-Object { $_ -is [double] } } | Sort-Object)[1]
+    Catch-Switch $true
+    $with = @(1..3 | ForEach-Object { Typing | Where-Object { $_ -is [double] } } | Sort-Object)[1]
+    $usedNow = (Get-Counter "\Process V2(comet:$id)\Working Set - Private" -ErrorAction Ignore).CounterSamples.CookedValue
+    "::notice title=Catching Win+E::a letter takes $($with.ToString('0.000')) ms with it and $($without.ToString('0.000')) ms without; waiting takes $([Math]::Round($usedNow / 1MB, 2)) MB with it and $([Math]::Round($used / 1MB, 2)) MB before"
+    Check ($with - $without -lt 1) 'typing is not slower in a way that one could notice'
+    Check ($usedNow -gt 0 -and $usedNow -lt 10MB) 'and little memory is used'
+    Remove-ItemProperty $noted WinE
+    By-WinE 'Win+E with the entry and caught' $true
+    # An entry that Windows follows, but which leads elsewhere: only catching can open our window now.
+    $line = (Get-ItemProperty $entry).'(default)'
+    Set-ItemProperty $entry '(default)' "`"$env:SystemRoot\System32\charmap.exe`""
+    Front
+    By-WinE 'Win+E with an entry of another program' $true
+    Check (-not (Get-Process charmap -ErrorAction Ignore)) 'and that one is not started'
+    Serve 500
+    Check ($box.Text -eq '') "no letter arrived in the window that was in front: '$($box.Text)'"
+    Check (-not (Get-ItemProperty $noted).WinE) 'it is not noted that Windows follows the entry'
+    # What else can be done with these keys goes on.
+    Front
+    $many = (Windows-Now).Count
+    [InPlace]::Keys(0x5B, 0x52)
+    Until 'Win+R opens its box' { [Native.Mouse]::FindWindowW('#32770', 'Run') -ne 0 }
+    Send '{ESC}'
+    [InPlace]::Keys(0x11, 0x5B, 0x45)
+    Start-Sleep 2
+    Check ((Windows-Now).Count -eq $many) 'Ctrl+Win+E opens nothing of ours'
+    Get-Process charmap -ErrorAction Ignore | Stop-Process
+    [InPlace]::Keys(0x5B, 0x44)
+    Start-Sleep 1
+    Check ([Native.Mouse]::GetForegroundWindow() -ne $form.Handle) 'Win+D shows the desktop'
+    [InPlace]::Keys(0x5B, 0x44)
+    Start-Sleep 1
+    # Windows stops showing keys to somebody who does not answer. Opening the page sets that right.
+    $waits = Get-Process -Id $id
+    [InPlace]::NtSuspendProcess($waits.Handle) | Out-Null
+    Front
+    foreach ($i in 1..15) { [InPlace]::Keys(0x58); Serve 400; $pulse.at = [DateTime]::UtcNow }
+    [InPlace]::NtResumeProcess($waits.Handle) | Out-Null
+    Start-Sleep 1
+    "    $($box.Text.Length) of 15 letters came while it did not answer"
+    $app = $main
+    Open-Page 5
+    Start-Sleep 3
+    Shot 'in-place-catch-again'
+    Close-Page
+    By-WinE 'Win+E after it did not answer for a while' $true
+    Set-ItemProperty $entry '(default)' $line
+    # Without it, everything is as before.
+    Catch-Switch $false
+    By-WinE 'Win+E, no longer caught' $false
+    Catch-Switch $true
+    $form.Close()
     Comes 'a click beside the clock' 'Home' { [Native.Mouse]::PostMessageW((Waiting), 0x8001, 0, 0x400) | Out-Null }
     Stop-App 'opened beside the clock'
     # A real click lets this process come to the front, a message does not.
@@ -281,6 +381,8 @@ public static class InPlace {
     Send '{DOWN}'
     Send '{ENTER}'
     Until 'Quit ends it' { (Waiting) -eq 0 }
+    $app = $main
+    By-WinE 'Win+E when nothing waits any more' $false
     # Everything off again, from the window that was there from the beginning.
     $app = $main
     Open-Page 1

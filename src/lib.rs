@@ -54,4 +54,5 @@ pub mod view;
 pub mod walk;
 pub mod weigh;
 pub mod wheel;
+pub mod win_key;
 pub mod words;

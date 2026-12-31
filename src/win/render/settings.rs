@@ -340,6 +340,16 @@ impl Renderer {
                 };
                 self.round(spot, 6.0, knob);
             }
+            Control::NoSwitch => {
+                self.outline_round(r, r.h / 2.0, t.off);
+                let spot = Rect {
+                    x: r.x + 4.0,
+                    y: r.y + 4.0,
+                    w: 12.0,
+                    h: 12.0,
+                };
+                self.round(spot, 6.0, t.off);
+            }
             Control::Size { list, size, typed } => {
                 let x = places::knob(parts[0], *list, *size);
                 self.slider(parts[0], x, if hot == Some(0) { 1.0 } else { 0.0 });

@@ -531,6 +531,7 @@ fn note(places: &Places, step: &str, since: Instant, why: &str) {
     let known = state(&registry);
     let keys = match (known.keys_off, known.seen) {
         (true, _) => "off in Windows",
+        _ if known.on.catch => "caught",
         (_, Some(_)) => "seen to work",
         _ => "not seen to work",
     };

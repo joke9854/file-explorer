@@ -109,6 +109,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - `IShellWindows::RegisterPending` needs the thread of the window, not of the caller. Otherwise "Show in folder" of other programs hangs for 20 seconds, even after our window is closed.
 - Downloads, Documents and the like have two names (ID lists) inside of Windows, and `SHParseDisplayName` gives another one than browsers use. Windows does not see that both mean the same, so our window is entered under both. `[look shown]` tries it with Edge and Chrome themselves.
 - The list of windows for "Show in folder" belongs to Windows Explorer and is lost when that ends. `shown.rs` enters the window again at `TaskbarCreated`. `[look explorer]` ends Explorer and tries what still works.
+- **Only `src/win/keys.rs` may see keys that are typed into other programs,** only for Win+E, only in the process that waits and only while its switch is on. It keeps and writes nothing (`tests/safety.rs` looks). Every key waits for it, so nothing slow may happen on its thread.
+- New builds of Windows open their own Explorer with Win+E whatever the registry says, PC by PC. GitHub's machines do not, so a green test of the entry says nothing about the person's PC.
 - An entry for Win+E or folders that names a program that is gone makes Windows open nothing at all, not its own Explorer. Comparing the registry does not show that: press Win+E and open a folder after everything that gives entries back.
 - Not every process of ours has a window: `part` in `installer.rs` tells what each is there for. Whoever adds another kind adds it there.
 - Another program, a browser, is called Comet too, with the same `comet.exe` and `Comet.lnk`. `is_comet` in `installer.rs` tells them apart.

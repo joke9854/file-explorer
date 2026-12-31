@@ -164,6 +164,8 @@ pub enum Control {
         show: Samples,
     },
     Switch(bool),
+    /// A switch that is off and cannot be used now. The row says why.
+    NoSwitch,
     /// Something in a list that can be turned on. Its choices are moving it up, moving it down, and the switch.
     Ordered {
         on: bool,
@@ -336,7 +338,10 @@ impl Control {
     }
 
     fn usable(&self) -> bool {
-        !matches!(self, Control::Button { usable: false, .. })
+        !matches!(
+            self,
+            Control::Button { usable: false, .. } | Control::NoSwitch
+        )
     }
 
     /// The size, and how wide each part of it is.
@@ -358,7 +363,7 @@ impl Control {
             }
             // They take all the room there is.
             Control::Cards { .. } => (0.0, 0.0, vec![]),
-            Control::Switch(_) => (SWITCH.0, SWITCH.1, vec![]),
+            Control::Switch(_) | Control::NoSwitch => (SWITCH.0, SWITCH.1, vec![]),
             Control::Ordered { .. } => (2.0 * STEP + STEP_GAP + SWITCH.0, STEP, vec![]),
             Control::Size { .. } => (SLIDER + SLIDER_GAP + NUMBER, PICKER, vec![]),
             Control::Button { word: w, .. } => (word(w) + 28.0, PICKER, vec![]),
@@ -703,7 +708,7 @@ impl Window {
                 self.open = Some(Open { row, chosen: *on });
                 Ask::Nothing
             }
-            Control::Button { usable: false, .. } => Ask::Nothing,
+            Control::Button { usable: false, .. } | Control::NoSwitch => Ask::Nothing,
             // The slider follows the mouse by itself.
             Control::Size { .. } if part == 0 => Ask::Nothing,
             Control::Size { size, .. } => {

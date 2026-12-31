@@ -25,6 +25,7 @@ mod icons;
 mod in_place;
 mod insides;
 mod installer;
+mod keys;
 mod look;
 mod measures;
 mod menu;

@@ -168,6 +168,35 @@ fn only_one_place_changes_files() {
     );
 }
 
+/// Only one place may see keys that are typed into other programs, and it can neither write nor send anything.
+#[test]
+fn only_one_place_sees_the_keys_of_other_programs() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut all = Vec::new();
+    sources(&src, &mut all);
+    let mut found = 0;
+    for path in all {
+        let there = path.ends_with("win/keys.rs");
+        for line in code(&path) {
+            let sees = ["WH_KEYBOARD_LL", "WH_JOURNAL", "RegisterRawInput"];
+            let sees = sees.iter().any(|s| line.contains(s));
+            assert!(!sees || there, "{}: {line}", path.display());
+            found += usize::from(sees);
+            let tells = [
+                "fs::", "File", "store::", "print", "net::", "Command", "Reg",
+            ];
+            // The only thing that it registers is the key that stands for Win+E.
+            let tells = tells
+                .iter()
+                .any(|t| line.replace("RegisterHotKey", "").contains(t));
+            assert!(!there || !tells, "{line}");
+        }
+    }
+    assert_eq!(found, 1);
+    let watch = code(&src.join("win_key.rs"));
+    assert!(!watch.iter().any(|l| l.starts_with("use ")));
+}
+
 /// Whatever can change the registry of Windows.
 const REGISTRY: [&str; 10] = [
     "RegSet",

@@ -12,6 +12,8 @@ const OURS: &str = r"Software\Comet\Ours";
 const MADE: &str = r"Software\Comet\Made";
 /// Whether the program waits beside the clock.
 const KEEP: &str = "Keep";
+/// Whether it catches Win+E while it waits.
+const CATCH: &str = "Catch";
 /// The version of Windows in which Win+E was seen to start this program.
 const SEEN: &str = "WinE";
 
@@ -118,6 +120,8 @@ pub enum Switch {
     Menu,
     Folders,
     WinE,
+    /// Win+E is caught, for versions of Windows that do not follow the entry.
+    Catch,
     Keep,
     Start,
 }
@@ -127,6 +131,7 @@ pub struct Switches {
     pub menu: bool,
     pub folders: bool,
     pub win_e: bool,
+    pub catch: bool,
     pub keep: bool,
     pub start: bool,
 }
@@ -134,10 +139,12 @@ pub struct Switches {
 impl Switches {
     pub fn is_on(self, switch: Switch) -> bool {
         match switch {
+            // Without `catch`, which only somebody needs whose Windows does not follow the entry.
             Switch::Main => self.menu && self.folders && self.win_e && self.keep && self.start,
             Switch::Menu => self.menu,
             Switch::Folders => self.folders,
             Switch::WinE => self.win_e,
+            Switch::Catch => self.catch,
             Switch::Keep => self.keep,
             Switch::Start => self.start,
         }
@@ -151,6 +158,7 @@ impl Switches {
                     menu: on,
                     folders: on,
                     win_e: on,
+                    catch: self.catch && on,
                     keep: on,
                     start: on,
                 };
@@ -176,8 +184,16 @@ impl Switches {
                 self.start = on;
                 self.keep |= on;
             }
+            // It turns nothing else on by itself: the settings say what is missing.
+            Switch::Catch => self.catch = on,
         }
+        self.catch &= self.can_catch();
         self
+    }
+
+    /// Only the program that waits can catch Win+E.
+    pub fn can_catch(self) -> bool {
+        self.win_e && self.keep
     }
 
     /// The first one that is not as it was wanted.
@@ -186,6 +202,7 @@ impl Switches {
             Switch::Menu,
             Switch::Folders,
             Switch::WinE,
+            Switch::Catch,
             Switch::Keep,
             Switch::Start,
         ]
@@ -219,6 +236,8 @@ pub struct State {
     pub seen: Option<u32>,
     /// Windows was told not to answer to Win+E at all.
     pub keys_off: bool,
+    /// Win+E shall be caught, but Windows does not allow it, or no longer. Only the program that waits knows that.
+    pub catch_fails: bool,
 }
 
 struct Entry {
@@ -289,6 +308,7 @@ pub fn state(registry: &dyn Registry) -> State {
             menu,
             folders,
             win_e: win_e.is_some(),
+            catch: number(CATCH) == Some(1) && win_e.is_some() && number(KEEP) == Some(1),
             keep: number(KEEP) == Some(1),
             start: start.is_some() && !refused,
         },
@@ -296,6 +316,7 @@ pub fn state(registry: &dyn Registry) -> State {
         path: first.or(win_e).or(start),
         seen: number(SEEN),
         keys_off: win_e_is_off(registry),
+        catch_fails: false,
     }
 }
 
@@ -446,12 +467,14 @@ fn change(registry: &mut dyn Registry, program: &Program, on: Switches) -> bool 
             return false;
         }
     }
-    if on.keep {
-        if !registry.set(NOTES, KEEP, &Value::number(1)) {
-            return false;
+    for (name, on) in [(KEEP, on.keep), (CATCH, on.catch)] {
+        if on {
+            if !registry.set(NOTES, name, &Value::number(1)) {
+                return false;
+            }
+        } else if registry.value(NOTES, name).is_some() {
+            registry.remove(NOTES, name);
         }
-    } else if registry.value(NOTES, KEEP).is_some() {
-        registry.remove(NOTES, KEEP);
     }
     if !on.win_e && registry.value(NOTES, SEEN).is_some() {
         registry.remove(NOTES, SEEN);
@@ -677,6 +700,32 @@ pub mod tests {
         let less = all().turn(Switch::Folders, false);
         assert_eq!(all().differs(less), Some(Switch::Folders));
         assert_eq!(all().differs(all()), None);
+    }
+
+    #[test]
+    fn catching_needs_two_others_and_is_never_switched_on_with_them() {
+        assert!(!all().is_on(Switch::Catch));
+        assert!(all().is_on(Switch::Main));
+        for on in [
+            Switches::default(),
+            all().turn(Switch::Keep, false),
+            all().turn(Switch::WinE, false),
+        ] {
+            assert_eq!(on.turn(Switch::Catch, true), on);
+        }
+        let catches = all().turn(Switch::Catch, true);
+        assert!(catches.is_on(Switch::Catch) && catches.is_on(Switch::Main));
+        assert_eq!(catches.turn(Switch::Main, true), catches);
+        for one in [Switch::Main, Switch::Menu, Switch::WinE, Switch::Keep] {
+            assert!(!catches.turn(one, false).catch, "{one:?}");
+        }
+        let start = Fake::used();
+        let mut r = start.clone();
+        assert!(apply(&mut r, &program(HERE), catches));
+        assert_eq!(state(&r).on, catches);
+        assert_eq!(all().differs(catches), Some(Switch::Catch));
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r, start);
     }
 
     #[test]
