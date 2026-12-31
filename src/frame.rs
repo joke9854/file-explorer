@@ -521,9 +521,14 @@ pub fn names_end(columns: &[Shown]) -> f32 {
     columns.first().map_or(0.0, |c| c.1 + c.2)
 }
 
+/// Where the room for the picture starts in a row, behind the box for selecting.
+pub fn picture_left() -> f32 {
+    CELL_PAD + grid::tick_room()
+}
+
 /// Where a name starts in a row, behind the picture.
 pub fn name_left(grid: &Grid) -> f32 {
-    CELL_PAD + grid.list_box() + 9.0
+    picture_left() + grid.list_box() + 9.0
 }
 
 /// What a name takes besides its text: the picture and the space around it.

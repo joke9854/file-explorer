@@ -1355,8 +1355,11 @@ impl App {
                             | Hit::Pane(_, On::StateButton)
                     )
                 ) && self.hit(x, y) != self.last_down;
+                // Every click on the box of an item counts for itself, and never as the first half of opening.
+                let ticked = matches!(self.last_down, Some(Hit::Pane(_, On::Tick(_))));
                 match self.hit(x, y) {
                     _ if gone => self.pressed = None,
+                    Some(Hit::Pane(_, On::Item(_))) if ticked => self.mouse_down(point(lp)),
                     // Twice on the name selects all of it. Elsewhere there, twice is no more than once.
                     Some(Hit::Form(part)) => {
                         if self.form_down(part, x)
@@ -2892,6 +2895,7 @@ impl App {
             On::Item(i) | On::Folder(i) => {
                 self.press_item(p, i, x, y);
             }
+            On::Tick(i) => self.press_tick(p, i),
             On::Empty if !pane.loading => {
                 self.press_empty(p, x, y);
             }

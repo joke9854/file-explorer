@@ -509,7 +509,7 @@ impl Renderer {
             self.shut_folder(r, seen);
             return true;
         }
-        let up = self.raise(&key, pane.hover == Some(On::Item(i)));
+        let up = self.raise(&key, pane.hover.and_then(On::item) == Some(i));
         if seen < 1.0 {
             self.see_through(seen);
         }

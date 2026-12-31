@@ -141,7 +141,18 @@ const GAP: f32 = 2.0;
 pub const USUAL_TEXT: f32 = 12.0;
 pub const USUAL_LINES: usize = 3;
 
+/// The box for selecting an item, when tiles and rows have room for all of it, and the least it keeps from their edges.
+const TICK: f32 = 18.0;
+const TICK_FREE: f32 = 2.0;
+/// From the corner of a tile, and what a click may miss it by.
+const TICK_IN: f32 = 5.0;
+const TICK_NEAR: f32 = 3.0;
+/// Between it and the picture in the list.
+const TICK_AFTER: f32 = 8.0;
+
 thread_local! {
+    /// Whether there are boxes for selecting.
+    static TICKS: Cell<bool> = const { Cell::new(false) };
     /// What was chosen for these three. Everything about the window happens in one thread.
     static CHOSEN: Cell<(f32, usize, Space)> =
         const { Cell::new((USUAL_TEXT, USUAL_LINES, Space::Wide)) };
@@ -152,6 +163,16 @@ thread_local! {
 pub fn choose_text(size: f32, lines: usize, space: Space) -> (bool, bool) {
     let was = CHOSEN.replace((size, lines, space));
     (was.0 != size, (was.1, was.2) != (lines, space))
+}
+
+/// Chooses whether items have a box for selecting. Returns whether that is new.
+pub fn choose_ticks(on: bool) -> bool {
+    TICKS.replace(on) != on
+}
+
+/// The room for it before every picture in the list.
+pub fn tick_room() -> f32 {
+    if TICKS.get() { TICK + TICK_AFTER } else { 0.0 }
 }
 
 fn space() -> Room {
@@ -240,7 +261,7 @@ pub const LIST_MARGIN: f32 = 8.0;
 const LIST_TOP: f32 = 3.0;
 /// Icons in the list and in the sidebar.
 pub const SMALL_ICON: f32 = 16.0;
-/// Where the icon starts in a row.
+/// Where a row starts, with the box for selecting or else with the icon.
 pub const ICON_LEFT: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -738,6 +759,35 @@ impl Grid {
         }
     }
 
+    /// The box that selects an item, in the corner of its tile or before its picture in the list. Home has none.
+    pub fn tick(&self, tile: Rect) -> Option<Rect> {
+        if !TICKS.get() || self.cards {
+            return None;
+        }
+        let free = 2.0 * TICK_FREE;
+        let size = TICK.min(tile.h - free).min(tile.w - free).max(0.0);
+        let (x, y) = match self.list {
+            true => (tile.x + ICON_LEFT, tile.y + (tile.h - size) / 2.0),
+            false => (tile.x + TICK_IN, tile.y + TICK_IN),
+        };
+        let (w, h) = (size, size);
+        Some(Rect { x, y, w, h })
+    }
+
+    /// Whether a click there is for that box.
+    pub fn on_tick(&self, tile: Rect, x: f32, y: f32) -> bool {
+        self.tick(tile).is_some_and(|r| {
+            let more = 2.0 * TICK_NEAR;
+            Rect {
+                x: r.x - TICK_NEAR,
+                y: r.y - TICK_NEAR,
+                w: r.w + more,
+                h: r.h + more,
+            }
+            .contains(x, y)
+        })
+    }
+
     pub fn visible(&self, scroll: f64) -> Range<usize> {
         let rows = self.rows_between(scroll, scroll + self.height as f64);
         let at = |r: usize| self.around(r.min(self.rows()) * self.columns()).0;
@@ -780,6 +830,51 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_box_for_selecting_has_room_everywhere() {
+        for space in [Space::Wide, Space::Normal, Space::Compact] {
+            for text in [11.0, 12.0, 15.0] {
+                for (list, size) in [(false, 48), (false, 512), (true, 16), (true, 96)] {
+                    choose_text(text, 3, space);
+                    let g = Grid {
+                        list,
+                        sizes: Sizes::default().with(list, size),
+                        width: 700.0,
+                        height: 600.0,
+                        count: 100,
+                        ..Grid::default()
+                    };
+                    let tile = g.tile(1, 0.0);
+                    choose_ticks(false);
+                    assert_eq!((g.tick(tile), tick_room()), (None, 0.0));
+                    assert!(!g.on_tick(tile, tile.x + 10.0, tile.y + 10.0));
+                    assert!(choose_ticks(true) && !choose_ticks(true));
+                    let r = g.tick(tile).unwrap();
+                    assert!(r.w == r.h && (12.0..=TICK).contains(&r.w), "{r:?}");
+                    assert!(r.x > tile.x && r.y > tile.y);
+                    let below = if list {
+                        tile.y + tile.h
+                    } else {
+                        tile.y + g.text_top()
+                    };
+                    assert!(r.y + r.h < below, "{r:?} in {tile:?}");
+                    if list {
+                        assert!(r.x + r.w < tile.x + ICON_LEFT + tick_room());
+                    } else {
+                        assert!(r.x + r.w < g.star(tile, 0.0).x);
+                    }
+                    assert!(g.on_tick(tile, r.x - 1.0, r.y + r.h / 2.0));
+                    assert!(!g.on_tick(tile, r.x + r.w + 4.0, r.y));
+                }
+            }
+        }
+        let home = Grid {
+            cards: true,
+            ..Grid::default()
+        };
+        assert_eq!(home.tick(Rect::default()), None);
+    }
 
     #[test]
     fn tiles_of_every_size() {

@@ -699,6 +699,12 @@ impl App {
                     picker(&WHEELS.map(|w| w.1), place(&WHEELS.map(|w| w.0), c.wheel)),
                 ),
                 row(
+                    What::Ticks,
+                    TICKS,
+                    Some(TICKS_WHY),
+                    Control::Switch(c.ticks),
+                ),
+                row(
                     What::Preview,
                     PREVIEW_BESIDE,
                     None,
@@ -741,6 +747,7 @@ impl App {
             What::Hidden => self.switch_hidden(),
             What::Weigh => return self.switch_weigh(),
             What::HiddenLine => self.choose(|c| c.hidden_line = !c.hidden_line),
+            What::Ticks => self.choose(|c| c.ticks = !c.ticks),
             What::Bars => self.choose(|c| c.bars = !c.bars),
             What::List => self.choose(|c| c.look.list = n == 1),
             What::OrderBy => self.choose(|c| c.look.order.by = COLUMNS[n].0),

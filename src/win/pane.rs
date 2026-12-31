@@ -1221,6 +1221,9 @@ impl Pane {
             return Some(match item.filter(|_| !self.loading) {
                 Some(i) => {
                     let tile = grid.tile(i, self.view.scroll);
+                    if grid.on_tick(tile, x - items.x, y - items.y) {
+                        return Some(On::Tick(i));
+                    }
                     let star = grid.star(tile, frame::names_end(&self.columns()));
                     let on_star = star.contains(x - items.x, y - items.y);
                     if on_star && can_be_pinned(self.view.items.kind(i)) {

@@ -501,7 +501,7 @@ impl App {
                 place.y += side.y;
                 (name, shared(place, side), hit)
             }
-            Hit::Pane(p, On::Item(i) | On::Star(i) | On::Folder(i)) => {
+            Hit::Pane(p, On::Item(i) | On::Star(i) | On::Tick(i) | On::Folder(i)) => {
                 let pane = &self.tabs.now.panes[p];
                 // Files stand for the folder they are in.
                 let Some((kind, _)) = pane.item(i).filter(|(kind, _)| !kind.is_file()) else {

@@ -142,6 +142,8 @@ pub struct Choices {
     pub bars: bool,
     /// While hidden files are not shown, they are one line among those things.
     pub hidden_line: bool,
+    /// Items have a box for selecting several without a key.
+    pub ticks: bool,
 }
 
 impl Default for Choices {
@@ -166,6 +168,7 @@ impl Default for Choices {
             weigh: true,
             bars: false,
             hidden_line: true,
+            ticks: true,
         }
     }
 }
@@ -284,7 +287,7 @@ impl Choices {
         } = self.look.order;
         let _ = write!(
             out,
-            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\ntempo {}\n",
+            "theme {}\naccent {}\ntext {}\nlines {}\npictures {}\nlook {} {} {} {}\nrecent {}\nwheel {}\nmovement {}\nlanguage {}\ngroups {}\nrows {}\nfolders {}\nplaces {}\nspace {}\nweigh {}\nbars {}\nhidden-line {}\ntempo {}\nboxes {}\n",
             word(&THEMES, &self.theme),
             word(&ACCENT_WORDS, &self.accent),
             TEXTS[self.text],
@@ -307,6 +310,7 @@ impl Choices {
             yes(self.bars),
             yes(self.hidden_line),
             word(&TEMPOS, &self.tempo),
+            yes(self.ticks),
         );
         if self.programs_chosen {
             *out += "programs chosen\n";
@@ -361,6 +365,7 @@ impl Choices {
             "tempo" => self.tempo = meant(&TEMPOS, rest).unwrap_or(self.tempo),
             "weigh" => self.weigh = rest != "no",
             "bars" => self.bars = rest == "yes",
+            "boxes" => self.ticks = rest != "no",
             "hidden-line" => self.hidden_line = rest != "no",
             _ => {}
         }

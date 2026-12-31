@@ -93,7 +93,7 @@ impl App {
         }
     }
 
-    /// Takes the size of names and how many lines they have.
+    /// Takes the size of names, how many lines they have, and whether there are boxes for selecting.
     pub fn new_text_size(&mut self) {
         let c = &self.choices;
         let (size, lines, space) = (TEXTS[c.text], c.lines, c.space);
@@ -104,8 +104,9 @@ impl App {
             .iter()
             .map(|p| p.view.top_item())
             .collect();
+        let ticks = grid::choose_ticks(c.ticks);
         let (new_size, new_lines) = grid::choose_text(size, lines, space);
-        if !new_size && !new_lines {
+        if !new_size && !new_lines && !ticks {
             return;
         }
         if let Some(r) = &mut self.renderer {

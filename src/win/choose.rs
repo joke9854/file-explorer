@@ -66,6 +66,16 @@ impl App {
         }
     }
 
+    /// The mouse went down on the box of an item. Whatever else is selected stays so.
+    pub fn press_tick(&mut self, p: usize, i: usize) {
+        let view = &mut self.tabs.now.panes[p].view;
+        match held(VK_SHIFT) {
+            true => view.select_to(i, true),
+            false => view.toggle(i),
+        }
+        self.selection_changed(p, true);
+    }
+
     /// The highlighted part of an item, relative to the top left of the files.
     pub fn marked_at(&self, p: usize, i: usize) -> Rect {
         let view = &self.tabs.now.panes[p].view;
@@ -79,14 +89,21 @@ impl App {
         if self.tabs.now.panes[p].loading {
             return on;
         }
-        let files = matches!(on, On::Item(_) | On::Star(_) | On::Empty | On::Heading(_));
+        let files = matches!(
+            on,
+            On::Item(_) | On::Star(_) | On::Tick(_) | On::Empty | On::Heading(_)
+        );
         // A long name that is shown whole lies over what is below it.
         let over = self.renderer.as_ref().and_then(|r| r.over_others(p));
         let over = over.filter(|&i| files && self.marked_at(p, i).contains(x, y));
         match (over, on) {
-            (Some(i), On::Star(k)) if i == k => on,
+            (Some(i), On::Star(k) | On::Tick(k)) if i == k => on,
             (Some(i), _) => On::Item(i),
-            (_, On::Item(i) | On::Star(i)) if !self.marked_at(p, i).contains(x, y) => On::Empty,
+            (_, On::Item(i) | On::Star(i) | On::Tick(i))
+                if !self.marked_at(p, i).contains(x, y) =>
+            {
+                On::Empty
+            }
             _ => on,
         }
     }

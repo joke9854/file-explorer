@@ -873,6 +873,8 @@ pub mod settings {
         SHORT = "Short", "Breve";
         LONG = "Long", "Lunga";
         PREVIEW_BESIDE = "Preview at the side", "Anteprima a lato";
+        TICKS = "Boxes for selecting", "Caselle di selezione";
+        TICKS_WHY = "Selects several files without holding Ctrl.", "Selezionano più file senza tenere premuto Ctrl.";
     }
 }
 

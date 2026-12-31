@@ -244,6 +244,7 @@ impl App {
             on,
             On::Item(_)
                 | On::Star(_)
+                | On::Tick(_)
                 | On::Folder(_)
                 | On::Empty
                 | On::Heading(_)
@@ -258,7 +259,7 @@ impl App {
         self.activate(p);
         let view = &mut self.tabs.now.panes[p].view;
         match on {
-            On::Item(i) | On::Star(i) | On::Folder(i) if !view.is_selected(i) => {
+            On::Item(i) | On::Star(i) | On::Tick(i) | On::Folder(i) if !view.is_selected(i) => {
                 view.select(Some(i));
                 self.selection_changed(p, true);
             }

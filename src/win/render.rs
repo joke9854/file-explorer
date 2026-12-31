@@ -150,6 +150,8 @@ pub enum On {
     Item(usize),
     /// The star of an item, which makes it a favourite.
     Star(usize),
+    /// The box that selects an item, or takes it out of what is selected.
+    Tick(usize),
     /// The name of the folder that a result is in.
     Folder(usize),
     /// The heading of a group.
@@ -184,7 +186,7 @@ impl On {
     /// The item that something belongs to.
     pub fn item(self) -> Option<usize> {
         match self {
-            On::Item(i) | On::Star(i) | On::Folder(i) => Some(i),
+            On::Item(i) | On::Star(i) | On::Tick(i) | On::Folder(i) => Some(i),
             _ => None,
         }
     }
@@ -758,7 +760,7 @@ const ROW_ROUND: f32 = 4.0;
 fn picture_in(grid: &Grid, r: Rect) -> Rect {
     if grid.list {
         let size = grid.list_icon();
-        let x = r.x + frame::CELL_PAD + (grid.list_box() - size) / 2.0;
+        let x = r.x + frame::picture_left() + (grid.list_box() - size) / 2.0;
         return rect(x, r.y + (r.h - size) / 2.0, size, size);
     }
     let size = grid.icon();
@@ -2830,7 +2832,7 @@ impl Renderer {
             let x = tile.x + grid::CARD_PAD + (grid::CARD_BOX - w) / 2.0;
             (x, tile.y + (tile.h - h) / 2.0)
         } else if grid.list {
-            let x = tile.x + frame::CELL_PAD + (grid.list_box() - w) / 2.0;
+            let x = tile.x + frame::picture_left() + (grid.list_box() - w) / 2.0;
             (x, tile.y + (tile.h - h) / 2.0)
         } else {
             // At the bottom, next to its name.
@@ -3434,7 +3436,8 @@ impl Renderer {
             };
             if grid.list {
                 let (w, h) = (grid.list_box() - 2.0, grid.list_icon());
-                bar(x + 9.0, y + (r.h - h) / 2.0, w, h, 3.0);
+                let left = frame::picture_left() + 1.0;
+                bar(x + left, y + (r.h - h) / 2.0, w, h, 3.0);
                 let w = 90.0 + (i * 37 % 110) as f32;
                 bar(
                     x + frame::name_left(&grid),
@@ -3674,6 +3677,7 @@ impl Renderer {
                 self.folder(p, pane, i, r);
             }
             self.star(p, pane, i, r);
+            self.tick(pane, i, r);
             self.solid(layer);
         }
         let heads = view.grid.heads_visible(scroll);
@@ -3718,6 +3722,7 @@ impl Renderer {
                 self.folder(p, pane, i, place(i));
             }
             self.star(p, pane, i, place(i));
+            self.tick(pane, i, place(i));
         }
         if let Some(rename) = &pane.rename {
             self.name_field(pane, rename, place(rename.i))?;
@@ -4137,6 +4142,45 @@ impl Renderer {
     }
 
     /// A line of one unit inside the edge of a shape with round corners.
+    /// The box for selecting: empty for the item below the mouse, and with a tick for all that are selected.
+    fn tick(&self, pane: &PaneScene, i: usize, tile: Rect) {
+        let selected = pane.view.is_selected(i);
+        let here = pane.rename.is_none() && pane.hover.and_then(On::item) == Some(i);
+        let Some(r) = (pane.view.grid.tick(tile)).filter(|_| selected || here) else {
+            return;
+        };
+        let t = &self.theme;
+        let r = Rect {
+            x: self.snap(r.x),
+            y: self.snap(r.y),
+            w: self.snap(r.w),
+            h: self.snap(r.h),
+        };
+        let part = r.w / 18.0;
+        let radius = 5.0 * part;
+        if !selected {
+            let line = 1.5;
+            unsafe { self.brush.SetOpacity(if t.contrast { 1.0 } else { 0.9 }) };
+            self.round(r, radius, t.solid);
+            unsafe { self.brush.SetOpacity(if t.contrast { 1.0 } else { 0.7 }) };
+            self.line_round(r, radius, t.text, line);
+            unsafe { self.brush.SetOpacity(1.0) };
+            return;
+        }
+        let (ground, tick) = match pane.active || t.contrast {
+            true => (t.accent, t.on_accent),
+            false => (t.dim, t.solid),
+        };
+        self.round(r, radius, ground);
+        if t.contrast {
+            // The ground of what is selected has the same colour there.
+            self.line_round(r, radius, t.on_selected, 1.5);
+        }
+        let points = [(5.0, 9.4), (7.9, 12.2), (13.1, 6.4)];
+        let points = points.map(|(x, y)| (r.x + x * part, r.y + y * part));
+        self.stroke(&points, tick, 1.8 * part);
+    }
+
     /// The star of the item below the mouse, filled when that is a favourite.
     fn star(&self, p: usize, pane: &PaneScene, i: usize, tile: Rect) {
         let here = pane.rename.is_none() && pane.hover.and_then(On::item) == Some(i);
@@ -4201,7 +4245,10 @@ impl Renderer {
 
     fn outline_round(&self, r: Rect, radius: f32, rgb: u32) {
         // Whole pixels, or the line gets blurred.
-        let one = self.snap(1.0).max(96.0 / self.dpi);
+        self.line_round(r, radius, rgb, self.snap(1.0).max(96.0 / self.dpi));
+    }
+
+    fn line_round(&self, r: Rect, radius: f32, rgb: u32, one: f32) {
         let (x, y) = (self.snap(r.x), self.snap(r.y));
         let shape = D2D1_ROUNDED_RECT {
             rect: d2d(Rect {

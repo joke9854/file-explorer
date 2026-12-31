@@ -122,6 +122,8 @@ pub enum What {
     Preview,
     /// Below the largest things in a folder.
     Bars,
+    /// The boxes for selecting.
+    Ticks,
 }
 
 /// What is shown in cards.
