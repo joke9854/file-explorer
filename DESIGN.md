@@ -251,7 +251,9 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
   unless they are shown (the person asked for that); the same goes for "Contains". Only a kind chosen in a search gives "2/3": 2 of the 3 found. The tip says
   it in words.
 - **Order and view:** the page in Settings has what applies to every folder: grid or list, order, direction, groups, and folders first, mixed or last. A folder where the
-  person changes one of these keeps its own. "Use the order and view from settings" in the sort menu gives that up for one folder, "Reset all" in Settings for all, with undo.
+  person changes the order, the groups, the columns or their widths keeps its own; grid or list and the size of the icons stay with the pane. "Use the standard view" in the menu of
+  the titles and of an empty place gives that up for one folder, "Reset all" in Settings for all, with undo. "Use these columns in all folders" in the menu of the titles makes the
+  columns and widths of the open folder the standard, also with undo; folders with their own keep them.
   A search looks like the folder it searches.
 - **The view for all folders inside:** choosing the view that is on already asks "Show the subfolders as a grid too?", tells how many folders it changes, and does it at every level below.
   Order and groups of those folders stay. With undo. If there is nothing to change, a message says so.
