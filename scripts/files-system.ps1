@@ -4,6 +4,8 @@
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for the machines of GitHub' }
 Add-Type -Namespace Native -Name Box -MemberDefinition '
 [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 [DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint what, UIntPtr extra);
 public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }'
 $local = $env:LOCALAPPDATA
@@ -182,6 +184,10 @@ Check ((Files) -eq $before -and (Registry) -eq $registryNow) 'Cancel changes not
 Installed-Window 'and the window is still open'
 [Native.Box]::WinE()
 Installed-Window 'Win+E opens the installed one' 2
+# It is noted that Win+E works.
+Until { (Registry) -like '*WinE*' } 'and that is noted'
+$registryNow = Registry
+$notes = "$local\Comet\crashes.txt"
 
 '--- something in the right-click menu goes on'
 $held = Start-Menu
@@ -192,6 +198,13 @@ Box-Says 'right-click menu is still running' 'it does not end that without askin
 Check (-not $held.HasExited) 'and it still runs'
 Press 2
 Box-Says 'was not removed' 'with a no, Comet stays'
+[Native.Box]::WinE()
+Installed-Window 'Win+E opens it while the message is there'
+Get-Process comet | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitle -like '* - Comet' } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+Installed-Window 'its window closes' 0
+$text = Get-Content $notes -Raw
+$text
+Check ($text -match 'installer \| removing \| after \d+ s; runs: \[Menu for \d+ s\]; win\+e: the installed one;' -and $text -notmatch '[A-Z]:\\') 'it is noted, without paths'
 Check (-not $held.HasExited) 'and what runs is left alone'
 Check ((Files) -eq $before) 'every file is as it was'
 Check ((Registry) -eq $registryNow) "and the registry too: $(Differs $registryNow (Registry))"
@@ -200,6 +213,27 @@ Press 2
 [Native.Box]::WinE()
 Installed-Window 'Win+E still opens it'
 $held.StandardInput.Close()
+
+'--- a window that does not close'
+# Held still, it does not answer, like one that is busy.
+$window = Get-Process comet | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitle -like '* - Comet' }
+[Native.Box]::NtSuspendProcess($window.Handle) | Out-Null
+Remove-It
+Box-Says 'Remove Comet' 'it asks'
+Press 100
+Box-Says 'window of Comet is still open' 'it says what still runs'
+Check ((Files) -eq $before -and (Registry) -eq $registryNow) "nothing has changed: $(Differs $before (Files)) $(Differs $registryNow (Registry))"
+Until { (Waits) -eq $installed } 'it waits beside the clock again'
+$others = @(Get-Process comet | ForEach-Object Id)
+[Native.Box]::WinE()
+Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'Win+E opens another one while the message is there'
+Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+Press 2
+Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
+[Native.Box]::WinE()
+Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
+[Native.Box]::NtResumeProcess($window.Handle) | Out-Null
+Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one;') 'it is noted too'
 $held = Start-Menu
 Remove-It
 Box-Says 'Remove Comet' 'it asks again'

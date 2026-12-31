@@ -22,6 +22,7 @@ use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateGuid, CoCreateInstance, IPersistFile,
 };
 use windows::Win32::System::ProcessStatus::EnumProcesses;
+use windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Shell::*;
@@ -29,7 +30,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HRESULT, HSTRING, Interface, PCWSTR, PWSTR, s, w};
 
 use super::{archiver, emblem, helper, in_place, look, menu, photos, shell, store, waiting};
-use file_explorer::in_place::{Program, Registry, TO_WAIT, same, state};
+use file_explorer::in_place::{Program, Registry, TO_WAIT, same, state, win_e_leads_to};
 use file_explorer::installing::{self, Installed, Kind, kind};
 use file_explorer::session::{self, Session};
 use file_explorer::words::{self, Text, common, installer::*};
@@ -387,6 +388,18 @@ fn image(open: HANDLE) -> Option<PathBuf> {
     Some(String::from_utf16_lossy(&path[..len as usize]).into())
 }
 
+/// For how many seconds a process has been running.
+fn age_of(process: u32) -> Option<u64> {
+    let mut times = [FILETIME::default(); 4];
+    let [made, ended, kernel, user] = &mut times;
+    with_process(process, PROCESS_QUERY_LIMITED_INFORMATION, |open| {
+        unsafe { GetProcessTimes(open, made, ended, kernel, user) }.ok()
+    })?;
+    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    let now = ticks(unsafe { GetSystemTimeAsFileTime() });
+    Some(now.saturating_sub(ticks(times[0])) / 10_000_000)
+}
+
 fn path_of(process: u32) -> Option<PathBuf> {
     with_process(process, PROCESS_QUERY_LIMITED_INFORMATION, image)
 }
@@ -496,6 +509,28 @@ fn close(program: &Path, may_end_menu: impl FnOnce() -> bool) -> Outcome<()> {
         true => Ok(()),
         false => Err(STILL_RUNS.now().into()),
     }
+}
+
+/// Leaves a note beside the settings, where those about crashes are: what failed, what of ours still runs, and what Win+E
+/// leads to. It names no folder of the person and is sent nowhere.
+fn note(places: &Places, step: &str, since: Instant, why: &str) {
+    let runs = running(&places.program).into_iter().map(|(process, is)| {
+        let age = age_of(process).map_or("?".into(), |s| s.to_string());
+        format!("{is:?} for {age} s")
+    });
+    let runs = runs.collect::<Vec<_>>().join(", ");
+    let program = places.program.to_string_lossy();
+    let win_e = win_e_leads_to(&in_place::registry(), &program);
+    // Notes are cut where a path begins, and the reason comes after it. These say nothing about the person.
+    let mut why = why.to_owned();
+    for base in ["LOCALAPPDATA", "APPDATA"] {
+        if let Some(path) = std::env::var(base).ok().filter(|p| !p.is_empty()) {
+            why = why.replace(&path, &format!("%{base}%"));
+        }
+    }
+    let waited = since.elapsed().as_secs();
+    let text = format!("after {waited} s; runs: [{runs}]; win+e: {win_e}; {why}");
+    store::note_crash("installer", step, &text);
 }
 
 /// Ending it could stop an entry of another program halfway, so that needs a yes.
@@ -619,7 +654,11 @@ fn tell(head: String, text: String, wrong: bool) {
 /// In the language of the settings, if there are any.
 fn begin() {
     super::follow_scaling();
-    let text = store::usual_path().and_then(|p| store::read(&p));
+    let settings = store::usual_path();
+    if let Some(settings) = &settings {
+        store::note_crashes(settings);
+    }
+    let text = settings.and_then(|p| store::read(&p));
     let session = text.as_deref().map(Session::read).unwrap_or_default();
     words::speak(look::language(session.choices.speaks));
 }
@@ -685,9 +724,11 @@ fn install_here() -> Outcome<()> {
     let this = std::env::current_exe().map_err(|e| e.to_string())?;
     let bytes = fs::read(&this).map_err(|e| about(&this, e))?;
     let waited = stop_waiting();
+    let since = Instant::now();
     let done = close(&places.program, may_end_menu)
         .and_then(|()| put(&places, &mut registry, &bytes, VERSION));
     if let Err(why) = done {
+        note(&places, "installing", since, &why);
         if let Some(program) = waited {
             start_waiting(&program);
         }
@@ -698,6 +739,7 @@ fn install_here() -> Outcome<()> {
     }
     let mut notes = vec![IN_MENU.now().to_owned()];
     if let Err(why) = put_in_menu(&places) {
+        note(&places, "shortcut", since, &why);
         notes = vec![NOT_IN_MENU.fill(&[&why, &places.program.display()])];
     }
     let before = state(&registry).path;
@@ -760,7 +802,11 @@ fn remove_here() -> Outcome<()> {
         return Ok(());
     }
     let waited = stop_waiting();
+    let since = Instant::now();
     let done = close(&places.program, may_end_menu).and_then(|()| hand_over(settings));
+    if let Err(why) = &done {
+        note(&places, "removing", since, why);
+    }
     // Another copy may be the one that waits, and that one stays. Ours is back if it cannot go.
     if let Some(program) = waited
         && (done.is_err() || !is_at(&program, &places.program))
@@ -801,12 +847,16 @@ pub fn last_step() {
         Err(why) => return tell(NOT_REMOVED.now().into(), why, true),
     };
     let mut registry = in_place::registry();
+    let since = Instant::now();
     // The one that started this ends by itself. Since then a window may have been opened again.
     let done = close(&places.program, may_end_menu).and_then(|()| match alone() {
         true => take_away(&places, &mut registry, settings),
         false => Err(ANOTHER.now().into()),
     });
     in_place::tell_windows();
+    if let Err(why) = &done {
+        note(&places, "removing, last step", since, why);
+    }
     match done {
         Err(why) if there(&places.program) == Ok(There::File) => {
             if state(&registry).on.keep && waiting::process().is_none() {

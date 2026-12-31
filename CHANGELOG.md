@@ -5,9 +5,10 @@ The code in brackets is the commit it was built from.
 
 ## 0.8.13: removing works, and leaves Windows as it was
 
-- **Removing no longer stops because "Comet is still running".** Most likely that was the part of Comet that shows the right-click menu: entries of other programs can keep it running without a window. Now Comet ends its own helpers by itself, and asks before it ends that one. If something else is still running, it says what.
+- **Removing no longer stops because "Comet is still running".** Most likely, but not proven, that was the part of Comet that shows the right-click menu: entries of other programs can keep it running without a window. Now Comet ends its own helpers by itself, and asks before it ends that one. If something else is still running, it says what.
 - **When Comet cannot be removed, nothing changes:** Win+E and folders still open Comet, and the icon beside the clock is back.
-- **Win+E and folders always open something again** after you switch them off or remove Comet. If another program was used for that before Comet and is gone by now, Windows Explorer opens. Before, nothing did.
+- **Win+E and folders** open Windows Explorer after you switch them off or remove Comet, also if another program that was used for that before Comet is gone by now. Then nothing opened. Why Win+E opened nothing after a removal that had failed is still not known.
+- **If installing or removing fails, a short note stays on your PC,** in the file `crashes.txt` beside the settings: what still ran, and what Win+E led to. It has no names of files in it and is sent nowhere.
 - **The Start menu:** if a shortcut to an older copy of Comet is there already, it now leads to the installed one. If Comet cannot be put there, the message says why.
 - **The title "Size" stands at the left of its column,** like the other titles.
 

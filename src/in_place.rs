@@ -464,6 +464,25 @@ fn tidy(registry: &mut dyn Registry) {
     }
 }
 
+/// What the entry for Win+E leads to, in few words and without any path, for a note about something that failed.
+pub fn win_e_leads_to(registry: &dyn Registry, program: &str) -> &'static str {
+    let command = registry.value(WIN_E, "").and_then(|v| v.as_text());
+    let Some(command) = command else {
+        return match registry.value(WIN_E, DELEGATE) {
+            Some(_) => "nothing, but says who does it",
+            None if registry.exists(WIN_E) => "nothing, its key is empty",
+            None => "nothing of this person",
+        };
+    };
+    match named(&command) {
+        None => "something else",
+        Some(path) if registry.is_gone(path) => "a program that is gone",
+        Some(path) if same(path, program) => "the installed one",
+        Some(_) if started(&command, FOR_WIN_E).is_some() => "another copy",
+        Some(_) => "another program",
+    }
+}
+
 /// Call at each start. Writes the entries again if they name a program that is gone, or in another language.
 /// Another copy of the program that is still there keeps them.
 pub fn correct(
@@ -777,6 +796,29 @@ pub mod tests {
         assert!(apply(&mut r, &program(HERE), all()));
         assert!(apply(&mut r, &program(HERE), Switches::default()));
         assert_eq!(r.value(WIN_E, DELEGATE), Some(delegate));
+    }
+
+    #[test]
+    fn a_note_says_what_win_e_leads_to() {
+        let mut r = Fake::new();
+        let is = |r: &Fake, what| assert_eq!(win_e_leads_to(r, HERE), what);
+        is(&r, "nothing of this person");
+        r.set(WIN_E, DELEGATE, &Value::text(""));
+        is(&r, "nothing, but says who does it");
+        r.remove(WIN_E, DELEGATE);
+        is(&r, "nothing, its key is empty");
+        for (command, what) in [
+            (format!("\"{HERE}\" --win-e"), "the installed one"),
+            (r#""D:\comet.exe" --win-e"#.into(), "another copy"),
+            (r#""D:\other.exe" -e"#.into(), "another program"),
+            ("other.exe".into(), "something else"),
+        ] {
+            r.set(WIN_E, "", &Value::text(&command));
+            is(&r, what);
+        }
+        r.set(WIN_E, "", &Value::text(HERE));
+        r.gone = vec![HERE.into()];
+        is(&r, "a program that is gone");
     }
 
     #[test]
