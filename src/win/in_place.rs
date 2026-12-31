@@ -277,6 +277,8 @@ pub fn at_start(by_win_e: bool, settings: Option<std::path::PathBuf>) {
         }
         if state(&registry).on.keep {
             waiting::start(settings.as_deref());
+            // Another program may have got Win+E since. Then it is not caught any more either.
+            waiting::follow();
         }
     });
 }

@@ -425,7 +425,13 @@ fn put_back(registry: &mut dyn Registry, note: &str) -> bool {
     };
     let ours = registry.value(OURS, note).and_then(|n| n.unpacked());
     let now = registry.value(key, name);
-    if now.is_some() && now == ours {
+    // An empty DelegateExecute is the same for everybody. If another program has put its command beside it, it needs it.
+    // Our own command is given back after it, so it is still there now.
+    let beside = registry.value(key, "");
+    let command = registry.value(OURS, &note_of(key, ""));
+    let of_another =
+        name == DELEGATE && beside.is_some() && beside != command.and_then(|c| c.unpacked());
+    if now.is_some() && now == ours && !of_another {
         let before = registry.value(BEFORE, note).and_then(|b| b.unpacked());
         let before = before.filter(|b| !leads_nowhere(registry, key, name, b));
         // Without a note about it, nothing was there.
@@ -867,6 +873,28 @@ pub mod tests {
         assert!(apply(&mut r, &program(HERE), all()));
         assert!(apply(&mut r, &program(HERE), Switches::default()));
         assert_eq!(r.value(WIN_E, DELEGATE), Some(delegate));
+    }
+
+    #[test]
+    fn another_program_that_took_win_e_keeps_all_of_its_entry() {
+        for on in [all(), all().turn(Switch::Catch, true)] {
+            let mut r = Fake::new();
+            assert!(apply(&mut r, &program(HERE), on));
+            let other = Value::text(r#""D:\other.exe" -e"#);
+            r.set(WIN_E, "", &other);
+            r.set(WIN_E, DELEGATE, &Value::text(""));
+            let same = |r: &Fake| {
+                assert_eq!(r.value(WIN_E, ""), Some(other.clone()));
+                assert_eq!(r.value(WIN_E, DELEGATE), Some(Value::text("")));
+            };
+            assert!(correct(&mut r, &program(HERE), &|_| true));
+            same(&r);
+            assert!(!state(&r).on.win_e && !state(&r).on.catch);
+            assert_eq!(r.value(NOTES, CATCH), None);
+            assert!(apply(&mut r, &program(HERE), Switches::default()));
+            same(&r);
+            assert!(!r.exists(NOTES));
+        }
     }
 
     #[test]
