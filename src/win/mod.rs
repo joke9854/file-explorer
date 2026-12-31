@@ -756,12 +756,9 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             let _ = SetWindowPos(hwnd, None, 0, 0, w, h, how);
         }
         words::speak(look::language(session.choices.speaks));
-        look::set_frame(
-            hwnd,
-            look::read()
-                .with(session.choices.theme, session.choices.accent)
-                .light,
-        );
+        let look = look::read().with(session.choices.theme, session.choices.accent);
+        look::set_frame(hwnd, look.light);
+        look::set_windows(look.for_windows());
 
         // Without this, a card reader without a card would bring up a dialog.
         SetErrorMode(SEM_FAILCRITICALERRORS);

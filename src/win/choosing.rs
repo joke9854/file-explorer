@@ -5,7 +5,7 @@ use super::{App, look, shell};
 use file_explorer::choices::{Choices, Look, Own, TEXTS};
 use file_explorer::grid;
 use file_explorer::listing::{Column, Dirs, Location};
-use file_explorer::theme::Theme;
+use file_explorer::theme::{self, Theme};
 use file_explorer::words;
 
 impl App {
@@ -60,12 +60,13 @@ impl App {
 
     /// The colours for what Windows is set to and what was chosen here.
     pub fn theme(&self) -> Theme {
-        Theme::new(
-            &self
-                .controls
-                .look
-                .with(self.choices.theme, self.choices.accent),
-        )
+        Theme::new(&self.look())
+    }
+
+    /// What Windows has, with what was chosen here.
+    pub fn look(&self) -> theme::Look {
+        let choices = &self.choices;
+        self.controls.look.with(choices.theme, choices.accent)
     }
 
     /// Shows the colours that are right now.
@@ -75,6 +76,7 @@ impl App {
         if r.theme != theme {
             r.theme = theme;
             look::set_frame(self.hwnd, theme.light);
+            self.dress_windows();
             self.light_up();
             self.ask_wallpaper();
             self.settings_look();

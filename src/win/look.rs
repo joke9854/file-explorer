@@ -10,10 +10,13 @@ use windows::Win32::Graphics::Gdi::{
     COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW,
     COLOR_WINDOWTEXT, GetSysColor, SYS_COLOR_INDEX,
 };
+use windows::Win32::System::LibraryLoader::{
+    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+};
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, PCSTR, PCWSTR, w};
 
 use file_explorer::choices::Speaks;
 use file_explorer::theme::{Contrast, Look};
@@ -23,6 +26,8 @@ use file_explorer::words::Language;
 const LANGUAGE: &str = "FILE_EXPLORER_TEST_LANGUAGE";
 /// Tests can choose with this: "dark", "light" or "contrast".
 const CHOICE: &str = "FILE_EXPLORER_LOOK";
+/// For trying it out: "off" and "allow" in place of what is chosen.
+const WINDOWS: &str = "FILE_EXPLORER_TEST_DARK";
 
 fn setting<const N: usize>(key: PCWSTR, name: PCWSTR, kind: REG_ROUTINE_FLAGS) -> Option<[u8; N]> {
     setting_in(HKEY_CURRENT_USER, key, name, kind)
@@ -163,6 +168,33 @@ pub fn read() -> Look {
         _ => {}
     }
     look
+}
+
+/// Makes the windows that Windows itself shows for this process light or dark, such as its menus and questions, or leaves them as
+/// Windows has them. There is no official way, so this asks for what it needs by its number, and changes nothing if that is missing.
+pub fn set_windows(light: Option<bool>) {
+    const AS_WINDOWS: i32 = 0;
+    const ALLOW: i32 = 1;
+    const DARK: i32 = 2;
+    const LIGHT: i32 = 3;
+    let how = match (std::env::var(WINDOWS).as_deref(), light) {
+        (Ok("off"), _) => return,
+        (Ok("allow"), _) => ALLOW,
+        (_, None) => AS_WINDOWS,
+        (_, Some(false)) => DARK,
+        (_, Some(true)) => LIGHT,
+    };
+    unsafe {
+        let library = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        let Ok(library) = library else { return };
+        let numbered = |n: usize| GetProcAddress(library, PCSTR(n as *const u8));
+        if let (Some(prefer), Some(renew)) = (numbered(135), numbered(136)) {
+            let prefer: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(prefer);
+            let renew: unsafe extern "system" fn() = std::mem::transmute(renew);
+            prefer(how);
+            renew();
+        }
+    }
 }
 
 /// Tells Windows whether its own parts of the window, such as the edge and its menus, are dark.

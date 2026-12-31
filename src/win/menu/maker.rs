@@ -36,7 +36,7 @@ use windows::core::{
 use super::super::dropping::{ids_of, ids_of_example, items_of};
 use super::super::icons::Picture;
 use super::super::system::terminated;
-use super::super::{helper, icons, store};
+use super::super::{helper, icons, look, store};
 use super::store_apps::{self, Added, Reading};
 use file_explorer::in_place;
 use file_explorer::listing::os_string;
@@ -158,7 +158,6 @@ pub fn run() {
                 let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
             }
         }
-        follow_dark();
         let _ = OleInitialize(None);
         let mut threads: Option<IUnknown> = None;
         if SHCreateThreadRef(THREADS.as_ptr(), &mut threads).is_ok() {
@@ -217,23 +216,6 @@ fn note_crashes(out: &Out) {
             let _ = MenuTell::Crashed(units(&place), units(&message)).send(&mut *out);
         }
     }));
-}
-
-/// Makes menus dark when Windows is, as File Explorer's are. There is no official way, so this asks for what it needs
-/// by its number, and leaves the menus light if that is missing.
-fn follow_dark() {
-    const ALLOW: i32 = 1;
-    unsafe {
-        let library = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        let Ok(library) = library else { return };
-        let numbered = |n: usize| GetProcAddress(library, PCSTR(n as *const u8));
-        if let (Some(prefer), Some(renew)) = (numbered(135), numbered(136)) {
-            let prefer: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(prefer);
-            let renew: unsafe extern "system" fn() = std::mem::transmute(renew);
-            prefer(ALLOW);
-            renew();
-        }
-    }
 }
 
 /// The window that menus belong to. It is never seen.
@@ -329,6 +311,7 @@ fn goes_on(owner: HWND) -> bool {
 fn answer(owner: HWND, ask: MenuAsk, menu: &mut Option<Menu>, out: &Out) {
     match ask {
         MenuAsk::Learn => learn(owner, out),
+        MenuAsk::Light(light) => look::set_windows(light),
         MenuAsk::Make {
             ticket,
             paths,

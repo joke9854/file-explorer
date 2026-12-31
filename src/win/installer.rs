@@ -675,6 +675,8 @@ fn begin() {
     let text = settings.and_then(|p| store::read(&p));
     let session = text.as_deref().map(Session::read).unwrap_or_default();
     words::speak(look::language(session.choices.speaks));
+    let look = look::read().with(session.choices.theme, session.choices.accent);
+    look::set_windows(look.for_windows());
 }
 
 /// Whether this file is there to install.

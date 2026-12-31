@@ -26,7 +26,7 @@ use windows::core::HSTRING;
 
 use super::files::{Item, Task};
 use super::render::{Hit, On};
-use super::{App, BASIC_MENU, News, Post, SHARE, TIMER_MENU, store, with_app};
+use super::{App, BASIC_MENU, News, Post, SHARE, TIMER_MENU, look, store, with_app};
 use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Kind, Location, wide};
@@ -148,8 +148,9 @@ pub struct Menus {
 }
 
 impl Link {
-    fn new(id: u64, post: Post) -> Link {
+    fn new(id: u64, post: Post, light: Option<bool>) -> Link {
         let (asks, waiting) = channel();
+        let _ = asks.send(MenuAsk::Light(light));
         let child = Arc::new(Mutex::new(None));
         let theirs = child.clone();
         std::thread::spawn(move || {
@@ -471,9 +472,19 @@ impl App {
     fn menu_link(&mut self) -> &mut Link {
         if self.menus.link.is_none() {
             self.tickets += 1;
-            self.menus.link = Some(Link::new(self.tickets, self.post.clone()));
+            let light = self.look().for_windows();
+            self.menus.link = Some(Link::new(self.tickets, self.post.clone(), light));
         }
         self.menus.link.as_mut().unwrap()
+    }
+
+    /// What Windows shows for us goes with our colours.
+    pub fn dress_windows(&self) {
+        let light = self.look().for_windows();
+        look::set_windows(light);
+        if let Some(link) = &self.menus.link {
+            let _ = link.asks.send(MenuAsk::Light(light));
+        }
     }
 
     fn make_menu(&mut self) {
@@ -508,7 +519,8 @@ impl App {
             return;
         }
         self.tickets += 1;
-        let link = Link::new(self.tickets, self.post.clone());
+        let light = self.look().for_windows();
+        let link = Link::new(self.tickets, self.post.clone(), light);
         let _ = link.asks.send(MenuAsk::Learn);
         self.menus.learns = Some((link, Instant::now()));
     }

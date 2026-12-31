@@ -157,6 +157,8 @@ pub enum Tell {
 /// What the window asks the process that makes the right-click menu.
 #[derive(Clone, Debug, PartialEq)]
 pub enum MenuAsk {
+    /// Whether what Windows shows is to be light, or as Windows has it.
+    Light(Option<bool>),
     /// What programs have for usual things, so that all of them can be chosen in the settings. Nothing is run.
     Learn,
     /// Make a menu, but do not show it yet.
@@ -429,6 +431,7 @@ impl Message for MenuAsk {
             }
             MenuAsk::Show { ticket, x, y } => out.u8(1).u64(*ticket).pair((*x as u32, *y as u32)),
             MenuAsk::Learn => out.u8(4),
+            MenuAsk::Light(light) => out.u8(5).u8(light.map_or(2, u8::from)),
             MenuAsk::Inner { ticket, menu } => out.u8(2).u64(*ticket).u32(*menu),
             MenuAsk::Run {
                 ticket,
@@ -469,6 +472,11 @@ impl Message for MenuAsk {
                 y: b.u32()? as i32,
             },
             4 => MenuAsk::Learn,
+            5 => MenuAsk::Light(match b.u8()? {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            }),
             2 => MenuAsk::Inner {
                 ticket: b.u64()?,
                 menu: b.u32()?,
@@ -859,6 +867,9 @@ mod tests {
                 y: 20,
             },
             MenuAsk::Inner { ticket: 9, menu: 3 },
+            MenuAsk::Light(Some(false)),
+            MenuAsk::Light(Some(true)),
+            MenuAsk::Light(None),
             MenuAsk::Run {
                 ticket: 9,
                 entry: Pick::Number(70_000),

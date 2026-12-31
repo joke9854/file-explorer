@@ -42,6 +42,13 @@ impl Look {
     }
 }
 
+impl Look {
+    /// Whether what Windows shows is to be light. Contrast themes have colours of their own there too.
+    pub fn for_windows(&self) -> Option<bool> {
+        self.contrast.is_none().then_some(self.light)
+    }
+}
+
 /// The colour of an accent of ours.
 pub fn own_accent(accent: Accent) -> Option<u32> {
     Some(match accent {
