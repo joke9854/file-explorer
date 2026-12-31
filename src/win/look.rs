@@ -3,7 +3,7 @@
 
 use std::mem::size_of;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{FARPROC, HWND};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::Graphics::Dwm::{
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
@@ -131,12 +131,17 @@ pub fn language(chosen: Speaks) -> Language {
     }
 }
 
-pub fn read() -> Look {
+/// Whether Windows is set to light programs.
+fn windows_light() -> bool {
     let light: Option<[u8; 4]> = setting(
         w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
         w!("AppsUseLightTheme"),
         RRF_RT_REG_DWORD,
     );
+    light.is_none_or(|v| u32::from_le_bytes(v) != 0)
+}
+
+pub fn read() -> Look {
     let mut moves = BOOL(1);
     let _ = unsafe {
         SystemParametersInfoW(
@@ -147,7 +152,7 @@ pub fn read() -> Look {
         )
     };
     let mut look = Look {
-        light: light.is_none_or(|v| u32::from_le_bytes(v) != 0),
+        light: windows_light(),
         accent: accent(),
         contrast: contrast(),
         frosted: false,
@@ -173,25 +178,34 @@ pub fn read() -> Look {
 
 /// Makes the windows that Windows itself shows for this process light or dark, such as its menus and questions, or leaves them as
 /// Windows has them. There is no official way, so this asks for what it needs by its number, and changes nothing if that is missing.
+/// Has to come before the first window, and again when the colours of Windows change.
 pub fn set_windows(light: Option<bool>) {
     const AS_WINDOWS: i32 = 0;
+    const ALLOW: i32 = 1;
     const DARK: i32 = 2;
     const LIGHT: i32 = 3;
     let how = match light {
         None => AS_WINDOWS,
+        // What Windows Explorer asks for, and with that whatever Windows has for it only then.
+        Some(false) if !windows_light() => ALLOW,
         Some(false) => DARK,
         Some(true) => LIGHT,
     };
     unsafe {
-        let library = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        let Ok(library) = library else { return };
-        let numbered = |n: usize| GetProcAddress(library, PCSTR(n as *const u8));
         if let (Some(prefer), Some(renew)) = (numbered(135), numbered(136)) {
             let prefer: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(prefer);
             let renew: unsafe extern "system" fn() = std::mem::transmute(renew);
             prefer(how);
             renew();
         }
+    }
+}
+
+/// A function of Windows that has a number instead of a name.
+unsafe fn numbered(n: usize) -> FARPROC {
+    unsafe {
+        let library = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        GetProcAddress(library.ok()?, PCSTR(n as *const u8))
     }
 }
 
@@ -218,5 +232,10 @@ pub fn set_frame(hwnd: HWND, light: bool) {
             (&raw const dark).cast(),
             size_of::<BOOL>() as u32,
         );
+        // What Windows opens for this window may look here whether it can be dark.
+        if let Some(allow) = numbered(133) {
+            let allow: unsafe extern "system" fn(HWND, u8) -> u8 = std::mem::transmute(allow);
+            allow(hwnd, u8::from(!light));
+        }
     }
 }

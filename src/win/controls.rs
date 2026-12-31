@@ -228,6 +228,8 @@ impl App {
         if now != self.controls.look {
             self.controls.look = now;
             self.new_theme();
+            // Also when our own colours stay as they are.
+            self.dress_windows();
             self.redraw();
         }
     }
