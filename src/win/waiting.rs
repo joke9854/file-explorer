@@ -87,7 +87,7 @@ pub fn follow() {
     }
 }
 
-/// Whether it can catch Win+E. `None` if it does not wait. Not for the window's thread.
+/// Whether it catches Win+E, after looking at the switch again. `None` if it does not wait. Not for the window's thread.
 pub fn catches() -> Option<bool> {
     there().map(|window| ask(window, CATCHES) == Some(YES))
 }
@@ -262,7 +262,10 @@ extern "system" fn proc(window: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                 _ => {}
             },
             FOLLOW => catch(window),
-            CATCHES => return LRESULT(if works(window) { YES } else { NO }),
+            CATCHES => {
+                catch(window);
+                return LRESULT(if works(window) { YES } else { NO });
+            }
             CAUGHT => open_window(),
             WM_DESTROY => {
                 CATCHING.with(|c| *c.borrow_mut() = None);

@@ -248,7 +248,9 @@ fn now(registry: &Real) -> State {
         };
         now.on.folders = ours(w!("Directory")) && ours(w!("Drive"));
     }
-    now.catch_fails = now.on.catch && waiting::catches() == Some(false);
+    // Always asked, because it also stops then if another program has got Win+E in the meantime.
+    let catches = waiting::catches();
+    now.catch_fails = now.on.catch && catches == Some(false);
     now
 }
 

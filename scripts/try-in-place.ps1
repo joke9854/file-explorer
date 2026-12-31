@@ -349,6 +349,16 @@ public static class InPlace {
     Check ([Native.Mouse]::GetForegroundWindow() -ne $form.Handle) 'Win+D shows the desktop'
     [InPlace]::Keys(0x5B, 0x44)
     Start-Sleep 1
+    # While the entry is not ours, the page shows Win+E as off, and opening it ends the catching too. With our entry it is back.
+    function Look-At-Page($name) { $script:app = $main; Open-Page 5; Start-Sleep 3; Shot $name; Close-Page }
+    Look-At-Page 'in-place-catch-other'
+    [InPlace]::WinE()
+    Until 'Win+E that belongs to another program is left to it' { [bool](Get-Process charmap -ErrorAction Ignore) }
+    Check ((Windows-Now).Count -eq $many) 'and nothing of ours opens'
+    Get-Process charmap -ErrorAction Ignore | Stop-Process
+    Set-ItemProperty $entry '(default)' $line
+    Look-At-Page 'in-place-catch-back'
+    By-WinE 'Win+E, ours again' $true
     # Windows stops showing keys to somebody who does not answer. Opening the page sets that right.
     $waits = Get-Process -Id $id
     [InPlace]::NtSuspendProcess($waits.Handle) | Out-Null
@@ -357,13 +367,8 @@ public static class InPlace {
     [InPlace]::NtResumeProcess($waits.Handle) | Out-Null
     Start-Sleep 1
     "    $($box.Text.Length) of 15 letters came while it did not answer"
-    $app = $main
-    Open-Page 5
-    Start-Sleep 3
-    Shot 'in-place-catch-again'
-    Close-Page
+    Look-At-Page 'in-place-catch-again'
     By-WinE 'Win+E after it did not answer for a while' $true
-    Set-ItemProperty $entry '(default)' $line
     # Without it, everything is as before.
     Catch-Switch $false
     By-WinE 'Win+E, no longer caught' $false
