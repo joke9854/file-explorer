@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.13: removing works, and leaves Windows as it was
+## 0.8.13 (4bc648b): removing works, and leaves Windows as it was
 
 - **Removing no longer stops because "Comet is still running".** Most likely, but not proven, that was the part of Comet that shows the right-click menu: entries of other programs can keep it running without a window. Now Comet ends its own helpers by itself, and asks before it ends that one. If something else is still running, it says what.
 - **When Comet cannot be removed, nothing changes:** Win+E and folders still open Comet, and the icon beside the clock is back.
