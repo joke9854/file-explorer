@@ -211,6 +211,30 @@ impl App {
         self.redraw();
     }
 
+    /// Whether they can become those of all folders.
+    fn may_be_everywhere(&self, p: usize) -> bool {
+        let pane = &self.tabs.now.panes[p];
+        let folder = matches!(pane.here(), Location::Folder(_)) && !pane.shows_results();
+        folder && pane.view.grid.list && pane.chosen != self.choices.columns
+    }
+
+    /// The columns of this folder are the standard from now on. Folders with their own keep them.
+    pub fn columns_everywhere(&mut self, p: usize) {
+        if !self.may_be_everywhere(p) {
+            return;
+        }
+        let pane = &self.tabs.now.panes[p];
+        let (here, these) = (pane.here().clone(), pane.chosen);
+        let before = self.owns.clone();
+        // It goes with the others from now on, also when they get other ones later.
+        self.owns.give_up_columns(&here);
+        let was = std::mem::replace(&mut self.choices.columns, these);
+        self.settings_changed();
+        self.follow_choices();
+        let kept = Kept::Columns(self.owns.since(&before), was);
+        self.notify_kept(columns::NOW_EVERYWHERE.now(), kept, Joins::Nothing);
+    }
+
     /// The menu of the titles. `on` is the one that it was opened on.
     pub fn column_rows(&self, on: Option<Column>) -> Vec<Row> {
         let pane = self.tabs.now.pane();
@@ -235,6 +259,8 @@ impl App {
             rows.push(row.only_if(column != Column::Name && list));
         }
         rows.push(Row::Line);
+        let may = self.may_be_everywhere(self.tabs.now.active);
+        rows.push(Row::new(Act::Everywhere, columns::EVERYWHERE.now(), "").only_if(may));
         let own = self.has_own();
         rows.push(Row::new(Act::LikeAll, words::controls::LIKE_ALL.now(), "").only_if(own));
         rows

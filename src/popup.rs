@@ -31,6 +31,8 @@ pub enum Act {
     /// Makes one as wide as what is in it, or all of them.
     Fit(Column),
     FitAll,
+    /// All folders have these columns from now on, except those with their own.
+    Everywhere,
     Favourite,
     SelectAll,
     Refresh,

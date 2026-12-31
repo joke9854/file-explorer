@@ -881,6 +881,14 @@ impl Owns {
         self.own.drain(..over);
     }
 
+    /// The folder has the standard columns from now on, whatever these are.
+    pub fn give_up_columns(&mut self, place: &Location) {
+        if self.of(place).is_some_and(|own| own.columns.is_some()) {
+            self.keep(place, |own| own.columns = None);
+            self.tidy();
+        }
+    }
+
     /// The folder follows the settings again. Returns whether it did not before.
     pub fn give_up(&mut self, place: &Location) -> bool {
         let Some(key) = key(place).filter(|_| !self.follows(place)) else {
@@ -1384,6 +1392,12 @@ mod tests {
         assert_eq!(owns.columns(&folder(r"C:\b\foto  è"), standard), photos);
         assert!(owns.look(&folder(r"C:\b\new"), Look::default()).list);
         assert!(owns.follows(&folder(r"C:\a")) && owns.len() == 3);
+        // Only the columns go when they become those of all folders, and what is left without anything goes too.
+        owns.give_up_columns(&folder(r"C:\b"));
+        assert_eq!(owns.columns(&folder(r"C:\b"), standard), standard);
+        assert!(owns.of(&folder(r"C:\b")).unwrap().order.is_some());
+        owns.give_up_columns(&folder(r"C:\b\foto  è"));
+        assert_eq!(owns.len(), 2);
         assert!(owns.give_up(&folder(r"C:\b")) && owns.follows(&folder(r"C:\b")));
     }
 

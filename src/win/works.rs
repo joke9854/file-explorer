@@ -15,6 +15,7 @@ use super::controls::Fresh;
 use super::files::{self, Desk, Done, Item, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
+use file_explorer::frame::Columns;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
@@ -128,6 +129,8 @@ struct Expected {
 pub enum Kept {
     /// What folders had of their own, and the sizes for all others if those were changed too.
     Owns(Change, Option<Sizes>),
+    /// The same with the columns for all others.
+    Columns(Change, Columns),
     /// The order of the sidebar.
     Side(Before),
 }
@@ -385,6 +388,13 @@ impl App {
                 self.settings_changed();
                 self.follow_choices();
                 Kept::Owns(change, sizes)
+            }
+            Kept::Columns(change, columns) => {
+                let change = self.owns.put_back(change);
+                let columns = std::mem::replace(&mut self.choices.columns, columns);
+                self.settings_changed();
+                self.follow_choices();
+                Kept::Columns(change, columns)
             }
             Kept::Side(before) => {
                 let now = self.sidebar.before();

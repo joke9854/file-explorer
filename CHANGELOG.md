@@ -7,7 +7,7 @@ The code in brackets is the commit it was built from.
 
 - **A right click on the titles of the columns** opens a menu: fit this column or all, and choose which columns there are. New are created, length, dimensions, date taken, artist, album, title and frame rate. The same is under "Columns" in the menu with three dots, for the keyboard.
 - **"Order by" and "Group by" offer these too,** where a folder has photos, videos or music. To put a folder in such an order Comet has to look into every file. Until that is done the files stay as they are, and the bottom line says how far it is. Files that do not say anything come last.
-- **Each folder keeps its own columns, widths, order and groups.** All others have the standard view. "Use the standard view", in the menu of the titles, of an empty place and of the order, lets a folder forget its own; the settings, page "Order and view", can do that for all. Comet remembers up to 1,000 folders, and takes it along when you rename or move a folder in Comet.
+- **Each folder keeps its own columns, widths, order and groups.** All others have the standard view. "Use the standard view", in the menu of the titles, of an empty place and of the order, lets a folder forget its own; "Use these columns in all folders", in the menu of the titles, makes those of the open folder the standard, and Ctrl+Z takes that back; the settings, page "Order and view", can do that for all. Comet remembers up to 1,000 folders, and takes it along when you rename or move a folder in Comet.
 - Nothing is read from your files unless you choose such a column, order or group. Files that are only online are never fetched for it.
 
 ## 0.8.14 (8ab3dd7): boxes for selecting, and the Recycle Bin

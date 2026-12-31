@@ -237,6 +237,9 @@ pub mod columns {
         COLUMNS = "Columns", "Colonne";
         FIT = "Size column to fit", "Adatta la colonna";
         FIT_ALL = "Size all columns to fit", "Adatta tutte le colonne";
+        EVERYWHERE = "Use these columns in all folders", "Usa queste colonne in tutte le cartelle";
+        /// What is said after that.
+        NOW_EVERYWHERE = "All folders without columns of their own have these now.", "Tutte le cartelle senza colonne proprie ora hanno queste.";
         /// Beside a column that was chosen but has no room.
         NO_ROOM = "no room", "non c’è spazio";
         READING = "Reading details for the order: {} of {}", "Lettura dei dettagli per l’ordine: {} di {}";

@@ -840,7 +840,8 @@ impl App {
                 | Act::Size(_)
                 | Act::Toggle(_)
                 | Act::Fit(_)
-                | Act::FitAll => was.place == now.place && was.results == now.results,
+                | Act::FitAll
+                | Act::Everywhere => was.place == now.place && was.results == now.results,
                 _ => true,
             }),
         };
@@ -866,6 +867,7 @@ impl App {
             Act::Toggle(column) => self.toggle_column(p, column),
             Act::Fit(column) => self.fit_column(p, column),
             Act::FitAll => self.fit_columns(p),
+            Act::Everywhere => self.columns_everywhere(p),
             Act::Favourite => self.pin_chosen(),
             Act::SelectAll => self.select_all(),
             Act::Refresh => self.refresh(),
