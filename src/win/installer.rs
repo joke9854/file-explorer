@@ -291,19 +291,25 @@ fn wait_for_free(path: &Path) -> Outcome<()> {
     }
 }
 
-/// Everything goes that was put there, and Windows forgets the program last, so that one can try again. As long as the program
-/// is there, what was switched on for it is on.
+/// Everything goes that was put there. The program goes first: if it cannot, all is as before, with what was switched on for it.
+/// Once it is gone, the rest goes as far as it can, and Windows forgets the program last, so that installing again repairs it.
 fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Outcome<()> {
     look_at_folders(places)?;
     if places.known(registry).is_none() {
         return Err(NOT_THIS.now().into());
     }
-    // The program goes last, so that one can try again as long as it is there.
-    let mut files = vec![places.fresh.clone(), places.licences.clone()];
+    let mut files = vec![
+        places.program.clone(),
+        places.fresh.clone(),
+        places.licences.clone(),
+    ];
     if settings && there(&places.kept)? == There::Folder {
         files.extend(["settings.txt", "crashes.txt"].map(|name| places.kept.join(name)));
     }
-    files.push(places.program.clone());
+    // Where it leads can be told only as long as the program is there.
+    if there(&places.shortcut) == Ok(There::File) && links_here(places) {
+        files.push(places.shortcut.clone());
+    }
     // A link is found before anything has gone.
     for file in &files {
         there(file)?;
@@ -317,12 +323,9 @@ fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Ou
         if !installing::give_back(registry, &program) {
             return Err(NOT_GIVEN_BACK.now().into());
         }
-        if there(&places.shortcut) == Ok(There::File) && links_here(places) {
-            remove(&places.shortcut)?;
-        }
-        files.iter().try_for_each(|file| remove(file))
+        remove(&places.program)
     })();
-    if gone.is_err() && there(&places.program) == Ok(There::File) {
+    if gone.is_err() {
         // With another copy named there, nothing was given back.
         if before.path.is_none_or(|p| same(&p, &program.path)) {
             let mut on = before.on;
@@ -331,11 +334,14 @@ fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Ou
         }
     }
     gone?;
+    let rest = files.iter().map(|file| remove(file));
+    let rest = rest.fold(Ok(()), Outcome::and);
     // Only if they are empty: something else in them is not ours.
     let _ = fs::remove_dir(&places.folder);
     if settings {
         let _ = fs::remove_dir(&places.kept);
     }
+    rest?;
     match installing::leave(registry) {
         true => Ok(()),
         false => Err(STILL_LISTED.now().into()),
@@ -875,7 +881,11 @@ pub fn last_step() {
                 true,
             );
         }
-        Err(why) => tell(PARTLY_REMOVED.now().into(), why, true),
+        Err(why) => tell(
+            PARTLY_REMOVED.now().into(),
+            format!("{why}\n\n{}", TO_FINISH.now()),
+            true,
+        ),
         Ok(()) => {
             let left = there(&places.kept) != Ok(There::Nothing);
             let left = left.then(|| SETTINGS_STAY.with(places.kept.display()));

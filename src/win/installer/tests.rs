@@ -401,6 +401,30 @@ fn links_are_never_followed() {
 }
 
 #[test]
+fn what_is_left_without_the_program_is_repaired_by_installing() {
+    let mut room = Room::new();
+    let before = room.all();
+    room.put("one", "1").unwrap();
+    put_in_menu(&room.places).unwrap();
+    let hold = |on: bool| {
+        let mut rights = fs::metadata(&room.places.licences).unwrap().permissions();
+        rights.set_readonly(on);
+        fs::set_permissions(&room.places.licences, rights).unwrap();
+    };
+    hold(true);
+    assert!(take_away(&room.places, &mut room.registry, false).is_err());
+    assert!(!room.places.program.exists());
+    assert!(!room.places.shortcut.exists(), "the rest goes all the same");
+    assert_eq!(room.version().as_deref(), Some("1"), "it is still listed");
+    hold(false);
+    room.put("two", "2").unwrap();
+    room.take_away(false).unwrap();
+    fs::remove_dir(&room.places.programs).unwrap();
+    assert_eq!(room.all(), before);
+    assert_eq!(room.registry, Fake::default());
+}
+
+#[test]
 fn the_page_windows_is_put_back_first_or_the_program_stays() {
     let mut room = Room::new();
     room.put("one", "1").unwrap();
@@ -408,13 +432,15 @@ fn the_page_windows_is_put_back_first_or_the_program_stays() {
     let installed = room.registry.clone();
     let all = Switches::default().turn(Switch::Main, true);
     apply(&mut room.registry, &ours, all);
-    let on = room.registry.clone();
+    put_in_menu(&room.places).unwrap();
+    let (on, files) = (room.registry.clone(), room.all());
     // The program is held by another one from the moment on when it is known to be free: here it cannot be deleted at all.
     let mut rights = fs::metadata(&room.places.program).unwrap().permissions();
     rights.set_readonly(true);
     fs::set_permissions(&room.places.program, rights.clone()).unwrap();
-    assert!(room.take_away(false).is_err());
+    assert!(room.take_away(true).is_err());
     assert_eq!(room.registry, on, "what was switched on is on again");
+    assert_eq!(room.all(), files, "settings and shortcut are there");
     #[allow(clippy::permissions_set_readonly_false)]
     rights.set_readonly(false);
     fs::set_permissions(&room.places.program, rights).unwrap();

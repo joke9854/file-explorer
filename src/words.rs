@@ -649,6 +649,8 @@ pub mod installer {
         NOT_REMOVED = "Comet was not removed", "Comet non è stato rimosso";
         STAYS = "Everything is as it was, so you can go on using Comet.", "Tutto è rimasto com’era, quindi puoi continuare a usare Comet.";
         PARTLY_REMOVED = "Comet was not removed completely", "Comet non è stato rimosso del tutto";
+        TO_FINISH = "The program itself is gone. To remove the rest, install Comet again and then remove it once more.",
+            "Il programma non c’è più. Per rimuovere il resto, installa di nuovo Comet e poi rimuovilo ancora una volta.";
         MENU_RUNS = "Something from the right-click menu is still running", "Qualcosa del menu del tasto destro è ancora in esecuzione";
         MENU_RUNS_WHY = "It belongs to another program that has entries in the menu, and Comet cannot see whether it is still doing something. If you just started something from that menu, such as packing files, wait until it is done. Otherwise you can end it.",
             "Appartiene a un altro programma che ha voci nel menu, e Comet non può vedere se sta ancora facendo qualcosa. Se hai appena avviato qualcosa da quel menu, per esempio la compressione di file, aspetta che finisca. Altrimenti puoi terminarlo.";
