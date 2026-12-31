@@ -72,9 +72,9 @@ Shot 'drag-frame-below-a-name'
 LetGo
 Check ((Copied) -eq 'apple.txt,banana.txt') 'a frame that begins below a name'
 Check ((Look $play) -eq $all) 'which moves nothing'
-# At the edge of what is highlighted, far from the picture and the name.
+# At the edge of what is highlighted, far from the picture and the name, but not on the box for selecting above.
 Click 500 450
-$at.apple = 440, 140
+$at.apple = 440, 165
 Lift 'apple'
 Upon 'Alpha'
 LetGo

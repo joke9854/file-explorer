@@ -53,7 +53,19 @@ function Others-Delete($file) { [Microsoft.VisualBasic.FileIO.FileSystem]::Delet
 Start-Sized "`"$waste`""
 Expect 'waste' 'the small drive'
 Start-Sleep 2
-if ($already) { Shot 'bin-not-empty-at-first'; throw 'The Recycle Bin of the new drive is not empty' }
+function Ask-Empty($what) {
+    Right 'Bin' $what
+    Choose "Empty Recycle Bin$([char]0x2026)"
+    Asked 'emptying asks first'
+}
+# What the tests before this one have left there, on their own drive.
+if ($already) {
+    Ask-Empty 'the menu, for what is there from before'
+    Send '{LEFT}'
+    Send '{ENTER}'
+    Until { (In-Bin 'V:') -eq 0 } 'it is empty to begin with'
+    Start-Sleep 2
+}
 $empty = Icon
 Shot 'bin-empty'
 Right 'Bin' 'the menu of the empty one'
@@ -75,11 +87,6 @@ Expect 'waste' 'still there'
 Send '{DEL}'
 Until { -not (Test-Path "$waste\two.txt") -and (In-Bin 'V:') -eq 2 } 'Del puts another one into it'
 Start-Sleep 1
-function Ask-Empty($what) {
-    Right 'Bin' $what
-    Choose "Empty Recycle Bin$([char]0x2026)"
-    Asked 'emptying asks first'
-}
 foreach ($no in '{ENTER}', '{ESC}') {
     Ask-Empty "the menu, for $no"
     if ($no -eq '{ENTER}') { Shot 'bin-asks' }
