@@ -225,30 +225,48 @@ Press 100
 Box-Says 'window of Comet is still open' 'it says what still runs'
 Check ((Files) -eq $before -and (Registry) -eq $registryNow) "nothing has changed: $(Differs $before (Files)) $(Differs $registryNow (Registry))"
 Until { (Waits) -eq $installed } 'it waits beside the clock again'
-$others = @(Get-Process comet | ForEach-Object Id)
-[Native.Box]::WinE()
-Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'Win+E opens another one while the message is there'
-Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
-Press 2
-Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
-# Now the window that is held still is in front. What Windows does with its own keys then has nothing to do with us, so it is only told.
-Start-Sleep 1
-$front = [Native.Mouse]::GetForegroundWindow()
-"    in front is $(if ($front -eq $window.MainWindowHandle) { 'the window held still' } else { "another window, $front" })"
-[Native.Box]::WinR()
-Start-Sleep 3
-$run = [Native.Mouse]::FindWindowW('#32770', 'Run')
-"    Win+R opens $(if ($run) { 'its box' } else { 'nothing' }) there"
-Shot 'install-held-still'
-if ($run) { [Native.Mouse]::PostMessageW($run, 0x10, 0, 0) | Out-Null; Start-Sleep 1 }
-# With the taskbar in front, as after a click on it, nothing stands in the way.
-[Native.Mouse]::SetForegroundWindow([Native.Mouse]::FindWindowW('Shell_TrayWnd', [NullString]::Value)) | Out-Null
-Start-Sleep 1
-Check ([Native.Mouse]::GetForegroundWindow() -ne $window.MainWindowHandle) 'another window is in front'
-$late = @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count
-Check ($late -eq 0) "nothing came late from the keys before: $late"
-[Native.Box]::WinE()
-Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
+# Everything of ours that begins or ends within some seconds after the keys, however short it is there.
+function Press-WinE($seconds) {
+    $known = @{}
+    Get-Process comet -ErrorAction Ignore | ForEach-Object { $known[$_.Id] = $_.MainWindowTitle }
+    $front = [Native.Mouse]::GetForegroundWindow()
+    $said = @("in front: $(if ($front -eq $window.MainWindowHandle) { 'the one held still' } else { (Get-Process | Where-Object MainWindowHandle -EQ $front | ForEach-Object { "$($_.Name) '$($_.MainWindowTitle)'" }) -join ' ' })")
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    [Native.Box]::WinE()
+    while ($clock.Elapsed.TotalSeconds -lt $seconds) {
+        $now = @{}
+        Get-Process comet -ErrorAction Ignore | ForEach-Object { $now[$_.Id] = $_.MainWindowTitle }
+        foreach ($id in $now.Keys) { if ($known[$id] -ne $now[$id]) { $said += "$($clock.ElapsedMilliseconds) ms: $id is '$($now[$id])'" } }
+        foreach ($id in $known.Keys) { if (-not $now.ContainsKey($id)) { $said += "$($clock.ElapsedMilliseconds) ms: $id has ended" } }
+        $known = $now
+        $pulse.at = [DateTime]::UtcNow
+        Start-Sleep -Milliseconds 10
+    }
+    $said | ForEach-Object { "    $_" }
+    "    folders of Windows Explorer: $(@($explorer.Windows()).Count); the entry: $((Get-ItemProperty 'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command' -ErrorAction Ignore).'(default)')"
+}
+foreach ($round in 1..3) {
+    if ($round -gt 1) {
+        Remove-It
+        Box-Says 'Remove Comet' 'it asks'
+        Press 100
+        Box-Says 'window of Comet is still open' 'it says what still runs'
+    }
+    Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" }
+    $others = @(Get-Process comet | ForEach-Object Id)
+    Press-WinE 3
+    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'Win+E opens another one while the message is there'
+    Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+    Press 2
+    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'that one closes'
+    Press-WinE 3
+    Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
+    if ($round -lt 3) {
+        Press-WinE 3
+        Get-Process comet | Where-Object { $_.Id -notin $others } | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+        Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0 } 'all of these close'
+    }
+}
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
 Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one, seen to work;') 'it is noted too'
 $held = Start-Menu
