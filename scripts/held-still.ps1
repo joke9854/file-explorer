@@ -40,37 +40,53 @@ function Clear-Up {
     @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
     Start-Sleep 1
 }
-foreach ($entry in 'ours', 'another program', 'none') {
+function Entry($entry) {
     Remove-Item $class -Recurse -ErrorAction Ignore
-    if ($entry -ne 'none') {
-        New-Item "$class\shell\opennewwindow\command" -Force | Out-Null
-        $command = if ($entry -eq 'ours') { "`"$exe`" --win-e" } else { "`"$env:SystemRoot\System32\charmap.exe`"" }
-        New-ItemProperty "$class\shell\opennewwindow\command" '(default)' -Value $command -Force | Out-Null
-        New-ItemProperty "$class\shell\opennewwindow\command" DelegateExecute -Value '' -Force | Out-Null
-    }
-    foreach ($front in 'nothing held still', 'our window', 'a window of another program', 'our window again') {
-        "--- entry: $entry; in front: $front"
+    if ($entry -eq 'none') { return }
+    New-Item "$class\shell\opennewwindow\command" -Force | Out-Null
+    $command = if ($entry -eq 'ours') { "`"$exe`" --win-e" } else { "`"$env:SystemRoot\System32\charmap.exe`"" }
+    New-ItemProperty "$class\shell\opennewwindow\command" '(default)' -Value $command -Force | Out-Null
+    New-ItemProperty "$class\shell\opennewwindow\command" DelegateExecute -Value '' -Force | Out-Null
+}
+# Held still for a second it made no difference (run of b05973b): Win+E opened ours, another program and Windows Explorer.
+# Here it is held until Windows says that it does not answer, and Win+E comes a second time soon after the first.
+foreach ($entry in 'ours', 'another program', 'none') {
+    Entry $entry
+    foreach ($front in 'answers', 'does not answer') {
         $pulse.at = [DateTime]::UtcNow
-        $held = if ($front -like 'our*') { Start-Process $exe "--settings `"$settings`" `"$root/play`"" -PassThru } else { Start-Process winver -PassThru }
+        $held = Start-Process $exe "--settings `"$settings`" `"$root/play`"" -PassThru
         Start-Sleep 3
         $held.Refresh()
-        [Native.Mouse]::SetForegroundWindow($held.MainWindowHandle) | Out-Null
+        $window = $held.MainWindowHandle
+        [Native.Mouse]::SetForegroundWindow($window) | Out-Null
         Start-Sleep 1
-        if ($front -ne 'nothing held still') { [Native.Held]::NtSuspendProcess($held.Handle) | Out-Null }
-        Start-Sleep 1
-        "    it is in front: $([Native.Mouse]::GetForegroundWindow() -eq $held.MainWindowHandle)"
+        if ($front -ne 'answers') {
+            [Native.Held]::NtSuspendProcess($held.Handle) | Out-Null
+            # As removing does it.
+            [Native.Mouse]::PostMessageW($window, 0x10, 0, 0) | Out-Null
+            foreach ($i in 1..16) { $pulse.at = [DateTime]::UtcNow; Start-Sleep 1 }
+        }
+        "--- entry: $entry; the window in front $front; in front: $([Native.Mouse]::GetForegroundWindow() -eq $window)"
         [Native.Held]::Win(0x45)
-        Watch 'Win+E' 10
+        Watch 'Win+E for the first time' 8
         Clear-Up
-        [Native.Mouse]::SetForegroundWindow($held.MainWindowHandle) | Out-Null
-        if ($entry -eq 'ours') {
-            Start-Process $exe "--settings `"$settings`" `"$root/play`""
-            Watch 'started directly' 10
+        foreach ($wait in 100, 1000, 1000, 3000, 6000) {
+            [Native.Held]::Win(0x45)
+            Watch 'Win+E' 8
+            Shot "held-$entry-$front-$wait"
+            Others | ForEach-Object { (Get-Process -Id $_.ProcessId).CloseMainWindow() | Out-Null }
+            @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ((@(Others).Count -or (Folders)) -and $clock.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 20 }
+            Start-Sleep -Milliseconds $wait
+            "    all closed, and $wait ms later the window in front is $(if ([Native.Mouse]::GetForegroundWindow() -eq $window) { 'the first one' } else { 'another one' })"
+            [Native.Held]::Win(0x45)
+            Watch "Win+E $wait ms after the one before was closed" 8
+            [Native.Held]::Win(0x45)
+            Watch 'and once more' 3
             Clear-Up
         }
         [Native.Held]::NtResumeProcess($held.Handle) | Out-Null
-        Watch 'after it answers again' 3
-        Clear-Up
         Stop-Process -Id $held.Id -Force -ErrorAction Ignore
         Start-Sleep 1
     }
