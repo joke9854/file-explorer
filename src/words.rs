@@ -766,7 +766,7 @@ pub mod settings {
         WINDOWS_INTRO = "Use this program where Windows would open its own Explorer. Windows Explorer stays on the PC, and switching something off here brings it back.",
             "Usa questo programma dove Windows aprirebbe il proprio Esplora file. Esplora file resta sul PC, e disattivando qualcosa qui torna come prima.";
         MAIN = "Use as the main file explorer", "Usa come gestore di file principale";
-        MAIN_WHY = "Switches everything on this page on or off.", "Attiva o disattiva tutto in questa pagina.";
+        MAIN_WHY = "Turns on everything on this page except catching Win+E. Switched off, it turns everything off.", "Attiva tutto in questa pagina, tranne l’intercettazione di Win+E. Se la disattivi, disattiva tutto.";
         STARTED_FROM = "Windows starts the program from {}. If you move it, open it once from the new place.",
             "Windows avvia il programma da {}. Se lo sposti, aprilo una volta dalla nuova posizione.";
         OTHER_COPY = "Windows starts another copy of this program", "Windows avvia un’altra copia di questo programma";
