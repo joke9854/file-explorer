@@ -619,6 +619,9 @@ The box with figures (F12) on the person's PC tells the time until all pictures 
 "Use these columns in all folders" (asked for by the person on 31 December 2026): the columns and widths of the open folder become the standard, the folder itself follows that from then on, folders with their own keep them, and undo puts both back.
 On This PC only name, type, size and date can be chosen. A column that was chosen but has no room says so in the menu. Without a choice the columns still come and go with the width of the window.
 
+*Measured on GitHub's machine, twice, with 10,000 photos in the list, without such columns, with dimensions and date taken, and in order by date taken:* first picture after 34 to 36 ms in all cases, reading the folder 8 to 9 ms, a frame 1.7, 1.7 and 2.5 ms, memory 19 to 20, 20.5 and 21 to 22 MB. Scrolling through them read 174 files. The order reads all 10,000 in 12 seconds, and what they say takes 0.89 MB.
+*Found by the first full run:* with one row more, the menu of an empty place reached over the title in a small window, and Windows took clicks there for clicks on the title.
+
 **For 0.8.16: the Recycle Bin as a page of Comet.** Moved here from after 1.0 by the person on 31 December 2026: until now a click in the sidebar opens the window of Windows, while Glint shows it itself. Begun when 0.8.15 is done.
 
 1. **A place like a folder,** in a tab or a pane, with the deleted files of all drives together, under the names they had. A click on "Recycle Bin" in the sidebar opens it here; its right-click menu can still open the window of Windows. Back, forward, tabs and the last session know it.

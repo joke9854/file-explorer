@@ -189,7 +189,7 @@ $standard, $own = (Lines-Of 'standard'), (Lines-Of 'columns')
         Point 300 133
         Button 8; Start-Sleep -Milliseconds 60; Button 0x10
         Opens 'the menu of the titles'
-        if (-not $back) { Shot 'columns-menu' }
+        if (-not $back) { Shot 'columns-everywhere' }
         Choose 'Use these columns in all folders'
         if ($back) { Send '^z' }
         Start-Sleep 1

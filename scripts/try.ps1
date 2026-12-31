@@ -1587,14 +1587,15 @@ foreach ($i in 1..4) { Shot "look-appears-$i" }
 Send '{ESC}'
 Click 828 97
 Shot 'look-sort'
-# The second entry is "Changed", which puts the newest first, and the fifth turns that around. Folders stay before files.
+# The second entry is "Changed", which puts the newest first. Below the orders, of which this folder with pictures
+# has seven, the first one turns that around. Folders stay before files.
 foreach ($key in 'HOME', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Check ((Title) -ne 'Projects 2026') 'sorted from the menu, newest first'
 Send '%{LEFT}'
 Click 828 97
-foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
+foreach ($key in 'HOME', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'DOWN', 'ENTER') { Send "{$key}" }
 Send '{HOME}'
 Send '{ENTER}'
 Expect 'Projects 2026' 'sorted from the menu, oldest first'
