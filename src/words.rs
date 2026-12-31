@@ -761,8 +761,10 @@ pub mod settings {
             "Quando fai doppio clic su una cartella del desktop o un altro programma ne apre una. Alcuni programmi avviano direttamente Esplora file, e per loro non cambia.";
         WIN_E = "Win+E opens this program", "Win+E apre questo programma";
         WIN_E_WHY = "So does starting Windows Explorer without a folder.", "Lo stesso vale quando si avvia Esplora file senza una cartella.";
-        WIN_E_TRY = "Now press Win+E once. If Windows Explorer still opens, this version of Windows does not allow it.",
-            "Ora premi una volta Win+E. Se si apre ancora Esplora file, questa versione di Windows non lo permette.";
+        WIN_E_TRY = "Not seen to work yet: press Win+E once. If this program does not open, restart the PC and try again. If nothing opens at all, a program that changes keys may be in the way. If Windows Explorer opens, this version of Windows does not allow it.",
+            "Non ha ancora funzionato: premi una volta Win+E. Se questo programma non si apre, riavvia il PC e riprova. Se non si apre nulla, forse lo impedisce un programma che modifica i tasti. Se si apre Esplora file, questa versione di Windows non lo permette.";
+        WIN_E_OFF = "Win+E is switched off in Windows, so it opens nothing. This program does not change that.",
+            "In Windows la combinazione Win+E è disattivata, quindi non apre nulla. Questo programma non lo cambia.";
         BACKGROUND = "In the background", "In background";
         KEEP = "Keep running when the window is closed", "Resta in esecuzione quando la finestra è chiusa";
         KEEP_WHY = "It waits beside the clock, where a click opens a window, and uses a little memory.", "Aspetta accanto all’orologio, dove un clic apre una finestra, e usa un po’ di memoria.";

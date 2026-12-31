@@ -520,7 +520,14 @@ fn note(places: &Places, step: &str, since: Instant, why: &str) {
     });
     let runs = runs.collect::<Vec<_>>().join(", ");
     let program = places.program.to_string_lossy();
-    let win_e = win_e_leads_to(&in_place::registry(), &program);
+    let registry = in_place::registry();
+    let win_e = win_e_leads_to(&registry, &program);
+    let known = state(&registry);
+    let keys = match (known.keys_off, known.seen) {
+        (true, _) => "off in Windows",
+        (_, Some(_)) => "seen to work",
+        _ => "not seen to work",
+    };
     // Notes are cut where a path begins, and the reason comes after it. These say nothing about the person.
     let mut why = why.to_owned();
     for base in ["LOCALAPPDATA", "APPDATA"] {
@@ -529,7 +536,7 @@ fn note(places: &Places, step: &str, since: Instant, why: &str) {
         }
     }
     let waited = since.elapsed().as_secs();
-    let text = format!("after {waited} s; runs: [{runs}]; win+e: {win_e}; {why}");
+    let text = format!("after {waited} s; runs: [{runs}]; win+e: {win_e}, {keys}; {why}");
     store::note_crash("installer", step, &text);
 }
 

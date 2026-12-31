@@ -204,7 +204,7 @@ Get-Process comet | Where-Object { $_.Path -eq $installed -and $_.MainWindowTitl
 Installed-Window 'its window closes' 0
 $text = Get-Content $notes -Raw
 $text
-Check ($text -match 'installer \| removing \| after \d+ s; runs: \[Menu for \d+ s\]; win\+e: the installed one;' -and $text -notmatch '[A-Z]:\\') 'it is noted, without paths'
+Check ($text -match 'installer \| removing \| after \d+ s; runs: \[Menu for \d+ s\]; win\+e: the installed one, seen to work;' -and $text -notmatch '[A-Z]:\\') 'it is noted, without paths'
 Check (-not $held.HasExited) 'and what runs is left alone'
 Check ((Files) -eq $before) 'every file is as it was'
 Check ((Registry) -eq $registryNow) "and the registry too: $(Differs $registryNow (Registry))"
@@ -233,7 +233,7 @@ Until { @(Get-Process comet | Where-Object { $_.Id -notin $others }).Count -eq 0
 [Native.Box]::WinE()
 Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWindowTitle -like '* - Comet' }).Count -eq 1 } 'and after the message is closed'
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
-Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one;') 'it is noted too'
+Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one, seen to work;') 'it is noted too'
 $held = Start-Menu
 Remove-It
 Box-Says 'Remove Comet' 'it asks again'

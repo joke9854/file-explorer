@@ -342,10 +342,10 @@ impl App {
             row(
                 Switch::WinE,
                 WIN_E,
-                Some(if state.on.win_e && !seen {
-                    WIN_E_TRY
-                } else {
-                    WIN_E_WHY
+                Some(match (state.on.win_e, state.keys_off) {
+                    (true, true) => WIN_E_OFF,
+                    (true, false) if !seen => WIN_E_TRY,
+                    _ => WIN_E_WHY,
                 }),
             ),
             headed(BACKGROUND, row(Switch::Keep, KEEP, Some(KEEP_WHY))),

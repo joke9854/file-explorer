@@ -23,6 +23,15 @@ const RUN_NAME: &str = "Comet";
 const WIN_E: &str =
     r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
 const DELEGATE: &str = "DelegateExecute";
+/// Where Windows keeps that keys with the Windows key are off: all of them, or those with the letters of a text.
+const NO_KEYS: (&str, &str) = (
+    r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer",
+    "NoWinKeys",
+);
+const NOT_THESE: (&str, &str) = (
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+    "DisabledHotkeys",
+);
 const KINDS: [&str; 2] = [r"Software\Classes\Directory", r"Software\Classes\Drive"];
 
 /// How the program is told why it was started.
@@ -208,6 +217,8 @@ pub struct State {
     pub path: Option<String>,
     /// The version of Windows in which Win+E was seen to work.
     pub seen: Option<u32>,
+    /// Windows was told not to answer to Win+E at all.
+    pub keys_off: bool,
 }
 
 struct Entry {
@@ -284,7 +295,18 @@ pub fn state(registry: &dyn Registry) -> State {
         start_refused: start.is_some() && refused,
         path: first.or(win_e).or(start),
         seen: number(SEEN),
+        keys_off: win_e_is_off(registry),
     }
+}
+
+/// Whether a setting of Windows for this person switches Win+E off. This is only read.
+fn win_e_is_off(registry: &dyn Registry) -> bool {
+    let all = registry.value(NO_KEYS.0, NO_KEYS.1);
+    let some = registry.value(NOT_THESE.0, NOT_THESE.1);
+    all.and_then(|v| v.as_number()).is_some_and(|n| n != 0)
+        || some
+            .and_then(|v| v.as_text())
+            .is_some_and(|t| t.contains(['e', 'E']))
 }
 
 /// The program that a command starts, if it names one by its whole path on a drive.
@@ -892,6 +914,22 @@ pub mod tests {
         assert_eq!(state(&r).seen, Some(26100));
         assert!(apply(&mut r, &program(HERE), Switches::default()));
         assert_eq!(r, Fake::new());
+    }
+
+    #[test]
+    fn it_is_known_when_windows_has_the_key_off() {
+        let mut r = Fake::new();
+        assert!(!state(&r).keys_off);
+        for (at, off, on) in [
+            (NO_KEYS, Value::number(1), Value::number(0)),
+            (NOT_THESE, Value::text("RE"), Value::text("RX")),
+        ] {
+            r.set(at.0, at.1, &on);
+            assert!(!state(&r).keys_off);
+            r.set(at.0, at.1, &off);
+            assert!(state(&r).keys_off);
+            r.remove(at.0, at.1);
+        }
     }
 
     #[test]

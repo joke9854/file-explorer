@@ -239,6 +239,7 @@ foreach ($kind in '1p') {
 
 }
 
+if ($env:ALL) {
 Part 'E: Win+E and folders after a program is gone'
 $key = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow'
 $gone = "$root\gone.exe"
@@ -267,6 +268,39 @@ foreach ($k in 'Directory', 'Drive') { Remove-Item -LiteralPath "$classes\$k\she
 Try-It 'folder, usual verb that does not exist' { [Sh]::Run($null, $folder) }
 foreach ($k in 'Directory', 'Drive') { Remove-ItemProperty -LiteralPath "$classes\$k\shell" '(default)' }
 Try-It 'folder, only the empty key' { [Sh]::Run($null, $folder) }
+Clean
+}
+
+Part 'F: Win+E switched off in Windows'
+# Explorer reads these when it starts.
+$key = 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow'
+function Explorer-Again {
+    Stop-Process -Name explorer -Force
+    $until = [DateTime]::Now.AddSeconds(15)
+    while ([DateTime]::Now -lt $until -and -not (Get-Process explorer -ErrorAction Ignore)) { Start-Sleep -Milliseconds 200 }
+    if (-not (Get-Process explorer -ErrorAction Ignore)) { Start-Process explorer.exe }
+    Start-Sleep 6
+    $script:shell = New-Object -ComObject Shell.Application
+    CloseAll
+}
+function Both($what) {
+    Try-It "${what}: Win+E" { [Sh]::WinE() }
+    Try-It "${what}: explorer.exe alone" { Start-Process explorer.exe }
+}
+$now = 'HKCU:\Software\Microsoft\Windows\CurrentVersion'
+Put $key "`"$stub`" E" -delegate
+Explorer-Again
+Both 'our entry, after a new start of Explorer'
+foreach ($off in @("$now\Explorer\Advanced", 'DisabledHotkeys', 'E'), @("$now\Policies\Explorer", 'NoWinKeys', 1)) {
+    if (-not (Test-Path $off[0])) { New-Item $off[0] -Force | Out-Null }
+    New-ItemProperty $off[0] $off[1] -Value $off[2] -Force | Out-Null
+    Try-It "$($off[1]) just set: Win+E" { [Sh]::WinE() }
+    Explorer-Again
+    Both "$($off[1]) and a new start of Explorer"
+    Remove-ItemProperty $off[0] $off[1]
+    Explorer-Again
+    Both "$($off[1]) taken out"
+}
 Clean
 
 Part 'Left as it was'
