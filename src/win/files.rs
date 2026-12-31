@@ -365,18 +365,21 @@ impl Ready {
             // `ready` has made one of the others of it.
             Task::Given(..) | Task::Discard(_) => return Ok(()),
         };
-        let there = |path: &Path| {
-            guard::in_bin(&wide(path.as_os_str()))
-                || guard::in_bin(&real(path.parent().unwrap_or(path)))
-        };
+        let named = |path: &Path| guard::in_bin(&wide(path.as_os_str()));
+        let really = |path: &Path| guard::in_bin(&real(path.parent().unwrap_or(path)));
         let mut folders = HashSet::new();
         // Most are in the same folder, and looking where that really is takes a while.
         let mut new = |path: &Path| folders.insert(path.parent().map(Path::to_path_buf));
-        if let Some(item) = items.iter().find(|i| new(&i.path) && there(&i.path)) {
+        if let Some(item) = items
+            .iter()
+            .find(|i| named(&i.path) || new(&i.path) && really(&i.path))
+        {
             return Err(about(words::files::IN_BIN, &item.path));
         }
         match to {
-            Some(to) if there(&to.join("x")) => Err(words::files::INTO_BIN.now().into()),
+            Some(to) if named(to) || really(&to.join("x")) => {
+                Err(words::files::INTO_BIN.now().into())
+            }
             _ => Ok(()),
         }
     }
