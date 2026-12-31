@@ -11,7 +11,7 @@ use crate::light::Wallpaper;
 use crate::listing::{Location, Order, os_string, wide};
 use crate::sidebar::{self, Place, Section};
 
-const FIRST_LINE: &str = "file-explorer settings 1";
+pub const FIRST_LINE: &str = "file-explorer settings 1";
 const MOST_TABS: usize = 500;
 const MOST_PLACES: usize = 50;
 const MOST_FAVOURITES: usize = 5000;

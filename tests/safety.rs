@@ -72,6 +72,7 @@ const WORK: &[&str] = &[
 /// The same for `win/installer.rs`: only the fixed names in its `Places`, a folder only when it is empty, and nothing through a link.
 /// The one other folder it makes is a new one for temporary files, with a name that nobody can know before.
 const INSTALLS: &[&str] = &[
+    "use std::os::windows::fs::{MetadataExt, OpenOptionsExt};",
     "There::File => fs::remove_file(path).map_err(|e| about(path, e)),",
     "let mut file = File::create_new(path)?;",
     "fs::create_dir(&places.programs).map_err(|e| about(&places.programs, e))?;",
@@ -79,6 +80,8 @@ const INSTALLS: &[&str] = &[
     "let _ = fs::remove_dir(&places.folder);",
     "fs::rename(&places.fresh, &places.program).map_err(|e| about(&places.program, e))?;",
     "file.Save(&HSTRING::from(places.shortcut.as_path()), true)",
+    // Only to see whether another program has it open. Nothing is written.
+    "match File::options().write(true).share_mode(0).open(path) {",
     "let _ = fs::remove_dir(&places.folder);",
     "let _ = fs::remove_dir(&places.kept);",
     "fs::create_dir(&folder).map_err(|e| about(&folder, e))?;",
@@ -250,6 +253,7 @@ fn texts_for_the_person_are_in_one_place() {
         "Programs",
         "Comet.lnk",
         "TaskDialogIndirect",
+        "NtQueryInformationProcess",
     ];
     // The box with figures.
     const FIGURES: [&str; 7] = [

@@ -3,7 +3,9 @@
 . "$PSScriptRoot/files-shared.ps1"
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for the machines of GitHub' }
 Add-Type -Namespace Native -Name Box -MemberDefinition '
-[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);'
+[DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr a, IntPtr b);
+[DllImport("user32.dll")] static extern void keybd_event(byte key, byte code, uint what, UIntPtr extra);
+public static void WinE() { keybd_event(0x5B, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 0, UIntPtr.Zero); keybd_event(0x45, 0, 2, UIntPtr.Zero); keybd_event(0x5B, 0, 2, UIntPtr.Zero); }'
 $local = $env:LOCALAPPDATA
 $home1 = "$local\Programs\Comet"
 $installed = "$home1\comet.exe"
@@ -45,6 +47,48 @@ function Remove-It {
     Check ($how -eq "`"$installed`" --remove") "Windows knows how to remove it: $how"
     Start-Process cmd "/c `"$how`"" -WindowStyle Hidden
 }
+# What Windows itself does with folders and Win+E. Comparing the registry does not show whether anything opens.
+$explorer = New-Object -ComObject Shell.Application
+function Explorer-Opens($what, [scriptblock]$do) {
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    Start-Sleep 1
+    & $do
+    Until { @($explorer.Windows()).Count -gt 0 } "$what opens Windows Explorer" 15
+    Check (@(Get-Process comet -ErrorAction Ignore | Where-Object MainWindowHandle -ne 0).Count -eq 0) 'and nothing of ours'
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+}
+function Explorer-Is-Back {
+    Explorer-Opens 'Win+E' { [Native.Box]::WinE() }
+    Explorer-Opens 'a folder' { Start-Process "$root\play" }
+    Explorer-Opens 'a drive' { Start-Process 'C:\' }
+}
+# Switches everything on the page "Windows" on, from one copy of the program.
+function Switch-On($copy) {
+    $usualExe = $exe
+    $script:exe = $copy
+    Start-App "`"$root\play`""
+    Send '^,'
+    Until { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) -ne 0 } 'the settings open'
+    Start-Sleep 1
+    Send '{HOME}'
+    foreach ($i in 1..4) { Send '{DOWN}' }
+    Send '{TAB}'
+    Send ' '
+    Send '{ENTER}'
+    Until { (Command) -like "*$copy*" -and (Waits) -eq $copy } "$copy is named, and waits"
+    Send '{ESC}'
+    Stop-App 'the one that was switched on'
+    $script:exe = $usualExe
+}
+# A process for the right-click menu with an entry in it that goes on. It ends by itself only after a minute.
+function Start-Menu {
+    $how = [Diagnostics.ProcessStartInfo]::new($installed, '--menu-helper')
+    $how.RedirectStandardInput = $how.RedirectStandardOutput = $true
+    $p = [Diagnostics.Process]::Start($how)
+    Start-Sleep 1
+    Check (-not $p.HasExited) 'a process for the menu runs'
+    $p
+}
 
 $setup = "$root\comet-setup.exe"
 Copy-Item $exe $setup
@@ -59,21 +103,7 @@ $registryBefore = Registry
 $filesBefore = Files
 
 '--- a copy from a zip is used in place of Windows Explorer'
-$usualExe = $exe
-$exe = $old
-Start-App "`"$root\play`""
-Send '^,'
-Until { [Native.Mouse]::FindWindowW('FileExplorerSettings', [NullString]::Value) -ne 0 } 'the settings open'
-Start-Sleep 1
-Send '{HOME}'
-foreach ($i in 1..4) { Send '{DOWN}' }
-Send '{TAB}'
-Send ' '
-Send '{ENTER}'
-Until { (Command) -like "*$old*" -and (Waits) -eq $old } 'the copy from the zip is named, and waits'
-Send '{ESC}'
-Stop-App 'the copy from the zip'
-$exe = $usualExe
+Switch-On $old
 $registryOld = Registry
 
 '--- installing'
@@ -150,8 +180,31 @@ Press 2
 Start-Sleep 1
 Check ((Files) -eq $before -and (Registry) -eq $registryNow) 'Cancel changes nothing'
 Installed-Window 'and the window is still open'
+[Native.Box]::WinE()
+Installed-Window 'Win+E opens the installed one' 2
+
+'--- something in the right-click menu goes on'
+$held = Start-Menu
+Remove-It
+Box-Says 'Remove Comet' 'it asks'
+Press 100
+Box-Says 'right-click menu is still running' 'it does not end that without asking'
+Check (-not $held.HasExited) 'and it still runs'
+Press 2
+Box-Says 'was not removed' 'with a no, Comet stays'
+Check (-not $held.HasExited) 'and what runs is left alone'
+Check ((Files) -eq $before) 'every file is as it was'
+Check ((Registry) -eq $registryNow) "and the registry too: $(Differs $registryNow (Registry))"
+Until { (Waits) -eq $installed } 'it waits beside the clock again'
+Press 2
+[Native.Box]::WinE()
+Installed-Window 'Win+E still opens it'
+$held.StandardInput.Close()
+$held = Start-Menu
 Remove-It
 Box-Says 'Remove Comet' 'it asks again'
+Press 100
+Box-Says 'right-click menu is still running' 'and once more about the menu'
 Press 100
 Box-Says "$local\Comet" 'it is removed and says where the settings are'
 Check ((Registry) -eq $registryBefore) "the registry is as it was before: $(@(Compare-Object ($registryBefore -split "`n") ((Registry) -split "`n")) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject)" })"
@@ -159,7 +212,9 @@ Check ((Files) -eq $filesBefore) "and so are all files: $(Differs $filesBefore (
 Check (Test-Path "$local\Comet\settings.txt") 'the settings are still there'
 Check (-not (Waits)) 'nothing waits any more'
 Check (Test-Path $old) 'the copy from the zip was never touched'
+Check $held.HasExited 'the process for the menu has ended'
 Press 2
+Explorer-Is-Back
 
 '--- removing with the settings'
 Start-Process $setup
@@ -180,5 +235,45 @@ Check (((Get-ChildItem "$local\Comet" -Name) -join ', ') -eq 'mine.txt') "only w
 Check ((Registry) -eq $registryBefore -and (Files) -eq $filesBefore) "everything else is as it was before: $(Differs $filesBefore (Files)) $(Differs $registryBefore (Registry))"
 Remove-Item "$local\Comet" -Recurse
 Remove-Item 'HKCU:\Software\Classes\Drive\shell' -Recurse
+
+'--- another program stood in for Windows Explorer before, and is gone when Comet is removed'
+$other = "$root\other.exe"
+Copy-Item "$env:SystemRoot\System32\where.exe" $other
+$winE = 'HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command'
+New-Item $winE -Force | Out-Null
+Set-Item -LiteralPath $winE "`"$other`""
+New-ItemProperty -LiteralPath $winE DelegateExecute -Value '' | Out-Null
+foreach ($kind in 'Directory', 'Drive') {
+    New-Item "HKCU:\Software\Classes\$kind\shell\other\command" -Force | Out-Null
+    Set-Item -LiteralPath "HKCU:\Software\Classes\$kind\shell\other\command" "`"$other`" `"%1`""
+    Set-Item -LiteralPath "HKCU:\Software\Classes\$kind\shell" 'other'
+}
+# A shortcut that Windows made for an old copy.
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Comet.lnk")
+$link.TargetPath = $old
+$link.Save()
+Start-Process $setup
+Box-Says $home1 'installing'
+Press 100
+Box-Says "Comet $version is installed" 'it is installed'
+Check ((Said) -notlike '*not in the Start menu*') "and in the Start menu: $(Said)"
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Comet.lnk")
+Check ($link.TargetPath -eq $installed) "the old shortcut leads to it now: $($link.TargetPath)"
+Press 2
+Switch-On $installed
+[Native.Box]::WinE()
+Installed-Window 'Win+E opens the installed one'
+Remove-Item $other
+Remove-It
+Box-Says 'Remove Comet' 'it asks'
+Press 100
+Box-Says 'Comet is removed' 'it is removed'
+Press 2
+$is = Get-ItemProperty $winE -ErrorAction Ignore
+Check ($null -eq $is.'(default)' -and $null -eq $is.DelegateExecute) "nothing of the other one is put back for Win+E: $is"
+Check (-not (Test-Path "$menu\Comet.lnk")) 'the shortcut is gone'
+Explorer-Is-Back
+foreach ($key in 'Directory\shell', 'Drive\shell', 'CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}') { Remove-Item -LiteralPath "HKCU:\Software\Classes\$key" -Recurse -ErrorAction Ignore }
+Remove-Item "$local\Comet" -Recurse -ErrorAction Ignore
 
 . "$PSScriptRoot/files-plain.ps1"

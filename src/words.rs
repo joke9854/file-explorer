@@ -627,8 +627,10 @@ pub mod installer {
         DO_REPLACE = "Go back", "Torna indietro";
         INSTALLED = "Comet {} is installed", "Comet {} è installato";
         IN_MENU = "You find it in the Start menu.", "Lo trovi nel menu Start.";
-        NOT_IN_MENU = "It could not be put in the Start menu, or something else is there under this name. You find it here:\n{}",
-            "Non è stato possibile metterlo nel menu Start, oppure lì c’è già altro con questo nome. Lo trovi qui:\n{}";
+        NOT_IN_MENU = "It is not in the Start menu. {}\n\nYou find Comet here:\n{}", "Non è nel menu Start. {}\n\nTrovi Comet qui:\n{}";
+        MENU_TAKEN = "Another program is there under the same name, and it stays:\n{}", "Lì c’è un altro programma con lo stesso nome, e resta:\n{}";
+        MENU_OTHER = "Something else is there under the same name, and it stays.", "Lì c’è già altro con lo stesso nome, e resta.";
+        MENU_REFUSED = "Windows did not allow it: {}", "Windows non l’ha permesso: {}";
         OLD_COPY = "Windows now starts this one. The copy you used before is no longer needed, and you can delete it:\n{}",
             "Ora Windows avvia questo. La copia che usavi prima non serve più e puoi eliminarla:\n{}";
         NOT_MOVED = "Windows still starts the copy you used before, so keep it:\n{}\n\nYou can change that in the settings of Comet, under “Windows”.",
@@ -644,7 +646,13 @@ pub mod installer {
         DO_REMOVE = "Remove", "Rimuovi";
         REMOVED = "Comet is removed", "Comet è stato rimosso";
         SETTINGS_STAY = "Its settings are still here:\n{}", "Le sue impostazioni sono ancora qui:\n{}";
-        NOT_REMOVED = "Comet was not removed completely", "Comet non è stato rimosso del tutto";
+        NOT_REMOVED = "Comet was not removed", "Comet non è stato rimosso";
+        STAYS = "Everything is as it was, so you can go on using Comet.", "Tutto è rimasto com’era, quindi puoi continuare a usare Comet.";
+        PARTLY_REMOVED = "Comet was not removed completely", "Comet non è stato rimosso del tutto";
+        MENU_RUNS = "Something from the right-click menu is still running", "Qualcosa del menu del tasto destro è ancora in esecuzione";
+        MENU_RUNS_WHY = "It belongs to another program that has entries in the menu, and Comet cannot see whether it is still doing something. If you just started something from that menu, such as packing files, wait until it is done. Otherwise you can end it.",
+            "Appartiene a un altro programma che ha voci nel menu, e Comet non può vedere se sta ancora facendo qualcosa. Se hai appena avviato qualcosa da quel menu, per esempio la compressione di file, aspetta che finisca. Altrimenti puoi terminarlo.";
+        END_IT = "End it", "Termina";
         // What went wrong.
         LINK = "This is a link, and Comet does not follow it here:\n{}", "Questo è un collegamento, e qui Comet non lo segue:\n{}";
         FOREIGN = "There is something here already that was not put there by installing Comet, so it stays:\n{}",
@@ -656,8 +664,11 @@ pub mod installer {
         STILL_LISTED = "Its files are gone, but Windows still has it in the list of installed apps.",
             "I suoi file non ci sono più, ma Windows lo tiene ancora nell’elenco delle app installate.";
         NO_PLACE = "Windows does not say where programs belong.", "Windows non dice dove vanno i programmi.";
-        STILL_OPEN = "Comet is still running, perhaps because it is changing files. Try again when it is closed.",
-            "Comet è ancora in esecuzione, forse perché sta modificando dei file. Riprova quando è chiuso.";
+        STILL_OPEN = "A window of Comet is still open, perhaps because it is changing files. Try again when it is closed.",
+            "Una finestra di Comet è ancora aperta, forse perché sta modificando dei file. Riprova quando è chiusa.";
+        STILL_PACKING = "Comet is still working on an archive. Try again when that is done.", "Comet sta ancora lavorando a un archivio. Riprova quando ha finito.";
+        STILL_MENU = "Something from the right-click menu is still running. Try again later.", "Qualcosa del menu del tasto destro è ancora in esecuzione. Riprova più tardi.";
+        STILL_RUNS = "Comet is still running, and Windows did not let it be ended.", "Comet è ancora in esecuzione, e Windows non ha permesso di terminarlo.";
         NOT_THIS = "Windows does not have it in the list of installed apps. A copy from a zip can simply be deleted.",
             "Windows non lo ha nell’elenco delle app installate. Una copia presa da uno zip si può semplicemente eliminare.";
         NOT_GIVEN_BACK = "What was switched on under “Windows” could not be put back, so the program stays.",

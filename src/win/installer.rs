@@ -4,16 +4,20 @@
 //! It writes and deletes only files with the fixed names in `Places`: in the one folder of the program, one shortcut in the
 //! Start menu, and the settings if that was ticked. Folders are removed only when they are empty. It follows no links: where one
 //! is in the way, it stops and says so. `tests/safety.rs` lists every line here that changes files.
+//!
+//! Removing changes nothing before it is certain that the program can go, and puts everything back if it cannot after all.
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_REPARSE_POINT,
+};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CoCreateGuid, CoCreateInstance, IPersistFile,
 };
@@ -24,10 +28,10 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HRESULT, HSTRING, Interface, PCWSTR, PWSTR, s, w};
 
-use super::{emblem, helper, in_place, look, shell, store, waiting};
+use super::{archiver, emblem, helper, in_place, look, menu, photos, shell, store, waiting};
 use file_explorer::in_place::{Program, Registry, TO_WAIT, same, state};
 use file_explorer::installing::{self, Installed, Kind, kind};
-use file_explorer::session::Session;
+use file_explorer::session::{self, Session};
 use file_explorer::words::{self, Text, common, installer::*};
 
 /// What the copy in the folder for temporary files is told: a running program cannot delete itself.
@@ -36,6 +40,8 @@ const WITH_SETTINGS: &str = "--with-settings";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long open windows have to close.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long others may hold one of our files, as an antivirus does for a moment.
+const MOMENT: Duration = Duration::from_secs(3);
 
 const LICENCES: &str = concat!(
     include_str!("../../licences/archives.txt"),
@@ -216,13 +222,31 @@ fn put_files(
     Ok(())
 }
 
-/// Whether the shortcut in the Start menu is ours, or its place is free.
-fn may_link(places: &Places) -> bool {
-    match there(&places.shortcut) {
-        Ok(There::Nothing) => true,
-        Ok(There::File) => links_here(places),
-        _ => false,
+/// Whether the place in the Start menu is free. "Add to Start" of Windows makes a shortcut there with the name of the program,
+/// so one that leads to a copy of ours, or to one that is gone, becomes ours. Another program is called Comet as well, and that one stays.
+fn may_link(places: &Places) -> Outcome<()> {
+    match there(&places.shortcut)? {
+        There::Nothing => return Ok(()),
+        There::Folder => return Err(MENU_OTHER.now().into()),
+        There::File => (),
     }
+    let target = shell::shortcut_target(&places.shortcut);
+    let target = target.ok_or_else(|| MENU_OTHER.now().to_owned())?;
+    let ours = is_at(&target, &places.program) || in_place::gone(&target) || is_comet(&target);
+    ours.then_some(())
+        .ok_or_else(|| MENU_TAKEN.with(target.display()))
+}
+
+/// Whether a program is a version of ours: all of them know the first line of the settings.
+fn is_comet(program: &Path) -> bool {
+    let away = FILE_ATTRIBUTE_OFFLINE.0 | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS.0;
+    let small = |m: &fs::Metadata| m.is_file() && m.len() < 64 << 20;
+    let read = fs::metadata(program)
+        .ok()
+        .filter(|m| small(m) && m.file_attributes() & away == 0)
+        .and_then(|_| fs::read(program).ok());
+    let line = session::FIRST_LINE.as_bytes();
+    read.is_some_and(|bytes| bytes.windows(line.len()).any(|w| w == line))
 }
 
 /// Whether both name the same place, also when one is in the short form of old times or leads through a link.
@@ -238,17 +262,36 @@ fn links_here(places: &Places) -> bool {
 }
 
 /// Puts the program in the Start menu. What somebody else has there under this name stays.
-fn put_in_menu(places: &Places) -> bool {
+fn put_in_menu(places: &Places) -> Outcome<()> {
+    may_link(places)?;
     let make = || unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(places.program.as_path()))?;
         let file: IPersistFile = link.cast()?;
         file.Save(&HSTRING::from(places.shortcut.as_path()), true)
     };
-    may_link(places) && make().is_ok()
+    let made: windows::core::Result<()> = make();
+    made.map_err(|e| MENU_REFUSED.with(e.message()))
 }
 
-/// Everything goes that was put there, and Windows forgets the program last, so that one can try again.
+/// Waits until nobody else has a file open, and says why not. It opens the file and writes nothing.
+fn wait_for_free(path: &Path) -> Outcome<()> {
+    if there(path)? != There::File {
+        return Ok(());
+    }
+    let begin = Instant::now();
+    loop {
+        // Windows refuses this for a program that runs.
+        match File::options().write(true).share_mode(0).open(path) {
+            Ok(_) => return Ok(()),
+            Err(e) if begin.elapsed() > MOMENT => return Err(about(path, e)),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+/// Everything goes that was put there, and Windows forgets the program last, so that one can try again. As long as the program
+/// is there, what was switched on for it is on.
 fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Outcome<()> {
     look_at_folders(places)?;
     if places.known(registry).is_none() {
@@ -264,15 +307,29 @@ fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Ou
     for file in &files {
         there(file)?;
     }
-    if !installing::give_back(registry, &places.as_program()) {
-        return Err(NOT_GIVEN_BACK.now().into());
-    }
-    if there(&places.shortcut) == Ok(There::File) && links_here(places) {
-        remove(&places.shortcut)?;
-    }
     for file in &files {
-        remove(file)?;
+        wait_for_free(file)?;
     }
+    let program = places.as_program();
+    let before = state(registry);
+    let gone = (|| {
+        if !installing::give_back(registry, &program) {
+            return Err(NOT_GIVEN_BACK.now().into());
+        }
+        if there(&places.shortcut) == Ok(There::File) && links_here(places) {
+            remove(&places.shortcut)?;
+        }
+        files.iter().try_for_each(|file| remove(file))
+    })();
+    if gone.is_err() && there(&places.program) == Ok(There::File) {
+        // With another copy named there, nothing was given back.
+        if before.path.is_none_or(|p| same(&p, &program.path)) {
+            let mut on = before.on;
+            on.start |= before.start_refused;
+            file_explorer::in_place::apply(registry, &program, on);
+        }
+    }
+    gone?;
     // Only if they are empty: something else in them is not ours.
     let _ = fs::remove_dir(&places.folder);
     if settings {
@@ -286,21 +343,84 @@ fn take_away(places: &Places, registry: &mut dyn Registry, settings: bool) -> Ou
 
 // Programs that run --------------------------------------------------------
 
-fn path_of(process: u32) -> Option<PathBuf> {
+/// What a process of the program is there for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// A window, or whatever cannot be told. It ends by itself.
+    Window,
+    /// It works with files of the person, and ends by itself.
+    Archive,
+    /// Beside the clock, and for previews and photos. Nothing gets lost with it.
+    Helper,
+    /// The right-click menu. An entry of another program may still work in it, without a window and for as long as it likes.
+    Menu,
+}
+
+fn part(command_line: &str) -> Part {
+    match installing::first_word(command_line) {
+        archiver::ARCHIVER => Part::Archive,
+        TO_WAIT | helper::HELPER | photos::HELPER => Part::Helper,
+        menu::maker::MAKER => Part::Menu,
+        _ => Part::Window,
+    }
+}
+
+/// Does something with a process, if it is still there.
+fn with_process<T>(
+    process: u32,
+    rights: PROCESS_ACCESS_RIGHTS,
+    what: impl FnOnce(HANDLE) -> Option<T>,
+) -> Option<T> {
+    unsafe {
+        let open = OpenProcess(rights, false, process).ok()?;
+        let out = what(open);
+        let _ = CloseHandle(open);
+        out
+    }
+}
+
+fn image(open: HANDLE) -> Option<PathBuf> {
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
-    unsafe {
-        let open = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process).ok()?;
-        let to = PWSTR(path.as_mut_ptr());
-        let found = QueryFullProcessImageNameW(open, PROCESS_NAME_WIN32, to, &mut len);
-        let _ = CloseHandle(open);
-        found.ok()?;
-    }
+    let to = PWSTR(path.as_mut_ptr());
+    unsafe { QueryFullProcessImageNameW(open, PROCESS_NAME_WIN32, to, &mut len) }.ok()?;
     Some(String::from_utf16_lossy(&path[..len as usize]).into())
 }
 
-/// Other processes of this program, by its path.
-fn running(program: &Path) -> Vec<u32> {
+fn path_of(process: u32) -> Option<PathBuf> {
+    with_process(process, PROCESS_QUERY_LIMITED_INFORMATION, image)
+}
+
+type Ask = unsafe extern "system" fn(HANDLE, u32, *mut usize, u32, *mut u32) -> i32;
+
+fn command_line(process: u32) -> Option<String> {
+    const COMMAND_LINE: u32 = 60;
+    let ask = helper::function(w!("ntdll.dll"), s!("NtQueryInformationProcess"))?;
+    let ask: Ask = unsafe { std::mem::transmute(ask) };
+    // Two lengths in bytes, where the text is, and the text itself.
+    let mut out = vec![0usize; (16 + 0x1_0000) / size_of::<usize>()];
+    with_process(process, PROCESS_QUERY_LIMITED_INFORMATION, |open| {
+        let size = size_of_val(&out[..]) as u32;
+        let done = unsafe { ask(open, COMMAND_LINE, out.as_mut_ptr(), size, &mut 0) };
+        (done >= 0).then_some(())
+    })?;
+    let (_, units, _) = unsafe { out[2..].align_to::<u16>() };
+    let len = out[0] & 0xFFFF;
+    Some(String::from_utf16_lossy(units.get(..len / 2)?))
+}
+
+/// Ends a process of this program that is there for `is`, and no other that got its number since.
+fn end(process: u32, is: Part, program: &Path) {
+    if !running(program).contains(&(process, is)) {
+        return;
+    }
+    with_process(process, PROCESS_TERMINATE, |open| {
+        unsafe { TerminateProcess(open, 1) }.ok()
+    });
+}
+
+/// Other processes of this program, by its path, and what they are there for.
+fn running(program: &Path) -> Vec<(u32, Part)> {
     let mut all = vec![0u32; 8192];
     let mut bytes = 0;
     let size = size_of_val(&all[..]) as u32;
@@ -317,7 +437,8 @@ fn running(program: &Path) -> Vec<u32> {
     };
     let this = std::process::id();
     let other = |p: &u32| *p != this && path_of(*p).is_some_and(ours);
-    all.into_iter().filter(other).collect()
+    let what = |p: u32| (p, command_line(p).map_or(Part::Window, |line| part(&line)));
+    all.into_iter().filter(other).map(what).collect()
 }
 
 fn waits_for(done: impl Fn() -> bool) -> bool {
@@ -332,15 +453,20 @@ fn waits_for(done: impl Fn() -> bool) -> bool {
 }
 
 /// Closes the windows of a program like their button does, and waits until nothing of it runs any more. A window in which
-/// files are being changed closes only when that is done.
-fn close(program: &Path) -> bool {
+/// files are being changed closes only when that is done. Says what still runs if it does not end.
+fn close(program: &Path, may_end_menu: impl FnOnce() -> bool) -> Outcome<()> {
     let all = running(program);
+    let parts = |of: &[Part]| {
+        let mut all = running(program);
+        all.retain(|(_, is)| of.contains(is));
+        all
+    };
     // Found first and closed afterwards: from a window that is gone, Windows does not find the next one.
     let (mut windows, mut last) = (Vec::new(), None);
     while let Ok(window) = unsafe { FindWindowExW(None, last, super::CLASS, PCWSTR::null()) } {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
-        if all.contains(&process) {
+        if all.iter().any(|(p, _)| *p == process) {
             windows.push(window);
         }
         last = Some(window);
@@ -348,7 +474,42 @@ fn close(program: &Path) -> bool {
     for window in windows {
         let _ = unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
-    waits_for(|| running(program).is_empty())
+    waits_for(|| parts(&[Part::Window, Part::Archive]).is_empty());
+    match parts(&[Part::Window, Part::Archive]).first() {
+        Some((_, Part::Archive)) => return Err(STILL_PACKING.now().into()),
+        Some(_) => return Err(STILL_OPEN.now().into()),
+        None => (),
+    }
+    for (process, is) in parts(&[Part::Helper]) {
+        end(process, is, program);
+    }
+    // It ends 10 seconds after its window, unless an entry holds it.
+    if !waits_for(|| parts(&[Part::Menu]).is_empty()) {
+        if !may_end_menu() {
+            return Err(STILL_MENU.now().into());
+        }
+        for (process, is) in parts(&[Part::Menu]) {
+            end(process, is, program);
+        }
+    }
+    match waits_for(|| running(program).is_empty()) {
+        true => Ok(()),
+        false => Err(STILL_RUNS.now().into()),
+    }
+}
+
+/// Ending it could stop an entry of another program halfway, so that needs a yes.
+fn may_end_menu() -> bool {
+    ask(&Question {
+        head: MENU_RUNS.now().into(),
+        text: MENU_RUNS_WHY.now().into(),
+        yes: Some(END_IT),
+        no: common::CANCEL,
+        tick: None,
+        usual: false,
+        icon: Some(TD_WARNING_ICON),
+    })
+    .0
 }
 
 /// Which copy of the program waits beside the clock. It ends.
@@ -524,10 +685,8 @@ fn install_here() -> Outcome<()> {
     let this = std::env::current_exe().map_err(|e| e.to_string())?;
     let bytes = fs::read(&this).map_err(|e| about(&this, e))?;
     let waited = stop_waiting();
-    let done = match close(&places.program) {
-        true => put(&places, &mut registry, &bytes, VERSION),
-        false => Err(STILL_OPEN.now().into()),
-    };
+    let done = close(&places.program, may_end_menu)
+        .and_then(|()| put(&places, &mut registry, &bytes, VERSION));
     if let Err(why) = done {
         if let Some(program) = waited {
             start_waiting(&program);
@@ -538,8 +697,8 @@ fn install_here() -> Outcome<()> {
         });
     }
     let mut notes = vec![IN_MENU.now().to_owned()];
-    if !put_in_menu(&places) {
-        notes = vec![NOT_IN_MENU.with(places.program.display())];
+    if let Err(why) = put_in_menu(&places) {
+        notes = vec![NOT_IN_MENU.fill(&[&why, &places.program.display()])];
     }
     let before = state(&registry).path;
     let elsewhere = before.filter(|p| !same(p, &places.program.to_string_lossy()));
@@ -583,7 +742,7 @@ pub fn remove_it() {
 
 fn remove_here() -> Outcome<()> {
     let places = Places::usual()?;
-    let mut registry = in_place::registry();
+    let registry = in_place::registry();
     look_at_folders(&places)?;
     if places.known(&registry).is_none() {
         return Err(NOT_THIS.now().into());
@@ -601,22 +760,14 @@ fn remove_here() -> Outcome<()> {
         return Ok(());
     }
     let waited = stop_waiting();
-    let done = match close(&places.program) {
-        true => match installing::give_back(&mut registry, &places.as_program()) {
-            true => hand_over(settings),
-            false => Err(NOT_GIVEN_BACK.now().into()),
-        },
-        false => Err(STILL_OPEN.now().into()),
-    };
-    in_place::tell_windows();
-    // Another copy may be the one that waits, and that one stays.
-    let ours = |p: &PathBuf| same(&p.to_string_lossy(), &places.program.to_string_lossy());
+    let done = close(&places.program, may_end_menu).and_then(|()| hand_over(settings));
+    // Another copy may be the one that waits, and that one stays. Ours is back if it cannot go.
     if let Some(program) = waited
-        && (!ours(&program) || state(&registry).on.keep)
+        && (done.is_err() || !is_at(&program, &places.program))
     {
         start_waiting(&program);
     }
-    done
+    done.map_err(|why| format!("{why}\n\n{}", STAYS.now()))
 }
 
 /// Starts a copy of this program, in a new folder of its own whose name nobody can know before.
@@ -645,18 +796,30 @@ pub fn last_step() {
     let settings = std::env::args_os()
         .nth(2)
         .is_some_and(|a| a == WITH_SETTINGS);
-    let done = Places::usual().and_then(|places| {
-        // The one that started this ends by itself.
-        if !waits_for(|| running(&places.program).is_empty()) || !alone() {
-            return Err(STILL_OPEN.now().into());
-        }
-        take_away(&places, &mut in_place::registry(), settings)?;
-        Ok(places)
+    let places = match Places::usual() {
+        Ok(places) => places,
+        Err(why) => return tell(NOT_REMOVED.now().into(), why, true),
+    };
+    let mut registry = in_place::registry();
+    // The one that started this ends by itself. Since then a window may have been opened again.
+    let done = close(&places.program, may_end_menu).and_then(|()| match alone() {
+        true => take_away(&places, &mut registry, settings),
+        false => Err(ANOTHER.now().into()),
     });
     in_place::tell_windows();
     match done {
-        Err(why) => tell(NOT_REMOVED.now().into(), why, true),
-        Ok(places) => {
+        Err(why) if there(&places.program) == Ok(There::File) => {
+            if state(&registry).on.keep && waiting::process().is_none() {
+                start_waiting(&places.program);
+            }
+            tell(
+                NOT_REMOVED.now().into(),
+                format!("{why}\n\n{}", STAYS.now()),
+                true,
+            );
+        }
+        Err(why) => tell(PARTLY_REMOVED.now().into(), why, true),
+        Ok(()) => {
             let left = there(&places.kept) != Ok(There::Nothing);
             let left = left.then(|| SETTINGS_STAY.with(places.kept.display()));
             tell(REMOVED.now().into(), left.unwrap_or_default(), false);

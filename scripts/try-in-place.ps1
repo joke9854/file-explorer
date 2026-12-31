@@ -296,6 +296,10 @@ public static class InPlace {
     Start-Sleep 3
     Check (@($explorer.Windows() | ForEach-Object { $_.LocationName }) -contains 'shown here' -and (Windows-Now).Count -eq 0) 'folders open in Windows Explorer again'
     @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    [InPlace]::WinE()
+    Start-Sleep 3
+    Check (@($explorer.Windows()).Count -gt 0 -and (Windows-Now).Count -eq 0) 'and so does Win+E'
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
     Remove-Item 'HKCU:\Software\Classes\Drive\shell\other' -Recurse
     reg delete 'HKCU\Software\Classes\Drive\shell' /ve /f | Out-Null
     # Windows that Windows started had the usual settings, which were not there before.

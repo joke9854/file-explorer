@@ -3,6 +3,14 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.13: removing works, and leaves Windows as it was
+
+- **Removing no longer stops because "Comet is still running".** Most likely that was the part of Comet that shows the right-click menu: entries of other programs can keep it running without a window. Now Comet ends its own helpers by itself, and asks before it ends that one. If something else is still running, it says what.
+- **When Comet cannot be removed, nothing changes:** Win+E and folders still open Comet, and the icon beside the clock is back.
+- **Win+E and folders always open something again** after you switch them off or remove Comet. If another program was used for that before Comet and is gone by now, Windows Explorer opens. Before, nothing did.
+- **The Start menu:** if a shortcut to an older copy of Comet is there already, it now leads to the installed one. If Comet cannot be put there, the message says why.
+- **The title "Size" stands at the left of its column,** like the other titles.
+
 ## 0.8.12 (e936359): installing, and what you found in 0.8.11
 
 - **In the list, the highlight ends with the last column,** and so does what you can drag. Right of it a selection frame begins. As long as the names take all the room, nothing changes.

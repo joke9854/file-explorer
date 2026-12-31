@@ -181,6 +181,16 @@ impl Registry for Real {
         });
         out
     }
+
+    fn is_gone(&self, path: &str) -> bool {
+        gone(Path::new(path))
+    }
+}
+
+/// Whether nothing is there any more. A drive that is not connected says nothing about it.
+pub fn gone(path: &Path) -> bool {
+    let drive = path.ancestors().last();
+    matches!(path.try_exists(), Ok(false)) && drive.is_some_and(|d| d.exists())
 }
 
 /// For installing and removing.

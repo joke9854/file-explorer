@@ -104,11 +104,14 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Moving a folder to another drive, Windows puts empty folders in the place of the links in it. That is refused.
 - Names of functions in PowerShell do not care about capitals: a function `DiskPart` that calls `diskpart` calls itself.
 - Dragging has a loop of its own inside Windows, and asking for what is dragged can let messages through. So `dropping.rs` asks Windows outside of `with_app`, and nothing else may.
-- The process for the right-click menu must never be ended while an entry runs in it, and must not get into a job object: programs that were started from the menu would end with it.
+- The process for the right-click menu must never be ended while an entry runs in it (only installing and removing do, after a clear yes), and must not get into a job object: programs that were started from the menu would end with it.
 - `Item` paths that are not `guard::exact` must not reach the shell: Windows would take another file for them.
 - `IShellWindows::RegisterPending` needs the thread of the window, not of the caller. Otherwise "Show in folder" of other programs hangs for 20 seconds, even after our window is closed.
 - Downloads, Documents and the like have two names (ID lists) inside of Windows, and `SHParseDisplayName` gives another one than browsers use. Windows does not see that both mean the same, so our window is entered under both. `[look shown]` tries it with Edge and Chrome themselves.
 - The list of windows for "Show in folder" belongs to Windows Explorer and is lost when that ends. `shown.rs` enters the window again at `TaskbarCreated`. `[look explorer]` ends Explorer and tries what still works.
+- An entry for Win+E or folders that names a program that is gone makes Windows open nothing at all, not its own Explorer. Comparing the registry does not show that: press Win+E and open a folder after everything that gives entries back.
+- Not every process of ours has a window: `part` in `installer.rs` tells what each is there for. Whoever adds another kind adds it there.
+- Another program, a browser, is called Comet too, with the same `comet.exe` and `Comet.lnk`. `is_comet` in `installer.rs` tells them apart.
 - Every process of ours with a window must call `follow_scaling` first of all. Without it Windows stretches its windows and takes real places for unscaled ones, which only shows on a screen with scaling.
 - A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` in `maker.rs` sets that right.
 - On GitHub the console that runs the job lies beside our window. A click there stops the whole job without a word, so tests click through `Button` in `files-shared.ps1`, which looks first.

@@ -22,6 +22,16 @@ pub fn is_setup(file_name: &str) -> bool {
     rest.is_some_and(|r| !r.contains(|c: char| c.is_alphabetic()))
 }
 
+/// The first word after the program on a command line.
+pub fn first_word(command_line: &str) -> &str {
+    let line = command_line.trim_start();
+    let rest = match line.strip_prefix('"') {
+        Some(line) => line.split_once('"').map_or("", |(_, rest)| rest),
+        None => line.split_once(char::is_whitespace).map_or("", |(_, r)| r),
+    };
+    rest.split_whitespace().next().unwrap_or_default()
+}
+
 /// What is installed already.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
@@ -148,6 +158,20 @@ mod tests {
         Program {
             path: path.into(),
             title: "Open in Comet".into(),
+        }
+    }
+
+    #[test]
+    fn the_first_word_says_what_a_process_is_for() {
+        for (line, word) in [
+            (r#""C:\A b\comet.exe" --wait --settings x"#, "--wait"),
+            (r"C:\comet.exe  --menu-helper", "--menu-helper"),
+            (r#""C:\A b\comet.exe""#, ""),
+            (r"C:\comet.exe", ""),
+            (r#""C:\comet.exe" "D:\--wait""#, r#""D:\--wait""#),
+            ("", ""),
+        ] {
+            assert_eq!(first_word(line), word, "{line}");
         }
     }
 

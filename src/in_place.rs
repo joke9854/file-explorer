@@ -3,6 +3,7 @@
 //!
 //! Before a value is changed, what was there is written down, and which keys had to be made. Switching off puts it
 //! back, but only where our own value still is: what another program or the person has set since then stays.
+//! What was there and names a program that is gone by now is not put back, or neither would open.
 
 /// Where we write down what was there before. It is gone when everything is switched off.
 pub const NOTES: &str = r"Software\Comet";
@@ -30,6 +31,8 @@ pub const FOR_WIN_E: &str = "--win-e";
 pub const TO_WAIT: &str = "--wait";
 
 const TEXT: u32 = 1;
+/// Text with names such as `%SystemRoot%` in it.
+const TEXT_TO_EXPAND: u32 = 2;
 const BINARY: u32 = 3;
 const NUMBER: u32 = 4;
 
@@ -95,6 +98,8 @@ pub trait Registry {
     /// Removes a key with no values and no keys in it, and no other.
     fn remove_empty(&mut self, key: &str) -> bool;
     fn names(&self, key: &str) -> Vec<String>;
+    /// Whether nothing is at this path any more. When that is not certain, it is not gone.
+    fn is_gone(&self, path: &str) -> bool;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -282,6 +287,53 @@ pub fn state(registry: &dyn Registry) -> State {
     }
 }
 
+/// The program that a command starts, if it names one by its whole path on a drive.
+fn named(command: &str) -> Option<&str> {
+    let path = match command.trim_start().strip_prefix('"') {
+        Some(rest) => rest.split_once('"')?.0,
+        None => {
+            // Without quotation marks a space may be part of the path.
+            let end = command.to_ascii_lowercase().find(".exe")? + 4;
+            command.get(..end)?.trim_start()
+        }
+    };
+    (is_path(path) && !path.starts_with('\\') && !path.contains('%')).then_some(path)
+}
+
+/// Whether a value that was there before leads to a program that is gone.
+fn leads_nowhere(registry: &dyn Registry, key: &str, name: &str, value: &Value) -> bool {
+    let text = |v: &Value| match v.kind {
+        TEXT_TO_EXPAND => Value {
+            kind: TEXT,
+            ..v.clone()
+        }
+        .as_text(),
+        _ => v.as_text(),
+    };
+    let is_gone = |v: &Value| {
+        let command = text(v);
+        let path = command.as_deref().and_then(named);
+        path.is_some_and(|p| registry.is_gone(p))
+    };
+    if name == DELEGATE {
+        // Empty, it only makes Windows follow the command beside it. Left alone it would keep Win+E from doing anything.
+        let before = registry.value(BEFORE, &note_of(key, ""));
+        let command = match before {
+            Some(noted) => noted.unpacked(),
+            None => registry.value(key, ""),
+        };
+        let empty = text(value).is_some_and(|t| t.is_empty());
+        return empty && command.is_none_or(|c| is_gone(&c));
+    }
+    if key.ends_with(r"\shell") {
+        // It says which entry is the usual one.
+        let entry = text(value).map(|entry| format!(r"{key}\{entry}\command"));
+        let command = entry.and_then(|key| registry.value(&key, ""));
+        return command.is_some_and(|c| is_gone(&c));
+    }
+    is_gone(value)
+}
+
 fn note_of(key: &str, name: &str) -> String {
     format!("{key}|{name}")
 }
@@ -303,7 +355,12 @@ fn put(registry: &mut dyn Registry, entry: &Entry) -> bool {
     }
     if !is_ours {
         // The same as we want can only be left over from us.
-        let before = now.as_ref().filter(|v| *v != value);
+        // Only an empty DelegateExecute is the same for everybody. It belongs to whom the command beside it belonged.
+        let of_another = name == DELEGATE
+            && registry
+                .value(BEFORE, &note_of(key, ""))
+                .is_some_and(|b| b.unpacked().is_some());
+        let before = now.as_ref().filter(|v| of_another || *v != value);
         if !registry.set(BEFORE, &note, &Value::noted(before)) {
             return false;
         }
@@ -326,9 +383,10 @@ fn put_back(registry: &mut dyn Registry, note: &str) -> bool {
     let ours = registry.value(OURS, note).and_then(|n| n.unpacked());
     let now = registry.value(key, name);
     if now.is_some() && now == ours {
-        let before = registry.value(BEFORE, note);
+        let before = registry.value(BEFORE, note).and_then(|b| b.unpacked());
+        let before = before.filter(|b| !leads_nowhere(registry, key, name, b));
         // Without a note about it, nothing was there.
-        let done = match before.and_then(|b| b.unpacked()) {
+        let done = match before {
             Some(before) => registry.set(key, name, &before),
             None => registry.remove(key, name),
         };
@@ -466,6 +524,7 @@ pub mod tests {
         keys: BTreeSet<String>,
         values: BTreeMap<(String, String), Value>,
         pub left: Option<usize>,
+        pub gone: Vec<String>,
     }
 
     impl Fake {
@@ -537,6 +596,9 @@ pub mod tests {
         fn names(&self, key: &str) -> Vec<String> {
             let here = self.values.keys().filter(|(k, _)| k == key);
             here.map(|(_, n)| n.clone()).collect()
+        }
+        fn is_gone(&self, path: &str) -> bool {
+            self.gone.iter().any(|g| same(g, path))
         }
     }
 
@@ -643,6 +705,78 @@ pub mod tests {
         assert!(state(&r).on.folders);
         assert!(apply(&mut r, &program(HERE), Switches::default()));
         assert_eq!(r.text(SHELL).as_deref(), Some("third"));
+    }
+
+    #[test]
+    fn commands_name_a_program_only_without_doubt() {
+        for (command, path) in [
+            (r#""C:\A b\x.exe" --win-e"#, Some(r"C:\A b\x.exe")),
+            (r"C:\A b\x.EXE %1", Some(r"C:\A b\x.EXE")),
+            (r"C:\x.exe", Some(r"C:\x.exe")),
+            (r"%SystemRoot%\explorer.exe", None),
+            (r"C:\%X%\explorer.exe", None),
+            ("explorer.exe /e", None),
+            (r"\\server\x.exe", None),
+            (r#""C:\x.exe"#, None),
+            ("è", None),
+            ("", None),
+        ] {
+            assert_eq!(named(command), path, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_is_gone_is_not_put_back() {
+        // Another program stood in for Explorer before, everywhere that we do.
+        let gone = r"C:\Other\other.exe";
+        let entry = |key: &str| format!(r"{key}\shell\other\command");
+        let mut start = Fake::new();
+        start.set(WIN_E, "", &Value::text(&format!("\"{gone}\"")));
+        start.set(WIN_E, DELEGATE, &Value::text(""));
+        for kind in KINDS {
+            let mut command = Value::text(&format!("{gone} %1"));
+            command.kind = TEXT_TO_EXPAND;
+            start.set(&entry(kind), "", &command);
+            start.set(&format!(r"{kind}\shell"), "", &Value::text("other"));
+        }
+        start.set(RUN, RUN_NAME, &Value::text(gone));
+        let mut r = start.clone();
+        assert!(apply(&mut r, &program(HERE), all()));
+        let on = r.clone();
+        // Still there, it comes back.
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r, start);
+        // Gone, nothing of it does that would keep Windows' own from opening, also when it stops anywhere.
+        for left in 0..200 {
+            let mut r = on.clone();
+            r.gone = vec![gone.to_uppercase()];
+            r.left = Some(left);
+            let whole = apply(&mut r, &program(HERE), Switches::default());
+            r.left = None;
+            assert!(apply(&mut r, &program(HERE), Switches::default()));
+            assert!(whole || left < 199);
+            for (key, name) in [(WIN_E, ""), (WIN_E, DELEGATE), (RUN, RUN_NAME)] {
+                assert_eq!(r.value(key, name), None, "{key} {name} after {left}");
+            }
+            for kind in KINDS {
+                assert_eq!(r.value(&format!(r"{kind}\shell"), ""), None);
+                // What was never ours stays.
+                assert!(r.value(&entry(kind), "").is_some());
+            }
+            assert!(!r.exists(NOTES));
+        }
+        // An empty DelegateExecute with no command beside it helps nobody.
+        let mut r = Fake::new();
+        r.set(WIN_E, DELEGATE, &Value::text(""));
+        assert!(apply(&mut r, &program(HERE), all()));
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r.value(WIN_E, DELEGATE), None);
+        // One that names something is not ours to judge.
+        let delegate = Value::text("{11dbb47c-a525-400b-9e80-a54615a090c0}");
+        r.set(WIN_E, DELEGATE, &delegate);
+        assert!(apply(&mut r, &program(HERE), all()));
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r.value(WIN_E, DELEGATE), Some(delegate));
     }
 
     #[test]

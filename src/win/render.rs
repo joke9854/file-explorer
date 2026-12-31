@@ -3986,14 +3986,9 @@ impl Renderer {
             let wide = self
                 .text_width_in(title, &self.fonts.cells)
                 .min(room - arrow);
-            // Sizes stand at the right, and so does their title.
-            let shift = if column == Column::Size {
-                (room - wide - arrow).max(0.0)
-            } else {
-                0.0
-            };
+            // Of the sizes too, although the numbers stand at the right.
             let text = Rect {
-                x: r.x + frame::CELL_PAD + shift,
+                x: r.x + frame::CELL_PAD,
                 w: wide + 1.0,
                 ..r
             };

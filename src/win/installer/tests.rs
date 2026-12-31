@@ -59,6 +59,10 @@ impl Registry for Fake {
         let key = self.keys.get(key);
         key.map_or(vec![], |k| k.keys().cloned().collect())
     }
+
+    fn is_gone(&self, path: &str) -> bool {
+        in_place::gone(Path::new(path))
+    }
 }
 
 /// A new folder that stands for the places of this person, with somebody else's things in it.
@@ -155,7 +159,8 @@ fn everything_goes_as_it_came() {
     fs::create_dir(&room.places.programs).unwrap();
     let before = room.all();
     room.put("one", "0.8.12").unwrap();
-    assert!(put_in_menu(&room.places) && links_here(&room.places));
+    put_in_menu(&room.places).unwrap();
+    assert!(links_here(&room.places));
     assert_eq!(
         (room.program().as_str(), room.version().as_deref()),
         ("one", Some("0.8.12"))
@@ -167,7 +172,7 @@ fn everything_goes_as_it_came() {
     names.sort();
     assert_eq!(names, ["comet.exe", "licences.txt"]);
     room.put("the newer one", "0.8.13").unwrap();
-    assert!(put_in_menu(&room.places));
+    put_in_menu(&room.places).unwrap();
     assert_eq!(
         (room.program().as_str(), room.version().as_deref()),
         ("the newer one", Some("0.8.13"))
@@ -227,15 +232,9 @@ fn a_failure_leaves_the_old_one_or_nothing() {
         .unwrap();
     assert!(room.put("two", "2").is_err());
     assert!(room.take_away(true).is_err());
-    assert!(
-        room.places.known(&room.registry).is_some(),
-        "one can try again"
-    );
+    assert_eq!(room.registry, registry, "nothing is given back");
     drop(held);
-    assert_eq!(room.program(), "one");
-    fs::write(room.places.kept.join("settings.txt"), "settings").unwrap();
-    room.put("one", "1").unwrap();
-    assert_eq!((room.all(), &room.registry), (before, &registry));
+    assert_eq!(room.all(), before);
     // Interrupted before: what is left over is ours.
     fs::write(&room.places.fresh, "half").unwrap();
     fs::remove_file(&room.places.program).unwrap();
@@ -259,11 +258,82 @@ fn what_somebody_else_put_there_stays() {
     let mut room = Room::new();
     fs::write(&room.places.shortcut, "of another program").unwrap();
     room.put("one", "1").unwrap();
-    assert!(!put_in_menu(&room.places));
+    assert!(put_in_menu(&room.places).is_err());
     room.take_away(false).unwrap();
     assert_eq!(
         fs::read_to_string(&room.places.shortcut).unwrap(),
         "of another program"
+    );
+}
+
+#[test]
+fn a_shortcut_to_a_copy_of_ours_or_to_nothing_becomes_ours() {
+    let mut room = Room::new();
+    room.put("one", "1").unwrap();
+    let old = room.root.join("an old copy");
+    fs::create_dir(&old).unwrap();
+    let target = old.join("comet.exe");
+    let link_to = |target: &Path| unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+        link.SetPath(&HSTRING::from(target)).unwrap();
+        let file: IPersistFile = link.cast().unwrap();
+        file.Save(&HSTRING::from(room.places.shortcut.as_path()), true)
+            .unwrap();
+    };
+    // Another program that is called the same.
+    fs::write(&target, "a browser").unwrap();
+    link_to(&target);
+    let before = fs::read(&room.places.shortcut).unwrap();
+    let why = put_in_menu(&room.places).unwrap_err();
+    assert!(why.contains("an old copy"), "{why}");
+    assert_eq!(fs::read(&room.places.shortcut).unwrap(), before);
+    // A version of ours.
+    fs::write(&target, format!("x{}\n", session::FIRST_LINE)).unwrap();
+    put_in_menu(&room.places).unwrap();
+    assert!(links_here(&room.places));
+    link_to(&target);
+    fs::remove_file(&target).unwrap();
+    put_in_menu(&room.places).unwrap();
+    assert!(links_here(&room.places));
+}
+
+/// The program that these tests build, copied, so that nothing else runs from there.
+#[test]
+fn processes_are_told_apart_and_only_a_yes_ends_a_menu() {
+    use std::process::Stdio;
+    if helper::function(w!("ntdll.dll"), s!("wine_get_version")).is_some() {
+        println!("    Wine does not tell the command line of another process");
+        return;
+    }
+    let room = Room::new();
+    let program = room.root.join("comet.exe");
+    let test = std::env::current_exe().unwrap();
+    let mut above = test.ancestors().skip(1).map(|f| f.join("comet.exe"));
+    let built = above.find(|p| p.exists()).expect("cargo test builds it");
+    fs::copy(&built, &program).unwrap();
+    let start = |word: &str| {
+        let mut start = Command::new(&program);
+        start.arg(word).stdin(Stdio::piped()).stdout(Stdio::piped());
+        start.spawn().unwrap()
+    };
+    let mut menu = start(menu::maker::MAKER);
+    let mut photos = start(photos::HELPER);
+    let is = |all: &[(u32, Part)], id, part| all.contains(&(id, part));
+    assert!(waits_for(|| running(&program).len() == 2));
+    let all = running(&program);
+    assert!(is(&all, menu.id(), Part::Menu), "{all:?}");
+    assert!(is(&all, photos.id(), Part::Helper), "{all:?}");
+    // It holds on for a minute as long as its window seems to be there.
+    let begin = Instant::now();
+    assert_eq!(close(&program, || false), Err(STILL_MENU.now().into()));
+    assert!(begin.elapsed() >= PATIENCE);
+    assert!(photos.try_wait().unwrap().is_some());
+    assert!(menu.try_wait().unwrap().is_none(), "a no ends nothing");
+    assert_eq!(close(&program, || true), Ok(()));
+    assert!(menu.wait().is_ok() && running(&program).is_empty());
+    assert_eq!(
+        close(&program, || panic!("there is nothing to ask about")),
+        Ok(())
     );
 }
 
@@ -338,6 +408,16 @@ fn the_page_windows_is_put_back_first_or_the_program_stays() {
     let installed = room.registry.clone();
     let all = Switches::default().turn(Switch::Main, true);
     apply(&mut room.registry, &ours, all);
+    let on = room.registry.clone();
+    // The program is held by another one from the moment on when it is known to be free: here it cannot be deleted at all.
+    let mut rights = fs::metadata(&room.places.program).unwrap().permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(&room.places.program, rights.clone()).unwrap();
+    assert!(room.take_away(false).is_err());
+    assert_eq!(room.registry, on, "what was switched on is on again");
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    fs::set_permissions(&room.places.program, rights).unwrap();
     room.registry.left = Some(2);
     assert!(room.take_away(true).is_err());
     assert_eq!(room.program(), "one");
