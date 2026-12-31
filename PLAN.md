@@ -604,6 +604,8 @@ The box with figures (F12) on the person's PC tells the time until all pictures 
 
 **For 0.8.15: columns of one's choice.** The person on 31 December 2026, with pictures of Windows Explorer and Glint: a right click on the title of a column does nothing in Comet, and "Order by" and "Group by" offer less than Windows Explorer, which goes by what is in the folder. Begun when 0.8.14 is done.
 
+*Added on 31 December 2026, agreed by the person:* the menu of the titles has "Use these columns in all folders" ("Usa queste colonne in tutte le cartelle"). The columns and widths of this folder become the standard, folders with columns of their own keep them, and Ctrl+Z takes it back.
+
 1. **A menu on the titles of the columns:** fit this column, fit all, then the columns with a tick at those that are shown. The name cannot be switched off.
 2. **Free to have,** because the listing of the folder says it already: changed (as now), created, type, size.
 3. **To be read from each file:** length, dimensions, taken on, artist, album, title, frame rate. Read in the background, in the process with few rights that reads for the preview, first for the rows in sight, and kept in memory for as long as the folder is open. Nothing is read when no such column, order or group is chosen, so a folder opens as fast as now. Files that are only in the cloud are not fetched for it. On the network and on slow drives one at a time.
@@ -826,7 +828,7 @@ How many videos were missing in each version was not written down, only that 0.8
 thumbnails kept went from 1,006 to 0, memory from 38.3 to 16.8 MB, graphics from 54.0 to 12.8 MB. Moving: 6 of 312 refreshes missed, the longest 53 ms. 104 mkv and 26 mp4 could not be
 read (A0040002), which 0.8.4 is to repair. Not tried: slow scrolling (step 3) and ejecting a stick (step 10).
 
-0.8.4 and 0.8.5 were tried together on 28 December 2026 and approved. 0.8.6, 0.8.7 and 0.8.8 were tried until 29 December 2026; 0.8.8 (1b4cd55) was the main version then. 0.8.9, 0.8.10 and 0.8.11 were tried until 30 December 2026; since then 0.8.11 (f5dba74) is the main version. All videos of the media test have their pictures. Two things were not good enough: scrolling through many new photos, and the movement, which is fine but looks better in Glint. 0.8.12 was tried on 30 and 31 December 2026 and did not become the main version, because removing failed. 0.8.13 (4bc648b) was tried and approved on 31 December 2026 and is the main version now.
+0.8.4 and 0.8.5 were tried together on 28 December 2026 and approved. 0.8.6, 0.8.7 and 0.8.8 were tried until 29 December 2026; 0.8.8 (1b4cd55) was the main version then. 0.8.9, 0.8.10 and 0.8.11 were tried until 30 December 2026; since then 0.8.11 (f5dba74) is the main version. All videos of the media test have their pictures. Two things were not good enough: scrolling through many new photos, and the movement, which is fine but looks better in Glint. 0.8.12 was tried on 30 and 31 December 2026 and did not become the main version, because removing failed. 0.8.13 (4bc648b) and 0.8.14 (8ab3dd7) were tried and approved on 31 December 2026; 0.8.14 is the main version now.
 Recordings of the same folders in 0.8.5, Glint and File Pilot (laptop, 60 Hz, 37 frames a second) showed why, and 0.8.7 is to repair it:
 
 - **The step into a folder loses its beginning.** Once the new folder can be read, 0.9 % of the zoom is left in Comet and 2.7 % in Glint (median of 24 openings each), 1 % or less in 14 of 24 and in none. Curve, time and size are the same.
