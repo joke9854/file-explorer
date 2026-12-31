@@ -237,6 +237,10 @@ Until { @(Get-Process comet | Where-Object { $_.Id -notin $others -and $_.MainWi
 [Native.Box]::NtResumeProcess($window.Handle) | Out-Null
 Check ((Get-Content $notes -Raw) -match 'removing \| after \d+ s; runs: \[[^\]]*Window for \d+ s[^\]]*\]; win\+e: the installed one, seen to work;') 'it is noted too'
 $held = Start-Menu
+# Also while Win+E is caught nothing may be left. A window that is opened tells the program that waits.
+Set-ItemProperty HKCU:\Software\Comet Catch 1 -Type DWord
+Start-Process $installed
+Start-Sleep 3
 Remove-It
 Box-Says 'Remove Comet' 'it asks again'
 Press 100
