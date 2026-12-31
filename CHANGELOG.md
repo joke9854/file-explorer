@@ -9,6 +9,7 @@ The code in brackets is the commit it was built from.
 - **The Recycle Bin is in the sidebar,** below Videos. Its icon shows whether something is in it. You can drop files on it, which is the same as the key Del, also with Ctrl+Z. A click opens it in the window of Windows. With a right click you can empty it; Comet says how much will be gone for good, and asks first.
 - **Comet's own questions look like Comet,** dark when Comet is dark. Enter means Cancel until you choose OK, now also in the settings, page "Windows".
 - **The menu of Windows is dark or light as Comet is,** also when Windows itself is set to the other one. The questions and the progress that Windows shows while it copies, "Properties", and the boxes for installing are still those of Windows, and stayed light where we tried them.
+- **After deleting something permanently** the message no longer offers "Undo", because it cannot be undone.
 - **Win+E:** if you let go of the E while another window had just come to the front, the next Win+E works all the same.
 
 ## 0.8.13 (4bc648b): removing works, and leaves Windows as it was

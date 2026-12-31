@@ -276,6 +276,10 @@ impl App {
                 .map(|_| (words::common::CANCEL.now(), CANCEL));
         }
         let about = self.works.about.filter(|_| self.works.notice.is_some())?;
+        // What is gone for good has no button that promises otherwise. The key still says why.
+        if let Some(What::Files(Step::Never(_))) = self.works.undo.last().map(|b| &b.step) {
+            return None;
+        }
         self.next_undo()
             .is(about)
             .then_some((words::common::UNDO.now(), about))

@@ -121,7 +121,9 @@ $explorer = New-Object -ComObject Shell.Application
 $there = @($explorer.Windows()).Count
 Click 90 379
 Until { @($explorer.Windows()).Count -gt $there } 'a click opens the window of Windows' 15
-Start-Sleep 1
+$front = { $id = [uint32]0; [Native.Under]::GetWindowThreadProcessId([Native.Mouse]::GetForegroundWindow(), [ref]$id) | Out-Null; (Get-Process -Id $id -ErrorAction Ignore).ProcessName }
+Until { (& $front) -eq 'explorer' } 'and it is in front'
+Start-Sleep 2
 Shot 'bin-opened'
 $titles = @($explorer.Windows() | ForEach-Object { $_.LocationName })
 Check ($titles -contains 'Recycle Bin') "which shows the Recycle Bin: $($titles -join ', ')"
