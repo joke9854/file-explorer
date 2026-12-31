@@ -1586,7 +1586,9 @@ impl App {
         let mut p = screen;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
-        let place = if y >= TITLE {
+        // A tall menu may lie over the title, and its entries are clicked there too.
+        let menu = self.controls.menu.as_ref();
+        let place = if y >= TITLE || menu.is_some_and(|m| m.find(x, y).is_some()) {
             HTCLIENT
         } else if y < EDGE && !self.maximized() {
             HTTOP

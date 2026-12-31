@@ -845,8 +845,8 @@ pub mod settings {
         DIRECTLY = "Programs shown directly", "Programmi mostrati direttamente";
         DIRECTLY_WHY = "A higher number switches on the next ones in the list, a lower one switches off the last.", "Un numero più alto attiva i successivi nell’elenco, uno più basso disattiva gli ultimi.";
         MOUSE = "Mouse and preview", "Mouse e anteprima";
-        ORDER_INTRO = "This applies to every folder. A folder where you change the order, the groups, the view or the size keeps its own.",
-            "Vale per tutte le cartelle. Una cartella in cui cambi l’ordine, i gruppi, la vista o la dimensione mantiene i propri.";
+        ORDER_INTRO = "This applies to every folder. A folder where you change the columns, the order, the groups, the view or the size keeps its own.",
+            "Vale per tutte le cartelle. Una cartella in cui cambi le colonne, l’ordine, i gruppi, la vista o la dimensione mantiene i propri.";
         THEME = "Theme", "Tema";
         THEME_WHY = "“Same as Windows” changes between dark and light together with Windows.",
             "“Come Windows” passa da scuro a chiaro insieme a Windows.";

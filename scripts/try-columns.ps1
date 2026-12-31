@@ -177,6 +177,32 @@ Check (Test-Path "$parent/uno") 'the folder was renamed'
 $kept = @(Select-String -Path $settings -Pattern '^columns ')
 Check ($kept.Count -eq 1 -and $kept[0].Line.EndsWith('uno')) "its columns went with it: $($kept.Line -join ' | ')"
 
+# "Use these columns in all folders": the standard changes, the folder goes with it, and Ctrl+Z puts both back.
+function Lines-Of($word) { @(Select-String -Path $settings -Pattern "^$word " | ForEach-Object Line) -join ' | ' }
+$keptText = Get-Content $settings -Raw
+$standard, $own = (Lines-Of 'standard'), (Lines-Of 'columns')
+& {
+    # Only here, because its functions have names that others use too.
+    . "$PSScriptRoot/files-look.ps1"
+    foreach ($back in $false, $true) {
+        Start-App "`"$parent/uno`""
+        Point 300 133
+        Button 8; Start-Sleep -Milliseconds 60; Button 0x10
+        Opens 'the menu of the titles'
+        if (-not $back) { Shot 'columns-menu' }
+        Choose 'Use these columns in all folders'
+        if ($back) { Send '^z' }
+        Start-Sleep 1
+        Stop-App 'after using columns everywhere'
+        $now, $left = (Lines-Of 'standard'), (Lines-Of 'columns')
+        if ($back) { Check ($now -eq $standard -and $left -eq $own) "Ctrl+Z puts back the standard and what the folder had: $now | $left" }
+        else { Check ($now -ne $standard -and $left -eq '') "the columns are the standard now: $now, before: $standard, left: $left" }
+        # The second time begins as the first one did.
+        if (-not $back) { $keptText | Set-Content $settings -NoNewline }
+    }
+}
+Remove-Item env:FILE_EXPLORER_TEST_MENU -ErrorAction Ignore
+
 # How long it takes with 10,000 photos: opening and scrolling without such columns, with them, and in order by one of them.
 $pulse.at = [DateTime]::UtcNow.AddSeconds(120); $pulse.step = '10,000 photos'
 $ten = New-Folder 'ten thousand'

@@ -119,6 +119,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - An entry for Win+E or folders that names a program that is gone makes Windows open nothing at all, not its own Explorer. Comparing the registry does not show that: press Win+E and open a folder after everything that gives entries back.
 - Not every process of ours has a window: `part` in `installer.rs` tells what each is there for. Whoever adds another kind adds it there.
 - Another program, a browser, is called Comet too, with the same `comet.exe` and `Comet.lnk`. `is_comet` in `installer.rs` tells them apart.
+- Whatever is drawn over the title bar needs its place in `title_hit` as well. Otherwise Windows takes a click there for one on the title: a tall menu closed without doing anything.
 - Every process of ours with a window must call `follow_scaling` first of all. Without it Windows stretches its windows and takes real places for unscaled ones, which only shows on a screen with scaling.
 - A process that starts while a mouse button is down takes it for down until a mouse message reaches it, and its menus then ignore Esc and all other keys. `forget_released_keys` in `maker.rs` sets that right.
 - On GitHub the console that runs the job lies beside our window. A click there stops the whole job without a word, so tests click through `Button` in `files-shared.ps1`, which looks first.
