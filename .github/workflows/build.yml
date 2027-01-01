@@ -7,9 +7,9 @@ on:
     # the last push of a version has to change something else as well, or nothing starts and nothing says so.
     paths-ignore: ["**.md"]
 
-# A newer version stops the build of the older one, because machines with Windows are expensive.
+# A newer version stops the build of the older one, because machines with Windows are expensive. A trial with [look …] stops only other trials.
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[look ') && 'look' || 'all' }}
   cancel-in-progress: true
 
 permissions:
@@ -75,8 +75,8 @@ jobs:
   windows:
     if: ${{ !contains(github.event.head_commit.message, '[look ') }}
     runs-on: windows-latest
-    # Usually 25 minutes, and with all comparisons an hour. Some of these machines are much slower.
-    timeout-minutes: ${{ contains(github.event.head_commit.message, '[compare') && 100 || 60 }}
+    # Usually 60 minutes, and with all comparisons 85. Some of these machines are much slower.
+    timeout-minutes: ${{ contains(github.event.head_commit.message, '[compare') && 110 || 75 }}
     steps:
       - uses: actions/checkout@v7
       - run: cargo fmt --check
@@ -110,7 +110,7 @@ jobs:
             out/
       # Only to find out what went wrong; the program itself is offered only when all is well.
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: failed-pictures
           path: out/
