@@ -37,7 +37,8 @@ try {
     # Something that another program left there without a note, and a note whose file is gone.
     'x' | Set-Content "$root/bin-few/`$Recycle.Bin/$person/`$RABCDEF.txt"
     'bad' | Set-Content "$root/bin-few/`$Recycle.Bin/$person/`$IGONE12.txt"
-    $all = { @(Get-ChildItem "$root/bin-few" -Recurse -Force | ForEach-Object { "$($_.FullName) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }) -join "`n" }
+    # Lists of folders tell the times of folders in them late, so each is asked for its own.
+    $all = { @(Get-ChildItem "$root/bin-few" -Recurse -Force | ForEach-Object { $i = Get-Item -LiteralPath $_.FullName -Force; "$($i.FullName) $($i.Length) $($i.LastWriteTimeUtc.Ticks)" }) }
     $before = & $all
     foreach ($way in @('dark', 'en'), @('light', 'it')) {
         $env:FILE_EXPLORER_LOOK, $env:FILE_EXPLORER_TEST_LANGUAGE = $way
@@ -57,7 +58,8 @@ try {
     }
     Remove-Item env:FILE_EXPLORER_TEST_LANGUAGE
     $env:FILE_EXPLORER_LOOK = 'dark'
-    Check ((& $all) -eq $before) 'looking changes nothing in it'
+    $other = @(Compare-Object $before (& $all) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace '.*Recycle.Bin')" })
+    Check ($other.Count -eq 0) "looking changes nothing in it $($other -join ', ')"
     # Opening 10,000.
     Seen-As 'bin-many'
     "file-explorer settings 1`nstart tabs`nshown 0`nwindow 4 4 1000 700 96 normal`ntab 0.5 0`npane list deleted down - - - - :bin`n" | Set-Content "$root/bin.txt"
