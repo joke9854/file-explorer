@@ -56,7 +56,25 @@ try {
         Shot "bin-$($way[0])-grid"
         Stop-App "the page, $way"
     }
+    # Tabs and panes in the usual folders have the icons of the sidebar, in each style. Only looked at: nothing is opened in them.
     Remove-Item env:FILE_EXPLORER_TEST_LANGUAGE
+    $line = { param($folder) "pane list name up - - - - $env:USERPROFILE\$folder`n" }
+    foreach ($scale in 100, 125) {
+        if ($scale -eq 125) { [Native.Screen]::SystemParametersInfoW(0x9F, 1, 0, 1) | Out-Null; Start-Sleep 2 }
+        foreach ($style in 'full', 'lines', 'one') {
+            foreach ($look in 'dark', 'light') {
+                $env:FILE_EXPLORER_LOOK = $look
+                "file-explorer settings 1`nwindow 4 4 1000 700 $(96 * $scale / 100) normal`nstart tabs`nplaces $style`nshown 0`ntab 0.5 1`n$(& $line 'Downloads')$(& $line 'Pictures')tab 0.5 0`npane list deleted down - - - - :bin`ntab 0.5 0`n$(& $line 'Music')tab 0.5 0`n$(& $line '')" | Set-Content $settings -NoNewline
+                Start-App ''
+                Expect 'Downloads' 'two panes in usual folders'
+                Start-Sleep 1
+                Shot "places-$style-$look-$scale"
+                Stop-App "the icons of places, $style $look $scale"
+            }
+        }
+    }
+    [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
+    Start-Sleep 2
     $env:FILE_EXPLORER_LOOK = 'dark'
     $other = @(Compare-Object $before (& $all) | ForEach-Object { "$($_.SideIndicator) $($_.InputObject -replace '.*Recycle.Bin')" })
     Check ($other.Count -eq 0) "looking changes nothing in it $($other -join ', ')"
@@ -66,6 +84,7 @@ try {
     foreach ($turn in 1..2) { Bench "bench-bin-$turn" '' "--settings `"$root/bin.txt`"" | Tee-Object -Variable report }
     Check ("$report" -match 'items: 10000\s') 'all 10,000 are there'
 } finally {
+    [Native.Screen]::SystemParametersInfoW(0x9F, 0, 0, 1) | Out-Null
     subst B: /D
     Remove-Item env:FILE_EXPLORER_TEST_BIN, env:FILE_EXPLORER_TEST_LANGUAGE -ErrorAction Ignore
     $env:FILE_EXPLORER_LOOK = $lookBefore

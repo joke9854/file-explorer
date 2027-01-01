@@ -3,6 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.17: icons, and a name as in Windows
+
+- **The icons in the sidebar are a little bigger,** and a plain folder now looks as large as the others.
+- **A tab, and the title of a pane, show the icon of the place** in Desktop, Downloads, Documents, Pictures, Music and Videos, the same as in the sidebar. Folders inside them keep the icon of a folder.
+- **The tab of the Recycle Bin** shows whether something is in it, as the sidebar does. Before, it always looked empty.
+- **"Where it was" is now called "Original location",** as in Windows Explorer.
+
 ## 0.8.16 (81d9025): the Recycle Bin in Comet
 
 - **A click on "Recycle Bin" opens it in Comet,** in a tab or beside a folder, no longer in the window of Windows. It shows the deleted files of all drives together, under the names they had, with where they were and when they were deleted, the latest first. Pictures, the preview, searching by name, order and groups work as in a folder. The window of Windows is still there: right click on it in the sidebar, "Open in Windows Explorer".

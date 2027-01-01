@@ -2,8 +2,9 @@
 //! the favourites below them; folders among those are here too.
 
 use crate::words::common as words;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use crate::art;
 use crate::choices::BIN;
 use crate::favourites::Favourite;
 use crate::grid::Rect;
@@ -530,6 +531,20 @@ impl Sidebar {
             .iter()
             .find(|d| d.root.encode_utf16().eq(root.iter().copied()))
     }
+
+    /// The icon of one of the usual folders, if this is one of those in the sidebar. Another with the same name is none.
+    pub fn usual(&self, path: &Path) -> Option<art::Place> {
+        let place = self.places.iter().find(|p| p.path == path)?;
+        art::Place::of(&place.path.file_name()?.to_string_lossy())
+    }
+
+    /// Empty until it is known what is in it.
+    pub fn bin_icon(&self) -> art::Place {
+        match self.bin.is_some_and(|b| b.items > 0) {
+            true => art::Place::FullBin,
+            false => art::Place::Bin,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -542,6 +557,30 @@ mod tests {
             kind: DriveKind::Fixed,
             name: String::new(),
             space: None,
+        }
+    }
+
+    #[test]
+    fn usual_folders_are_known_by_their_path() {
+        // On other systems `\` does not part a path.
+        let at = |name: &str| PathBuf::from("/Users/me").join(name);
+        let place = |name: &str| Place {
+            name: name.into(),
+            path: at(name),
+        };
+        let mut s = Sidebar {
+            places: vec![place(""), place("Downloads"), place("Pictures")],
+            ..Sidebar::default()
+        };
+        assert_eq!(s.usual(&at("Downloads")), Some(art::Place::Downloads));
+        assert_eq!(s.usual(&at("Pictures")), Some(art::Place::Pictures));
+        for other in ["Downloads/Music", "Downloads/Downloads", "Music", ""] {
+            assert_eq!(s.usual(&at(other)), None, "{other}");
+        }
+        assert_eq!(s.bin_icon(), art::Place::Bin);
+        for (items, icon) in [(0, art::Place::Bin), (3, art::Place::FullBin)] {
+            s.bin = Some(InBin { items, bytes: 9 });
+            assert_eq!(s.bin_icon(), icon);
         }
     }
 

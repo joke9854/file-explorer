@@ -86,10 +86,14 @@ pub mod glyph {
 pub enum Size {
     Small,
     Usual,
+    /// What is in the sidebar.
+    Side,
     Large,
     Huge,
 }
-pub const GLYPH_SIZES: [f32; 4] = [10.0, 16.0, 24.0, 36.0];
+pub const GLYPH_SIZES: [f32; 5] = [10.0, 16.0, 20.0, 24.0, 36.0];
+/// How wide a plain folder is in the sidebar. It fills more of its box than the others, so that with less it looks as large.
+const SIDE_FOLDER: f32 = 18.0;
 
 /// The button that closes the window, as everywhere in Windows.
 pub const CLOSE: u32 = 0xC42B1C;
@@ -104,9 +108,9 @@ pub const PART_LEFT: f32 = 4.0;
 const PART_HEIGHT: f32 = 26.0;
 
 pub enum TabIcon {
-    Home,
-    Bin,
     Lens,
+    /// Home, the Recycle Bin and the usual folders, as in the sidebar.
+    Place(Place),
     Icon(What),
 }
 
@@ -536,24 +540,29 @@ impl Renderer {
         }
     }
 
-    /// The icon of a folder or a drive in a tab or the title of a pane.
-    pub(super) fn small_icon(&mut self, what: &What, middle: (f32, f32), rgb: u32) {
+    /// The icon in a tab or the title of a pane.
+    pub(super) fn tab_icon(&mut self, icon: &TabIcon, middle: (f32, f32), rgb: u32) {
+        let what = match icon {
+            TabIcon::Lens => return self.glyph(glyph::LENS, Size::Usual, middle, rgb),
+            TabIcon::Place(place) => return self.place_icon(*place, middle, Size::Usual, rgb),
+            TabIcon::Icon(what) => what,
+        };
         match what {
-            What::Drive(kind) => self.drive_icon(*kind, middle, rgb),
+            What::Drive(kind) => self.drive_icon(*kind, middle, Size::Usual, rgb),
             What::Computer => self.glyph(glyph::PC, Size::Usual, middle, rgb),
             _ => self.icon(None, what, middle.0 - 8.0, middle.1 - 8.0, 16.0),
         }
     }
 
-    fn drive_icon(&mut self, kind: DriveKind, middle: (f32, f32), rgb: u32) {
+    fn drive_icon(&mut self, kind: DriveKind, middle: (f32, f32), size: Size, rgb: u32) {
         let place = match kind {
             DriveKind::Fixed => Place::Drive,
             DriveKind::Removable => Place::Stick,
             // These two have no drawing in colour.
-            DriveKind::Network => return self.glyph(glyph::NETWORK, Size::Usual, middle, rgb),
-            DriveKind::Disc => return self.glyph(glyph::DISC, Size::Usual, middle, rgb),
+            DriveKind::Network => return self.glyph(glyph::NETWORK, size, middle, rgb),
+            DriveKind::Disc => return self.glyph(glyph::DISC, size, middle, rgb),
         };
-        self.place_icon(place, middle, Size::Usual, rgb);
+        self.place_icon(place, middle, size, rgb);
     }
 
     /// The icon of a usual folder. The person's own one has none, and is a folder like others.
@@ -571,19 +580,17 @@ impl Renderer {
         if self.art.places == Icons::One || self.theme.contrast {
             return self.glyph(glyph::FOLDER, size, middle, rgb);
         }
-        let wide = GLYPH_SIZES[size as usize] * 1.08;
+        let wide = match size {
+            Size::Side => SIDE_FOLDER,
+            _ => GLYPH_SIZES[size as usize] * 1.08,
+        };
         self.shut_folder(super::art::folder_at(middle, wide), 1.0);
     }
 
     fn tab_text(&mut self, title: &str, icon: &TabIcon, r: Rect, rgb: u32) {
         let left = r.x + 11.0;
         let y = r.y + r.h / 2.0;
-        match icon {
-            TabIcon::Home => self.place_icon(Place::Home, (left + 8.0, y), Size::Usual, rgb),
-            TabIcon::Bin => self.place_icon(Place::Bin, (left + 8.0, y), Size::Usual, rgb),
-            TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (left + 8.0, y), rgb),
-            TabIcon::Icon(what) => self.small_icon(what, (left + 8.0, y), rgb),
-        }
+        self.tab_icon(icon, (left + 8.0, y), rgb);
         let cross = Strip::cross(r);
         let text = Rect {
             x: left + 24.0,
@@ -974,22 +981,20 @@ impl Renderer {
             let y = r.y + r.h / 2.0;
             match spot {
                 Spot::Home => {
-                    self.place_icon(Place::Home, (icon, y), Size::Usual, place_rgb);
+                    self.place_icon(Place::Home, (icon, y), Size::Side, place_rgb);
                     self.text(words::common::HOME.now(), &self.fonts.bar, text, rgb);
                 }
                 Spot::Place(i) => {
                     let place = &bar.places[i];
-                    self.usual_folder(&place.path, (icon, y), Size::Usual, place_rgb);
+                    self.usual_folder(&place.path, (icon, y), Size::Side, place_rgb);
                     self.text(&place.name, &self.fonts.bar, text, rgb);
                 }
                 Spot::Bin => {
-                    let full = bar.bin.is_some_and(|b| b.items > 0);
-                    let place = if full { Place::FullBin } else { Place::Bin };
-                    self.place_icon(place, (icon, y), Size::Usual, place_rgb);
+                    self.place_icon(bar.bin_icon(), (icon, y), Size::Side, place_rgb);
                     self.text(words::common::BIN.now(), &self.fonts.bar, text, rgb);
                 }
                 Spot::Favourite(i) => {
-                    self.shut_folder(super::art::folder_at((icon, y), 20.0), 1.0);
+                    self.shut_folder(super::art::folder_at((icon, y), SIDE_FOLDER), 1.0);
                     let name = listing::last_part(&bar.favourites[i].path);
                     let name = String::from_utf16_lossy(name);
                     self.text(&name, &self.fonts.bar, text, rgb);
@@ -1011,7 +1016,7 @@ impl Renderer {
                         w: r.w - 50.0,
                         ..text
                     };
-                    self.drive_icon(drive.kind, (icon, r.y + 16.0), place_rgb);
+                    self.drive_icon(drive.kind, (icon, r.y + 16.0), Size::Side, place_rgb);
                     self.text(&drive.title(), &self.fonts.bar, line(7.0, 18.0), rgb);
                     if let Some(used) = drive.used() {
                         self.meter(line(29.0, 3.0), used);

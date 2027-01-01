@@ -16,6 +16,7 @@ use super::moving::slowly;
 use super::pane::{self, Pane};
 use super::render::{self, Hit, InPreview, On, Seen, StatusScene, TabIcon, TipScene};
 use super::{App, Tab, clipboard, held, look, system};
+use file_explorer::art::Place;
 use file_explorer::bar::{Act, Bar, Menu, Row, Sub, Tool, Words};
 use file_explorer::choices::Tempo;
 use file_explorer::details;
@@ -303,10 +304,13 @@ impl App {
         use super::icons::What;
         match pane.here() {
             _ if pane.shows_results() => TabIcon::Lens,
-            Location::Home => TabIcon::Home,
-            Location::Bin => TabIcon::Bin,
+            Location::Home => TabIcon::Place(Place::Home),
+            Location::Bin => TabIcon::Place(self.sidebar.bin_icon()),
             Location::Drives => TabIcon::Icon(What::Computer),
             Location::Folder(path) => {
+                if let Some(place) = self.sidebar.usual(path) {
+                    return TabIcon::Place(place);
+                }
                 let drive = self.sidebar.drive(&listing::wide(path.as_os_str()));
                 TabIcon::Icon(drive.map_or(What::Folder, |d| What::Drive(d.kind)))
             }

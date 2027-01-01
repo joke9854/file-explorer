@@ -768,7 +768,7 @@ pub mod dragging {
 pub mod bin {
     use super::Text;
     words! {
-        WHERE = "Where it was", "Dov’era";
+        WHERE = "Original location", "Percorso originale";
         DELETED_ON = "Deleted on", "Eliminato il";
         RESTORE = "Restore", "Ripristina";
         RESTORE_TIP = "Put it back where it was", "Rimetti dov’era";

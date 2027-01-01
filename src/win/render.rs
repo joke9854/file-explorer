@@ -513,7 +513,7 @@ struct Fonts {
     button: IDWriteTextFormat,
     /// The title of a page in the settings.
     heading: IDWriteTextFormat,
-    glyphs: [IDWriteTextFormat; 4],
+    glyphs: [IDWriteTextFormat; 5],
     ellipsis: f32,
 }
 
@@ -583,8 +583,14 @@ impl Fonts {
                 f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
                 Ok(f)
             };
-            let [a, b, c, d] = chrome::GLYPH_SIZES;
-            let glyphs = [picture(a)?, picture(b)?, picture(c)?, picture(d)?];
+            let [a, b, c, d, e] = chrome::GLYPH_SIZES;
+            let glyphs = [
+                picture(a)?,
+                picture(b)?,
+                picture(c)?,
+                picture(d)?,
+                picture(e)?,
+            ];
             // Text that is too long for its column ends in an ellipsis.
             let hint = format(grid::text_size(), DWRITE_FONT_WEIGHT_NORMAL)?;
             let cells = format(grid::text_size(), DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -3552,12 +3558,7 @@ impl Renderer {
         let rgb = if pane.active { t.text } else { t.dim };
         let y = r.y + r.h / 2.0;
         let x = r.x + 12.0;
-        match &pane.icon {
-            TabIcon::Home => self.place_icon(Place::Home, (x + 8.0, y), Size::Usual, rgb),
-            TabIcon::Bin => self.place_icon(Place::Bin, (x + 8.0, y), Size::Usual, rgb),
-            TabIcon::Lens => self.glyph(glyph::LENS, Size::Usual, (x + 8.0, y), rgb),
-            TabIcon::Icon(what) => self.small_icon(what, (x + 8.0, y), rgb),
-        }
+        self.tab_icon(&pane.icon, (x + 8.0, y), rgb);
         let cross = pane.area.cross();
         let text = Rect {
             x: x + 24.0,
