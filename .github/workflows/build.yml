@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look drag], [look videos drag] or [look bin].
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look drag] or [look videos drag].
   # Nothing is built or tested then. [packing] measures compressing, beside the usual tests.
   look:
     if: contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[packing]')
@@ -48,9 +48,6 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look keys') }}
         shell: pwsh
         run: ./scripts/look-in-place.ps1
-      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look bin') }}
-        shell: pwsh
-        run: ./scripts/bin-entry.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look photos') }}
         shell: pwsh
         run: ./scripts/parts.ps1

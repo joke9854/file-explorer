@@ -702,6 +702,10 @@ E. **Large photos without a thumbnail.** Where a camera saved a smaller picture 
    - *How it is built:* `saved.rs` finds the part, and reads only the first scans of a progressive photo, at an eighth of its size. Windows then makes the small picture of the saved one as of any other. What is made so cannot be put into the store of Windows, because only Windows can do that, so it is made again when it is needed again and is no longer
      among those that Comet keeps in memory. `try-photos.ps1` looks with colours which part was used.
 F. **Videos whose sound Windows cannot play,** such as Dolby (AC-3) on new versions of Windows 11, and DTS. The preview says so in words: the picture plays without sound, or the video cannot be played, and why. No decoder of ours and no FFmpeg. (Glint: f51a79ad, issue 165.)
+   - *What was found on 1 January 2027 (`[look videos]`, build 26100 of GitHub):* the engine says nothing at all when it leaves the sound out: the same events as with a sound that plays, and it claims to have sound. So the helper looks for itself which codec the sound has (`GetStreamAttribute`) and asks
+     Windows for a decoder (`MFTEnumEx`). That names one for Dolby and DTS even where there is none: it only hands the sound on to a receiver. So only what makes plain sound (PCM) counts. Whoever has such a receiver may hear the sound although the preview says it cannot be played.
+   - *How it is built:* `Tell::Mute` adds a row "Sound" to the details and crosses out the loudspeaker. Only the codecs in `CODECS` of `messages.rs` are ever said to be missing; of any other one nothing is claimed. For a video that does not play, the file is looked at once more (`streams_in`), and the
+     text names HEVC, AV1, VP9 or MPEG-2 instead of "can't show this kind of file".
 
 Named for after 1.0, as options: a double click on an empty place goes up, a slow second click renames, a start folder of one's own, hiding the extensions.
 
