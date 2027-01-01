@@ -83,7 +83,7 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/files.ps1 system
-      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, 'drag]')) }}
+      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, '[look small') || contains(github.event.head_commit.message, 'drag]')) }}
         uses: actions/upload-artifact@v7
         with:
           name: shown

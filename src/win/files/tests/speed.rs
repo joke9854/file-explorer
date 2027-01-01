@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicUsize;
 use windows::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, PSECURITY_DESCRIPTOR};
 
 use super::*;
+use crate::win::dropping;
 
 /// What part of an operation the time went to.
 #[derive(Clone, Copy, Debug)]
@@ -22,6 +23,33 @@ static SPENT: Mutex<[Duration; 2]> = Mutex::new([Duration::ZERO; 2]);
 
 pub fn spent(part: Part, time: Duration) {
     SPENT.lock().unwrap_or_else(PoisonError::into_inner)[part as usize] += time;
+}
+
+/// What is being done, and since when. Empty when nothing is.
+static NOW: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+fn now(way: &str) {
+    *NOW.lock().unwrap() = Some((way.to_owned(), Instant::now()));
+}
+
+/// Nothing here takes minutes. If something does, this tells what, shows the screen and ends everything.
+fn watch() {
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let now = NOW.lock().unwrap().clone();
+            let Some((way, since)) = now else { continue };
+            if since.elapsed() < Duration::from_secs(240) {
+                continue;
+            }
+            println!("== STUCK: {way}, parts so far {:?}", SPENT.lock().unwrap());
+            let _ = Command::new("pwsh")
+                .args(["-NoProfile", "-File", "scripts/small.ps1", "-Stuck"])
+                .arg(std::process::id().to_string())
+                .status();
+            std::process::exit(3);
+        }
+    });
 }
 
 type Times = BTreeMap<(usize, String), Vec<f64>>;
@@ -67,6 +95,7 @@ impl Small {
 
     /// A task of ours, and how long the parts of it took.
     fn ours(&mut self, way: &str, task: Task) -> Done {
+        now(way);
         *SPENT.lock().unwrap() = Default::default();
         let start = Instant::now();
         let task = ready(task, false);
@@ -92,6 +121,7 @@ impl Small {
         items: &[PathBuf],
         each: impl Fn(&IFileOperation, &IShellItem) -> Result<()>,
     ) {
+        now(&format!("{way}: Windows alone"));
         let start = Instant::now();
         let _com = Com::start();
         unsafe {
@@ -106,6 +136,37 @@ impl Small {
         self.note(&format!("{way}: Windows alone"), start.elapsed());
     }
 
+    /// As we do it, but Windows gets all files in one list instead of one by one.
+    fn at_once(
+        &mut self,
+        way: &str,
+        flags: FILEOPERATION_FLAGS,
+        paths: &[PathBuf],
+        all: impl Fn(&IFileOperation, &IShellItemArray) -> Result<()>,
+    ) {
+        now(&format!("{way}: all at once"));
+        *SPENT.lock().unwrap() = Default::default();
+        let start = Instant::now();
+        let _com = Com::start();
+        let given: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
+        let report = perform(&quiet(), flags, &given, |op| {
+            let ids = dropping::ids_of(paths).unwrap();
+            all(op, &dropping::items_of(&ids).unwrap()).map_err(said)
+        });
+        let time = start.elapsed();
+        let report = report.unwrap();
+        // Undoing needs to know of each where it went.
+        let told = report.done().iter().filter(|d| d.1.is_some()).count();
+        println!("      Windows told of {told}, stopped {}", report.stopped);
+        let [telling, windows] = *SPENT.lock().unwrap();
+        self.note(&format!("{way}: all at once"), time);
+        self.note(&format!("{way}: all at once - telling Windows"), telling);
+        self.note(
+            &format!("{way}: all at once - until Windows is done"),
+            windows,
+        );
+    }
+
     /// Something for each file, by so many threads.
     fn quick(
         &mut self,
@@ -114,6 +175,7 @@ impl Small {
         items: &[PathBuf],
         each: impl Fn(usize, &Path) + Sync,
     ) {
+        now(&format!("{way}: quick"));
         let start = Instant::now();
         let next = AtomicUsize::new(0);
         let work = || {
@@ -199,6 +261,11 @@ fn copying(s: &mut Small, from: &Path) {
     s.windows("copy, no window", FOF_NO_UI, &all, |op, item| unsafe {
         op.CopyItem(item, &shell::item(&to)?, None, None)
     });
+    let to = s.folder("copied");
+    s.at_once("copy", FOF_NOCONFIRMMKDIR, &all, |op, items| unsafe {
+        op.CopyItems(items, &shell::item(&to)?)
+    });
+    assert_eq!(s.left(&to), s.count);
     for threads in [1, 2, 4, 8] {
         let to = s.folder("copied");
         s.quick("copy", threads, &all, |_, path| {
@@ -259,6 +326,15 @@ fn moving(s: &mut Small, from: &Path) {
     // All back to where they were.
     s.ours("move again", Task::Back(done.undo.unwrap().0));
     assert_eq!(s.left(from), s.count);
+    for (from, to) in [(from, to.as_path()), (to.as_path(), from)] {
+        s.at_once(
+            "move",
+            FOF_NOCONFIRMMKDIR,
+            &listed(from),
+            |op, items| unsafe { op.MoveItems(items, &shell::item(to)?) },
+        );
+        assert_eq!((s.left(from), s.left(to)), (0, s.count));
+    }
 }
 
 fn deleting(s: &mut Small, from: &Path) {
@@ -278,6 +354,11 @@ fn deleting(s: &mut Small, from: &Path) {
         op.DeleteItem(item, None)
     });
     assert_eq!(s.left(&gone), 0);
+    let gone = s.files("for Windows at once");
+    s.at_once("bin", BIN, &listed(&gone), |op, items| unsafe {
+        op.DeleteItems(items)
+    });
+    assert_eq!(s.left(&gone), 0);
 }
 
 #[test]
@@ -287,7 +368,8 @@ fn small_files() {
     assert!(wanted, "only for the machines of GitHub");
     let threads = std::thread::available_parallelism();
     println!("processors: {threads:?}");
-    for (count, rounds) in [(1000, 3), (5000, 3)] {
+    watch();
+    for (count, rounds) in [(1000, 3), (5000, 2)] {
         let mut s = Small {
             room: Room::new("small"),
             count,
@@ -301,6 +383,7 @@ fn small_files() {
             copying_a_folder(&mut s, &from);
             moving(&mut s, &from);
             deleting(&mut s, &from);
+            *NOW.lock().unwrap() = None;
         }
         println!("== {count} files, the middle of {rounds} rounds (all), and for one file");
         for ((_, way), all) in &s.times {
