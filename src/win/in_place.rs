@@ -242,6 +242,7 @@ fn now(registry: &Real) -> State {
                 .is_some_and(|(a, b)| same(a, &b))
         };
         now.on.folders = ours(w!("Directory")) && ours(w!("Drive"));
+        now.on.programs &= now.on.folders;
     }
     // Always asked, because it also stops then if another program has got Win+E in the meantime.
     let catches = waiting::catches();
@@ -349,6 +350,7 @@ impl App {
         rows.extend([
             headed(OPENING, row(Switch::Menu, ENTRY, Some(ENTRY_WHY))),
             row(Switch::Folders, FOLDERS_HERE, Some(FOLDERS_HERE_WHY)),
+            row(Switch::Programs, PROGRAMS_HERE, Some(PROGRAMS_HERE_WHY)),
             row(Switch::Bin, BIN_HERE, Some(BIN_HERE_WHY)),
             row(
                 Switch::WinE,
@@ -508,6 +510,7 @@ mod tests {
             Switch::Main,
             Switch::Menu,
             Switch::Folders,
+            Switch::Programs,
             Switch::Bin,
             Switch::WinE,
             Switch::Keep,

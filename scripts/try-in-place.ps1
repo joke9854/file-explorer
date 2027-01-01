@@ -47,7 +47,7 @@ Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --fold
 Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
 Start-Sleep 1
 Shot 'in-place-on'
-foreach ($i in 1..6) { Send '{TAB}' }
+foreach ($i in 1..7) { Send '{TAB}' }
 Shot 'in-place-on-below'
 # Turning off what waits beside the clock turns off starting with Windows as well.
 Send ' '
@@ -59,7 +59,7 @@ Check ((Bin-Command $key) -eq "`"$full`" --bin") "the Recycle Bin is named too: 
 Send ' '
 Until 'the Recycle Bin can be switched off by itself' { -not (Bin-Command $key) -and (Command $key) }
 Shot 'in-place-but-bin'
-foreach ($i in 1..2) { Send '+{TAB}' }
+foreach ($i in 1..3) { Send '+{TAB}' }
 Send ' '
 Until 'without the entry in the menu everything is gone' { (Registry $key).Count -eq 0 }
 Shot 'in-place-off'
@@ -278,6 +278,29 @@ public static class InPlace {
         Shot 'in-place-bin'
         Stop-App 'opened for the Recycle Bin'
     }
+    # What programs ask for by name: first as it always was, then with the switch for it.
+    $asked = { param($verb, $what) $i = [Diagnostics.ProcessStartInfo]::new($what); $i.UseShellExecute = $true; $i.Verb = $verb; [Diagnostics.Process]::Start($i) | Out-Null }
+    $many = (Windows-Now).Count
+    foreach ($verb in 'open', 'explore') { & $asked $verb $shown }
+    Start-Sleep 4
+    Check ((Windows-Now).Count -eq $many) 'folders that programs ask for by name are left to Windows Explorer at first'
+    @((New-Object -ComObject Shell.Application).Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    $app = $main
+    Open-Page 4
+    Send ' '
+    Until 'their switch is on' { Test-Path -LiteralPath 'HKCU:\Software\Classes\Drive\shell\explore\command' }
+    Start-Sleep 1
+    Shot 'in-place-programs'
+    Close-Page
+    foreach ($verb in 'open', 'explore') {
+        Comes "a folder with '$verb'" 'shown here' { & $asked $verb $shown }
+        Stop-App "opened with '$verb'"
+        Comes "a drive with '$verb'" $drive.TrimEnd('\') { & $asked $verb $drive }
+        Stop-App "opened for a drive with '$verb'"
+    }
+    $names4 = @((New-Object -ComObject Shell.Application).NameSpace($root).ParseName('shown here').Verbs() | ForEach-Object { $_.Name })
+    "    the menu of a folder: $($names4 -join ', ')"
+    Check (-not ($names4 -match 'explore')) 'the hidden one is not in the menu'
     # What stays with Windows Explorer, and how our own page leaves the bin to it.
     $explorer = New-Object -ComObject Shell.Application
     $many = (Windows-Now).Count
@@ -299,7 +322,7 @@ public static class InPlace {
     $noted = 'HKCU:\Software\Comet'
     function Catch-Switch($on) {
         $script:app = $main
-        Open-Page 6
+        Open-Page 7
         Start-Sleep 1
         Send ' '
         Until "catching is switched $(if ($on) { 'on' } else { 'off' })" { [bool](Get-ItemProperty $noted).Catch -eq $on }
@@ -388,7 +411,7 @@ public static class InPlace {
     Start-Sleep 1
     "    $($box.Text.Length) of 15 letters came while it did not answer"
     $script:app = $main
-    Open-Page 6
+    Open-Page 7
     Start-Sleep 3
     Shot 'in-place-catch-again'
     Close-Page

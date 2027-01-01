@@ -35,6 +35,10 @@ const NOT_THESE: (&str, &str) = (
     "DisabledHotkeys",
 );
 const KINDS: [&str; 2] = [r"Software\Classes\Directory", r"Software\Classes\Drive"];
+/// What other programs ask for by name to have a folder shown, which the usual entry does not change.
+const ASKED_FOR: [&str; 2] = ["open", "explore"];
+/// Keeps an entry out of the menu. Windows does so with its own "explore".
+const HIDDEN: &str = "ProgrammaticAccessOnly";
 /// The icon of the Recycle Bin on the desktop. "Open" of Windows stays beside our entry and leads to its own window.
 const THE_BIN: &str = r"Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}";
 
@@ -122,6 +126,8 @@ pub enum Switch {
     Main,
     Menu,
     Folders,
+    /// Folders that other programs ask for with "open" or "explore". Not turned on by `Main`.
+    Programs,
     /// The icon of the Recycle Bin on the desktop.
     Bin,
     WinE,
@@ -135,6 +141,7 @@ pub enum Switch {
 pub struct Switches {
     pub menu: bool,
     pub folders: bool,
+    pub programs: bool,
     pub bin: bool,
     pub win_e: bool,
     pub catch: bool,
@@ -145,10 +152,12 @@ pub struct Switches {
 impl Switches {
     pub fn is_on(self, switch: Switch) -> bool {
         match switch {
-            // Without `catch`, which only somebody needs whose Windows does not follow the entry.
+            // Without `catch`, which only somebody needs whose Windows does not follow the entry, and `programs`, which
+            // also changes what "Open" does in Windows Explorer.
             Switch::Main => self.bin && self.all_but_bin(),
             Switch::Menu => self.menu,
             Switch::Folders => self.folders,
+            Switch::Programs => self.programs,
             Switch::Bin => self.bin,
             Switch::WinE => self.win_e,
             Switch::Catch => self.catch,
@@ -173,6 +182,7 @@ impl Switches {
                 return Switches {
                     menu: on,
                     folders: on,
+                    programs: self.programs && on,
                     bin: on,
                     win_e: on,
                     catch: self.catch && on,
@@ -183,10 +193,17 @@ impl Switches {
             Switch::Menu => {
                 self.menu = on;
                 self.folders &= on;
+                self.programs &= on;
                 self.win_e &= on;
             }
             Switch::Folders => {
                 self.folders = on;
+                self.menu |= on;
+                self.programs &= on;
+            }
+            Switch::Programs => {
+                self.programs = on;
+                self.folders |= on;
                 self.menu |= on;
             }
             Switch::Bin => self.bin = on,
@@ -219,6 +236,7 @@ impl Switches {
         let mut all = [
             Switch::Menu,
             Switch::Folders,
+            Switch::Programs,
             Switch::Bin,
             Switch::WinE,
             Switch::Catch,
@@ -287,6 +305,19 @@ fn entries(program: &Program, on: Switches) -> Vec<Entry> {
             add(format!(r"{kind}\shell"), "", VERB);
         }
     }
+    if on.programs {
+        for kind in KINDS {
+            for verb in ASKED_FOR {
+                let entry = format!(r"{kind}\shell\{verb}");
+                let command = format!("\"{path}\" {FOR_FOLDER} \"%1\"");
+                add(format!(r"{entry}\command"), "", &command);
+                add(format!(r"{entry}\command"), DELEGATE, "");
+                if verb == "explore" {
+                    add(entry, HIDDEN, "");
+                }
+            }
+        }
+    }
     if on.bin {
         let entry = format!(r"{THE_BIN}\shell\{VERB}");
         let command = format!("\"{path}\" {FOR_BIN}");
@@ -328,6 +359,14 @@ pub fn state(registry: &dyn Registry) -> State {
         && KINDS
             .iter()
             .all(|k| text(&format!(r"{k}\shell"), "").as_deref() == Some(VERB));
+    let asked_for = |kind: &&str| {
+        ASKED_FOR.iter().all(|verb| {
+            let key = format!(r"{kind}\shell\{verb}\command");
+            command(&key, "", FOR_FOLDER).is_some()
+                && text(&key, DELEGATE).is_some_and(|t| t.is_empty())
+        })
+    };
+    let programs = folders && KINDS.iter().all(asked_for);
     let bin = command(&format!(r"{THE_BIN}\shell\{VERB}\command"), "", FOR_BIN)
         .filter(|_| text(&format!(r"{THE_BIN}\shell"), "").as_deref() == Some(VERB));
     let number = |name| registry.value(NOTES, name)?.as_number();
@@ -336,6 +375,7 @@ pub fn state(registry: &dyn Registry) -> State {
         on: Switches {
             menu,
             folders,
+            programs,
             bin: bin.is_some(),
             win_e: win_e.is_some(),
             catch: number(CATCH) == Some(1) && win_e.is_some() && number(KEEP) == Some(1),
@@ -417,6 +457,15 @@ fn keys_to(key: &str) -> impl Iterator<Item = &str> {
     ends.chain([key.len()]).map(|end| &key[..end])
 }
 
+/// Empty values that are the same for everybody belong to whom the command of the entry belongs, which is here.
+fn command_of(key: &str, name: &str) -> Option<String> {
+    match name {
+        DELEGATE => Some(key.into()),
+        HIDDEN => Some(format!(r"{key}\command")),
+        _ => None,
+    }
+}
+
 fn put(registry: &mut dyn Registry, entry: &Entry) -> bool {
     let (key, name, value) = (&entry.key, entry.name, &entry.value);
     let note = note_of(key, name);
@@ -428,11 +477,11 @@ fn put(registry: &mut dyn Registry, entry: &Entry) -> bool {
     }
     if !is_ours {
         // The same as we want can only be left over from us.
-        // Only an empty DelegateExecute is the same for everybody. It belongs to whom the command beside it belonged.
-        let of_another = name == DELEGATE
-            && registry
-                .value(BEFORE, &note_of(key, ""))
-                .is_some_and(|b| b.unpacked().is_some());
+        // Only an empty DelegateExecute and the like are the same for everybody.
+        let of_another = command_of(key, name).is_some_and(|command| {
+            let before = registry.value(BEFORE, &note_of(&command, ""));
+            before.is_some_and(|b| b.unpacked().is_some())
+        });
         let before = now.as_ref().filter(|v| of_another || *v != value);
         if !registry.set(BEFORE, &note, &Value::noted(before)) {
             return false;
@@ -457,10 +506,11 @@ fn put_back(registry: &mut dyn Registry, note: &str) -> bool {
     let now = registry.value(key, name);
     // An empty DelegateExecute is the same for everybody. If another program has put its command beside it, it needs it.
     // Our own command is given back after it, so it is still there now.
-    let beside = registry.value(key, "");
-    let command = registry.value(OURS, &note_of(key, ""));
-    let of_another =
-        name == DELEGATE && beside.is_some() && beside != command.and_then(|c| c.unpacked());
+    let of_another = command_of(key, name).is_some_and(|command| {
+        let beside = registry.value(&command, "");
+        let ours = registry.value(OURS, &note_of(&command, ""));
+        beside.is_some() && beside != ours.and_then(|c| c.unpacked())
+    });
     if now.is_some() && now == ours && !of_another {
         let before = registry.value(BEFORE, note).and_then(|b| b.unpacked());
         let before = before.filter(|b| !leads_nowhere(registry, key, name, b));
@@ -490,7 +540,8 @@ fn change(registry: &mut dyn Registry, program: &Program, on: Switches) -> bool 
     let wanted = entries(program, on);
     let notes: Vec<String> = wanted.iter().map(|e| note_of(&e.key, e.name)).collect();
     // The other way round than they were set, so that nothing names what is gone already.
-    let all = entries(program, Switches::default().turn(Switch::Main, true));
+    let all = Switches::default().turn(Switch::Main, true);
+    let all = entries(program, all.turn(Switch::Programs, true));
     let known = all.iter().rev().map(|e| note_of(&e.key, e.name));
     let there = registry.names(OURS);
     for note in known.filter(|n| there.contains(n) && !notes.contains(n)) {
@@ -771,6 +822,7 @@ pub mod tests {
                 Switch::Main,
                 Switch::Menu,
                 Switch::Folders,
+                Switch::Programs,
                 Switch::Bin,
                 Switch::WinE,
                 Switch::Keep,
@@ -811,6 +863,77 @@ pub mod tests {
             assert_eq!(state(&r).on, on);
         }
         assert_eq!(r, start);
+    }
+
+    #[test]
+    fn folders_that_programs_ask_for_are_a_choice_of_their_own() {
+        let none = Switches::default();
+        assert!(!all().programs && !none.turn(Switch::Folders, true).programs);
+        let on = none.turn(Switch::Programs, true);
+        assert!(on.menu && on.folders && !on.bin);
+        for one in [Switch::Folders, Switch::Menu, Switch::Main] {
+            assert!(!on.turn(one, false).programs, "{one:?}");
+        }
+        // The main one leaves it as it is, and counts as on without it.
+        assert!(on.turn(Switch::Main, true).programs);
+        assert!(all().is_on(Switch::Main));
+        assert_eq!(
+            all().differs(on.turn(Switch::Main, true)),
+            Some(Switch::Programs)
+        );
+        let start = Fake::used();
+        let mut r = start.clone();
+        for on in [all(), on, all().turn(Switch::Programs, true), all()] {
+            assert!(apply(&mut r, &program(HERE), on));
+            assert_eq!(state(&r).on, on);
+            for verb in ASKED_FOR {
+                let key = format!(r"{SHELL}\{verb}\command");
+                assert_eq!(r.exists(&key), on.programs);
+            }
+            let explore = format!(r"{SHELL}\explore");
+            assert_eq!(r.value(&explore, HIDDEN).is_some(), on.programs);
+        }
+        assert!(apply(&mut r, &program(HERE), none));
+        assert_eq!(r, start);
+    }
+
+    #[test]
+    fn who_was_asked_for_folders_before_is_again() {
+        let mut start = Fake::used();
+        let other = r"C:\Other\other.exe";
+        for verb in ASKED_FOR {
+            let entry = format!(r"{SHELL}\{verb}");
+            start.set(&format!(r"{entry}\command"), "", &Value::text(other));
+            start.set(&format!(r"{entry}\command"), DELEGATE, &Value::text(""));
+            start.set(&entry, HIDDEN, &Value::text(""));
+        }
+        let on = all().turn(Switch::Programs, true);
+        let mut full = start.clone();
+        assert!(apply(&mut full, &program(HERE), on));
+        assert_eq!(state(&full).on, on);
+        for (from, to) in [(&start, on), (&full, Switches::default())] {
+            for left in 0..250 {
+                let mut r = from.clone();
+                r.left = Some(left);
+                apply(&mut r, &program(HERE), to);
+                // Whoever it is, somebody answers.
+                for verb in ASKED_FOR {
+                    let key = format!(r"{SHELL}\{verb}\command");
+                    assert!(r.text(&key).is_some(), "{verb} after {left}");
+                }
+                r.left = None;
+                assert!(apply(&mut r, &program(HERE), Switches::default()));
+                assert_eq!(r, start, "after {left} changes");
+            }
+        }
+        // One who came after us keeps all of it.
+        let key = format!(r"{SHELL}\explore\command");
+        full.set(&key, "", &Value::text("third"));
+        assert!(!state(&full).on.programs);
+        assert!(apply(&mut full, &program(HERE), Switches::default()));
+        assert_eq!(full.text(&key).as_deref(), Some("third"));
+        assert!(full.value(&key, DELEGATE).is_some());
+        assert!(full.value(&format!(r"{SHELL}\explore"), HIDDEN).is_some());
     }
 
     #[test]
