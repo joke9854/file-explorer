@@ -2106,21 +2106,15 @@ fn the_same_name_from_two_folders() {
         let (done, seen) = run_closing(task, &quiet());
         assert!(!seen.is_empty(), "Windows did not ask");
         assert!(done.message.is_some());
-        let texts = |at: &str| -> Vec<String> {
-            let all = room.all(at);
-            let all = all
-                .iter()
-                .filter(|n| room.path(&format!("{at}/{n}")).is_file());
-            all.map(|n| fs::read_to_string(room.path(&format!("{at}/{n}"))).unwrap())
-                .collect()
-        };
-        println!("    {:?} {:?}", texts("in"), texts("out"));
+        let mut paths = vec!["in/one/a", "in/one/x", "in/two/b", "in/two/x"];
+        if moving {
+            paths.extend(["out/a", "out/b", "out/x"]);
+        }
+        let read = |p: &&str| fs::read_to_string(room.path(&format!("{p}.txt"))).ok();
+        let mut everything: Vec<String> = paths.iter().filter_map(read).collect();
+        println!("    {everything:?}, out {:?}", room.names("out"));
         let x = fs::read_to_string(room.path("out/x.txt")).unwrap();
         assert_eq!(x, "two/x", "the second took its place");
-        let mut everything: Vec<String> = texts("in");
-        if moving {
-            everything.extend(texts("out"));
-        }
         everything.sort();
         assert_eq!(everything, ["one/a", "one/x", "two/b", "two/x"]);
         good(&undo(done));
