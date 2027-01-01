@@ -46,6 +46,25 @@ Start-Sleep 1
 # It may still be known as it was before.
 Button 2; Button 4; Button 2; Button 4
 Expect 'renamed' 'and opened with its new name'
+# The same where the arrow keys stop, and with the first click alone.
+foreach ($way in 'keys', 'click') {
+    Send '%{UP}'
+    Expect 'stay' 'up again'
+    Point 700 640
+    Send '{ESC}'
+    Remove-Item "$stay/renamed/late.png" -ErrorAction Ignore
+    Start-Sleep 1
+    if ($way -eq 'keys') { Send '{HOME}' } else { Point 280 180; Button 2; Button 4 }
+    Start-Sleep -Milliseconds 700
+    Paint "$stay/renamed/late.png" 900 700 $green $png
+    Send '{ENTER}'
+    Expect 'renamed' "a folder chosen by $way opens"
+    Point 700 640
+    Check (Seen $green) "a file that came after it was read in advance is shown ($way)"
+}
+Send '{F12}'
+Shot 'folder-read-in-advance-by-keys'
+Send '{F12}'
 Stop-App 'after resting on folders'
 $settingsBefore | Set-Content $settings -NoNewline
 $wrongStay = $wrong

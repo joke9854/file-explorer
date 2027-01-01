@@ -42,6 +42,7 @@ impl App {
             || (self.renderer.as_ref())
                 .is_none_or(|r| r.on_name(p, i, &view.grid, tile, x - items.x));
         let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
+        let mut clicked = false;
         let view = &mut self.tabs.now.panes[p].view;
         let after = if shift {
             view.select_to(i, ctrl);
@@ -56,9 +57,13 @@ impl App {
             return self.press_on(p, i, x, y, After::Only);
         } else {
             view.select(Some(i));
+            clicked = true;
             After::Nothing
         };
         self.selection_changed(p, true);
+        if clicked {
+            self.read_clicked(p, i);
+        }
         if drags {
             self.press_on(p, i, x, y, after);
         } else {

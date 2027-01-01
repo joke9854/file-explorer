@@ -1280,6 +1280,8 @@ impl App {
                     }
                     // Not every program that changes it tells the others.
                     self.ask_wallpaper();
+                } else {
+                    self.ahead.forget();
                 }
                 return None;
             }
@@ -1367,7 +1369,7 @@ impl App {
             }
             WM_TIMER if wp.0 == controls::TIMER_APPEAR => self.appear_step(),
             WM_TIMER if wp.0 == popup::TIMER_BESIDE => self.menu_rests(),
-            WM_TIMER if wp.0 == ahead::TIMER_REST => self.mouse_rests(),
+            WM_TIMER if wp.0 == ahead::TIMER_REST => self.rests(),
             WM_TIMER if wp.0 == TIMER_INSIDES => {
                 let _ = unsafe { KillTimer(Some(self.hwnd), TIMER_INSIDES) };
                 self.redraw();
@@ -3538,6 +3540,7 @@ impl App {
         if !pane.loading {
             pane.view.go(step, held(VK_SHIFT));
             self.selection_changed(p, true);
+            self.keys_moved();
         }
         true
     }
@@ -3668,6 +3671,7 @@ impl App {
         }
         if self.tabs.now.panes[p].view.type_ahead(&self.typed, &titles) {
             self.selection_changed(p, true);
+            self.keys_moved();
         }
     }
 

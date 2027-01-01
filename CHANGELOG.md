@@ -9,6 +9,7 @@ The code in brackets is the commit it was built from.
 - **Folders that some programs still opened in Windows Explorer** can open in Comet: a new switch in the settings, page "Windows", "Also when a program asks Windows to “open” it". It is off at first, also with "Use as the main file explorer", because "Open" in the right-click menu of Windows Explorer then leads to Comet too.
 - **Dragging out of a window that lies behind another one.** Comet now stays behind while you hold the button on a file, so it no longer covers the place where the file is to go. Let go without dragging, it comes to the front.
 - **Names that end with a dot or a space** can be renamed in Comet, with F2, and Ctrl+Z takes it back. Windows itself drops the dot and takes another file for it, so copying, moving and deleting stay refused, and the message now says that renaming helps.
+- **Folders open at once more often.** Comet already read the folder under the mouse in advance. Now it also does so with the first click and where the arrow keys stop.
 
 ## 0.8.17 (e2428ca): icons, and a name as in Windows
 

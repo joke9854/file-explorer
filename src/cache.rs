@@ -96,6 +96,18 @@ impl<K: Hash + Eq + Clone, V> Cache<K, V> {
     }
 }
 
+/// How many of these have to go, the first ones first, so that no more than `most` are left and no more than `items` in all of them.
+/// The last one always stays.
+pub fn spare(sizes: &[usize], most: usize, items: usize) -> usize {
+    let mut sum = 0;
+    let mut fits = |&size: &usize| {
+        sum += size;
+        sum <= items
+    };
+    let kept = sizes.iter().rev().take(most).take_while(|s| fits(s));
+    sizes.len() - kept.count().max(1).min(sizes.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +138,16 @@ mod tests {
         assert!(c.bytes <= c.limit);
         c.retain(|k, _| *k == 300);
         assert_eq!((c.slots.len(), c.bytes), (1, 164));
+    }
+
+    #[test]
+    fn the_oldest_lists_go_first() {
+        assert_eq!(spare(&[], 8, 10), 0);
+        assert_eq!(spare(&[1; 8], 8, 10), 0);
+        assert_eq!(spare(&[1; 9], 8, 10), 1);
+        assert_eq!(spare(&[1, 6, 3], 8, 10), 0);
+        assert_eq!(spare(&[2, 6, 3], 8, 10), 1);
+        // One that is too large alone stays, but nothing beside it.
+        assert_eq!(spare(&[1, 1, 50], 8, 10), 2);
     }
 }

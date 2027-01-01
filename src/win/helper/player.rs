@@ -647,3 +647,81 @@ fn texture(device: &ID3D11Device, size: (u32, u32), copy: bool) -> Result<ID3D11
     unsafe { device.CreateTexture2D(&shape, None, Some(&mut out))? };
     out.ok_or_else(|| E_FAIL.into())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Everything that Windows says about videos in a folder. `[look videos]` runs it.
+    #[test]
+    #[ignore = "needs videos, and only tells"]
+    fn what_windows_says() {
+        let Some(folder) = std::env::var_os("FILE_EXPLORER_TEST_VIDEOS") else {
+            return;
+        };
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut files: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
+        files.sort_by_key(|f| f.as_ref().unwrap().path());
+        for file in files {
+            let path = file.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let wide = terminated(path.as_os_str());
+            let store: Result<IPropertyStore> = unsafe {
+                SHGetPropertyStoreFromParsingName(PCWSTR(wide.as_ptr()), None, GPS_BESTEFFORT)
+            };
+            let text = |key| {
+                let mut text = [0u16; 128];
+                let value = unsafe { store.as_ref().unwrap().GetValue(key) }.unwrap_or_default();
+                let _ = unsafe { PropVariantToString(&value, &mut text) };
+                let end = text.iter().position(|&c| c == 0).unwrap();
+                String::from_utf16_lossy(&text[..end])
+            };
+            println!(
+                "said {name}: audio format '{}', compression '{}', video '{}'",
+                text(&PKEY_Audio_Format),
+                text(&PKEY_Audio_Compression),
+                text(&PKEY_Video_Compression)
+            );
+            let (back, events) = std::sync::mpsc::channel();
+            let order = Order {
+                ticket: 1,
+                path,
+                volume: 0.5,
+                video: true,
+                card: false,
+            };
+            let playing = match Playing::start(order, (200, 200), None, &back) {
+                Ok(playing) => playing,
+                Err((_, (why, code))) => {
+                    println!("said {name}: does not start, {why:?} {code:#x}");
+                    continue;
+                }
+            };
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(7) {
+                let Ok(Input::Event(_, event, value, code)) =
+                    events.recv_timeout(Duration::from_millis(200))
+                else {
+                    continue;
+                };
+                // The time passes many times a second.
+                if event == MF_MEDIA_ENGINE_EVENT_TIMEUPDATE.0 as u32 {
+                    continue;
+                }
+                let (sound, video, at) = unsafe {
+                    (
+                        playing.engine.HasAudio().as_bool(),
+                        playing.engine.HasVideo().as_bool(),
+                        playing.engine.GetCurrentTime(),
+                    )
+                };
+                println!(
+                    "said {name}: event {event} {value:#x} {code:#x}, sound {sound}, video {video}, at {at:.1}"
+                );
+            }
+            println!("said {name}: at the end {:.1}", unsafe {
+                playing.engine.GetCurrentTime()
+            });
+        }
+    }
+}
