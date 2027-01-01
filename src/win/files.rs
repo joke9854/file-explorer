@@ -536,6 +536,10 @@ fn plain(path: &Path) -> Vec<u16> {
 
 /// Asks for the number without opening the contents, and without following links.
 fn id_of(path: &Path) -> Option<Id> {
+    #[cfg(test)]
+    if tests::without_numbers(path) {
+        return None;
+    }
     let name = plain(path);
     unsafe {
         let file = CreateFileW(
@@ -2178,15 +2182,15 @@ fn enclose(items: &[Item], name: &str, desk: &Desk) -> Outcome {
     // What is refused is refused before there is a new folder.
     check_protected(items)?;
     let folder = make_folder(at, name, desk)?;
-    let id = id_of(&folder).ok_or(words::files::NEVER_UNKNOWN.now())?;
+    let id = id_of(&folder);
     let mut done = transfer(items, &folder, true, desk).unwrap_or_else(Done::nothing);
-    if done.changes.is_empty() {
-        take_folder(&folder, id, desk);
+    if done.changes.is_empty() && id.is_some_and(|id| take_folder(&folder, id, desk)) {
         return Ok(done);
     }
-    if let Some((Step::Move(moves), n)) = done.undo {
-        let folder = folder.clone();
-        done.undo = Some((Step::Enclose(Enclosed { moves, folder, id }), n));
+    // Some servers give no numbers. There it is done all the same, like moving, but cannot be undone.
+    if let (Some(id), Some((Step::Move(moves), n))) = (id, &done.undo) {
+        let (moves, folder) = (moves.clone(), folder.clone());
+        done.undo = Some((Step::Enclose(Enclosed { moves, folder, id }), *n));
     }
     done.changes.push((None, Some(folder)));
     Ok(done)

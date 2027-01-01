@@ -3,7 +3,11 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.18: repairs and small additions
+## 0.8.19: small files faster (not finished)
+
+- **"Put in a new folder" on some servers and drives** said that it could not be undone, did nothing and left an empty folder behind. Now it does it there too, only without Ctrl+Z.
+
+## 0.8.18 (439d2a8): repairs and small additions
 
 - **A double click on the Recycle Bin on the desktop opens Comet.** This is a switch of its own in the settings, page "Windows". "Use as the main file explorer" turns it on too; if you had that on before, turn it on once more to add it. "Open" in the right-click menu of the icon still shows the window of Windows. Switched off, or when Comet is removed, all is as before.
 - **Folders that some programs still opened in Windows Explorer** can open in Comet: a new switch in the settings, page "Windows", "Also when a program asks Windows to “open” it". It is off at first, also with "Use as the main file explorer", because "Open" in the right-click menu of Windows Explorer then leads to Comet too.

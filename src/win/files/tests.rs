@@ -1948,6 +1948,31 @@ fn a_new_folder_around_what_has_to_stay_is_not_made() {
     assert_eq!((room.all("in"), room.all("out")), before);
 }
 
+/// Below this folder nothing has a number, as on some servers and drives.
+static NO_NUMBERS: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+pub fn without_numbers(path: &Path) -> bool {
+    let folder = NO_NUMBERS.lock().unwrap_or_else(PoisonError::into_inner);
+    folder.as_ref().is_some_and(|f| path.starts_with(f))
+}
+
+#[test]
+fn a_new_folder_where_nothing_has_a_number() {
+    let room = Room::new("enclose-numbers");
+    room.write("in/a 1.txt", "one");
+    room.write("in/a 2.txt", "two");
+    let items = vec![room.item("in/a 1.txt"), room.item("in/a 2.txt")];
+    *NO_NUMBERS.lock().unwrap() = Some(room.path("in"));
+    let done = run(Task::Enclose(items, "a".into()), &quiet());
+    *NO_NUMBERS.lock().unwrap() = None;
+    good(&done);
+    assert_eq!(room.names("in"), ["a"]);
+    assert_eq!(room.names("in/a"), ["a 1.txt", "a 2.txt"]);
+    assert!(done.changes.contains(&(None, Some(room.path("in/a")))));
+    // Without numbers nobody can tell later whether these are still the same.
+    assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
 const MARK: &str = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.zip\r\n";
 
 /// In Wine, other parts of a file are files of their own, with which none of this can be tried.
