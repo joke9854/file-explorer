@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.19: many files faster (not finished)
+## 0.8.19 (6591df7): many files faster
 
 - **Copying, moving and deleting many files at once takes less time, and so does undoing it.** Comet looked up every file and its target by the whole path before Windows could begin. Now it does so within the folder. Windows does the work itself as before.
 - **"Put in a new folder" on some servers and drives** said that it could not be undone, did nothing and left an empty folder behind. Now it does it there too, only without Ctrl+Z.
