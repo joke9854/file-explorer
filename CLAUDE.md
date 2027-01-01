@@ -98,6 +98,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - What renews an open menu when something has come (`renew_menu`) is only for menus with a number (`ticket`). Those of the sidebar, tabs and the path have none and would become a menu for files.
 - On the page of the Recycle Bin `path(i)` is the real `$R…` path and `name(i)` the name it had. Whatever shows a name or finds out a type must use the second, and whatever reads the file the first.
 - On build 26100 the questions and the progress of Windows stay light, whatever a program asks for; only menus come dark. `[look dark]` takes pictures of all of them. Newer builds may differ.
+- Looking up many files for the shell by their whole paths is slow, 1 to 3 ms each. Within an operation go through `Finder` in `files.rs`.
+- Deleting thousands of files in a test can stop with a question of Windows, "The file exists" (0x80070050), when a random name in the bin is taken. That is chance and not a fault of ours.
 - `SHCreateItemFromParsingName` refuses paths with forward slashes.
 - `$env:X = $null` or an empty value leaves the variable there in the PowerShell of GitHub. Use `Remove-Item env:X`, and compare with `1` in the program.
 - Refreshing can come at any moment (a drive, a notification) and must leave alone what is being typed.

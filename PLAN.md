@@ -736,10 +736,24 @@ Measured on 1 January 2027 (`[look small]`, commits 0dcc276 and 0ceb36c, a GitHu
 - **Several at a time brings nothing certain:** copying 1,000 files took between 0.3 and 1.2 s with 1, 2, 4 and 8 threads, in no clear order. Moving with 4 threads is ten times *slower* than with one.
 - **With the virus scanner looking at every file** (1,000 files): copying 3.5, one list 2.3, quick 0.6; the bin 6.1, one list 6.7, quick 0.6 (imitated). In the bin one list is then not faster.
 - **Not measured:** a real PC, files that are not in memory yet, two different drives, and a real quick way for the bin (only a note and a rename into a usual folder were timed).
-- Once in each of the two runs, with 5,000 files, something stood still. In the second run it was a question of Windows while deleting, "1 Interrupted Action"; what it asked is not in the picture. Most likely another program held one of the files at that moment. Not proven.
+- **"1 Interrupted Action" while deleting is a question of Windows, and not because of Comet** (found out on 1 January 2027, `[look small question]`, commit b929aae). It says "An unexpected error is keeping you from deleting the file", error 0x80070050, "The file exists", with "Try Again", "Skip" and "Cancel". In the bin Windows gives each file a name of six random characters and stops if that is taken. Windows' engine alone, without anything of ours, asked it twice in 80,000 files, with 45,000 in the bin on average, which is what chance gives (36 to the power of 6 names). "Try Again" went on both times. Deleting 100 files with 1,000 in the bin, it would come about once in 20,000 times.
+- **Seen on the way: after undoing a deletion, Windows leaves its note (`$I…`) about every single file in the bin,** 5,000 after undoing 5,000. They are small, we neither show nor touch them, and a file of its own no longer belongs to them. Whether Windows Explorer leaves them too when it undoes, and whether emptying the bin takes them away, was not tried.
 
 **0.8.19 is only the first part, what is ours** (agreed with the hub on 1 January 2027). Everything still goes through Windows, no safety rule changes. Whether the quick ways are built is for the person; the proposal is to leave out the one for the bin before 1.0.
 How it was built: `Finder` in `files.rs` looks up each file within its folder (`Near` in `shell.rs`, shared with dragging) and each target folder once in an operation, and then looks, as before, whether Windows means the same path. Where the folder is not a usual one for the shell (the Recycle Bin, very long paths) everything goes the old way. Windows still gets the files one by one: giving it one list made its own part no faster (copying 2.2 and 2.0 s, moving 1.4 and 1.5), so names, questions and the order stay as they were.
+
+Before and after by turns in one run (commit bc86dfe, a slower machine than the one above; seconds, middle of 3 rounds with 1,000 files, one round with 5,000):
+
+| | 1,000: before | now | 5,000: before | now |
+|---|---|---|---|---|
+| Copy | 7.0 | 4.7 | 35.1 | 20.5 |
+| Ctrl+Z of it | 8.3 | 5.4 | 36.4 | 36.8 |
+| Move | 6.0 | 3.3 | 27.5 | 15.6 |
+| Ctrl+Z of it | 9.1 | 3.4 | 41.2 | 16.9 |
+| Recycle Bin | 8.0 | 5.4 | 42.2 | 36.3 |
+| Ctrl+Z of it | 8.1 | 3.9 | 40.3 | 22.9 |
+
+Telling Windows fell from 2.7 to 0.14 ms for each file. What Windows needs for the bin varies much, and with 5,000 files it ate up most of the gain there. With the virus scanner on there is no result, because the question above ("1 Interrupted Action") stopped it.
 
 **After the trial of 0.8.12, in 0.8.13.** Tried on 31 December 2026. It works: installing, the boxes at 125 %, moving the entries to the installed copy, deleting in Program Files with the question of Windows, the rows that end with the columns. Scrolling is fine now. 0.8.12 does not become the main version, because removing failed.
 
