@@ -357,7 +357,7 @@ impl Renderer {
             y += value.lines as f32 * line_height() + FACT_GAP;
         }
         self.largest(pane);
-        if let Contents::Plain(Some(why)) = pane.contents {
+        if let Contents::Plain(Some(why)) = &pane.contents {
             let y = parts.facts.y + parts.facts.h + 14.0;
             let r = Rect {
                 y,
@@ -586,6 +586,13 @@ impl Renderer {
                 size(player.size);
                 if player.seconds > 0.0 {
                     out.push((words::preview::DURATION.now(), clock(player.seconds)));
+                }
+                if let Some(codec) = player.mute {
+                    let said = match codec {
+                        Some(codec) => words::preview::MUTE_OF.with(codec.name()),
+                        None => words::preview::MUTE.now().into(),
+                    };
+                    out.push((words::preview::SOUND.now(), said));
                 }
             }
             Contents::Document(doc) => {
@@ -991,7 +998,7 @@ impl Renderer {
             (x - 7.0, y - 2.5),
         ];
         self.stroke(&box_, self.theme.text, 1.3);
-        if pane.volume > 0.0 {
+        if pane.volume > 0.0 && player.mute.is_none() {
             self.stroke(
                 &[(x + 3.0, y - 3.0), (x + 4.5, y), (x + 3.0, y + 3.0)],
                 self.theme.text,
@@ -1011,7 +1018,11 @@ impl Renderer {
         }
         bar(
             parts.volume,
-            pane.volume,
+            if player.mute.is_some() {
+                0.0
+            } else {
+                pane.volume
+            },
             pane.hover == Some(InPreview::Volume),
         );
     }

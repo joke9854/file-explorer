@@ -725,6 +725,20 @@ impl Renderer {
         self.text(problem, &self.fonts.bar, text, self.theme.bad);
     }
 
+    /// Where scrolling with the middle button began, with the two ways it can go.
+    pub(super) fn scroll_mark(&self, (x, y): (f32, f32)) {
+        const SIZE: f32 = 30.0;
+        let place = Rect {
+            x: x - SIZE / 2.0,
+            y: y - SIZE / 2.0,
+            w: SIZE,
+            h: SIZE,
+        };
+        self.sheet(place, SIZE / 2.0);
+        self.glyph(glyph::UP_SMALL, Size::Small, (x, y - 6.0), self.theme.text);
+        self.glyph(glyph::DOWN, Size::Small, (x, y + 6.0), self.theme.text);
+    }
+
     /// The folders that begin as the path that is being typed.
     pub(super) fn suggested(&self, scene: &Scene) {
         let PathBar::Edit {

@@ -5,6 +5,7 @@ pub mod bench;
 pub mod link;
 mod next;
 
+use std::borrow::Cow;
 use std::io::Read;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ use file_explorer::format;
 use file_explorer::frame::Frame;
 use file_explorer::grid::{Rect, line_height};
 use file_explorer::listing::{self, Facts, Kind, Location};
-use file_explorer::messages::{Ask, Pixels, Tell, Why};
+use file_explorer::messages::{Ask, Codec, Pixels, Tell, Why};
 use file_explorer::picture;
 use file_explorer::preview::{self, Drawn, Pages, Parts, Scroller, Shape};
 use file_explorer::sidebar::DriveKind;
@@ -58,8 +59,8 @@ pub const TIMER_ROOM: usize = 12;
 pub const TIMER_REST: usize = 13;
 pub const TIMER_GUARD: usize = 14;
 
-fn explain(why: Why) -> &'static str {
-    match why {
+fn explain(why: Why) -> Cow<'static, str> {
+    let text = match why {
         Why::Damaged => words::preview::DAMAGED.now(),
         Why::Password => words::preview::PASSWORD.now(),
         Why::Unknown => words::preview::UNKNOWN.now(),
@@ -67,7 +68,9 @@ fn explain(why: Why) -> &'static str {
         Why::Online => words::preview::ONLINE.now(),
         Why::Unreadable => words::preview::UNREADABLE.now(),
         Why::Silent => words::preview::SILENT.now(),
-    }
+        Why::Lacks(codec) => return words::preview::LACKS.with(codec.name()).into(),
+    };
+    text.into()
 }
 
 /// The item that the pane is about.
@@ -119,7 +122,7 @@ pub enum Contents {
     /// Nothing is known yet.
     Nothing,
     /// Only the icon or thumbnail, and maybe why.
-    Plain(Option<&'static str>),
+    Plain(Option<Cow<'static, str>>),
     /// The picture itself is with the renderer. This is its real size.
     Picture((u32, u32)),
     Text(Page),
@@ -145,6 +148,8 @@ pub struct Player {
     pub seconds: f64,
     /// Of the picture, if known.
     pub size: (u32, u32),
+    /// It plays without its sound, for which Windows has nothing, and what kind that is.
+    pub mute: Option<Option<Codec>>,
 }
 
 /// What is being dragged in the pane, with the distance from its start to the mouse.
@@ -1010,13 +1015,13 @@ impl App {
         self.preview_timer(TIMER_GUARD, GUARD);
     }
 
-    fn preview_failed(&mut self, why: &'static str) {
+    fn preview_failed(&mut self, why: impl Into<Cow<'static, str>>) {
         let p = &mut self.preview;
         p.waiting = None;
         if p.link.is_none() {
             p.ready = false;
         }
-        p.contents = Contents::Plain(Some(why));
+        p.contents = Contents::Plain(Some(why.into()));
         if let Some(r) = &mut self.renderer {
             r.forget_preview();
         }
@@ -1043,7 +1048,7 @@ impl App {
                         r.forget_rows();
                     }
                 }
-                Found::Nothing(why) => p.contents = Contents::Plain(why),
+                Found::Nothing(why) => p.contents = Contents::Plain(why.map(Into::into)),
             }
         }
         self.redraw();
@@ -1186,6 +1191,11 @@ impl App {
                     player.playing = playing;
                     player.video |= video;
                     player.graphics = graphics;
+                }
+            }
+            Tell::Mute { ticket, codec } if ticket == now => {
+                if let Some(player) = p.player() {
+                    player.mute = Some(codec);
                 }
             }
             Tell::Failed { ticket, why, code } if ticket == now => {

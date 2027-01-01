@@ -5,6 +5,7 @@ mod archiver;
 mod archives;
 mod arriving;
 mod asking;
+mod autoscroll;
 mod bin;
 mod choose;
 mod choosing;
@@ -427,6 +428,9 @@ struct App {
     /// Where the mouse button went down last, also when that has had its effect.
     last_down: Option<Hit>,
     pressed_middle: Option<Hit>,
+    autoscroll: Option<file_explorer::autoscroll::Autoscroll>,
+    /// A click has just ended it.
+    autoscroll_ended: bool,
     /// The pane whose scrollbar is dragged, and the distance from the top of its handle to where
     /// it was grabbed.
     grab: Option<(usize, f32)>,
@@ -869,6 +873,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             pressed_for: None,
             last_down: None,
             pressed_middle: None,
+            autoscroll: None,
+            autoscroll_ended: false,
             grab: None,
             drag: None,
             framing: None,
@@ -1191,6 +1197,9 @@ impl App {
         if let Some(done) = self.question_input(msg, wp) {
             return Some(done);
         }
+        if let Some(done) = self.autoscroll_input(msg, wp, lp) {
+            return Some(done);
+        }
         match msg {
             WM_PAINT => {
                 if !self.hold {
@@ -1429,7 +1438,7 @@ impl App {
             WM_LBUTTONUP => self.mouse_up(point(lp)),
             WM_MBUTTONDOWN => {
                 let (x, y) = self.to_view(point(lp));
-                self.pressed_middle = self.hit(x, y);
+                self.middle_down(x, y, wp);
             }
             WM_MBUTTONUP => self.middle_up(point(lp)),
             WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => self.right_down(point(lp)),
@@ -1908,6 +1917,15 @@ impl App {
         }
     }
 
+    /// Whether a click with the middle button opens something where it went down.
+    fn middle_opens(&self) -> bool {
+        match self.pressed_middle {
+            Some(Hit::Pane(p, On::Folder(i))) => self.tabs.now.panes[p].folder_of(i).is_some(),
+            Some(hit) => self.place_of(hit).is_some(),
+            None => false,
+        }
+    }
+
     fn middle_up(&mut self, p: POINT) {
         let (x, y) = self.to_view(p);
         let hit = self.hit(x, y);
@@ -1931,6 +1949,7 @@ impl App {
     /// Starts reading the current folder of a pane. The window stays usable meanwhile.
     fn load(&mut self, p: usize) {
         self.hide_tip();
+        self.end_autoscroll();
         if let Some(loader) = &mut self.loader {
             loader.resume();
         }
@@ -2722,7 +2741,7 @@ impl App {
 
     /// Finds out again what is under the mouse, after things moved below it.
     fn rehover(&mut self) {
-        if self.tracking && !self.is_held() {
+        if self.tracking && !self.is_held() && self.autoscroll.is_none() {
             let mut p = POINT::default();
             unsafe {
                 let _ = GetCursorPos(&mut p);
@@ -3434,7 +3453,8 @@ impl App {
     }
 
     fn gliding(&self) -> bool {
-        self.preview.scroll.moving() || self.tabs.now.panes.iter().any(|p| p.view.moving())
+        let files = self.tabs.now.panes.iter().any(|p| p.view.moving());
+        files || self.preview.scroll.moving() || self.autoscrolls()
     }
 
     /// Starts the clock of a movement, unless something was moving `before`.
@@ -3880,11 +3900,13 @@ impl App {
             let passed = self.clock.next(now as f64 / rate, period);
             let panes = &mut self.tabs.now.panes;
             panes.iter_mut().for_each(|p| p.view.tick(passed));
+            self.autoscroll_step(passed);
             self.preview.scroll.tick(passed);
             self.moving.changed.set(true);
         }
         if !self.paint() {
             // Nobody can see it, so there is no screen refresh to wait for.
+            self.end_autoscroll();
             let panes = &mut self.tabs.now.panes;
             panes.iter_mut().for_each(|p| p.view.finish());
             self.preview.scroll.finish();
@@ -4092,6 +4114,7 @@ impl App {
             notice: (self.works.notice().or(self.archives.text()))
                 .map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
+            began: self.autoscroll.filter(|a| a.shows()).map(|a| a.from),
             question: self.asking.scene(),
             form: self.form.as_ref().map(|open| render::FormScene {
                 form: &open.form,

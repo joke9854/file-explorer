@@ -16,16 +16,16 @@ use windows::Win32::Graphics::Dxgi::{IDXGIAdapter3, IDXGIDevice};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::Storage::EnhancedStorage::*;
-use windows::Win32::System::Com::StructuredStorage::PropVariantToString;
+use windows::Win32::System::Com::StructuredStorage::{PropVariantToGUID, PropVariantToString};
 use windows::Win32::System::Com::*;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
-use windows::core::{BSTR, HRESULT, IUnknown, Interface, PCWSTR, Result, implement, s, w};
+use windows::core::{BSTR, GUID, HRESULT, IUnknown, Interface, PCWSTR, Result, implement, s, w};
 
 use super::Out;
 use super::files;
 use crate::win::system::{attributes, graphics_memory, terminated};
 use file_explorer::listing;
-use file_explorer::messages::{Ask, Detail, Pixels, Tell, Why};
+use file_explorer::messages::{Ask, Codec, Detail, Pixels, Tell, Why};
 use file_explorer::picture;
 
 /// How often the time is told.
@@ -143,7 +143,7 @@ pub fn run(asks: Receiver<Input>, back: Sender<Input>, out: &Out) {
                 }
                 Input::Event(id, event, value, code) => {
                     if let Some(p) = playing.as_mut().filter(|p| p.id == id)
-                        && let Err(fault) = p.happened(event, value, code)
+                        && let Err(fault) = p.happened(event, value, code, out)
                     {
                         playing = playing.and_then(|p| p.failed(fault, &back, out));
                     }
@@ -208,6 +208,8 @@ struct Playing {
     /// Where to go as soon as that is possible.
     first: Option<f64>,
     ready: bool,
+    /// Windows has nothing for its sound.
+    mute: bool,
     /// Whether the window has shown the last frame.
     taken: bool,
     /// Whether to send the frame again, for another size.
@@ -267,6 +269,75 @@ fn byte_stream(stream: &IStream) -> Result<IMFByteStream> {
     }
 }
 
+/// Whether Windows has something that decodes this kind of sound or video.
+fn has_decoder(sound: bool, kind: GUID) -> bool {
+    type Find = unsafe extern "system" fn(
+        GUID,
+        u32,
+        *const MFT_REGISTER_TYPE_INFO,
+        *const MFT_REGISTER_TYPE_INFO,
+        *mut *mut Option<IMFActivate>,
+        *mut u32,
+    ) -> HRESULT;
+    let Some(find) = super::function(w!("mfplat.dll"), s!("MFTEnumEx")) else {
+        return true;
+    };
+    let (major, category) = match sound {
+        true => (MFMediaType_Audio, MFT_CATEGORY_AUDIO_DECODER),
+        false => (MFMediaType_Video, MFT_CATEGORY_VIDEO_DECODER),
+    };
+    let input = MFT_REGISTER_TYPE_INFO {
+        guidMajorType: major,
+        guidSubtype: kind,
+    };
+    let (mut all, mut count) = (std::ptr::null_mut(), 0);
+    unsafe {
+        let find: Find = std::mem::transmute(find);
+        let flags = MFT_ENUM_FLAG_ALL.0 as u32;
+        // When in doubt, there is one: nothing may be said to be missing that is there.
+        if find(
+            category,
+            flags,
+            &input,
+            std::ptr::null(),
+            &mut all,
+            &mut count,
+        )
+        .is_err()
+        {
+            return true;
+        }
+        if !all.is_null() {
+            for i in 0..count as usize {
+                drop((*all.add(i)).take());
+            }
+            CoTaskMemFree(Some(all.cast()));
+        }
+    }
+    count > 0
+}
+
+/// What the sounds and videos in it are made with. Known as soon as its length is.
+fn streams(engine: &IMFMediaEngine) -> Vec<(bool, GUID)> {
+    let Ok(engine) = engine.cast::<IMFMediaEngineEx>() else {
+        return Vec::new();
+    };
+    let get = |i, key: &GUID| unsafe {
+        let value = engine.GetStreamAttribute(i, key).ok()?;
+        PropVariantToGUID(&value).ok()
+    };
+    let count = unsafe { engine.GetNumberOfStreams() }.unwrap_or(0);
+    let all = (0..count).filter_map(|i| {
+        let major = get(i, &MF_MT_MAJOR_TYPE)?;
+        let sound = major == MFMediaType_Audio;
+        if !sound && major != MFMediaType_Video {
+            return None;
+        }
+        Some((sound, get(i, &MF_MT_SUBTYPE)?))
+    });
+    all.collect()
+}
+
 impl Playing {
     fn start(
         order: Order,
@@ -324,6 +395,7 @@ impl Playing {
                 size: (0, 0),
                 first,
                 ready: false,
+                mute: false,
                 taken: true,
                 again: false,
                 news: true,
@@ -381,7 +453,7 @@ impl Playing {
                 }
                 Ask::Pause(true) => self.engine.Pause(),
                 Ask::Pause(false) => {
-                    if self.engine.IsEnded().as_bool() {
+                    if self.is_over() {
                         let _ = self.engine.SetCurrentTime(0.0);
                     }
                     self.engine.Play()
@@ -406,14 +478,22 @@ impl Playing {
         self.news = true;
     }
 
-    fn happened(&mut self, event: u32, value: usize, code: u32) -> std::result::Result<(), Fault> {
+    fn happened(
+        &mut self,
+        event: u32,
+        value: usize,
+        code: u32,
+        out: &Out,
+    ) -> std::result::Result<(), Fault> {
         match MF_MEDIA_ENGINE_EVENT(event as _) {
             MF_MEDIA_ENGINE_EVENT_ERROR => {
+                // Before anything else, as this is what can be done something about.
+                let lacks = self.lacks(!self.order.video).map(Why::Lacks);
                 let unknown = value == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
                 let why = match HRESULT(code as i32) {
                     MF_E_NO_AUDIO_PLAYBACK_DEVICE => Why::Silent,
                     MF_E_CANNOT_CREATE_SINK if !self.order.video => Why::Silent,
-                    _ if unknown => Why::Unknown,
+                    _ if unknown => lacks.unwrap_or(Why::Unknown),
                     _ => Why::Damaged,
                 };
                 return Err((why, code));
@@ -432,12 +512,51 @@ impl Playing {
                 if let Some(to) = self.first.take() {
                     self.seek(to);
                 }
+                if self.size.0 > 0
+                    && let Some(codec) = self.lacks(true)
+                {
+                    self.is_mute(Some(codec), out);
+                }
+            }
+            MF_MEDIA_ENGINE_EVENT_STREAMRENDERINGERROR
+                if code == MF_MEDIA_ENGINE_STREAMTYPE_FAILED_AUDIO.0 as u32 && self.size.0 > 0 =>
+            {
+                // Without a device for sound, nothing is wrong with the video.
+                if HRESULT(value as i32) != MF_E_NO_AUDIO_PLAYBACK_DEVICE {
+                    let kind = streams(&self.engine).into_iter().find(|s| s.0);
+                    self.is_mute(kind.and_then(|s| Codec::of(s.1.to_u128())), out);
+                }
             }
             MF_MEDIA_ENGINE_EVENT_TIMEUPDATE => return Ok(()),
             _ => {}
         }
         self.news = true;
         Ok(())
+    }
+
+    /// What its sound or its video is made with, if Windows has nothing for that. Only for what is known by name: something
+    /// else may be read in another way.
+    fn lacks(&self, sound: bool) -> Option<Codec> {
+        let all = streams(&self.engine);
+        // With several languages, one that can be heard is enough.
+        let mut of = all.iter().filter(|s| s.0 == sound).map(|s| s.1).peekable();
+        let first = Codec::of(of.peek()?.to_u128())?;
+        (!of.any(|kind| has_decoder(sound, kind))).then_some(first)
+    }
+
+    fn is_mute(&mut self, codec: Option<Codec>, out: &Out) {
+        if !std::mem::replace(&mut self.mute, true) {
+            let ticket = self.order.ticket;
+            out.tell(Tell::Mute { ticket, codec });
+        }
+    }
+
+    /// Whether it is at the end. Without its sound, the engine may not say so.
+    fn is_over(&self) -> bool {
+        unsafe {
+            let left = self.engine.GetDuration() - self.engine.GetCurrentTime();
+            self.engine.IsEnded().as_bool() || self.mute && left < 0.05
+        }
     }
 
     /// Sends what is new: a frame, and the time now and then.
@@ -457,8 +576,7 @@ impl Playing {
                 self.again = false;
             }
         }
-        let playing =
-            unsafe { !self.engine.IsPaused().as_bool() && !self.engine.IsEnded().as_bool() };
+        let playing = unsafe { !self.engine.IsPaused().as_bool() } && !self.is_over();
         if self.news || (playing && self.told.elapsed() >= TELLS) {
             self.news = false;
             self.told = Instant::now();
@@ -662,6 +780,22 @@ mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let mut files: Vec<_> = std::fs::read_dir(&folder).unwrap().collect();
         files.sort_by_key(|f| f.as_ref().unwrap().path());
+        start_up().unwrap();
+        for (name, kind) in [
+            ("AAC", MFAudioFormat_AAC),
+            ("MP3", MFAudioFormat_MP3),
+            ("FLAC", MFAudioFormat_FLAC),
+            ("Opus", MFAudioFormat_Opus),
+            ("AC-3", MFAudioFormat_Dolby_AC3),
+            ("E-AC-3", MFAudioFormat_Dolby_DDPlus),
+            ("DTS", MFAudioFormat_DTS),
+            ("PCM", MFAudioFormat_PCM),
+        ] {
+            println!(
+                "said decoder for {name} {kind:?}: {}",
+                has_decoder(true, kind)
+            );
+        }
         for file in files {
             let path = file.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -718,6 +852,10 @@ mod tests {
                 println!(
                     "said {name}: event {event} {value:#x} {code:#x}, sound {sound}, video {video}, at {at:.1}"
                 );
+            }
+            for (sound, kind) in streams(&playing.engine) {
+                let there = has_decoder(sound, kind);
+                println!("said {name}: sound {sound}, {kind:?}, a decoder {there}");
             }
             println!("said {name}: at the end {:.1}", unsafe {
                 playing.engine.GetCurrentTime()

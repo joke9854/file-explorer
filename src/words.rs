@@ -318,6 +318,11 @@ pub mod preview {
         ONLINE = "This file is only online. Opening it downloads it.", "Questo file è solo online. Aprendolo viene scaricato.";
         UNREADABLE = "This file can't be read.", "Impossibile leggere questo file.";
         SILENT = "This PC has nothing to play sound with.", "Questo PC non ha niente con cui riprodurre i suoni.";
+        /// With what it is made with, such as "DTS".
+        LACKS = "Windows on this PC has nothing to play {} with.", "Windows su questo PC non ha niente con cui riprodurre {}.";
+        SOUND = "Sound", "Audio";
+        MUTE = "Windows can't play it", "Windows non può riprodurlo";
+        MUTE_OF = "Windows can't play it ({})", "Windows non può riprodurlo ({})";
         EMPTY = "This file is empty.", "Questo file è vuoto.";
         START_ONLY = "Only the start of this file is shown.", "È mostrato solo l’inizio di questo file.";
         TYPES = "Types", "Tipi";

@@ -106,6 +106,97 @@ pub enum Why {
     Unreadable,
     /// A sound, and nothing to hear it with.
     Silent,
+    /// Windows has nothing that decodes the sound or the video in it.
+    Lacks(Codec),
+}
+
+/// How the sound or the video in a file is made, as far as Windows often has nothing for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    Ac3,
+    Eac3,
+    Ac4,
+    TrueHd,
+    Dts,
+    Hevc,
+    Av1,
+    Vp9,
+    Mpeg2,
+}
+
+/// Every one, with the numbers that Windows has for it and the name that people know.
+const CODECS: [(Codec, &[u128], &str); 9] = [
+    (
+        Codec::Ac3,
+        &[
+            0xE06D802C_DB46_11CF_B4D1_00805F6CBBEA,
+            0x00002000_0000_0010_8000_00AA00389B71,
+        ],
+        "Dolby Digital",
+    ),
+    (
+        Codec::Eac3,
+        &[0xA7FB87AF_2D02_42FB_A4D4_05CD93843BDD],
+        "Dolby Digital Plus",
+    ),
+    (
+        Codec::Ac4,
+        &[0x0000AC40_0000_0010_8000_00AA00389B71],
+        "Dolby AC-4",
+    ),
+    (
+        Codec::TrueHd,
+        &[0xEB27CEC4_163E_4CA3_8B74_8E25F91B517E],
+        "Dolby TrueHD",
+    ),
+    (
+        Codec::Dts,
+        &[
+            0x00002001_0000_0010_8000_00AA00389B71,
+            0x00000008_0000_0010_8000_00AA00389B71,
+            0xE06D8033_DB46_11CF_B4D1_00805F6CBBEA,
+            0xA2E58EB7_0FA9_48BB_A40C_FA0E156D0645,
+            0x45B37C1B_8C70_4E59_A7BE_A1E42C81C80D,
+            0xC2FE6F0A_4E3C_4DF1_9B60_50863091E4B9,
+        ],
+        "DTS",
+    ),
+    (
+        Codec::Hevc,
+        &[
+            0x43564548_0000_0010_8000_00AA00389B71,
+            0x53564548_0000_0010_8000_00AA00389B71,
+            0x35363248_0000_0010_8000_00AA00389B71,
+        ],
+        "HEVC (H.265)",
+    ),
+    (Codec::Av1, &[0x31305641_0000_0010_8000_00AA00389B71], "AV1"),
+    (Codec::Vp9, &[0x30395056_0000_0010_8000_00AA00389B71], "VP9"),
+    (
+        Codec::Mpeg2,
+        &[0xE06D8026_DB46_11CF_B4D1_00805F6CBBEA],
+        "MPEG-2",
+    ),
+];
+
+impl Codec {
+    /// By the number that Windows has for it.
+    pub fn of(kind: u128) -> Option<Codec> {
+        let found = CODECS.iter().find(|c| c.1.contains(&kind));
+        found.map(|c| c.0)
+    }
+
+    pub fn name(self) -> &'static str {
+        CODECS.iter().find(|c| c.0 == self).map_or("", |c| c.2)
+    }
+
+    fn number(self) -> u8 {
+        CODECS.iter().position(|c| c.0 == self).unwrap_or(0) as u8
+    }
+
+    fn numbered(n: u8) -> Option<Codec> {
+        CODECS.get(n as usize).map(|c| c.0)
+    }
 }
 
 /// What the helper answers.
@@ -168,6 +259,11 @@ pub enum Tell {
         video: bool,
         /// Memory for graphics that the helper uses, in bytes.
         graphics: u64,
+    },
+    /// The video plays without its sound, for which Windows has nothing. It may not know what kind it is.
+    Mute {
+        ticket: u64,
+        codec: Option<Codec>,
     },
     Failed {
         ticket: u64,
@@ -712,6 +808,8 @@ impl Message for Ask {
     }
 }
 
+/// The number of `Why::Lacks`, which has another one behind it.
+const LACKS: u8 = 100;
 const WHYS: [Why; 7] = [
     Why::Damaged,
     Why::Password,
@@ -778,8 +876,15 @@ impl Message for Tell {
                 out.u8(*playing as u8).u8(*video as u8).u64(*graphics)
             }
             Tell::Failed { ticket, why, code } => {
-                let why = WHYS.iter().position(|w| w == why).unwrap_or(0);
-                out.u8(9).u64(*ticket).u8(why as u8).u32(*code)
+                let (why, codec) = match why {
+                    Why::Lacks(codec) => (LACKS, codec.number()),
+                    _ => (WHYS.iter().position(|w| w == why).unwrap_or(0) as u8, 0),
+                };
+                out.u8(9).u64(*ticket).u8(why).u8(codec).u32(*code)
+            }
+            Tell::Mute { ticket, codec } => {
+                let codec = codec.map_or(u8::MAX, Codec::number);
+                out.u8(13).u64(*ticket).u8(codec)
             }
             Tell::Crashed(place, message) => out.u8(10).path(place).path(message),
             Tell::Detail { ticket, said } => {
@@ -836,7 +941,10 @@ impl Message for Tell {
             },
             9 => Tell::Failed {
                 ticket: b.u64()?,
-                why: *WHYS.get(b.u8()? as usize)?,
+                why: match (b.u8()?, b.u8()?) {
+                    (LACKS, codec) => Why::Lacks(Codec::numbered(codec)?),
+                    (why, _) => *WHYS.get(why as usize)?,
+                },
                 code: b.u32()?,
             },
             10 => Tell::Crashed(b.path()?, b.path()?),
@@ -844,6 +952,13 @@ impl Message for Tell {
                 ticket: b.u64()?,
                 size: b.pair()?,
                 seconds: b.f64()?,
+            },
+            13 => Tell::Mute {
+                ticket: b.u64()?,
+                codec: match b.u8()? {
+                    u8::MAX => None,
+                    n => Some(Codec::numbered(n)?),
+                },
             },
             12 => Tell::Detail {
                 ticket: b.u64()?,
@@ -1096,6 +1211,14 @@ mod tests {
             why,
             code: 0xC00D4E84,
         }));
+        tells.extend(CODECS.map(|c| Tell::Failed {
+            ticket,
+            why: Why::Lacks(c.0),
+            code: 1,
+        }));
+        tells.extend(
+            [None, Some(Codec::Ac3), Some(Codec::Mpeg2)].map(|codec| Tell::Mute { ticket, codec }),
+        );
         tells.push(Tell::Crashed(vec![1, 2], vec![]));
         same(tells);
     }

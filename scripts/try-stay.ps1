@@ -66,6 +66,49 @@ Send '{F12}'
 Shot 'folder-read-in-advance-by-keys'
 Send '{F12}'
 Stop-App 'after resting on folders'
+# Scrolling with the middle button: red is at the top, blue at the end.
+$long = New-Folder 'long'
+Paint "$long/a red.png" 900 700 $red $png
+foreach ($n in 1..400) { "$n" | Set-Content "$long/file $n.txt" }
+Paint "$long/z blue.png" 900 700 $blue $png
+Open-On $long 48
+function Page { $picture = [Drawing.Bitmap]::new(700, 450); [Drawing.Graphics]::FromImage($picture).CopyFromScreen(220, 150, 0, 0, $picture.Size); $file = New-TemporaryFile; $picture.Save($file, $png); (Get-FileHash $file).Hash; Remove-Item $file }
+function Stands { $first = Page; Start-Sleep -Milliseconds 400; $first -eq (Page) }
+Point 600 300
+Check (Seen $red) 'the first file before scrolling'
+Button 0x20; Button 0x40
+Point 600 360
+Start-Sleep 1
+Shot 'scrolling-by-the-middle-button'
+Check (-not (Stands)) 'after a click with the middle button the view goes on by itself'
+Check (-not (Seen $red 1)) 'downwards, when the mouse is below'
+Point 600 640
+Check (Seen $blue 15) 'faster farther away, to the end'
+Point 600 302
+Check (Stands) 'near to where it began, it stands still'
+Point 600 200
+Start-Sleep -Milliseconds 700
+Button 2; Button 4; Button 2; Button 4
+Start-Sleep -Milliseconds 700
+Check (Stands) 'a click ends it'
+Expect 'long' 'and that click opens nothing'
+Send '{HOME}'
+Check (Seen $red) 'back at the top'
+Point 600 300
+Button 0x20
+Point 600 340; Point 600 420
+Start-Sleep 1
+Check (-not (Stands)) 'it also scrolls while the button is held'
+Button 0x40
+Start-Sleep -Milliseconds 300
+Check (Stands) 'until it is let go'
+Button 0x20; Button 0x40
+Point 600 480
+Start-Sleep -Milliseconds 300
+Send '{ESC}'
+Start-Sleep -Milliseconds 300
+Check (Stands) 'Esc ends it as well'
+Stop-App 'after scrolling with the middle button'
 $settingsBefore | Set-Content $settings -NoNewline
 $wrongStay = $wrong
 $wrong = $null

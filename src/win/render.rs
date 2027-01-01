@@ -275,6 +275,8 @@ pub struct Scene<'a> {
     pub form: Option<FormScene<'a>>,
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
+    /// Where scrolling with the middle button began.
+    pub began: Option<(f32, f32)>,
     pub measures: &'a Measures,
 }
 
@@ -2465,6 +2467,9 @@ impl Renderer {
             }
             self.path_problem(scene);
             self.suggested(scene);
+            if let Some(at) = scene.began {
+                self.scroll_mark(at);
+            }
             let said = self.name_problem(scene);
             self.going(scene);
             let said = said.and(self.appearing(scene, Fresh::Notice, |r| r.notice(scene)));

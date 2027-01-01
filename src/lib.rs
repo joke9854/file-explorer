@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub mod art;
+pub mod autoscroll;
 pub mod bar;
 pub mod below;
 pub mod bin;
