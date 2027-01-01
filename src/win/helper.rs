@@ -4,7 +4,7 @@
 
 mod documents;
 mod files;
-mod images;
+pub mod images;
 mod player;
 
 use std::collections::VecDeque;

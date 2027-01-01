@@ -39,7 +39,7 @@ pub fn open(
         let usual = ["jpg", "jpeg", "png", "gif", "bmp", "tif", "tiff", "ico"];
         usual.iter().any(|u| e.eq_ignore_ascii_case(u))
     });
-    match read(&stream, room, wanted) {
+    match read(&stream, room, None, wanted) {
         Ok(made) => made,
         Err(e) => {
             // No codec, not a picture at all, or a codec that does not start.
@@ -83,9 +83,19 @@ pub fn detail(path: &Path) -> std::result::Result<Detail, Why> {
     look().map_err(|_: windows::core::Error| Why::Unknown)
 }
 
+/// A JPEG in memory, at most so large on its long side, and upright if the camera was `held` in this way.
+pub fn small(stream: &IStream, size: u32, held: u16) -> Option<Pixels> {
+    let made = read(stream, (size, size), Some(held), &|| true)
+        .ok()?
+        .ok()??;
+    Some(made.1)
+}
+
+/// What the picture says about how the camera was held does not count if that is known.
 fn read(
     stream: &IStream,
     room: (u32, u32),
+    held: Option<u16>,
     wanted: &dyn Fn() -> bool,
 ) -> Result<std::result::Result<Made, Why>> {
     unsafe {
@@ -125,7 +135,7 @@ fn read(
         if count > if in_parts { MOST_PIXELS } else { MOST_AT_ONCE } {
             return Ok(Err(Why::TooLarge));
         }
-        let turned = orientation(&frame);
+        let turned = held.unwrap_or_else(|| orientation(&frame));
         let side = picture::is_on_its_side(turned);
         let full = if side { (size.1, size.0) } else { size };
         // The size to make, before it is turned.

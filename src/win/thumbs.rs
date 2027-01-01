@@ -264,6 +264,21 @@ pub fn size_for(room: (u32, u32)) -> u32 {
     room.0.max(room.1).clamp(LEAST, MOST)
 }
 
+/// Makes a picture as small as it is shown.
+pub fn fitted(found: Picture, room: (u32, u32)) -> Picture {
+    let old = (found.width, found.height);
+    let new = picture::fit_box(old.0, old.1, room);
+    Picture {
+        width: new.0,
+        height: new.1,
+        pixels: if new == old {
+            found.pixels
+        } else {
+            picture::shrink(&found.pixels, old, new)
+        },
+    }
+}
+
 impl Source {
     /// Has Windows make the thumbnail of a file in this very process and keep it. Only for the process that is there for that.
     pub fn store(&mut self, path: &Path, size: u32) -> bool {
@@ -392,17 +407,7 @@ impl Source {
         if see_through {
             picture::multiply_alpha(&mut found.pixels);
         }
-        let old = (found.width, found.height);
-        let new = picture::fit_box(old.0, old.1, room);
-        let mut small = Picture {
-            width: new.0,
-            height: new.1,
-            pixels: if new == old {
-                found.pixels
-            } else {
-                picture::shrink(&found.pixels, old, new)
-            },
-        };
+        let mut small = fitted(found, room);
         if see_through {
             small.limit_to_alpha();
         } else {

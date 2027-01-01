@@ -4,6 +4,9 @@
 //!
 //! It is only for pictures that Windows itself can read, and only while its own reader is the one that is set for them. Whatever
 //! goes wrong here, Windows is asked in the usual way.
+//!
+//! Of large JPEGs a part of the file can be enough (`saved`). Such a thumbnail comes back as it is, because nobody but Windows can put one
+//! into its store.
 
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -20,14 +23,19 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Diagnostics::Debug::*;
 use windows::Win32::System::JobObjects::*;
 use windows::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW};
+use windows::Win32::UI::Shell::SHCreateMemStream;
 
+use super::helper::images;
+use super::icons::Picture;
 use super::preview::link::tie;
 use super::shell::{self, Com};
+use super::store;
+use super::system::{self, attributes};
 use super::thumbs::Source;
-use super::{store, system};
 use file_explorer::listing::{self, Location};
-use file_explorer::messages::{Message, PhotoAsk, PhotoTell};
-use file_explorer::stages;
+use file_explorer::messages::{Message, PhotoAsk, PhotoTell, Pixels};
+use file_explorer::saved::{self, Part};
+use file_explorer::{picture, stages};
 
 /// The first word on the command line of this process.
 pub const HELPER: &str = "--photo-helper";
@@ -74,9 +82,9 @@ pub fn is_photo(ext: &[u16]) -> bool {
 
 // The side of the window -----------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 enum Answer {
-    Made,
+    Made(Option<Pixels>),
     Failed,
     /// The process went to rest in this very moment.
     Again,
@@ -104,17 +112,34 @@ struct State {
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
 
 /// Has the thumbnail of a photo made and stored. Only workers may call this, since it takes as long as that takes.
-/// Returns whether the store has it now.
-pub fn make(path: &Path, size: u32) -> bool {
+pub fn make(path: &Path, size: u32) -> New {
     let here = Location::Folder(path.into()).drive();
     // A slow network would look like a file that never ends.
     if !here.is_some_and(shell::on_this_pc) {
-        return false;
+        return New::None;
     }
-    (0..2).find_map(|_| match ask(path, size) {
+    let answer = (0..2).find_map(|_| match ask(path, size) {
         Answer::Again => None,
-        answer => Some(answer == Answer::Made),
-    }) == Some(true)
+        answer => Some(answer),
+    });
+    match answer {
+        Some(Answer::Made(None)) => New::Stored,
+        Some(Answer::Made(Some(p))) if p.width.max(p.height) <= size => New::Here(Picture {
+            width: p.width,
+            height: p.height,
+            pixels: p.bytes,
+        }),
+        _ => New::None,
+    }
+}
+
+/// What came of it.
+pub enum New {
+    /// The store of Windows has it now.
+    Stored,
+    /// It was made from a part of the photo, and Windows does not have it.
+    Here(Picture),
+    None,
 }
 
 fn ask(path: &Path, size: u32) -> Answer {
@@ -228,9 +253,12 @@ fn start(number: u64) -> Option<Running> {
     let handle = unsafe { OwnedHandle::from_raw_handle(job.0) };
     std::mem::forget(job);
     std::thread::spawn(move || {
-        while let Ok(PhotoTell { ticket, made }) = PhotoTell::receive(&mut from) {
-            if let Some(who) = STATE.lock().unwrap().waiting.remove(&ticket) {
-                let _ = who.send(if made { Answer::Made } else { Answer::Failed });
+        while let Ok(tell) = PhotoTell::receive(&mut from) {
+            if let Some(who) = STATE.lock().unwrap().waiting.remove(&tell.ticket) {
+                let _ = who.send(match tell.made {
+                    true => Answer::Made(tell.picture),
+                    false => Answer::Failed,
+                });
             }
         }
         let mut state = STATE.lock().unwrap();
@@ -320,8 +348,113 @@ fn work(asks: &Mutex<Receiver<PhotoAsk>>, tell: &Sender<PhotoTell>) {
         let Ok(PhotoAsk { ticket, size, path }) = ask else {
             return;
         };
-        let made = source.store(&PathBuf::from(listing::os_string(&path)), size);
-        let _ = tell.send(PhotoTell { ticket, made });
+        let path = PathBuf::from(listing::os_string(&path));
+        let picture = of_a_part(&path, size);
+        let made = picture.is_some() || source.store(&path, size);
+        let _ = tell.send(PhotoTell {
+            ticket,
+            made,
+            picture,
+        });
         BUSY.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The thumbnail of a large JPEG, if a small part of the file is enough for it.
+fn of_a_part(path: &Path, size: u32) -> Option<Pixels> {
+    // For measuring what this is good for.
+    static UNUSED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("FILE_EXPLORER_TEST_NO_PARTS").is_some_and(|v| v == "1"));
+    let kind = path.extension()?.to_str()?.to_ascii_lowercase();
+    if *UNUSED || !["jpg", "jpeg", "jpe", "jfif"].contains(&&*kind) {
+        return None;
+    }
+    // Reading one that is only online would download it.
+    if attributes(path).is_none_or(listing::only_online) {
+        return None;
+    }
+    let mut file = BufReader::with_capacity(64 << 10, std::fs::File::open(path).ok()?);
+    let found = saved::find(&mut file, size)?;
+    drop(file);
+    match found.part {
+        Part::Saved(bytes) => {
+            let stream = unsafe { SHCreateMemStream(Some(&bytes)) }?;
+            images::small(&stream, size, found.orientation)
+        }
+        Part::Eighth(width, height, pixels) => {
+            let new = picture::fit_box(width, height, (size, size));
+            let small = picture::shrink(&pixels, (width, height), new);
+            let (bytes, width, height) = picture::upright(small, new.0, new.1, found.orientation);
+            Some(Pixels {
+                width,
+                height,
+                bytes,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compares both ways for the photos in a folder, each in copies that Windows has never seen. `[look photos]` runs it.
+    #[test]
+    #[ignore = "needs photos, and only measures"]
+    fn how_fast_parts_are() {
+        let Some(folder) = std::env::var_os("FILE_EXPLORER_TEST_PARTS") else {
+            return;
+        };
+        const COPIES: usize = 12;
+        let files = std::fs::read_dir(&folder).unwrap();
+        let mut files: Vec<_> = files.map(|f| f.unwrap().path()).collect();
+        files.retain(|f| f.is_file());
+        files.sort();
+        for file in files {
+            let name = file.file_stem().unwrap().to_string_lossy().into_owned();
+            for (size, makers) in [(256, 1), (256, 4), (768, 4)] {
+                let mut line = format!("{name}, {size}, {makers} at a time:");
+                for turn in 0..2 {
+                    for part in [false, true] {
+                        let here =
+                            file.with_file_name(format!("{name}-{size}-{makers}-{turn}-{part}"));
+                        std::fs::create_dir(&here).unwrap();
+                        let copies: Vec<_> =
+                            (0..COPIES).map(|n| here.join(format!("{n}.jpg"))).collect();
+                        let photo = std::fs::read(&file).unwrap();
+                        // Never two that are the same.
+                        copies.iter().enumerate().for_each(|(n, c)| {
+                            std::fs::write(c, [&photo[..], &[n as u8]].concat()).unwrap();
+                        });
+                        let next = Mutex::new(copies.iter());
+                        let made = AtomicU32::new(0);
+                        let started = Instant::now();
+                        std::thread::scope(|s| {
+                            for _ in 0..makers {
+                                s.spawn(|| {
+                                    let _com = Com::start();
+                                    let mut source = Source::default();
+                                    loop {
+                                        let Some(copy) = next.lock().unwrap().next() else {
+                                            return;
+                                        };
+                                        let good = match part {
+                                            true => of_a_part(copy, size).is_some(),
+                                            false => source.store(copy, size),
+                                        };
+                                        made.fetch_add(good as u32, Ordering::SeqCst);
+                                    }
+                                });
+                            }
+                        });
+                        let took = started.elapsed().as_secs_f64() * 1000.0 / COPIES as f64;
+                        let who = if part { "a part" } else { "Windows" };
+                        line += &format!(" {who} {took:.1} ms ({}),", made.into_inner());
+                        std::fs::remove_dir_all(&here).unwrap();
+                    }
+                }
+                println!("{line}");
+            }
+        }
     }
 }

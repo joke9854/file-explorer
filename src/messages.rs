@@ -229,11 +229,12 @@ pub struct PhotoAsk {
     pub path: Vec<u16>,
 }
 
-/// Its answer. The picture itself is not sent, because Windows has it then.
+/// Its answer. The picture itself is only sent when it was made from a part of the photo. Otherwise Windows has it then.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhotoTell {
     pub ticket: u64,
     pub made: bool,
+    pub picture: Option<Pixels>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -541,7 +542,11 @@ impl Message for PhotoAsk {
 
 impl Message for PhotoTell {
     fn encode(&self) -> Vec<u8> {
-        Out(Vec::new()).u64(self.ticket).u8(self.made as u8).0
+        let out = Out(Vec::new()).u64(self.ticket).u8(self.made as u8);
+        match &self.picture {
+            Some(p) => out.u8(1).pixels(p).0,
+            None => out.u8(0).0,
+        }
     }
 
     fn decode(bytes: &[u8]) -> Option<Self> {
@@ -549,6 +554,10 @@ impl Message for PhotoTell {
         Some(PhotoTell {
             ticket: b.u64()?,
             made: b.flag()?,
+            picture: match b.flag()? {
+                true => Some(b.pixels()?),
+                false => None,
+            },
         })
     }
 }
@@ -962,7 +971,17 @@ mod tests {
             size: 256,
             path: path.clone(),
         }]);
-        same(vec![PhotoTell { ticket, made: true }]);
+        let small = Pixels {
+            width: 2,
+            height: 1,
+            bytes: (0..8).collect(),
+        };
+        let tell = |picture| PhotoTell {
+            ticket,
+            made: true,
+            picture,
+        };
+        same(vec![tell(None), tell(Some(small))]);
         same(vec![
             Ask::Picture {
                 ticket,

@@ -154,8 +154,16 @@ pub fn look(
         let mut found = source.load(&file.path, (most, most), Effort::Look);
         if matches!(found, Found::Missing) && make {
             let size = thumbs::size_for((most, most));
-            if thumbs::is_photo(&file.path) && photos::make(&file.path, size) {
-                found = source.load(&file.path, (most, most), Effort::Look);
+            if thumbs::is_photo(&file.path) {
+                match photos::make(&file.path, size) {
+                    photos::New::Stored => {
+                        found = source.load(&file.path, (most, most), Effort::Look);
+                    }
+                    photos::New::Here(picture) => {
+                        found = Found::Picture(thumbs::fitted(picture, (most, most)));
+                    }
+                    photos::New::None => {}
+                }
             }
             // The drive may have to be let go since then.
             if !goes_on() {

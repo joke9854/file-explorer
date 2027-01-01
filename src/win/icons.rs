@@ -502,10 +502,18 @@ fn work((queue, more): &(Mutex<Queue>, Condvar), post: &Post) {
                 let mut origin = maker.map_or(Origin::There, |_| Origin::Made);
                 let mut found = Found::Missing;
                 let mut took = Duration::ZERO;
-                if photo && photos::make(path, thumbs::size_for(stamp.room)) {
-                    let asked = Instant::now();
-                    found = thumbs.load(path, stamp.room, Effort::Look);
-                    photos::read_again(asked.elapsed());
+                if photo {
+                    match photos::make(path, thumbs::size_for(stamp.room)) {
+                        photos::New::Stored => {
+                            let asked = Instant::now();
+                            found = thumbs.load(path, stamp.room, Effort::Look);
+                            photos::read_again(asked.elapsed());
+                        }
+                        photos::New::Here(picture) => {
+                            found = Found::Picture(thumbs::fitted(picture, stamp.room));
+                        }
+                        photos::New::None => {}
+                    }
                 }
                 // Its drive may have to be let go since then, so it must not be read once more.
                 if photo && !queue.lock().unwrap().still.contains(&want) {

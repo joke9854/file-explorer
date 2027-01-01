@@ -41,6 +41,7 @@ pub mod popup;
 pub mod preview;
 pub mod programs;
 pub mod query;
+pub mod saved;
 pub mod session;
 pub mod settings;
 pub mod sidebar;
