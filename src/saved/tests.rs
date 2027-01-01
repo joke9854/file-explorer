@@ -314,10 +314,14 @@ fn index(all: &[(u32, u32, u32)]) -> Vec<u8> {
 
 /// A usual photo with pictures behind it, each with its kind in the index.
 fn with_saved(saved: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    with_saved_in(LARGE, saved)
+}
+
+fn with_saved_in(size: (u16, u16), saved: &[(u32, Vec<u8>)]) -> Vec<u8> {
     let photo = |first: u32| {
         let photo = Made {
             progressive: false,
-            ..made(LARGE)
+            ..made(size)
         };
         let photo = photo.with(0xE1, exif(6, 1));
         // The index counts from behind its mark.
@@ -345,7 +349,13 @@ fn the_smallest_saved_picture_that_is_enough_is_taken() {
     // The photo itself says how the camera was held.
     assert_eq!(found.orientation, 6);
     assert_eq!(found.part, Part::Saved(small.clone()));
-    assert_eq!(look(&file, 768).unwrap().part, Part::Saved(large));
+    // For a large thumbnail that is only worth it with a larger photo.
+    assert!(look(&file, 768).is_none());
+    let in_large = with_saved_in(
+        (6000, 4000),
+        &[(SAVED, large.clone()), (SAVED, small.clone())],
+    );
+    assert_eq!(look(&in_large, 768).unwrap().part, Part::Saved(large));
     assert!(look(&file, 1700).is_none());
     // What a phone saves about brightness, and one that was cut in another way.
     assert!(look(&with_saved(&[(0x05_0000, small.clone())]), 256).is_none());

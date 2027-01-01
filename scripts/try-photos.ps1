@@ -75,6 +75,40 @@ Shot 'photos-damaged'
 Check (-not (Compare-Object $badBefore (Get-ChildItem $bad | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks)" }))) 'and nothing about them was changed'
 Stop-App 'after damaged ones'
 
+# A large photo with a smaller one behind it, as cameras save them. Here both have other colours, so that one sees which was used. In the second
+# the photo is longer than its index says, as after a program has changed it, and then the smaller one shows how it was before.
+$saved = New-Folder 'new saved'
+Paint "$root/full.jpg" 4000 3000 (40, 90, 200) $jpeg
+Paint "$root/small.jpg" 1600 1200 (210, 60, 40) $jpeg
+Paint "$root/other.jpg" 1600 1200 (30, 160, 60) $jpeg
+function With-Saved($to, $from, $extra) {
+    [byte[]] $full = [IO.File]::ReadAllBytes("$root/full.jpg")
+    [byte[]] $small = [IO.File]::ReadAllBytes($from)
+    $first = $full.Length + 66
+    # One entry for each of the two, with what kind it is, its length, and where it is from behind the mark.
+    $index = [Collections.Generic.List[byte]]::new()
+    $index.AddRange([byte[]] (0x49, 0x49, 0x2A, 0, 8, 0, 0, 0, 1, 0, 2, 0xB0, 7, 0))
+    foreach ($n in 32, 26, 0, 0x20030000, $first, 0, 0, 0x010002, $small.Length, ($first - 10), 0) { $index.AddRange([BitConverter]::GetBytes([uint32] $n)) }
+    $long = $index.Count + 6
+    $all = [IO.File]::Create($to)
+    $all.Write($full, 0, 2)
+    $all.Write([byte[]] (0xFF, 0xE2, ($long -shr 8), ($long -band 255), 0x4D, 0x50, 0x46, 0), 0, 8)
+    $all.Write($index.ToArray(), 0, $index.Count)
+    $all.Write($full, 2, $full.Length - 2)
+    if ($extra) { $all.Write([byte[]]::new($extra), 0, $extra) }
+    $all.Write($small, 0, $small.Length)
+    $all.Dispose()
+    if ($index.Count -ne 58) { throw "The index takes $($index.Count) bytes." }
+}
+With-Saved "$saved/whole.jpg" "$root/small.jpg" 0
+With-Saved "$saved/changed.jpg" "$root/other.jpg" 500
+Open-On $saved 48
+Check (Seen (210, 60, 40)) 'a large photo gets its thumbnail from the smaller one in it'
+Check (Seen (40, 90, 200)) 'but one that was changed since gets it from the photo'
+Check (-not (Seen (30, 160, 60) 1)) 'and not from what is no longer right'
+Shot 'photos-with-smaller-ones'
+Stop-App 'after photos with smaller ones in them'
+
 # Photos as large as those of a phone, of four kinds.
 $base = New-Folder 'kinds'
 foreach ($k in 0..3) {

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look drag], [look photos drag] or [look bin].
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look drag], [look videos drag] or [look bin].
   # Nothing is built or tested then. [packing] measures compressing, beside the usual tests.
   look:
     if: contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[packing]')
@@ -61,28 +61,12 @@ jobs:
           $said = cargo test --locked what_windows_says -- --ignored --nocapture
           $said
           if ($LASTEXITCODE) { exit 1 }
-      # The same test with 0.8.17, where it has to fail, and with this version.
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |
-          git fetch --quiet --depth 1 origin e2428ca14d64f77ba02233cc6368b6fab9631155
-          git worktree add --quiet ../before e2428ca14d64f77ba02233cc6368b6fab9631155
-          cargo build --locked --manifest-path ../before/Cargo.toml --target-dir ../before/target
-          if ($LASTEXITCODE) { exit 1 }
-          New-Item -ItemType Directory target/debug -Force | Out-Null
-          Copy-Item ../before/target/debug/comet.exe target/debug/comet.exe
-          pwsh -File scripts/files.ps1 drag
-          $before = if ($LASTEXITCODE) { 'failed' } else { 'passed' }
-          Get-Process comet, drag-partner -ErrorAction Ignore | Stop-Process -Force
-          Rename-Item out before
-          Remove-Item target/debug/comet.exe
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
-          pwsh -File scripts/files.ps1 drag
-          $after = if ($LASTEXITCODE) { 'failed' } else { 'passed' }
-          Move-Item before out/before
-          "::notice title=Dragging from behind::0.8.17 $before%0Anow $after"
-          if ($after -ne 'passed') { exit 1 }
+          ./scripts/files.ps1 drag
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look dark') }}
         shell: pwsh
         run: |

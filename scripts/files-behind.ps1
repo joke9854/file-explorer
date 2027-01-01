@@ -7,6 +7,11 @@ Add-Type -Namespace Native -Name Order -MemberDefinition '
 function Above($where) { [Native.Order]::SetWindowPos($its, $where, 0, 0, 0, 0, 3) | Out-Null }
 function Covers { [long] $p = [long]540 -shl 32 -bor 780; [Native.Under]::WindowFromPoint($p) -eq $its }
 function Its-Front { [Native.Mouse]::GetForegroundWindow() -eq $its }
+# While the button is down Windows may name no window at all as the one in front, so what counts is that it is not ours and that ours is covered.
+function Stays($what) {
+    $front = [Native.Mouse]::GetForegroundWindow()
+    Check ($front -ne (Window) -and (Covers)) "$what (in front: $(if ($front -eq $its) { 'the other one' } else { $front }), covered: $(Covers))"
+}
 function Our-Front { [Native.Mouse]::GetForegroundWindow() -eq (Window) }
 # Ours is in front, then the other one.
 function Behind {
@@ -24,14 +29,14 @@ Behind
 Point $at.apple[0] $at.apple[1]
 Button 2
 Start-Sleep -Milliseconds 400
-Check ((Its-Front) -and (Covers)) 'a press on a file leaves the window where it is'
+Stays 'a press on a file leaves the window where it is'
 Shot 'drag-behind-pressed'
 LetGo
 Check ((Our-Front) -and -not (Covers)) 'let go, it comes to the front'
 Check ((Copied) -eq 'apple.txt') 'and the file is selected, as with any click'
 Behind
 Lift 'banana'
-Check ((Its-Front) -and (Covers)) 'nor does it come to the front while it drags'
+Stays 'nor does it come to the front while it drags'
 [Native.Mouse]::SetCursorPos(770, 530) | Out-Null
 Start-Sleep -Milliseconds 100
 Partner

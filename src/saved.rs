@@ -13,6 +13,8 @@ use std::io::{BufRead, Read, Seek, SeekFrom};
 
 /// Photos with fewer pixels are quick to read as a whole.
 const LEAST: u64 = 8_000_000;
+/// For thumbnails larger than 256 a saved picture is only faster with photos from this size on: of 12 million pixels Windows was a little faster.
+const LEAST_FOR_LARGE: u64 = 16_000_000;
 /// More than any camera's.
 const MOST: u64 = 1 << 29;
 /// No picture that a camera saves for showing it quickly has more bytes.
@@ -41,11 +43,13 @@ pub fn find(file: &mut (impl BufRead + Seek), size: u32) -> Option<Found> {
     let mut photo = Photo::open(file)?;
     let scan = photo.next_scan()?;
     let frame = photo.frame.clone()?;
-    if u64::from(frame.width) * u64::from(frame.height) < LEAST || !photo.usual_colours() {
+    let pixels = u64::from(frame.width) * u64::from(frame.height);
+    if pixels < LEAST || !photo.usual_colours() {
         return None;
     }
     let orientation = photo.orientation();
-    let part = match photo.saved(size) {
+    let worth = size <= 256 || pixels >= LEAST_FOR_LARGE;
+    let part = match photo.saved(size).filter(|_| worth) {
         Some(bytes) => Part::Saved(bytes),
         None => photo.eighth(scan, size)?,
     };
