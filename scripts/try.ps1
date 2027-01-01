@@ -1960,7 +1960,8 @@ foreach ($name in 'ac3.mp4', 'hevc') {
     Pick $name
     Start-Sleep 1
     Send ' '
-    Start-Sleep 2
+    # Until a video plays or is refused, these machines need more than two seconds.
+    Start-Sleep 6
     Shot "pane-lacks-$($name -replace '\..*')"
     Send ' '
 }

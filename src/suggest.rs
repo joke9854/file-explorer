@@ -259,8 +259,10 @@ pub fn read(folder: &Path, hidden: bool, stop: impl Fn() -> bool) -> Option<Vec<
             }
         }
     }
-    names.sort_by(|a, b| sort::natural(a, b));
-    Some(names)
+    let folded = |name: &[u16]| name.iter().map(|&c| sort::fold(c)).collect::<Vec<_>>();
+    let mut names: Vec<_> = names.into_iter().map(|n| (folded(&n), n)).collect();
+    names.sort_by(|a, b| sort::natural(&a.0, &b.0));
+    Some(names.into_iter().map(|n| n.1).collect())
 }
 
 /// On Windows all of this comes with the list and costs no further access.
@@ -414,14 +416,18 @@ mod tests {
     fn only_folders_are_read() {
         let folder = std::env::temp_dir().join(format!("suggest-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("b 10")).unwrap();
-        std::fs::create_dir_all(folder.join("b 9")).unwrap();
+        for name in ["b 9", "SKB", "SchCache", "secure", "Élan"] {
+            std::fs::create_dir_all(folder.join(name)).unwrap();
+        }
         std::fs::write(folder.join("b.txt"), "x").unwrap();
         let names = read(&folder, false, || false).unwrap();
         assert!(read(&folder, false, || true).is_none());
         assert!(read(&folder.join("gone"), false, || false).is_none());
         std::fs::remove_dir_all(&folder).unwrap();
         let names: Vec<String> = names.iter().map(|n| text(n)).collect();
-        assert_eq!(names, ["b 9", "b 10"]);
+        // Capitals and accents do not count, as in the list.
+        let order = ["b 9", "b 10", "Élan", "SchCache", "secure", "SKB"];
+        assert_eq!(names, order);
     }
 
     #[cfg(windows)]
