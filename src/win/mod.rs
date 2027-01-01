@@ -51,6 +51,7 @@ mod shown;
 mod side;
 mod sizing;
 mod store;
+mod suggesting;
 mod system;
 mod templates;
 mod thumbs;
@@ -99,6 +100,7 @@ use file_explorer::moves;
 use file_explorer::path;
 use file_explorer::session::{self, Session};
 use file_explorer::sidebar::{Drive, InBin, Place, Sidebar, Spot};
+use file_explorer::suggest::Suggestions;
 use file_explorer::tabs::{Part, Strip, TITLE, Tabs};
 use file_explorer::view::Move;
 use file_explorer::walk::End;
@@ -184,6 +186,8 @@ enum News {
     /// How many folders are inside another one, for the question that waits for this.
     Inside(asking::Ticket, Option<file_explorer::below::Inside>),
     Loaded(Loaded),
+    /// The names of the folders in a folder, for the path that is being typed.
+    Folders(PathBuf, Vec<Vec<u16>>),
     /// What can be made new.
     Kinds(Vec<file_explorer::templates::Kind>),
     /// The items of a pane, sorted differently, with the version they were made from.
@@ -285,6 +289,9 @@ struct Edit {
     ticket: u64,
     caret: bool,
     selecting: bool,
+    /// The folders that begin as what is typed, and the reading of more of them.
+    suggested: Suggestions,
+    reading: Option<suggesting::Reading>,
 }
 
 /// Keys go to the search box of the active pane.
@@ -1287,6 +1294,7 @@ impl App {
                     self.ask_wallpaper();
                 } else {
                     self.ahead.forget();
+                    self.close_suggestions();
                 }
                 return None;
             }
@@ -1436,6 +1444,7 @@ impl App {
                     self.last_down,
                     Some(
                         Hit::Entry(..)
+                            | Hit::Suggested(_)
                             | Hit::NoticeButton(_)
                             | Hit::Answer(_)
                             | Hit::Form(_)
@@ -1466,6 +1475,7 @@ impl App {
                     Some(
                         Hit::Tool(_)
                         | Hit::Entry(..)
+                        | Hit::Suggested(_)
                         | Hit::NoticeButton(_)
                         | Hit::Answer(_)
                         | Hit::Question,
@@ -2047,6 +2057,7 @@ impl App {
                 }
             }
             News::Found(ticket, target) => self.found(ticket, target),
+            News::Folders(folder, names) => self.suggestions_came(&folder, names),
             News::Looked(ticket, look) => self.looked(ticket, look),
             News::Inside(of, inside) => self.inside_counted(of, inside),
             News::Counted(path, number) => {
@@ -2874,6 +2885,7 @@ impl App {
             Some(
                 Hit::Entry(..)
                     | Hit::Menu
+                    | Hit::Suggested(_)
                     | Hit::Notice
                     | Hit::NoticeButton(_)
                     | Hit::Question
@@ -3222,6 +3234,8 @@ impl App {
             Location::Folder(p) => listing::wide(p.as_os_str()),
         };
         self.edit = Some(Edit {
+            suggested: Suggestions::new(&text),
+            reading: None,
             field: Field::new(text),
             problem: None,
             ticket: 0,
@@ -3242,6 +3256,7 @@ impl App {
         if let Some(e) = &mut self.edit {
             e.caret = true;
             self.blink();
+            self.suggest(false);
         }
         self.redraw();
     }
@@ -3279,11 +3294,15 @@ impl App {
     }
 
     fn edit_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) {
+        if self.suggested_key(key) {
+            return;
+        }
         let Some(e) = &mut self.edit else { return };
         let before = e.field.text().to_vec();
         match key {
             VK_ESCAPE => return self.stop_editing(),
             VK_RETURN => {
+                e.suggested.close();
                 self.tickets += 1;
                 e.ticket = self.tickets;
                 let here = self.tabs.now.pane().here().clone();
@@ -3319,6 +3338,7 @@ impl App {
             }
             Err(problem) => {
                 e.problem = Some(problem);
+                e.suggested.close();
                 self.edited();
             }
         }
@@ -3357,7 +3377,7 @@ impl App {
         let mut p = screen;
         let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
         let (x, y) = self.to_view(p);
-        if self.menu_wheel(x, y, distance as f32) {
+        if self.menu_wheel(x, y, distance as f32) || self.suggested_wheel(x, y, distance) {
             return;
         }
         self.close_menu();
@@ -3956,6 +3976,7 @@ impl App {
                 field: &e.field,
                 caret: e.caret,
                 problem: e.problem.as_deref(),
+                suggested: self.suggestions().map(|list| (&e.suggested, list)),
             },
         };
         let graphics = self.renderer.as_ref().filter(|_| self.stats.shown);

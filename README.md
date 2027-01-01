@@ -62,7 +62,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Tab or F6 | With two panes, go to the other one |
 | Tab, Shift+Tab | With one pane, go on to the next part of the window: tabs, path, buttons, sidebar, files, preview of a folder with more to show, bottom line |
 | F10 | To the row of buttons; arrows move along it, Enter presses, Esc goes back to the files |
-| Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels |
+| Ctrl+L or Alt+D, or a click beside the path | Type or paste a path; Enter goes there, Esc cancels. Folders that begin so are suggested: the arrows choose one, Tab takes it over |
 | Click on the view that is on already, at the bottom right | Show all folders inside like this one, after a question |
 | Drag in the sidebar, or Alt+Shift+Up and Down | Put places, favourites, drives and sections in another order |
 | Drag the edge of the sidebar | Make it wider or narrower; a double click gives the usual width back |

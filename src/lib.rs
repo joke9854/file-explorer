@@ -49,6 +49,7 @@ pub mod settings;
 pub mod sidebar;
 pub mod sort;
 pub mod stages;
+pub mod suggest;
 pub mod tabs;
 pub mod templates;
 pub mod text;

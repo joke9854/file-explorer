@@ -57,6 +57,7 @@ use file_explorer::programs::Offer;
 use file_explorer::query::Query;
 use file_explorer::sidebar::{Drive, Mark, Section, Sidebar, Spot};
 use file_explorer::sort;
+use file_explorer::suggest::{List, Suggestions};
 use file_explorer::tabs::{Part, Strip, TAB, TITLE};
 use file_explorer::theme::{self, Theme};
 use file_explorer::view::View;
@@ -106,6 +107,8 @@ pub enum Hit {
     Part(usize),
     /// The rest of the path bar.
     Path,
+    /// A folder that is suggested for the path, or the edge of their list.
+    Suggested(Option<usize>),
     Search,
     /// Ends the search.
     SearchCross,
@@ -204,6 +207,8 @@ pub enum PathBar<'a> {
         field: &'a Field,
         caret: bool,
         problem: Option<&'a str>,
+        /// Nothing while there is nothing to suggest.
+        suggested: Option<(&'a Suggestions, List)>,
     },
 }
 
@@ -2459,6 +2464,7 @@ impl Renderer {
                 self.ring(r);
             }
             self.path_problem(scene);
+            self.suggested(scene);
             let said = self.name_problem(scene);
             self.going(scene);
             let said = said.and(self.appearing(scene, Fresh::Notice, |r| r.notice(scene)));

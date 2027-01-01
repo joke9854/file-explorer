@@ -413,6 +413,9 @@ impl App {
         {
             return Some(i.map_or(Hit::Menu, |i| Hit::Entry(depth, i)));
         }
+        if let Some(hit) = self.hit_suggested(x, y) {
+            return Some(hit);
+        }
         let (all, button) = self.renderer.as_ref()?.notice_places?;
         self.notice()?;
         // The number is that of the message that was drawn, which is the one the person sees.
@@ -514,6 +517,7 @@ impl App {
                 let item = self.tabs.now.panes[p].item(i);
                 item.map(|i| i.1).hash(&mut out);
             }
+            Hit::Suggested(Some(i)) => self.edit.as_ref()?.suggested.name(i).hash(&mut out),
             Hit::Entry(depth, i) => {
                 let menu = self.controls.menu.as_ref()?.at_depth(depth)?;
                 format!("{:?}", menu.rows.get(i)?.act()).hash(&mut out);
@@ -540,6 +544,7 @@ impl App {
             Hit::Up => self.up(),
             Hit::Refresh => self.refresh(),
             Hit::Path => self.edit_path(),
+            Hit::Suggested(Some(i)) => self.go_to_suggested(i),
             Hit::Search => self.open_search(),
             Hit::SearchCross => self.close_search(self.tabs.now.active),
             Hit::Tool(tool) => self.use_tool(tool),

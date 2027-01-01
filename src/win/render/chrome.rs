@@ -725,6 +725,44 @@ impl Renderer {
         self.text(problem, &self.fonts.bar, text, self.theme.bad);
     }
 
+    /// The folders that begin as the path that is being typed.
+    pub(super) fn suggested(&self, scene: &Scene) {
+        let PathBar::Edit {
+            suggested: Some((all, list)),
+            ..
+        } = &scene.bar
+        else {
+            return;
+        };
+        let t = self.theme;
+        self.sheet(list.all, 8.0);
+        for (i, r) in list.rows() {
+            let light = match all.chosen() == Some(i) {
+                true => 1.0,
+                false => self.light_of(Hit::Suggested(Some(i))),
+            };
+            self.lit(r, 4.0, t.hover_menu, light);
+            let rgb = theme::mix(t.on_hover, t.text, light);
+            let middle = (r.x + bar::ROW_PAD + bar::CHECK / 2.0, r.y + r.h / 2.0);
+            self.glyph(glyph::FOLDER, Size::Usual, middle, rgb);
+            let left = bar::ROW_PAD + bar::CHECK + bar::CHECK_GAP;
+            let text = Rect {
+                x: r.x + left,
+                w: r.w - left - bar::ROW_PAD,
+                ..r
+            };
+            self.text(
+                &file_explorer::suggest::text(all.name(i)),
+                &self.fonts.bar,
+                text,
+                rgb,
+            );
+        }
+        if let Some(thumb) = list.thumb(all.len()) {
+            self.scroll_thumb(thumb, 0.0);
+        }
+    }
+
     fn search(&mut self, scene: &Scene) {
         let t = self.theme;
         let parts = scene.frame.search();
