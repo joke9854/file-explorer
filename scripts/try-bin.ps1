@@ -50,7 +50,7 @@ try {
         Start-Sleep 3
         Shot "bin-$($way[0])-preview"
         Send '%p'
-        Click 807 686
+        Click 789 677
         Start-Sleep 2
         Shot "bin-$($way[0])-grid"
         Stop-App "the page, $way"
