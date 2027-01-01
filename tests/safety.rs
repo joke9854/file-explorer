@@ -124,6 +124,7 @@ fn only_one_place_changes_files() {
         // The tests of that place only work in folders of their own.
         if [
             "win/files/tests.rs",
+            "win/files/tests/speed.rs",
             "win/archiver/tests.rs",
             "win/installer/tests.rs",
             "win/archiver/tests/packing.rs",

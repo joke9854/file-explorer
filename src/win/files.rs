@@ -1114,16 +1114,23 @@ fn perform(
             op.SetOwnerWindow(desk.owner).map_err(failed)?;
         }
         let cookie = op.Advise(&sink).map_err(failed)?;
+        #[cfg(test)]
+        let begun = std::time::Instant::now();
         fill(&op)?;
         #[cfg(test)]
         let ready = std::time::Instant::now();
         let error = op.PerformOperations().err();
         #[cfg(test)]
-        println!(
-            "    - Windows took {:?} for {}",
-            ready.elapsed(),
-            given.len()
-        );
+        {
+            use tests::speed::{Part, spent};
+            spent(Part::Telling, ready - begun);
+            spent(Part::Windows, ready.elapsed());
+            println!(
+                "    - Windows took {:?} for {}",
+                ready.elapsed(),
+                given.len()
+            );
+        }
         // It says that all went well after Cancel too, so this has to be asked.
         let stopped = op.GetAnyOperationsAborted().map_or(true, |a| a.as_bool());
         let _ = op.Unadvise(cookie);

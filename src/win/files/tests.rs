@@ -16,6 +16,8 @@ use windows::core::BOOL;
 use super::*;
 use file_explorer::words;
 
+pub mod speed;
+
 /// Windows' questions are answered from outside, which only works for one test at a time.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
