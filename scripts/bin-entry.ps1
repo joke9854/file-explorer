@@ -148,6 +148,8 @@ Clean
 Part 'D: "open" is ours and the usual one'
 Put open "`"$stub`" D" -usual
 Routes
+Icon | Out-Null
+Shot 'desktop-with-entry'
 Clean
 Part 'E: "open" is ours, and says that nobody else is asked'
 Put open "`"$stub`" E" -delegate
