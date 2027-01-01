@@ -23,6 +23,8 @@ pub struct Renaming {
     pub caret: bool,
     pub selecting: bool,
     problem: Option<String>,
+    /// The operation that made it, if this is its first name.
+    pub of: Option<u64>,
     /// The task that gives it the name, while that is being done.
     waits: Option<u64>,
 }
@@ -31,6 +33,11 @@ impl Renaming {
     /// Whether it is being given its new name right now.
     pub fn is_busy(&self) -> bool {
         self.waits.is_some()
+    }
+
+    /// What made the thing that gets its first name from this task.
+    pub fn first_name(&self, by: u64) -> Option<u64> {
+        self.of.filter(|_| self.waits == Some(by))
     }
 
     /// What to draw, if it is about this pane.
@@ -76,6 +83,7 @@ impl App {
             caret: true,
             selecting: false,
             problem: None,
+            of: None,
             waits: None,
         });
         let p = self.tabs.now.active;

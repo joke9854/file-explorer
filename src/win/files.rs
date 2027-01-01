@@ -69,6 +69,8 @@ pub enum Task {
     NewFolder(PathBuf),
     /// A file of this kind in this folder.
     NewFile(PathBuf, Kind),
+    /// Moves these, which are in the same folder, into a new one beside them that is called like this.
+    Enclose(Vec<Item>, String),
     /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
     Place(Vec<Placed>, PathBuf, Told),
     /// Takes files out of the Recycle Bin, to where they were or to this folder.
@@ -116,7 +118,10 @@ impl Task {
         let of = |items: &[Item]| items.iter().map(|i| wide(i.path.as_os_str())).collect();
         let one = |path: &PathBuf| wide(path.as_os_str());
         match self {
-            Task::Recycle(items) | Task::Destroy(items) | Task::Move(items, _) => of(items),
+            Task::Recycle(items)
+            | Task::Destroy(items)
+            | Task::Move(items, _)
+            | Task::Enclose(items, _) => of(items),
             Task::Given(paths, _, true) | Task::Discard(paths) => paths.iter().map(one).collect(),
             Task::Rename(item, _) => of(std::slice::from_ref(item)),
             Task::Restore(all, _) | Task::Purge(all) => {
@@ -124,6 +129,8 @@ impl Task {
             }
             Task::Back(Step::Name(one)) => vec![wide(one.now.as_os_str())],
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
+            Task::Back(Step::Enclose(e)) => vec![one(&e.folder)],
+            Task::Back(Step::Gather(all, _)) => all.iter().map(|i| one(&i.0.path)).collect(),
             Task::Back(Step::Recycle(all, _)) => all.iter().map(|m| one(&m.path)).collect(),
             _ => Vec::new(),
         }
@@ -139,11 +146,41 @@ pub enum Step {
     /// Copies and new folders go to the Recycle Bin.
     Recycle(Vec<Made>, New),
     Restore(Vec<Binned>),
+    /// Out of a new folder again, which then goes too if nothing else is in it.
+    Enclose(Enclosed),
+    /// The same done again, with the name that the folder had.
+    Gather(Vec<(Item, Id)>, String),
     /// It cannot be undone, for this reason.
     Never(&'static str),
 }
 
+/// What was put in a new folder.
+#[derive(Clone, Debug)]
+pub struct Enclosed {
+    moves: Vec<Moved>,
+    folder: PathBuf,
+    id: Id,
+}
+
 impl Step {
+    /// Whether this was about a folder that got its first name by the other step, which is undone together with it from now on.
+    pub fn takes_name(&mut self, name: &Step) -> bool {
+        let (Step::Enclose(e), Step::Move(all)) = (self, name) else {
+            return false;
+        };
+        let [one] = &all[..] else { return false };
+        if one.id != e.id || one.was != e.folder {
+            return false;
+        }
+        for m in &mut e.moves {
+            if let Ok(rest) = m.now.strip_prefix(&e.folder) {
+                m.now = one.now.join(rest);
+            }
+        }
+        e.folder = one.now.clone();
+        true
+    }
+
     /// What the operation did that this undoes, for the person. A new folder is seen anyway.
     pub fn tells(&self, items: usize) -> Option<String> {
         let count = |one: Text, more: Text| match items {
@@ -161,11 +198,12 @@ impl Step {
             Step::Recycle(_, New::Copies) => {
                 Some(count(words::files::COPIED_ONE, words::files::COPIED))
             }
+            Step::Enclose(_) => Some(count(words::files::ENCLOSED_ONE, words::files::ENCLOSED)),
             Step::Restore(_) => Some(count(words::files::BINNED_ONE, words::files::BINNED)),
             Step::Recycle(_, New::Returned) => {
                 Some(count(words::files::RESTORED_ONE, words::files::RESTORED))
             }
-            Step::Recycle(..) | Step::Never(_) => None,
+            Step::Recycle(..) | Step::Gather(..) | Step::Never(_) => None,
         }
     }
 }
@@ -209,6 +247,8 @@ impl Step {
             Step::Move(all) => all.len(),
             Step::Recycle(all, _) => all.len(),
             Step::Restore(all) => all.len(),
+            Step::Enclose(e) => e.moves.len(),
+            Step::Gather(all, _) => all.len(),
             Step::Never(_) | Step::Name(_) => 1,
         }
     }
@@ -308,7 +348,7 @@ pub fn ready(task: Task, waits: bool) -> Ready {
         _ => Err(words::files::NO_FILES.now()),
     };
     let (items, to) = match &task {
-        Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+        Task::Recycle(items) | Task::Destroy(items) | Task::Enclose(items, _) => (&items[..], None),
         Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
         Task::Paste(to, _) if waits => (pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
         Task::Place(_, to, _) | Task::Restore(_, Some(to)) if waits => (&[][..], Some(to)),
@@ -353,6 +393,7 @@ impl Ready {
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
             Task::NewFile(at, kind) => new_file(&at, &kind),
+            Task::Enclose(items, name) => enclose(&items, &name, desk),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
@@ -367,7 +408,9 @@ impl Ready {
         let others = self.pasted.as_ref().ok().filter(|p| !p.1.deleted);
         let pasted = || others.map_or(&[][..], |p| &p.0[..]);
         let (items, to) = match &self.task {
-            Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+            Task::Recycle(items) | Task::Destroy(items) | Task::Enclose(items, _) => {
+                (&items[..], None)
+            }
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
             Task::Paste(to, _) => (pasted(), Some(to)),
             Task::Rename(item, _) => (std::slice::from_ref(item), None),
@@ -402,7 +445,9 @@ impl Ready {
     /// Whether everything is still the same after waiting.
     fn check_again(&self) -> std::result::Result<(), String> {
         let (items, to) = match &self.task {
-            Task::Recycle(items) | Task::Destroy(items) => (&items[..], None),
+            Task::Recycle(items) | Task::Destroy(items) | Task::Enclose(items, _) => {
+                (&items[..], None)
+            }
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
             Task::Paste(to, _) => (self.pasted.as_ref().map_or(&[][..], |p| &p.0), Some(to)),
             Task::Place(_, to, _) | Task::Restore(_, Some(to)) => (&[][..], Some(to)),
@@ -431,7 +476,7 @@ type Outcome = std::result::Result<Done, String>;
 
 /// A file whatever its name is. The number stays the same when it is renamed or moved on a drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Id {
+pub struct Id {
     volume: u64,
     file: u128,
 }
@@ -2013,10 +2058,19 @@ fn name_back(was: PathBuf, now: PathBuf) -> Step {
 }
 
 fn new_folder(at: &Path, desk: &Desk) -> Outcome {
+    let new = make_folder(at, words::common::NEW_FOLDER.now(), desk)?;
+    let mut done = Done::default();
+    done.undo_by(made([new.as_path()].into_iter(), New::Folder));
+    done.changes = vec![(None, Some(new))];
+    Ok(done)
+}
+
+/// Makes an empty folder with the next name that is free.
+fn make_folder(at: &Path, name: &str, desk: &Desk) -> std::result::Result<PathBuf, String> {
     if !at.is_dir() || !guard::exact(&wide(at.as_os_str())) {
         return Err(words::files::NO_FOLDER.now().into());
     }
-    let name = guard::free_name(words::common::NEW_FOLDER.now(), |n| exists(&at.join(n)));
+    let name = guard::free_name(name, |n| exists(&at.join(n)));
     let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR;
     let report = perform(desk, flags, &[], |op| {
         let (folder, name) = (bind(at)?, HSTRING::from(name));
@@ -2029,9 +2083,63 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
             .message(Verb::Moved, 0, 1)
             .unwrap_or_else(|| words::files::NOT_DONE.now().into()));
     };
-    let mut done = Done::default();
-    done.undo_by(made([new.as_path()].into_iter(), New::Folder));
-    done.changes = vec![(None, Some(new))];
+    Ok(new)
+}
+
+fn enclose(items: &[Item], name: &str, desk: &Desk) -> Outcome {
+    look_at_all(items)?;
+    let at = items.first().and_then(|i| i.path.parent());
+    let at = at.filter(|at| items.iter().all(|i| i.path.parent() == Some(at)));
+    let at = at.ok_or(words::files::NO_FOLDER.now())?;
+    // What is refused is refused before there is a new folder.
+    check_protected(items)?;
+    let folder = make_folder(at, name, desk)?;
+    let id = id_of(&folder).ok_or(words::files::NEVER_UNKNOWN.now())?;
+    let mut done = transfer(items, &folder, true, desk).unwrap_or_else(Done::nothing);
+    if done.changes.is_empty() {
+        take_folder(&folder, id, desk);
+        return Ok(done);
+    }
+    if let Some((Step::Move(moves), n)) = done.undo {
+        let folder = folder.clone();
+        done.undo = Some((Step::Enclose(Enclosed { moves, folder, id }), n));
+    }
+    done.changes.push((None, Some(folder)));
+    Ok(done)
+}
+
+/// Takes a folder away that was made here, unless something is in it or it is another one by now. Returns whether it is gone.
+fn take_folder(folder: &Path, id: Id, desk: &Desk) -> bool {
+    let empty = || std::fs::read_dir(folder).is_ok_and(|mut all| all.next().is_none());
+    if id_of(folder) != Some(id) || !empty() {
+        return false;
+    }
+    let step = made([folder].into_iter(), New::Folder);
+    back(step, desk).is_ok() && !exists(folder)
+}
+
+/// Undoes `enclose`. As long as something is left to move, the folder stays too.
+fn disclose(e: Enclosed, desk: &Desk) -> Outcome {
+    let Enclosed { moves, folder, id } = e;
+    let mut done = back(Step::Move(moves), desk)?;
+    if let Some(Step::Move(moves)) = done.left {
+        done.left = Some(Step::Enclose(Enclosed { moves, folder, id }));
+        return Ok(done);
+    }
+    let name = last_part(&wide(folder.as_os_str())).to_vec();
+    if let Some((Step::Move(all), n)) = &done.undo
+        && done.message.is_none()
+        && take_folder(&folder, id, desk)
+    {
+        let item = |m: &Moved| {
+            let folder = (m.now.symlink_metadata()).is_ok_and(|m| is_folder(&m));
+            let path = m.now.clone();
+            (Item { path, folder }, m.id)
+        };
+        let all = all.iter().map(item).collect();
+        done.undo = Some((Step::Gather(all, String::from_utf16_lossy(&name)), *n));
+        done.changes.push((Some(folder), None));
+    }
     Ok(done)
 }
 
@@ -2235,6 +2343,14 @@ fn back(step: Step, desk: &Desk) -> Outcome {
             Ok(done)
         }
         Step::Recycle(all, new) => unmake(all, new, desk),
+        Step::Enclose(e) => disclose(e, desk),
+        Step::Gather(all, name) => {
+            if let Some((item, _)) = all.iter().find(|(i, id)| id_of(&i.path) != Some(*id)) {
+                return Err(about(words::files::UNDO_CHANGED, &item.path));
+            }
+            let items: Vec<Item> = all.into_iter().map(|i| i.0).collect();
+            enclose(&items, &name, desk)
+        }
     }
 }
 

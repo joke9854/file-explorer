@@ -1857,3 +1857,73 @@ fn undoing_a_new_file_takes_it_away() {
     good(&undo(back));
     assert_eq!(room.names("in"), ["New text document.txt"]);
 }
+
+/// Puts things in a new folder, as F7 does.
+#[test]
+fn a_new_folder_around_files_is_undone_in_one_step() {
+    let room = Room::new("enclose");
+    room.write("in/trip 1.txt", "one");
+    room.write("in/trip 2.txt", "two");
+    room.write("in/trip/old.txt", "old");
+    room.write("in/other.txt", "other");
+    let before = room.all("in");
+    let items = vec![room.item("in/trip 1.txt"), room.item("in/trip 2.txt")];
+    let mut done = run(Task::Enclose(items, "trip".into()), &quiet());
+    good(&done);
+    // There is one of that name already.
+    assert_eq!(room.names("in"), ["other.txt", "trip", "trip (2)"]);
+    assert_eq!(room.names("in/trip (2)"), ["trip 1.txt", "trip 2.txt"]);
+    assert!(
+        done.changes
+            .contains(&(None, Some(room.path("in/trip (2)"))))
+    );
+    // Its first name belongs to it.
+    let item = Item {
+        path: room.path("in/trip (2)"),
+        folder: true,
+    };
+    let name = wide("June".as_ref());
+    let named = run(Task::Rename(item, name), &quiet());
+    good(&named);
+    let step = named.undo.unwrap().0;
+    assert!(done.undo.as_mut().unwrap().0.takes_name(&step));
+    let back = undo(done);
+    good(&back);
+    assert_eq!(room.all("in"), before);
+    // And again, with that name.
+    let again = undo(back);
+    good(&again);
+    assert_eq!(room.names("in/June"), ["trip 1.txt", "trip 2.txt"]);
+    // Something else is in the folder by now, so it stays with that.
+    room.write("in/June/mine.txt", "mine");
+    good(&undo(again));
+    assert_eq!(room.names("in/June"), ["mine.txt"]);
+    assert_eq!(
+        room.names("in"),
+        ["June", "other.txt", "trip", "trip 1.txt", "trip 2.txt"]
+    );
+}
+
+#[test]
+fn a_new_folder_around_what_has_to_stay_is_not_made() {
+    let room = Room::new("enclose-not");
+    room.write("in/a.txt", "a");
+    room.write("out/b.txt", "b");
+    let before = (room.all("in"), room.all("out"));
+    let gone = Item {
+        path: room.path("in/gone.txt"),
+        folder: false,
+    };
+    for items in [
+        vec![room.item("in/a.txt"), gone],
+        vec![room.item("in/a.txt"), room.item("out/b.txt")],
+        vec![Item {
+            path: std::env::var("SystemRoot").unwrap().into(),
+            folder: true,
+        }],
+    ] {
+        let done = run(Task::Enclose(items, "x".into()), &quiet());
+        assert!(done.message.is_some() && done.undo.is_none() && done.changes.is_empty());
+    }
+    assert_eq!((room.all("in"), room.all("out")), before);
+}

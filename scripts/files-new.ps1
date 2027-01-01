@@ -57,3 +57,38 @@ Send '^z'
 Send '^z'
 Same $play $all 'all is as it was'
 Start-Sleep 1
+
+# Two files in a new folder, which is named after both and keeps the name that is typed. One Ctrl+Z undoes all of it.
+'one' | Set-Content "$play\zz trip 1.txt"
+'two' | Set-Content "$play\zz trip 2.txt"
+$with = Look $play
+foreach ($way in 'F7', 'the menu') {
+    Start-Sleep 2
+    Send 'zz trip 1'
+    Start-Sleep 2
+    Send '+{RIGHT}'
+    if ($way -eq 'F7') { Send '{F7}' } else {
+        Press 0x5D
+        Start-Sleep 1
+        Shot 'menu-enclose'
+        Choose 'Put in a new folder'
+    }
+    Until { (Test-Path "$play\zz trip\zz trip 1.txt") -and (Test-Path "$play\zz trip\zz trip 2.txt") } "$way puts both in a new folder"
+    Start-Sleep 1
+    Shot 'enclosed'
+    Send 'zz June{ENTER}'
+    Until { Test-Path "$play\zz June\zz trip 2.txt" } "$way, and typing gives it another name"
+    Check (-not (Test-Path "$play\zz trip")) "$way, the folder is there once"
+    Start-Sleep 1
+    Send '^z'
+    Until { (Look $play) -eq $with } "$way, one Ctrl+Z undoes all of it"
+}
+Start-Sleep 1
+Send '^y'
+Until { Test-Path "$play\zz June\zz trip 1.txt" } 'and Ctrl+Y does it again'
+Start-Sleep 1
+Send '^z'
+Same $play $with 'undone once more'
+Remove-Item "$play\zz trip ?.txt"
+Same $play $all 'all is as it was after that'
+Start-Sleep 1

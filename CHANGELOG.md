@@ -11,6 +11,7 @@ The code in brackets is the commit it was built from.
 - **Names that end with a dot or a space** can be renamed in Comet, with F2, and Ctrl+Z takes it back. Windows itself drops the dot and takes another file for it, so copying, moving and deleting stay refused, and the message now says that renaming helps.
 - **Folders open at once more often.** Comet already read the folder under the mouse in advance. Now it also does so with the first click and where the arrow keys stop.
 - **More under "New".** Besides "New folder" there is "Text document", and then what the programs on the PC offer for new files, such as documents of Word. In the "New" button and in the right-click menu. The name is open for typing at once, and Ctrl+Z takes the new file away again. Entries that would start a program are left out; they are still in the menu of Windows.
+- **Put in a new folder.** F7, or "Put in a new folder" in the right-click menu, puts what is selected in a new folder beside it. It is named after what the names have in common, otherwise "New folder", and the name is open for typing. One Ctrl+Z undoes all of it, the new name too.
 
 ## 0.8.17 (e2428ca): icons, and a name as in Windows
 

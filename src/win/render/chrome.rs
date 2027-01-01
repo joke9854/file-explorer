@@ -228,6 +228,7 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::OpenPlace | Act::OpenBin | Act::ShowIn => glyph::FOLDER_OPEN,
         Act::OpenTab => glyph::WINDOW,
         Act::CopyPath => glyph::LINK,
+        Act::Enclose => glyph::NEW_FOLDER,
         Act::Pin => glyph::STAR,
         Act::View(false) => glyph::GRID,
         Act::View(true) => glyph::LIST,

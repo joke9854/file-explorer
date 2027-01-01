@@ -60,6 +60,8 @@ pub enum Act {
     OpenOther,
     ShowIn,
     CopyPath,
+    /// Puts the files of the menu in a new folder beside them.
+    Enclose,
     Pin,
     /// An entry of Windows that has a row of its own here.
     Known(Known),
@@ -114,6 +116,7 @@ impl Act {
                 | Act::OpenOther
                 | Act::ShowIn
                 | Act::CopyPath
+                | Act::Enclose
                 | Act::Pin
                 | Act::Known(_)
                 | Act::Archive(_)

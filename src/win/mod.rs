@@ -3570,7 +3570,7 @@ impl App {
     fn file_key(&mut self, key: VIRTUAL_KEY, ctrl: bool) -> bool {
         let shift = held(VK_SHIFT);
         let ours = match key {
-            VK_DELETE | VK_F2 => !ctrl,
+            VK_DELETE | VK_F2 | VK_F7 => !ctrl,
             VK_N => ctrl && shift,
             VK_C | VK_X | VK_V | VK_Z | VK_Y => ctrl,
             VK_INSERT => ctrl != shift,
@@ -3586,6 +3586,7 @@ impl App {
         match key {
             VK_DELETE => self.delete_selected(shift),
             VK_F2 => self.rename_selected(),
+            VK_F7 => self.enclose_selected(),
             VK_N => self.new_folder(),
             VK_C if self.copy_preview() => {}
             VK_INSERT if ctrl => self.copy_selected(false),

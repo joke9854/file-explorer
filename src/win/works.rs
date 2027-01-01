@@ -15,11 +15,12 @@ use super::controls::Fresh;
 use super::files::{self, Deleted, Desk, Done, Item, New, Step, Task};
 use super::{App, News, TIMER_NOTICE, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
+use file_explorer::enclose;
 use file_explorer::frame::Columns;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
 use file_explorer::history::Visit;
-use file_explorer::listing::{self, Location, os_string, wide};
+use file_explorer::listing::{self, Location, last_part, os_string, wide};
 use file_explorer::marks::Marks;
 use file_explorer::sidebar::Before;
 use file_explorer::turns::{Next, Turns};
@@ -120,7 +121,8 @@ struct Running {
 struct Expected {
     pane: u64,
     names: Vec<Vec<u16>>,
-    name_it: bool,
+    /// The name of what this operation made shall be typed next.
+    name_it: Option<u64>,
     pressed: u64,
     until: Instant,
 }
@@ -553,6 +555,24 @@ impl App {
         }
     }
 
+    pub fn enclose_selected(&mut self) {
+        if self.this_folder().is_some() {
+            self.enclose(self.chosen());
+        }
+    }
+
+    /// Puts these, which are all in the same folder, in a new one beside them.
+    pub fn enclose(&mut self, items: Vec<Item>) {
+        if items.is_empty() {
+            return;
+        }
+        let names: Vec<_> = items.iter().map(|i| wide(i.path.as_os_str())).collect();
+        let names = names.iter().zip(&items);
+        let name = enclose::name_for(names.map(|(n, i)| (last_part(n), i.folder)));
+        let name = name.unwrap_or_else(|| words::common::NEW_FOLDER.now().into());
+        self.start(Task::Enclose(items, name));
+    }
+
     pub fn copy_selected(&mut self, cut: bool) {
         if cut && *self.tabs.now.pane().here() == Location::Bin {
             return self.cut_deleted(self.chosen_deleted());
@@ -692,7 +712,11 @@ impl App {
             Task::Rename(..) | Task::NewFolder(_) | Task::NewFile(..)
         );
         let waits = in_turn && self.works.turns.busy();
-        let name_it = way == Way::New && matches!(task, Task::NewFolder(_) | Task::NewFile(..));
+        let name_it = way == Way::New
+            && matches!(
+                task,
+                Task::NewFolder(_) | Task::NewFile(..) | Task::Enclose(..)
+            );
         let id = self.enter(way, name_it);
         let start = self.worker(id, task, waits);
         self.add(id, in_turn, start);
@@ -835,7 +859,18 @@ impl App {
                 step: What::Files(step),
                 failed: 0,
             };
+            // The first name of a folder that files were put in belongs to that, so that one Ctrl+Z undoes both.
+            let first = self.renaming.as_ref().and_then(|r| r.first_name(id));
+            let last = works.undo.last_mut().filter(|b| Some(b.of) == first);
+            let joined = match (last, &back.step) {
+                (Some(last), What::Files(name)) => match &mut last.step {
+                    What::Files(step) => step.takes_name(name),
+                    What::Look(_) => false,
+                },
+                _ => false,
+            };
             match running.way {
+                _ if joined => told = None,
                 Way::Undo => works.redo.push(back, items),
                 Way::New | Way::Redo => works.undo.push(back, items),
             }
@@ -876,7 +911,7 @@ impl App {
         self.works.expected = (!names.is_empty()).then(|| Expected {
             pane: running.pane,
             names,
-            name_it: running.name_it,
+            name_it: running.name_it.then_some(id),
             pressed: running.pressed,
             until: Instant::now() + EXPECTED,
         });
@@ -926,7 +961,7 @@ impl App {
         self.works.expected = Some(Expected {
             pane: of.0,
             names: self.works.shown.1.clone(),
-            name_it: false,
+            name_it: None,
             pressed,
             until: Instant::now() + EXPECTED,
         });
@@ -940,7 +975,7 @@ impl App {
         };
         // The person has gone on to something else. If the selection moved now, the next key, which
         // may be Del, would be for other items than those they chose.
-        if e.pressed != self.works.pressed && !e.name_it {
+        if e.pressed != self.works.pressed && e.name_it.is_none() {
             self.works.expected = None;
             return;
         }
@@ -971,15 +1006,22 @@ impl App {
         if found.len() < e.names.len() && !late {
             return;
         }
-        let name_it = e.name_it && found.len() == 1;
+        let name_it = e.name_it.filter(|_| found.len() == 1);
         self.works.expected = None;
         if found.is_empty() {
             return;
         }
         self.tabs.now.panes[p].view.select_these(found, 0);
         self.selection_changed(p, true);
-        if name_it && p == self.tabs.now.active && self.edit.is_none() && self.typing.is_none() {
+        if name_it.is_some()
+            && p == self.tabs.now.active
+            && self.edit.is_none()
+            && self.typing.is_none()
+        {
             self.rename_selected();
+            if let Some(r) = &mut self.renaming {
+                r.of = name_it;
+            }
         }
     }
 

@@ -429,6 +429,9 @@ impl App {
                 true => (Sub::Unpack, texts::EXTRACT),
                 false => (Sub::Pack, texts::COMPRESS_TO),
             };
+            if !asked.below {
+                rows.push(Row::new(Act::Enclose, menus::ENCLOSE.now(), "F7"));
+            }
             rows.push(Row::new(Act::Sub(sub), text.now(), ""));
             rows.push(Row::Line);
         }
@@ -704,6 +707,10 @@ impl App {
                 }
             }
             Act::CopyPath => self.copy_paths(asked.paths()),
+            Act::Enclose => {
+                self.works.pressed += 1;
+                self.enclose(asked.items);
+            }
             Act::Pin => {
                 if let Some(item) = asked.items.first() {
                     self.toggle_favourite(wide(item.path.as_os_str()), item.folder);

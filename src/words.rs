@@ -520,6 +520,8 @@ pub mod files {
         NEW_TEXT = "New text document", "Nuovo documento di testo";
         NEW_OF = "New {}", "Nuovo {}";
         NOT_MADE = "“{}” could not be made. Windows says: {}", "Non è stato possibile creare “{}”. Windows dice: {}";
+        ENCLOSED_ONE = "1 item is in a new folder now.", "Ora 1 elemento è in una nuova cartella.";
+        ENCLOSED = "{} items are in a new folder now.", "Ora {} elementi sono in una nuova cartella.";
         UNDO_FILE = "Delete the new file “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The file cannot be brought back.",
             "Eliminare definitivamente il nuovo file “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Il file non si potrà recuperare.";
         UNDO_NO_BIN = "This place has no Recycle Bin, so nothing more was undone.", "Questa posizione non ha un Cestino, quindi non è stato annullato altro.";
@@ -548,6 +550,7 @@ pub mod menus {
         MORE_PROGRAMS = "More programs", "Altri programmi";
         CHOOSE = "Choose what is shown…", "Scegli cosa mostrare…";
         PROPERTIES = "Properties", "Proprietà";
+        ENCLOSE = "Put in a new folder", "Metti in una nuova cartella";
         WHOLE = "Menu of Windows", "Menu di Windows";
         ASKING = "Asking the programs…", "Richiesta ai programmi…";
         NONE = "Nothing for this", "Niente per questo";
