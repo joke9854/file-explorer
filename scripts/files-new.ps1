@@ -92,3 +92,48 @@ Same $play $with 'undone once more'
 Remove-Item "$play\zz trip ?.txt"
 Same $play $all 'all is as it was after that'
 Start-Sleep 1
+
+# What is on the clipboard and is no file becomes one. The name is open, and nothing is replaced.
+Add-Type -AssemblyName System.Drawing
+$words = "Grüße, 漢字 🙂`r`nsecond line"
+$picture = [Drawing.Bitmap]::new(300, 200)
+for ($x = 0; $x -lt 300; $x++) { $picture.SetPixel($x, 100, [Drawing.Color]::FromArgb(255, 200, 30)) }
+Click 700 640
+foreach ($what in 'text', 'picture') {
+    Start-Sleep 1
+    if ($what -eq 'text') { [Windows.Forms.Clipboard]::SetText($words) } else { [Windows.Forms.Clipboard]::SetImage($picture) }
+    Start-Sleep 1
+    Send '^v'
+    $kind = @{ text = '*.txt'; picture = '*.png' }[$what]
+    $start = @{ text = 'Text 20'; picture = 'Picture 20' }[$what]
+    Until { @(Get-ChildItem $play -Filter "$start$kind").Count -eq 1 } "a $what is pasted as a file"
+    Start-Sleep 1
+    Shot "pasted-$what"
+    Send "pasted $what{ENTER}"
+    $new = "$play\pasted $what$($kind.Substring(1))"
+    Until { Test-Path $new } "and gets its name"
+    if ($what -eq 'text') {
+        $bytes = [IO.File]::ReadAllBytes($new)
+        Check ([Text.Encoding]::UTF8.GetString($bytes) -ceq $words -and $bytes[0] -ne 0xEF) 'with all of the text in UTF-8'
+    } else {
+        $is = [Drawing.Bitmap]::new($new)
+        Check ($is.Width -eq 300 -and $is.Height -eq 200 -and $is.GetPixel(7, 100).ToArgb() -eq $picture.GetPixel(7, 100).ToArgb()) 'with the same picture'
+        $is.Dispose()
+    }
+    Start-Sleep 1
+    Send '^z'
+    Send '^z'
+    Same $play $all "the $what is undone"
+}
+# In a name that is being typed a text stays a text.
+[Windows.Forms.Clipboard]::SetText('typed')
+Send 'apple'
+Start-Sleep 2
+Send '{F2}'
+Send '^v'
+Start-Sleep 1
+Send '{ESC}'
+Same $play $all 'a text pasted into a name makes no file'
+[Windows.Forms.Clipboard]::Clear()
+$picture.Dispose()
+Start-Sleep 1

@@ -911,7 +911,7 @@ impl App {
         self.works.expected = (!names.is_empty()).then(|| Expected {
             pane: running.pane,
             names,
-            name_it: running.name_it.then_some(id),
+            name_it: (running.name_it || done.name_it).then_some(id),
             pressed: running.pressed,
             until: Instant::now() + EXPECTED,
         });

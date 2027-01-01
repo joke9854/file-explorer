@@ -315,6 +315,8 @@ fn texts_for_the_person_are_in_one_place() {
         "MenuText",
         "ItemName",
         "NullFile",
+        // A format on the clipboard.
+        "FileGroupDescriptorW",
     ];
     // The box with figures.
     const FIGURES: [&str; 8] = [

@@ -5,8 +5,6 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
-use windows::Win32::System::Ole::CF_HDROP;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -123,7 +121,7 @@ impl Controls {
     pub fn new() -> Self {
         Controls {
             look: look::read(),
-            can_paste: something_to_paste(),
+            can_paste: clipboard::is_something(),
             menu_told: (
                 std::env::var_os("FILE_EXPLORER_TEST_MENU").is_some_and(|v| v == "1"),
                 String::new(),
@@ -198,11 +196,6 @@ impl Controls {
     }
 }
 
-fn something_to_paste() -> bool {
-    let there = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
-    there(CF_HDROP.0 as u32) || there(clipboard::deleted_format())
-}
-
 fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -238,7 +231,7 @@ impl App {
     }
 
     pub fn paste_changed(&mut self) {
-        self.controls.can_paste = something_to_paste();
+        self.controls.can_paste = clipboard::is_something();
         self.redraw();
     }
 

@@ -24,6 +24,7 @@ use windows::Win32::Foundation::{
 };
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Shell::*;
 use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Ref, Result, implement};
 
@@ -268,6 +269,8 @@ pub struct Done {
     pub left: Option<Step>,
     /// The person answered no to what it takes, so this did not fail.
     pub declined: bool,
+    /// It made one new file, whose name shall be typed next.
+    pub name_it: bool,
 }
 
 impl Done {
@@ -326,6 +329,8 @@ pub struct Ready {
     task: Task,
     /// What was on the clipboard, if that is what it is about.
     pasted: Pasted,
+    /// A text or a picture, if there were no files on it.
+    thing: Option<Kind>,
     /// The number of each item, for deleting and for what has to wait.
     ids: Vec<Option<Id>>,
     /// The number of the folder that things go to, for what has to wait.
@@ -347,6 +352,16 @@ pub fn ready(task: Task, waits: bool) -> Ready {
         Task::Paste(_, seen) => on_clipboard(seen),
         _ => Err(words::files::NO_FILES.now()),
     };
+    let thing = match &task {
+        Task::Paste(_, seen)
+            if pasted
+                .as_ref()
+                .is_err_and(|why| *why == words::files::NO_FILES.now()) =>
+        {
+            clipboard::thing(seen).ok().flatten().map(as_file)
+        }
+        _ => None,
+    };
     let (items, to) = match &task {
         Task::Recycle(items) | Task::Destroy(items) | Task::Enclose(items, _) => (&items[..], None),
         Task::Copy(items, to) | Task::Move(items, to) if waits => (&items[..], Some(to)),
@@ -364,6 +379,7 @@ pub fn ready(task: Task, waits: bool) -> Ready {
     Ready {
         task,
         pasted,
+        thing,
         ids,
         to,
         waits,
@@ -384,7 +400,13 @@ impl Ready {
             Task::Destroy(items) => destroy(&items, &self.ids, desk),
             Task::Copy(items, to) => transfer(&items, &to, false, desk),
             Task::Move(items, to) => transfer(&items, &to, true, desk),
-            Task::Paste(to, _) => paste(self.pasted, &to, desk),
+            Task::Paste(to, _) => match self.thing {
+                Some(kind) => new_file(&to, &kind).map(|done| Done {
+                    name_it: true,
+                    ..done
+                }),
+                None => paste(self.pasted, &to, desk),
+            },
             // `ready` has made one of the others of it.
             Task::Given(..) | Task::Discard(_) => Err(words::files::NOT_DONE.now().into()),
             Task::EmptyBin => empty_bin(desk),
@@ -1835,6 +1857,32 @@ fn on_clipboard(seen: &clipboard::Seen) -> Pasted {
     })?;
     let files = files.ok_or(words::files::NO_FILES.now())?;
     Ok((as_they_are(files.paths.clone()), files))
+}
+
+/// What a text or a picture from the clipboard becomes.
+fn as_file(thing: clipboard::Thing) -> Kind {
+    let now = unsafe { GetLocalTime() };
+    let (date, time) = (
+        (now.wYear, now.wMonth, now.wDay),
+        (now.wHour, now.wMinute, now.wSecond),
+    );
+    let at = format!(
+        "{:04}-{:02}-{:02} {:02}.{:02}.{:02}",
+        date.0, date.1, date.2, time.0, time.1, time.2
+    );
+    let (end, name, bytes) = match thing {
+        clipboard::Thing::Png(png) => (".png", words::files::PICTURE_OF, png),
+        clipboard::Thing::Text(text) => {
+            let text = String::from_utf16_lossy(&text);
+            (".txt", words::files::TEXT_OF, text.into_bytes())
+        }
+    };
+    Kind {
+        end: end.into(),
+        title: String::new(),
+        name: name.with(at),
+        fill: Fill::Bytes(bytes),
+    }
 }
 
 /// Items that others chose. That their paths look right is checked before anything is done with them.

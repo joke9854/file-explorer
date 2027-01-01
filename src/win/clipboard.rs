@@ -7,6 +7,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, GetDIBits,
+    HBITMAP,
+};
 use windows::Win32::System::DataExchange::*;
 use windows::Win32::System::Memory::*;
 use windows::Win32::UI::Shell::{DROPFILES, DragQueryFileW, HDROP};
@@ -15,12 +19,15 @@ use windows::core::w;
 use file_explorer::guard;
 use file_explorer::held;
 use file_explorer::listing::{os_string, wide};
+use file_explorer::png;
 use file_explorer::tries;
 
 /// CF_HDROP, a list of files.
 const FILES: u32 = 15;
 /// CF_UNICODETEXT.
 const TEXT: u32 = 13;
+/// CF_BITMAP. Windows makes one of every other kind of picture.
+const PICTURE: u32 = 2;
 /// What `Preferred DropEffect` says.
 const COPY: u32 = 1;
 const MOVE: u32 = 2;
@@ -305,6 +312,124 @@ impl Files {
     }
 }
 
+/// A picture as browsers and programs for pictures have it, which is a whole PNG file.
+fn png_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("PNG")) }
+}
+
+/// Files without a path, such as in an archive that File Explorer shows. They cannot be pasted here.
+fn pathless_format() -> u32 {
+    unsafe { RegisterClipboardFormatW(w!("FileGroupDescriptorW")) }
+}
+
+/// Whether there is something that can be pasted. This asks nobody and takes no time.
+pub fn is_something() -> bool {
+    let there = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
+    there(FILES)
+        || there(deleted_format())
+        || !there(pathless_format()) && [png_format(), TEXT, PICTURE].into_iter().any(there)
+}
+
+/// What can become a file when there are no files on the clipboard.
+pub enum Thing {
+    /// A PNG, which has everything in it.
+    Png(Vec<u8>),
+    Text(Vec<u16>),
+}
+
+/// The rest of the clipboard. A text comes before a picture of it, which spreadsheets add to their cells. For workers only.
+pub fn thing(seen: &Seen) -> Result<Option<Thing>, Failed> {
+    let open = Open::wait()?;
+    if !seen.is_there() {
+        return Err(Failed::Newer);
+    }
+    let there = |format| unsafe { IsClipboardFormatAvailable(format) }.is_ok();
+    if [FILES, deleted_format(), pathless_format()]
+        .into_iter()
+        .any(there)
+    {
+        return Ok(None);
+    }
+    let whole = |png: &Vec<u8>| png.starts_with(&png::HEAD);
+    if let Some(png) = bytes(png_format()).filter(whole) {
+        return Ok(Some(Thing::Png(png)));
+    }
+    if let Some(text) = bytes(TEXT) {
+        let units = text
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b));
+        let text: Vec<u16> = units.take_while(|&c| c != 0).collect();
+        if !text.is_empty() {
+            return Ok(Some(Thing::Text(text)));
+        }
+    }
+    let Some((width, height, pixels)) = picture() else {
+        return Ok(None);
+    };
+    // Others may have the clipboard while this is pressed.
+    drop(open);
+    Ok(png::of(width, height, &pixels).map(Thing::Png))
+}
+
+/// All of what there is in this format. The clipboard has to be open.
+fn bytes(format: u32) -> Option<Vec<u8>> {
+    unsafe {
+        IsClipboardFormatAvailable(format).ok()?;
+        let memory = HGLOBAL(GetClipboardData(format).ok()?.0);
+        let start = GlobalLock(memory) as *const u8;
+        if start.is_null() {
+            return None;
+        }
+        let copied = std::slice::from_raw_parts(start, GlobalSize(memory)).to_vec();
+        let _ = GlobalUnlock(memory);
+        Some(copied)
+    }
+}
+
+/// The picture on the clipboard, from the top left, with four bytes for each pixel.
+fn picture() -> Option<(u32, u32, Vec<u8>)> {
+    unsafe {
+        let picture = HBITMAP(GetClipboardData(PICTURE).ok()?.0);
+        let screen = CreateCompatibleDC(None);
+        let mut info = BITMAPINFO::default();
+        info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+        let head = &raw mut info;
+        // First only how large it is.
+        let asked = GetDIBits(screen, picture, 0, 0, None, head, DIB_RGB_COLORS);
+        let (width, height) = (info.bmiHeader.biWidth, info.bmiHeader.biHeight.abs());
+        let size = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        let mut pixels = Vec::new();
+        let some = asked != 0 && width > 0 && height > 0 && size <= LARGEST;
+        if some && pixels.try_reserve_exact(size).is_ok() {
+            pixels.resize(size, 0u8);
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Negative for the top first.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let (head, to) = (&raw mut info, Some(pixels.as_mut_ptr().cast()));
+            let lines = GetDIBits(screen, picture, 0, height as u32, to, head, DIB_RGB_COLORS);
+            if lines != height {
+                pixels.clear();
+            }
+        }
+        let _ = DeleteDC(screen);
+        (!pixels.is_empty()).then_some((width as u32, height as u32, pixels))
+    }
+}
+
+/// A picture that takes more memory than this is not pasted: about 130 million pixels.
+const LARGEST: usize = 512 << 20;
+
 /// Items of this program that were cut and wait to be put somewhere.
 pub struct Cut {
     pub number: u32,
@@ -328,5 +453,96 @@ impl Cut {
 
     pub fn has(&self, path: &Path) -> bool {
         self.paths.contains(&hash(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    /// A small bitmap as programs put it there, with the lowest row first and rows that end at a multiple of four bytes.
+    fn bitmap() -> Vec<u8> {
+        let head = BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: 3,
+            biHeight: 2,
+            biPlanes: 1,
+            biBitCount: 24,
+            ..Default::default()
+        };
+        let start = (&raw const head).cast::<u8>();
+        let mut all = unsafe { std::slice::from_raw_parts(start, size_of_val(&head)) }.to_vec();
+        for row in [
+            [10, 20, 30, 40, 50, 60, 70, 80, 90],
+            [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        ] {
+            all.extend(row);
+            all.extend([0; 3]);
+        }
+        all
+    }
+
+    /// This uses the clipboard of whoever runs it, so it is only run where nobody has one.
+    #[test]
+    #[ignore = "replaces what is on the clipboard"]
+    fn what_can_be_pasted_as_a_file() {
+        const DIB: u32 = 8;
+        let (class, style) = (w!("STATIC"), WINDOW_STYLE::default());
+        let window = unsafe {
+            let parent = Some(HWND_MESSAGE);
+            CreateWindowExW(
+                Default::default(),
+                class,
+                None,
+                style,
+                0,
+                0,
+                0,
+                0,
+                parent,
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let put = |formats: Vec<(u32, Vec<u8>)>| {
+            let number = Content { formats, all: true }
+                .put(window, &seen(window))
+                .unwrap();
+            Seen::own(window, number)
+        };
+        let text = Content::text(&"due".encode_utf16().collect::<Vec<_>>())
+            .formats
+            .remove(0);
+        // Only a picture. Windows makes another kind of it, and this reads that one.
+        let seen = put(vec![(DIB, bitmap())]);
+        assert!(is_something());
+        let rows = [
+            1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 20, 30, 0, 40, 50, 60, 0, 70, 80, 90, 0,
+        ];
+        let wanted = png::of(3, 2, &rows).unwrap();
+        let found = thing(&seen).unwrap();
+        assert!(matches!(found, Some(Thing::Png(png)) if png == wanted));
+        // With a text it is a picture of that.
+        let seen = put(vec![(DIB, bitmap()), text.clone()]);
+        let found = thing(&seen).unwrap();
+        assert!(
+            matches!(found, Some(Thing::Text(text)) if text == "due".encode_utf16().collect::<Vec<_>>())
+        );
+        // A whole PNG is taken as it is, but not something that only says so.
+        let seen = put(vec![(png_format(), wanted.clone()), text.clone()]);
+        assert!(matches!(thing(&seen).unwrap(), Some(Thing::Png(png)) if png.starts_with(&wanted)));
+        let seen = put(vec![(png_format(), vec![7; 50]), text.clone()]);
+        assert!(matches!(thing(&seen).unwrap(), Some(Thing::Text(_))));
+        // Files come first, also those that cannot be pasted here.
+        let files = Content::files(&["C:\\a.txt".into()], false)
+            .formats
+            .remove(0);
+        let seen = put(vec![files, text.clone()]);
+        assert!(is_something() && thing(&seen).unwrap().is_none());
+        let seen = put(vec![(pathless_format(), vec![0; 8]), text]);
+        assert!(!is_something() && thing(&seen).unwrap().is_none());
     }
 }

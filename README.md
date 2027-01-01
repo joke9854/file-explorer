@@ -32,7 +32,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | F2 | Rename in place: Enter is done, Esc cancels, F2 again marks the extension too |
 | F7 | Put what is selected in a new folder beside it |
 | Ctrl+Shift+N | New folder |
-| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs. A copied picture or text becomes a file |
 | Right mouse button, Shift+F10 or the menu key | A menu for files, an empty place, tabs, the path and the sidebar; its last entry opens that of Windows |
 | Ctrl+Shift+C | Copy the path of what is selected |
 | Ctrl+Z, Ctrl+Y | Undo what this window did, do it again |

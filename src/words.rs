@@ -454,7 +454,10 @@ pub mod files {
         LINK_INSIDE = "“{}” is or contains a link to somewhere else, which Windows would lose on the way to another drive. Copying works. Nothing was done.",
             "“{}” è o contiene un collegamento a un altro posto, che Windows perderebbe nel passaggio a un’altra unità. La copia funziona. Non è stato fatto niente.";
         NO_FOLDER = "The folder to put it in is no longer there. Nothing was done.", "La cartella di destinazione non c’è più. Non è stato fatto niente.";
-        NO_FILES = "There are no files on the clipboard.", "Negli Appunti non ci sono file.";
+        NO_FILES = "There is nothing on the clipboard that can be pasted here.", "Negli Appunti non c’è niente che si possa incollare qui.";
+        /// Names of files that were pasted, with the date and the time.
+        PICTURE_OF = "Picture {}", "Immagine {}";
+        TEXT_OF = "Text {}", "Testo {}";
         ALREADY_HERE = "It is already in this folder.", "È già in questa cartella.";
         FAILED = "Windows could not do this: {}", "Windows non ha potuto farlo: {}";
         NOT_DONE = "Nothing was done.", "Non è stato fatto niente.";

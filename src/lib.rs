@@ -38,6 +38,7 @@ pub mod number;
 pub mod outcome;
 pub mod path;
 pub mod picture;
+pub mod png;
 pub mod popup;
 pub mod preview;
 pub mod programs;
