@@ -338,6 +338,51 @@ fn streams(engine: &IMFMediaEngine) -> Vec<(bool, GUID)> {
     all.collect()
 }
 
+/// What the sounds or the videos among these are made with, if Windows has nothing for any of them.
+fn lacks(all: &[(bool, GUID)], sound: bool) -> Option<Codec> {
+    // With several languages, one that can be heard is enough.
+    let mut of = all.iter().filter(|s| s.0 == sound).map(|s| s.1).peekable();
+    let first = Codec::of(of.peek()?.to_u128())?;
+    (!of.any(|kind| has_decoder(sound, kind))).then_some(first)
+}
+
+/// The same for a file that the engine refused.
+fn lacking(order: &Order) -> Option<Codec> {
+    let all = streams_in(&order.path).ok()?;
+    let video = order.video.then(|| lacks(&all, false)).flatten();
+    video.or_else(|| lacks(&all, true))
+}
+
+/// What is in a file, without decoding any of it.
+fn streams_in(path: &Path) -> Result<Vec<(bool, GUID)>> {
+    type Create = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> HRESULT;
+    let create = super::function(
+        w!("mfreadwrite.dll"),
+        s!("MFCreateSourceReaderFromByteStream"),
+    );
+    let stream = files::open(path).map_err(|_| E_FAIL)?;
+    let bytes = byte_stream(&stream)?;
+    let mut out = std::ptr::null_mut();
+    let reader = unsafe {
+        let create: Create = std::mem::transmute(create.ok_or(E_FAIL)?);
+        create(bytes.as_raw(), std::ptr::null_mut(), &mut out).ok()?;
+        IMFSourceReader::from_raw(out)
+    };
+    let mut all = Vec::new();
+    // No file has more that anybody would want.
+    for i in 0..32 {
+        let Ok(kind) = (unsafe { reader.GetNativeMediaType(i, 0) }) else {
+            break;
+        };
+        let get = |key: &GUID| unsafe { kind.GetGUID(key) };
+        let major = get(&MF_MT_MAJOR_TYPE)?;
+        if major == MFMediaType_Audio || major == MFMediaType_Video {
+            all.push((major == MFMediaType_Audio, get(&MF_MT_SUBTYPE)?));
+        }
+    }
+    Ok(all)
+}
+
 impl Playing {
     fn start(
         order: Order,
@@ -487,13 +532,12 @@ impl Playing {
     ) -> std::result::Result<(), Fault> {
         match MF_MEDIA_ENGINE_EVENT(event as _) {
             MF_MEDIA_ENGINE_EVENT_ERROR => {
-                // Before anything else, as this is what can be done something about.
-                let lacks = self.lacks(!self.order.video).map(Why::Lacks);
                 let unknown = value == MF_MEDIA_ENGINE_ERR_SRC_NOT_SUPPORTED.0 as usize;
                 let why = match HRESULT(code as i32) {
                     MF_E_NO_AUDIO_PLAYBACK_DEVICE => Why::Silent,
                     MF_E_CANNOT_CREATE_SINK if !self.order.video => Why::Silent,
-                    _ if unknown => lacks.unwrap_or(Why::Unknown),
+                    // The engine tells nothing about a file that it cannot play.
+                    _ if unknown => lacking(&self.order).map_or(Why::Unknown, Why::Lacks),
                     _ => Why::Damaged,
                 };
                 return Err((why, code));
@@ -537,11 +581,7 @@ impl Playing {
     /// What its sound or its video is made with, if Windows has nothing for that. Only for what is known by name: something
     /// else may be read in another way.
     fn lacks(&self, sound: bool) -> Option<Codec> {
-        let all = streams(&self.engine);
-        // With several languages, one that can be heard is enough.
-        let mut of = all.iter().filter(|s| s.0 == sound).map(|s| s.1).peekable();
-        let first = Codec::of(of.peek()?.to_u128())?;
-        (!of.any(|kind| has_decoder(sound, kind))).then_some(first)
+        lacks(&streams(&self.engine), sound)
     }
 
     fn is_mute(&mut self, codec: Option<Codec>, out: &Out) {
@@ -853,6 +893,11 @@ mod tests {
                     "said {name}: event {event} {value:#x} {code:#x}, sound {sound}, video {video}, at {at:.1}"
                 );
             }
+            match streams_in(&playing.order.path) {
+                Ok(all) => println!("said {name}: in the file {all:?}"),
+                Err(e) => println!("said {name}: in the file {e}"),
+            }
+            println!("said {name}: lacks {:?}", lacking(&playing.order));
             for (sound, kind) in streams(&playing.engine) {
                 let there = has_decoder(sound, kind);
                 println!("said {name}: sound {sound}, {kind:?}, a decoder {there}");

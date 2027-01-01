@@ -29,6 +29,7 @@ pub mod installing;
 pub mod lift;
 pub mod light;
 pub mod listing;
+pub mod mark;
 pub mod marks;
 pub mod menu;
 pub mod messages;

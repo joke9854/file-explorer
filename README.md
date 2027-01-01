@@ -52,7 +52,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Right mouse button on a column title, or "Columns" in the menu with three dots | Choose the columns of this folder: also date created, length, dimensions, date taken, artist, album, title and frame rate |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close tab, open the last closed one again |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 to 9 | Next tab, previous tab, tab by number (9 is the last) |
-| Middle click | On a folder, open it in a new tab, like Ctrl with a double click; on a tab, close it |
+| Middle click | On a folder, open it in a new tab, like Ctrl with a double click; on a tab, close it. On a file or an empty place, scroll by moving the mouse |
 | Ctrl+P, or the button with two halves | One or two panes |
 | Alt+P, or the button at the right end of the row | Show or hide the preview of the selected item |
 | Rest the mouse on a folder, or select it with the preview open | How large it is, counted at that moment; the settings, page "Files", turn it off |

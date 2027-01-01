@@ -266,7 +266,7 @@ struct Disk {
     zone: Option<String>,
 }
 
-const ZONE: &str = ":Zone.Identifier";
+use file_explorer::mark::{self, PART as ZONE};
 
 fn beside(path: &Path, more: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
@@ -279,17 +279,9 @@ fn zone(archive: &Path) -> Option<String> {
     let mut text = Vec::new();
     let file = File::open(beside(archive, ZONE)).ok()?;
     file.take(4096).read_to_end(&mut text).ok()?;
-    let text = String::from_utf8_lossy(&text);
-    let mut lines = text.lines().map(str::trim);
-    let zone: u8 = lines
-        .find_map(|l| l.strip_prefix("ZoneId="))?
-        .trim()
-        .parse()
-        .ok()?;
+    let zone = mark::zone(&text)?;
     // Only the number: where it came from is nobody's business who gets one of the files.
-    (3..=4)
-        .contains(&zone)
-        .then(|| format!("[ZoneTransfer]\r\nZoneId={zone}\r\n"))
+    Some(format!("[ZoneTransfer]\r\nZoneId={zone}\r\n"))
 }
 
 fn file_time(ticks: u64) -> FILETIME {

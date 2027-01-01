@@ -50,6 +50,7 @@ pub mod glyph {
     pub const CHECK: u16 = 0xE73E;
     pub const WARNING: u16 = 0xE7BA;
     pub const LOCK: u16 = 0xE72E;
+    pub const UNLOCK: u16 = 0xE785;
     pub const PC: u16 = 0xEC4E;
     pub const DRIVE: u16 = 0xEDA2;
     pub const USB: u16 = 0xE88E;
@@ -229,6 +230,7 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::OpenTab => glyph::WINDOW,
         Act::CopyPath => glyph::LINK,
         Act::Enclose => glyph::NEW_FOLDER,
+        Act::Unblock => glyph::UNLOCK,
         Act::Pin => glyph::STAR,
         Act::View(false) => glyph::GRID,
         Act::View(true) => glyph::LIST,

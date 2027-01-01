@@ -515,6 +515,7 @@ fn everything_else_leaves_the_bin_alone() {
             Task::Move(vec![item.clone()], room.path("out")),
             Task::Given(vec![item.path.clone()], room.path("out"), true),
             Task::Rename(item.clone(), new()),
+            Task::Unblock(vec![item.clone()]),
         ] {
             let done = run(task, &quiet());
             assert!(done.message.is_some() && done.changes.is_empty() && done.undo.is_none());
@@ -1926,4 +1927,100 @@ fn a_new_folder_around_what_has_to_stay_is_not_made() {
         assert!(done.message.is_some() && done.undo.is_none() && done.changes.is_empty());
     }
     assert_eq!((room.all("in"), room.all("out")), before);
+}
+
+const MARK: &str = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.zip\r\n";
+
+/// In Wine, other parts of a file are files of their own, with which none of this can be tried.
+fn gets_mark(item: &Item, text: &str) -> bool {
+    fs::write(part(&item.path), text).unwrap();
+    let same = id_of(&part(&item.path)) == id_of(&item.path);
+    assert!(same || std::env::var_os("GITHUB_ACTIONS").is_none());
+    same
+}
+
+#[test]
+fn the_mark_of_the_internet_goes_and_comes_back() {
+    let room = Room::new("unblock");
+    let items: Vec<Item> = ["a.txt", "b with 漢字.txt", "plain.txt", "other.txt"]
+        .map(|n| room.write(&format!("in/{n}"), "what is in it"))
+        .into();
+    let mark = |i: usize| fs::read_to_string(part(&items[i].path)).ok();
+    for (i, text) in [(0, MARK), (1, MARK), (3, "[ZoneTransfer]\r\nZoneId=1\r\n")] {
+        if !gets_mark(&items[i], text) {
+            return;
+        }
+    }
+    let other = format!("{}:mine", items[0].path.display());
+    fs::write(&other, "another part").unwrap();
+    // An old date, to see that it stays.
+    let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    for item in &items {
+        let file = File::options().write(true).open(&item.path).unwrap();
+        file.set_modified(old).unwrap();
+    }
+    let dates = || {
+        let date = |i: &Item| i.path.metadata().unwrap().modified().unwrap();
+        items.iter().map(date).collect::<Vec<_>>()
+    };
+    let (before, dated) = (room.all("in"), dates());
+    let taken = run(Task::Unblock(items.clone()), &quiet());
+    good(&taken);
+    assert_eq!([0, 1, 2].map(mark), [None, None, None]);
+    // That one is of the local network, with which Windows is not careful.
+    assert!(mark(3).is_some());
+    assert_eq!(fs::read_to_string(&other).unwrap(), "another part");
+    assert_eq!((room.all("in"), dates()), (before.clone(), dated.clone()));
+    let back = undo(taken);
+    good(&back);
+    assert_eq!([0, 1].map(mark), [Some(MARK.into()), Some(MARK.into())]);
+    assert_eq!(mark(2), None);
+    assert_eq!((room.all("in"), dates()), (before.clone(), dated.clone()));
+    let again = undo(back);
+    good(&again);
+    assert_eq!([0, 1].map(mark), [None, None]);
+    // One that is another file by now is not marked, and none is made where there is none.
+    fs::remove_file(&items[0].path).unwrap();
+    let back = undo(again);
+    assert!(back.message.is_some() && back.left.is_none());
+    assert_eq!(mark(1), Some(MARK.into()));
+    assert!(!items[0].path.exists());
+    let taken = run(Task::Unblock(vec![items[1].clone()]), &quiet());
+    good(&taken);
+    fs::remove_file(&items[1].path).unwrap();
+    fs::write(&items[1].path, "new").unwrap();
+    let back = undo(taken);
+    assert!(back.message.is_some() && back.left.is_none());
+    assert_eq!(mark(1), None);
+}
+
+#[test]
+fn a_file_that_may_not_be_changed_keeps_its_mark() {
+    let room = Room::new("unblock-not");
+    let items = vec![room.write("in/a.txt", "a"), room.write("in/b.txt", "b")];
+    for item in &items {
+        if !gets_mark(item, MARK) {
+            return;
+        }
+    }
+    let lock = |on: bool| {
+        let mut rights = items[0].path.metadata().unwrap().permissions();
+        rights.set_readonly(on);
+        fs::set_permissions(&items[0].path, rights).unwrap();
+    };
+    lock(true);
+    let done = run(Task::Unblock(items.clone()), &quiet());
+    lock(false);
+    let read = |i: usize| fs::read_to_string(part(&items[i].path)).ok();
+    assert!(done.message.as_ref().unwrap().contains("a.txt"));
+    assert_eq!((read(0), read(1)), (Some(MARK.into()), None));
+    good(&undo(Done {
+        message: None,
+        ..done
+    }));
+    assert_eq!(read(1), Some(MARK.into()));
+    // Nothing is left to do.
+    let none = vec![room.write("in/c.txt", "c")];
+    let done = run(Task::Unblock(none), &quiet());
+    assert!(done.message.is_some() && done.undo.is_none());
 }

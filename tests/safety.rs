@@ -153,7 +153,8 @@ fn only_one_place_changes_files() {
     }
     assert!(found_there > 0, "this test no longer finds anything");
     // Everything there goes through `IFileOperation`, except emptying the Recycle Bin, a name that Windows only takes written out in full, and new files. None of
-    // them replaces anything: the last number of the second is 0, and the third only makes what is not there.
+    // them replaces anything: the last number of the second is 0, and the third only makes what is not there. The mark of the internet is
+    // the only thing in a file that is there already which is written or taken away.
     let files = code(&src.join("win/files.rs"));
     let direct = files
         .iter()
@@ -169,10 +170,21 @@ fn only_one_place_changes_files() {
             // `write_new`: only a file that was not there, and it goes again, by its handle, if it could not be finished.
             "let mut how = File::options();",
             "how.access_mode(FILE_GENERIC_WRITE.0 | DELETE.0);",
+            // `open_mark`: the mark of the internet and no other part of a file, whose date stays.
+            "let mut how = File::options();",
+            "let _ = unsafe { SetFileTime(HANDLE(file.as_raw_handle()), None, None, Some(&same)) };",
+            // `goes_when_closed`: deletes what is open.
             "let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };",
-            "let _ = unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) };",
+            "unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) }",
+            // `put_mark`: the file itself is only read, and a mark only made where there is none.
+            "let mut how = File::options();",
+            "let mut part = match open_mark(&m.path, FILE_GENERIC_WRITE.0 | DELETE.0, true) {",
         ]
     );
+    let count = |what: &str| files.iter().filter(|l| l.contains(what)).count();
+    assert_eq!(count("how.open(part(path))"), 1);
+    // What is deleted that way is a new file that could not be finished, a mark that is taken off, and one that could not be finished.
+    assert_eq!(count("goes_when_closed("), 1 + 3);
     let new = files.iter().filter(|l| l.contains(".create_new(true)"));
     assert_eq!(new.count(), 1, "a new file may not replace one");
     assert_eq!(in_work, WORK, "what it does with files has changed");

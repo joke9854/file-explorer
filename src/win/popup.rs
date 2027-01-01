@@ -14,11 +14,13 @@ use windows::core::{HSTRING, w};
 
 use super::controls::Fresh;
 use super::files::Item;
+use super::files::Task;
 use super::menu::Asked;
 use super::render::{Hit, On};
 use super::{App, archives, shell};
 use file_explorer::archive::{self, KINDS, Kind};
 use file_explorer::favourites;
+use file_explorer::format;
 use file_explorer::grid::Rect;
 use file_explorer::history::Visit;
 use file_explorer::listing::{Location, last_part, wide};
@@ -485,6 +487,14 @@ impl App {
             "",
         ));
         rows.push(Row::Line);
+        if !asked.marked.is_empty() {
+            let text = match (asked.items.len(), asked.marked.len()) {
+                (1, _) => menus::UNBLOCK.now().into(),
+                (_, 1) => menus::UNBLOCK_ONE.now().into(),
+                (_, n) => menus::UNBLOCK_MORE.with(format::grouped(n)),
+            };
+            rows.push(Row::new(Act::Unblock, text, ""));
+        }
         let can = !asked.made || asked.known.contains(&Known::Properties);
         let properties = Row::new(Act::Known(Known::Properties), menus::PROPERTIES.now(), "");
         rows.push(properties.only_if(can));
@@ -710,6 +720,9 @@ impl App {
             Act::Enclose => {
                 self.works.pressed += 1;
                 self.enclose(asked.items);
+            }
+            Act::Unblock => {
+                self.start(Task::Unblock(asked.marked));
             }
             Act::Pin => {
                 if let Some(item) = asked.items.first() {

@@ -530,6 +530,12 @@ pub mod files {
         NOT_MADE = "“{}” could not be made. Windows says: {}", "Non è stato possibile creare “{}”. Windows dice: {}";
         ENCLOSED_ONE = "1 item is in a new folder now.", "Ora 1 elemento è in una nuova cartella.";
         ENCLOSED = "{} items are in a new folder now.", "Ora {} elementi sono in una nuova cartella.";
+        UNBLOCKED_ONE = "1 file is unblocked. Windows no longer treats it as one from the internet.", "1 file sbloccato. Windows non lo considera più proveniente da Internet.";
+        UNBLOCKED = "{} files are unblocked. Windows no longer treats them as files from the internet.", "{} file sbloccati. Windows non li considera più provenienti da Internet.";
+        NO_MARK = "Nothing is blocked any more.", "Non c’è più niente di bloccato.";
+        NOT_UNBLOCKED = "“{}” could not be unblocked. Windows says: {}", "Non è stato possibile sbloccare “{}”. Windows dice: {}";
+        NOT_UNBLOCKED_ALL = "{} of {} files could not be unblocked. Windows says: {}", "Non è stato possibile sbloccare {} file su {}. Windows dice: {}";
+        NOT_MARKED = "“{}” could not be blocked again. Windows says: {}", "Non è stato possibile bloccare di nuovo “{}”. Windows dice: {}";
         UNDO_FILE = "Delete the new file “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The file cannot be brought back.",
             "Eliminare definitivamente il nuovo file “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Il file non si potrà recuperare.";
         UNDO_NO_BIN = "This place has no Recycle Bin, so nothing more was undone.", "Questa posizione non ha un Cestino, quindi non è stato annullato altro.";
@@ -558,6 +564,9 @@ pub mod menus {
         MORE_PROGRAMS = "More programs", "Altri programmi";
         CHOOSE = "Choose what is shown…", "Scegli cosa mostrare…";
         PROPERTIES = "Properties", "Proprietà";
+        UNBLOCK = "Unblock", "Sblocca";
+        UNBLOCK_ONE = "Unblock 1 file", "Sblocca 1 file";
+        UNBLOCK_MORE = "Unblock {} files", "Sblocca {} file";
         ENCLOSE = "Put in a new folder", "Metti in una nuova cartella";
         WHOLE = "Menu of Windows", "Menu di Windows";
         ASKING = "Asking the programs…", "Richiesta ai programmi…";

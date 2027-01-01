@@ -83,6 +83,10 @@ pub struct Asked {
     /// The other process had nothing, or ended twice.
     failed: bool,
     pub known: Vec<Known>,
+    /// Those of the files that carry the mark of the internet, once that is known.
+    pub marked: Vec<Item>,
+    /// Gone as soon as the menu is.
+    pub open: Arc<()>,
     pub offers: Vec<Offer>,
     /// What is in the menus of it that were opened. One that is asked for and has not come is in `asks`.
     pub inner: Vec<(u32, Vec<Offer>)>,
@@ -110,6 +114,8 @@ impl Asked {
             made: false,
             failed: false,
             known: Vec::new(),
+            marked: Vec::new(),
+            open: Arc::new(()),
             offers: Vec::new(),
             inner: Vec::new(),
             asks: Vec::new(),
@@ -146,6 +152,8 @@ pub struct Menus {
     learns: Option<(Link, Instant)>,
     learned: Option<Duration>,
     pub sharing: Option<sharing::Ready>,
+    /// Known to every thread that looks for marks, so that they can be counted.
+    pub looks: Arc<()>,
     /// What the right button went down on.
     pressed: Option<Hit>,
 }
@@ -397,6 +405,7 @@ impl App {
                 return self.open_right_click(at, by_key);
             }
         }
+        self.look_for_marks();
         // One that is stuck in another program does not get better by waiting.
         let late = Duration::from_millis(PATIENCE.into());
         let is_stuck = |l: &mut Link| l.makes.is_some_and(|since| since.elapsed() > late);

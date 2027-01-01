@@ -709,7 +709,7 @@ impl App {
     fn start_as(&mut self, task: Task, way: Way) -> u64 {
         let in_turn = !matches!(
             task,
-            Task::Rename(..) | Task::NewFolder(_) | Task::NewFile(..)
+            Task::Rename(..) | Task::NewFolder(_) | Task::NewFile(..) | Task::Unblock(_)
         );
         let waits = in_turn && self.works.turns.busy();
         let name_it = way == Way::New

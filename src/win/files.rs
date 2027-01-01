@@ -1,6 +1,7 @@
 //! The only place in the program that changes files of the person. It never copies, moves or deletes
 //! anything itself: Windows does all of it (`IFileOperation`), asks its own questions and shows its
-//! own progress. Only a new file is written here, by `write_new`, which never touches one that is there. This module decides what Windows is asked to do, checks what really happened, and
+//! own progress. Only two things are written here: a new file, by `write_new`, which never touches one that is there, and the mark of the
+//! internet, which `take_mark` takes off a file and `put_mark` gives back. This module decides what Windows is asked to do, checks what really happened, and
 //! keeps what is needed to undo it.
 //!
 //! The rules it follows:
@@ -13,14 +14,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{
-    CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HANDLE, HWND,
+    CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, FILETIME, HANDLE, HWND,
 };
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
@@ -38,6 +39,7 @@ use file_explorer::bin::Note;
 use file_explorer::format;
 use file_explorer::guard::{self, Kept, Protected};
 use file_explorer::listing::{last_part, os_string, wide};
+use file_explorer::mark;
 use file_explorer::outcome::{Tally, Verb};
 use file_explorer::templates::{Fill, Kind};
 use file_explorer::words::{self, Text};
@@ -72,6 +74,8 @@ pub enum Task {
     NewFile(PathBuf, Kind),
     /// Moves these, which are in the same folder, into a new one beside them that is called like this.
     Enclose(Vec<Item>, String),
+    /// Takes the mark of the internet off these files, and nothing else.
+    Unblock(Vec<Item>),
     /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
     Place(Vec<Placed>, PathBuf, Told),
     /// Takes files out of the Recycle Bin, to where they were or to this folder.
@@ -151,8 +155,20 @@ pub enum Step {
     Enclose(Enclosed),
     /// The same done again, with the name that the folder had.
     Gather(Vec<(Item, Id)>, String),
+    /// The mark of the internet on files that had it.
+    Mark(Vec<Marked>),
+    /// Off again.
+    Unmark(Vec<(PathBuf, Id)>),
     /// It cannot be undone, for this reason.
     Never(&'static str),
+}
+
+/// A file without its mark, and that mark as it was.
+#[derive(Clone, Debug)]
+pub struct Marked {
+    path: PathBuf,
+    id: Id,
+    mark: Vec<u8>,
 }
 
 /// What was put in a new folder.
@@ -204,7 +220,8 @@ impl Step {
             Step::Recycle(_, New::Returned) => {
                 Some(count(words::files::RESTORED_ONE, words::files::RESTORED))
             }
-            Step::Recycle(..) | Step::Gather(..) | Step::Never(_) => None,
+            Step::Mark(_) => Some(count(words::files::UNBLOCKED_ONE, words::files::UNBLOCKED)),
+            Step::Recycle(..) | Step::Gather(..) | Step::Unmark(_) | Step::Never(_) => None,
         }
     }
 }
@@ -250,6 +267,8 @@ impl Step {
             Step::Restore(all) => all.len(),
             Step::Enclose(e) => e.moves.len(),
             Step::Gather(all, _) => all.len(),
+            Step::Mark(all) => all.len(),
+            Step::Unmark(all) => all.len(),
             Step::Never(_) | Step::Name(_) => 1,
         }
     }
@@ -416,6 +435,7 @@ impl Ready {
             Task::NewFolder(at) => new_folder(&at, desk),
             Task::NewFile(at, kind) => new_file(&at, &kind),
             Task::Enclose(items, name) => enclose(&items, &name, desk),
+            Task::Unblock(items) => unblock(&items),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
@@ -434,6 +454,7 @@ impl Ready {
                 (&items[..], None)
             }
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
+            Task::Unblock(items) => (&items[..], None),
             Task::Paste(to, _) => (pasted(), Some(to)),
             Task::Rename(item, _) => (std::slice::from_ref(item), None),
             Task::NewFolder(to) | Task::NewFile(to, _) | Task::Place(_, to, _) => {
@@ -527,6 +548,15 @@ fn id_of(path: &Path) -> Option<Id> {
             None,
         )
         .ok()?;
+        let id = id_of_open(file);
+        let _ = CloseHandle(file);
+        id
+    }
+}
+
+/// The same for a file that is open, also for one of its other parts.
+fn id_of_open(file: HANDLE) -> Option<Id> {
+    unsafe {
         let mut info = FILE_ID_INFO::default();
         let size = size_of_val(&info) as u32;
         let known =
@@ -543,7 +573,6 @@ fn id_of(path: &Path) -> Option<Id> {
                 file: (old.nFileIndexHigh as u128) << 32 | old.nFileIndexLow as u128,
             })
         };
-        let _ = CloseHandle(file);
         // Some servers answer with zeros, which would make all files look the same.
         id.filter(|id| id.file != 0)
     }
@@ -2230,10 +2259,7 @@ fn write_new(
             Err(e) => return Err(why(e)),
         };
         if let Err(e) = fill(&mut file) {
-            let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-            let (handle, size) = (HANDLE(file.as_raw_handle()), size_of_val(&gone) as u32);
-            let gone = std::ptr::from_ref(&gone).cast();
-            let _ = unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) };
+            let _ = goes_when_closed(&file);
             return Err(why(e));
         }
         drop(file);
@@ -2247,6 +2273,157 @@ fn write_new(
 
 /// How often another name is tried, when others make files in the same folder at the same time.
 const TRIES: usize = 20;
+
+// The mark of the internet --------------------------------------------------
+
+/// The part of a file where its mark is.
+pub fn part(path: &Path) -> PathBuf {
+    let path = plain(path);
+    let mut name = os_string(&path[..path.len() - 1]);
+    name.push(mark::PART);
+    name.into()
+}
+
+/// Opens that part and nothing else. What is done to it does not count as a change of the file, which keeps its date.
+fn open_mark(path: &Path, access: u32, new: bool) -> std::io::Result<File> {
+    let mut how = File::options();
+    how.write(true)
+        .create_new(new)
+        .share_mode(FILE_SHARE_READ.0);
+    how.access_mode(access | FILE_WRITE_ATTRIBUTES.0);
+    how.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    let file = how.open(part(path))?;
+    let same = FILETIME {
+        dwLowDateTime: u32::MAX,
+        dwHighDateTime: u32::MAX,
+    };
+    // Drives that do not know this only change the date.
+    let _ = unsafe { SetFileTime(HANDLE(file.as_raw_handle()), None, None, Some(&same)) };
+    Ok(file)
+}
+
+/// Deletes what is open when it is closed.
+fn goes_when_closed(file: &File) -> Result<()> {
+    let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+    let (handle, size) = (HANDLE(file.as_raw_handle()), size_of_val(&gone) as u32);
+    let gone = std::ptr::from_ref(&gone).cast();
+    unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) }
+}
+
+/// Takes the mark off one file and returns it. Nothing if it has none, or none that Windows is careful with. What is deleted is
+/// what was read: the same open part of the file, which must be the file with this number.
+fn take_mark(path: &Path, id: Id) -> std::result::Result<Option<Vec<u8>>, String> {
+    let why = |e: std::io::Error| Error::from(e).message();
+    let mut part = match open_mark(path, FILE_GENERIC_READ.0 | DELETE.0, false) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        part => part.map_err(why)?,
+    };
+    if id_of_open(HANDLE(part.as_raw_handle())) != Some(id) {
+        return Err(about(words::files::CHANGED, path));
+    }
+    let mut mark = Vec::new();
+    let limit = mark::MOST as u64 + 1;
+    (&mut part)
+        .take(limit)
+        .read_to_end(&mut mark)
+        .map_err(why)?;
+    if mark.len() > mark::MOST || mark::zone(&mark).is_none() {
+        return Ok(None);
+    }
+    goes_when_closed(&part).map_err(|e| e.message())?;
+    Ok(Some(mark))
+}
+
+/// Gives a file its mark back, unless it has another one by now. If that fails, it also says whether it may work later.
+fn put_mark(m: &Marked) -> std::result::Result<(), (String, bool)> {
+    let why = |e: std::io::Error| {
+        let later = e.kind() != std::io::ErrorKind::NotFound;
+        (Error::from(e).message(), later)
+    };
+    // Without the file, Windows would make a new one for the mark. As long as this is open, nobody can take it away.
+    let mut how = File::options();
+    how.read(true);
+    how.share_mode(FILE_SHARE_READ.0 | FILE_SHARE_WRITE.0);
+    how.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+    let held = how.open(as_known(&m.path)).map_err(why)?;
+    if id_of_open(HANDLE(held.as_raw_handle())) != Some(m.id) {
+        return Err((about(words::files::CHANGED, &m.path), false));
+    }
+    let mut part = match open_mark(&m.path, FILE_GENERIC_WRITE.0 | DELETE.0, true) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+        part => part.map_err(why)?,
+    };
+    part.write_all(&m.mark).map_err(|e| {
+        let _ = goes_when_closed(&part);
+        why(e)
+    })
+}
+
+fn unblock(items: &[Item]) -> Outcome {
+    look_at_all(items)?;
+    check_protected(items)?;
+    let mut all = Vec::new();
+    for item in items.iter().filter(|i| !i.folder) {
+        let id = id_of(&item.path).ok_or_else(|| about(words::files::CHANGED, &item.path))?;
+        all.push((item.path.clone(), id));
+    }
+    unmark(&all)
+}
+
+/// Takes the marks off. Each file is on its own, so one that cannot be changed does not keep the others from it.
+fn unmark(all: &[(PathBuf, Id)]) -> Outcome {
+    let (mut taken, mut failed) = (Vec::new(), Vec::new());
+    for (path, id) in all {
+        let (path, id) = (path.clone(), *id);
+        match take_mark(&path, id) {
+            Ok(Some(mark)) => taken.push(Marked { path, id, mark }),
+            Ok(None) => {}
+            Err(why) => failed.push((path, why)),
+        }
+    }
+    let mut done = Done {
+        message: not_unblocked(&failed, all.len()),
+        ..Done::default()
+    };
+    if taken.is_empty() && failed.is_empty() {
+        done.message = Some(words::files::NO_MARK.now().into());
+    }
+    done.undo_by(Step::Mark(taken));
+    Ok(done)
+}
+
+fn not_unblocked(failed: &[(PathBuf, String)], of: usize) -> Option<String> {
+    let (path, why) = failed.first()?;
+    Some(match failed.len() {
+        1 => words::files::NOT_UNBLOCKED.fill(&[&name_of(path), why]),
+        n => {
+            words::files::NOT_UNBLOCKED_ALL.fill(&[&format::grouped(n), &format::grouped(of), why])
+        }
+    })
+}
+
+fn mark_again(all: Vec<Marked>) -> Done {
+    let (mut given, mut left, mut message) = (Vec::new(), Vec::new(), None);
+    for m in all {
+        match put_mark(&m) {
+            Ok(()) => given.push((m.path, m.id)),
+            Err((why, later)) => {
+                let said = || words::files::NOT_MARKED.fill(&[&name_of(&m.path), &why]);
+                message.get_or_insert_with(said);
+                if later {
+                    left.push(m);
+                }
+            }
+        }
+    }
+    let mut done = Done {
+        message,
+        left: (!left.is_empty()).then_some(Step::Mark(left)),
+        ..Done::default()
+    };
+    done.undo_by(Step::Unmark(given));
+    done
+}
 
 // Undo ----------------------------------------------------------------------
 
@@ -2399,6 +2576,8 @@ fn back(step: Step, desk: &Desk) -> Outcome {
             let items: Vec<Item> = all.into_iter().map(|i| i.0).collect();
             enclose(&items, &name, desk)
         }
+        Step::Mark(all) => Ok(mark_again(all)),
+        Step::Unmark(all) => unmark(&all),
     }
 }
 

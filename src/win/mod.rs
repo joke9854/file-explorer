@@ -57,6 +57,7 @@ mod system;
 mod templates;
 mod thumbs;
 mod title;
+mod unblock;
 mod waiting;
 mod wallpaper;
 mod weights;
@@ -191,6 +192,8 @@ enum News {
     Folders(PathBuf, Vec<Vec<u16>>),
     /// What can be made new.
     Kinds(Vec<file_explorer::templates::Kind>),
+    /// Those files of a menu that carry the mark of the internet.
+    Marked(u64, Vec<files::Item>),
     /// The items of a pane, sorted differently, with the version they were made from.
     Sorted {
         generation: u64,
@@ -2116,6 +2119,7 @@ impl App {
             News::Menu(id, tell) => self.menu_tells(id, tell),
             News::MenuEnded(id) => self.menu_ended(id),
             News::Kinds(all) => self.kinds_came(all),
+            News::Marked(ticket, all) => self.marks_came(ticket, all),
             News::Share(ready) => self.share_ready(ready),
         }
     }
