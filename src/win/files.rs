@@ -802,9 +802,14 @@ fn folded(path: &Path) -> Vec<u16> {
     guard::folded(&wide(path.as_os_str()))
 }
 
+/// Whether the shell means this path by it.
+fn is_it(item: &IShellItem, path: &Path) -> bool {
+    path_of(item).is_some_and(|p| folded(&p) == folded(path))
+}
+
 /// What the shell calls this path. The error says that it means something else by it.
 fn bind(path: &Path) -> std::result::Result<IShellItem, String> {
-    let right = |item: &IShellItem| path_of(item).is_some_and(|p| folded(&p) == folded(path));
+    let right = |item: &IShellItem| is_it(item, path);
     let found = shell::item(path).ok().filter(right);
     let found = found.or_else(|| {
         // Very long paths only work step by step.
@@ -814,6 +819,42 @@ fn bind(path: &Path) -> std::result::Result<IShellItem, String> {
         item.ok().filter(right)
     });
     found.ok_or_else(|| about(words::files::NOT_FOUND, path))
+}
+
+/// Looks up what one operation is about. Only for as long as Windows is told of it.
+#[derive(Default)]
+struct Finder {
+    near: Option<shell::Near>,
+    /// Folders into which something goes.
+    goals: HashMap<PathBuf, IShellItem>,
+}
+
+impl Finder {
+    /// The same as `bind`, but within the folder it is in, which is much faster when many are in one folder.
+    fn item(&mut self, path: &Path) -> std::result::Result<IShellItem, String> {
+        #[cfg(test)]
+        if tests::speed::as_before() {
+            return bind(path);
+        }
+        let near = shell::Near::of(&mut self.near, path).filter(|n| n.is_usual());
+        let quick = near.and_then(|n| n.item(path));
+        quick
+            .filter(|i| is_it(i, path))
+            .map_or_else(|| bind(path), Ok)
+    }
+
+    fn goal(&mut self, folder: &Path) -> std::result::Result<IShellItem, String> {
+        #[cfg(test)]
+        if tests::speed::as_before() {
+            return bind(folder);
+        }
+        if let Some(known) = self.goals.get(folder) {
+            return Ok(known.clone());
+        }
+        let found = bind(folder)?;
+        self.goals.insert(folder.to_path_buf(), found.clone());
+        Ok(found)
+    }
 }
 
 // Letting Windows act -------------------------------------------------------
@@ -1122,6 +1163,8 @@ fn perform(
         let begun = std::time::Instant::now();
         fill(&op)?;
         #[cfg(test)]
+        tests::meanwhile(given);
+        #[cfg(test)]
         let ready = std::time::Instant::now();
         let error = op.PerformOperations().err();
         #[cfg(test)]
@@ -1183,8 +1226,9 @@ fn delete_op(
 ) -> std::result::Result<Report, String> {
     let paths: Vec<&Path> = items.iter().map(|i| i.path.as_path()).collect();
     perform(desk, flags, &paths, |op| {
+        let mut finder = Finder::default();
         for path in &paths {
-            unsafe { op.DeleteItem(&bind(path)?, None) }.map_err(said)?;
+            unsafe { op.DeleteItem(&finder.item(path)?, None) }.map_err(said)?;
         }
         Ok(())
     })
@@ -1568,14 +1612,12 @@ fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) 
         let given: Vec<&Path> = group.iter().map(|p| p.0.as_path()).collect();
         let performed = made_all.and_then(|()| {
             perform(desk, flags, &given, |op| {
-                let mut bound: HashMap<&Path, IShellItem> = HashMap::new();
+                let mut finder = Finder::default();
                 for (from, goal) in &group {
                     let folder = goal.parent().unwrap_or(goal);
-                    if !bound.contains_key(folder) {
-                        bound.insert(folder, bind(folder)?);
-                    }
+                    let (item, folder) = (finder.item(from)?, finder.goal(folder)?);
                     let name = HSTRING::from(goal.file_name().unwrap_or_default());
-                    let added = unsafe { op.MoveItem(&bind(from)?, &bound[folder], &name, None) };
+                    let added = unsafe { op.MoveItem(&item, &folder, &name, None) };
                     added.map_err(said)?;
                 }
                 Ok(())
@@ -1731,9 +1773,9 @@ fn transfer(items: &[Item], to: &Path, moving: bool, desk: &Desk) -> Outcome {
         }
         let given: Vec<&Path> = group.iter().map(|i| i.path.as_path()).collect();
         let performed = perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
-            let folder = bind(to)?;
+            let (folder, mut finder) = (bind(to)?, Finder::default());
             for path in &given {
-                let item = bind(path)?;
+                let item = finder.item(path)?;
                 let added = unsafe {
                     if moving {
                         op.MoveItem(&item, &folder, None, None)
@@ -1849,10 +1891,11 @@ fn place(all: &[Placed], to: &Path, told: &Told, desk: &Desk) -> Outcome {
     // Should someone take one of the names in this very moment, Windows adds a number to ours.
     let flags = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS | FOF_NOCONFIRMMKDIR;
     let report = perform(desk, flags, &given, |op| {
-        let folder = bind(to)?;
+        let (folder, mut finder) = (bind(to)?, Finder::default());
         for (item, name) in &wanted {
             let name = HSTRING::from(name);
-            unsafe { op.MoveItem(&bind(&item.path)?, &folder, &name, None) }.map_err(said)?;
+            unsafe { op.MoveItem(&finder.item(&item.path)?, &folder, &name, None) }
+                .map_err(said)?;
         }
         Ok(())
     })?;
@@ -2685,13 +2728,14 @@ fn move_to(
     let given: Vec<&Path> = pairs.iter().map(|p| p.0.as_path()).collect();
     let flags = FOF_RENAMEONCOLLISION | FOF_NOCONFIRMMKDIR;
     let report = perform(desk, flags, &given, |op| {
+        let mut finder = Finder::default();
         for (from, to) in pairs {
-            let item = bind(from)?;
+            let item = finder.item(from)?;
             let name = HSTRING::from(to.file_name().unwrap_or_default());
             let added = if from.parent() == to.parent() {
                 unsafe { op.RenameItem(&item, &name, None) }
             } else {
-                let folder = bind(to.parent().unwrap_or(to))?;
+                let folder = finder.goal(to.parent().unwrap_or(to))?;
                 unsafe { op.MoveItem(&item, &folder, &name, None) }
             };
             added.map_err(said)?;

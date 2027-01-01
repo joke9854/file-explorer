@@ -1,12 +1,15 @@
 //! Questions to the Windows shell. All of these can be slow, so only workers may ask them.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, Interface, PCWSTR, Result};
@@ -254,6 +257,102 @@ pub fn ask_places(post: Post, known: bool) {
 pub fn item(path: &Path) -> Result<IShellItem> {
     let name = terminated(path.as_os_str());
     unsafe { SHCreateItemFromParsingName(PCWSTR(name.as_ptr()), None) }
+}
+
+/// An ID list of the shell, which has to be freed.
+pub struct Ids(pub *mut ITEMIDLIST);
+
+impl Drop for Ids {
+    fn drop(&mut self) {
+        unsafe { ILFree(Some(self.0)) };
+    }
+}
+
+impl Ids {
+    pub fn of(path: &Path) -> Option<Ids> {
+        let name = terminated(path.as_os_str());
+        let mut ids = std::ptr::null_mut();
+        let found = unsafe {
+            SHParseDisplayName(PCWSTR(name.as_ptr()), None::<&IBindCtx>, &mut ids, 0, None)
+        };
+        (found.is_ok() && !ids.is_null()).then_some(Ids(ids))
+    }
+
+    fn within(&self, folder: &IShellFolder, name: &OsStr) -> Option<Ids> {
+        let name = terminated(name);
+        let (mut child, mut nothing) = (std::ptr::null_mut(), 0);
+        unsafe {
+            let name = PCWSTR(name.as_ptr());
+            let none = None::<&IBindCtx>;
+            let found = folder.ParseDisplayName(
+                HWND::default(),
+                none,
+                name,
+                None,
+                &mut child,
+                &mut nothing,
+            );
+            found.ok()?;
+            let child = Ids(child);
+            let all = ILCombine(Some(self.0), Some(child.0));
+            (!all.is_null()).then_some(Ids(all))
+        }
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        unsafe {
+            let size = ILGetSize(Some(self.0)) as usize;
+            std::slice::from_raw_parts(self.0.cast::<u8>(), size).to_vec()
+        }
+    }
+}
+
+/// `CLSID_ShellFSFolder`, which is missing in the `windows` crate.
+const USUAL: GUID = GUID::from_u128(0xf3364ba0_65b9_11ce_a9ba_00aa004ae837);
+
+/// A folder in which several things are looked up. Looking each up by its whole path takes the shell forty times as long.
+pub struct Near {
+    path: PathBuf,
+    /// `None` when the shell does not find the folder, which is not tried again for everything in it.
+    found: Option<(Ids, IShellFolder)>,
+}
+
+impl Near {
+    /// The folder of this. What was looked up last is used again while it is the same one.
+    pub fn of<'a>(last: &'a mut Option<Near>, path: &Path) -> Option<&'a Near> {
+        let folder = path.parent()?;
+        if last.as_ref().is_none_or(|l| l.path != folder) {
+            let found = Ids::of(folder).and_then(|ids| {
+                let none = (None::<&IShellFolder>, None::<&IBindCtx>);
+                let folder = unsafe { SHBindToObject(none.0, ids.0, none.1) }.ok()?;
+                Some((ids, folder))
+            });
+            *last = Some(Near {
+                path: folder.to_path_buf(),
+                found,
+            });
+        }
+        last.as_ref()
+    }
+
+    pub fn ids(&self, path: &Path) -> Option<Ids> {
+        let (ids, folder) = self.found.as_ref()?;
+        let name = path.file_name().filter(|n| !n.is_empty())?;
+        ids.within(folder, name)
+    }
+
+    /// Whether it is a usual folder. The Recycle Bin, fonts and the like are folders of the shell with their own rules.
+    pub fn is_usual(&self) -> bool {
+        let usual = |folder: &IShellFolder| unsafe {
+            folder.cast::<IPersist>()?.GetClassID().map(|c| c == USUAL)
+        };
+        let folder = self.found.as_ref().map(|f| &f.1);
+        folder.is_some_and(|f| usual(f).unwrap_or(false))
+    }
+
+    pub fn item(&self, path: &Path) -> Option<IShellItem> {
+        unsafe { SHCreateItemFromIDList(self.ids(path)?.0) }.ok()
+    }
 }
 
 fn display_name(path: &Path) -> Option<String> {

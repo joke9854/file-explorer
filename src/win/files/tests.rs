@@ -10,6 +10,7 @@ use std::sync::{MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::System::SystemServices::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::BOOL;
 
@@ -1971,6 +1972,227 @@ fn a_new_folder_where_nothing_has_a_number() {
     assert!(done.changes.contains(&(None, Some(room.path("in/a")))));
     // Without numbers nobody can tell later whether these are still the same.
     assert!(matches!(done.undo, Some((Step::Never(_), _))));
+}
+
+/// Something that happens in a folder after Windows was told what to do and before it begins.
+type Meanwhile = (PathBuf, Box<dyn FnOnce() + Send>);
+static MEANWHILE: Mutex<Option<Meanwhile>> = Mutex::new(None);
+
+pub fn meanwhile(given: &[&Path]) {
+    let mut waits = MEANWHILE.lock().unwrap_or_else(PoisonError::into_inner);
+    // Other tests go on at the same time.
+    let Some((_, happens)) = waits.take_if(|w| given.iter().any(|g| g.starts_with(&w.0))) else {
+        return;
+    };
+    drop(waits);
+    happens();
+}
+
+#[test]
+fn looked_up_within_its_folder_it_is_the_same() {
+    let _com = Com::start();
+    let room = Room::new("finder");
+    let deep = (0..7).fold(room.path("in"), |p, i| {
+        p.join(format!("{i}{}", "x".repeat(40)))
+    });
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("deep.txt"), "x").unwrap();
+    for name in [
+        "a.txt",
+        "~$b.docx",
+        ".c",
+        "d e.tar.gz",
+        "è 😀.txt",
+        "progra~1",
+        "100%.txt",
+        "{x}.lnk",
+    ] {
+        room.write(&format!("in/{name}"), name);
+        room.write(&format!("beyond/{name}"), name);
+    }
+    room.junction("in/link", "beyond");
+    fs::create_dir(room.path("in/folder.{645FF040-5081-101B-9F08-00AA002F954E}")).unwrap();
+    let mut all: Vec<PathBuf> = fs::read_dir(room.path("in"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    all.extend(
+        fs::read_dir(room.path("in/link"))
+            .unwrap()
+            .map(|e| e.unwrap().path()),
+    );
+    all.push(deep.join("deep.txt"));
+    // Folders that the shell knows under a second name. They are only looked at.
+    for id in [
+        &FOLDERID_Desktop,
+        &FOLDERID_PublicDesktop,
+        &FOLDERID_Documents,
+        &FOLDERID_Profile,
+    ] {
+        let folder = shell::known_folder(id, KF_FLAG_DEFAULT);
+        let inside = folder
+            .and_then(|f| fs::read_dir(f).ok())
+            .into_iter()
+            .flatten();
+        all.extend(inside.flatten().take(5).map(|e| e.path()));
+    }
+    let mut finder = Finder::default();
+    for path in &all {
+        let (one, other) = (bind(path), finder.item(path));
+        let near = finder.near.as_ref().unwrap();
+        println!("    {} usual {}", path.display(), near.is_usual());
+        let (one, other) = match (one, other) {
+            (Ok(one), Ok(other)) => (one, other),
+            (one, other) => {
+                assert_eq!(one.err(), other.err());
+                continue;
+            }
+        };
+        let same = unsafe { one.Compare(&other, SICHINT_CANONICAL.0 as u32) };
+        assert_eq!(same.unwrap(), 0, "{path:?}");
+        assert_eq!(path_of(&one), path_of(&other));
+        for what in [
+            SFGAO_FOLDER,
+            SFGAO_LINK,
+            SFGAO_CANDELETE,
+            SFGAO_CANMOVE,
+            SFGAO_STREAM,
+        ] {
+            let has = |i: &IShellItem| unsafe { i.GetAttributes(what) }.unwrap_or_default();
+            assert_eq!(has(&one), has(&other), "{path:?} {what:?}");
+        }
+    }
+    // The short way is really taken where files usually are.
+    let near = shell::Near::of(&mut finder.near, &room.path("in/a.txt")).unwrap();
+    assert!(near.is_usual() && near.item(&room.path("in/a.txt")).is_some());
+    let gone = room.path("in/gone.txt");
+    assert!(finder.item(&gone).is_err());
+}
+
+/// Of two with the same name in one task Windows asks about the second. Nothing of either may be lost.
+#[test]
+fn the_same_name_from_two_folders() {
+    for moving in [false, true] {
+        let room = Room::new(if moving {
+            "twice-moved"
+        } else {
+            "twice-copied"
+        });
+        for name in ["one/a", "two/x", "one/x", "two/b"] {
+            room.write(&format!("in/{name}.txt"), name);
+        }
+        let before = room.all("in");
+        let items = ["one/a", "two/x", "one/x", "two/b"];
+        let items = items.map(|n| room.item(&format!("in/{n}.txt"))).to_vec();
+        let to = room.path("out");
+        let task = match moving {
+            true => Task::Move(items, to),
+            false => Task::Copy(items, to),
+        };
+        let (done, seen) = run_closing(task, &quiet());
+        assert!(!seen.is_empty(), "Windows did not ask");
+        assert!(done.message.is_some());
+        let texts = |at: &str| -> Vec<String> {
+            let all = room.all(at);
+            let all = all
+                .iter()
+                .filter(|n| room.path(&format!("{at}/{n}")).is_file());
+            all.map(|n| fs::read_to_string(room.path(&format!("{at}/{n}"))).unwrap())
+                .collect()
+        };
+        println!("    {:?} {:?}", texts("in"), texts("out"));
+        let x = fs::read_to_string(room.path("out/x.txt")).unwrap();
+        assert_eq!(x, "two/x", "the second took its place");
+        let mut everything: Vec<String> = texts("in");
+        if moving {
+            everything.extend(texts("out"));
+        }
+        everything.sort();
+        assert_eq!(everything, ["one/a", "one/x", "two/b", "two/x"]);
+        good(&undo(done));
+        assert!(room.names("out").is_empty());
+        assert_eq!(room.all("in"), before);
+        assert_eq!(
+            fs::read_to_string(room.path("in/one/x.txt")).unwrap(),
+            "one/x"
+        );
+        assert_eq!(
+            fs::read_to_string(room.path("in/two/x.txt")).unwrap(),
+            "two/x"
+        );
+    }
+}
+
+/// One file goes and one becomes another while Windows already knows what to do.
+#[test]
+fn what_changes_between_looking_and_doing() {
+    for (which, way) in ["copied", "moved", "binned"].into_iter().enumerate() {
+        let room = Room::new(&format!("meanwhile-{way}"));
+        let names = ["a", "b", "c", "d", "e"];
+        let items = names
+            .map(|n| room.write(&format!("in/{n}.txt"), n))
+            .to_vec();
+        let (gone, other) = (room.path("in/b.txt"), room.path("in/c.txt"));
+        let happens = move || {
+            fs::remove_file(gone).unwrap();
+            fs::remove_file(&other).unwrap();
+            fs::write(other, "another").unwrap();
+        };
+        *MEANWHILE.lock().unwrap() = Some((room.path("in"), Box::new(happens)));
+        let task = match which {
+            0 => Task::Copy(items, room.path("out")),
+            1 => Task::Move(items, room.path("out")),
+            _ => Task::Recycle(items),
+        };
+        let (done, _) = run_closing(task, &quiet());
+        assert!(MEANWHILE.lock().unwrap().is_none());
+        assert!(done.message.is_some(), "{way}: nothing was said");
+        println!(
+            "    {way}: in {:?}, out {:?}",
+            room.names("in"),
+            room.names("out")
+        );
+        // Whatever could be done goes back, and nothing else is touched.
+        if let Some((step, _)) = done.undo {
+            let back = run(Task::Back(step), &quiet());
+            println!("    back: {back:?}");
+            good(&back);
+        }
+        assert!(room.names("out").is_empty());
+        assert_eq!(room.names("in"), ["a.txt", "c.txt", "d.txt", "e.txt"]);
+        for (name, text) in [("a", "a"), ("c", "another"), ("d", "d"), ("e", "e")] {
+            let is = fs::read_to_string(room.path(&format!("in/{name}.txt"))).unwrap();
+            assert_eq!(is, text, "{way}");
+        }
+    }
+}
+
+/// Several went in one task, from two folders. Each is known by its number when they go back.
+#[test]
+fn undo_knows_each_of_several() {
+    let room = Room::new("each");
+    let names = ["one/a", "two/b", "one/c", "two/d", "one/e"];
+    let items = names
+        .map(|n| room.write(&format!("in/{n}.txt"), n))
+        .to_vec();
+    let before = room.all("in");
+    let done = run(Task::Move(items, room.path("out")), &quiet());
+    good(&done);
+    let step = done.undo.unwrap().0;
+    let (d, aside) = (room.path("out/d.txt"), room.path("aside.txt"));
+    fs::rename(&d, &aside).unwrap();
+    fs::write(&d, "another").unwrap();
+    let refused = run(Task::Back(step.clone()), &quiet());
+    assert!(refused.message.unwrap().contains("d.txt") && refused.changes.is_empty());
+    assert_eq!(room.names("out").len(), 5);
+    fs::remove_file(&d).unwrap();
+    fs::rename(&aside, &d).unwrap();
+    good(&run(Task::Back(step), &quiet()));
+    assert_eq!(room.all("in"), before);
+    for name in names {
+        let is = fs::read_to_string(room.path(&format!("in/{name}.txt"))).unwrap();
+        assert_eq!(is, name);
+    }
 }
 
 const MARK: &str = "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.zip\r\n";

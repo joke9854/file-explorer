@@ -1,14 +1,9 @@
-//! Tells how long many small files take: with Windows alone, with us around it, and in a quick way without Windows' engine.
-//! Only when a commit message contains [look small], on GitHub's machines: what Windows alone deletes here stays in the Recycle Bin.
-//! The quick ways are only tried here, and the one for the Recycle Bin writes into a usual folder.
+//! Tells how long many small files take, as until 0.8.18 and as now. Only when a commit message contains [look small], on GitHub's machines.
+//! Windows alone and quick ways without its engine were measured with commit 0ceb36c.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicUsize;
-
-use windows::Win32::Security::{DACL_SECURITY_INFORMATION, GetFileSecurityW, PSECURITY_DESCRIPTOR};
 
 use super::*;
-use crate::win::dropping;
 
 /// What part of an operation the time went to.
 #[derive(Clone, Copy, Debug)]
@@ -39,7 +34,7 @@ fn watch() {
             std::thread::sleep(Duration::from_secs(5));
             let now = NOW.lock().unwrap().clone();
             let Some((way, since)) = now else { continue };
-            if since.elapsed() < Duration::from_secs(240) {
+            if since.elapsed() < Duration::from_secs(150) {
                 continue;
             }
             println!("== STUCK: {way}, parts so far {:?}", SPENT.lock().unwrap());
@@ -50,6 +45,13 @@ fn watch() {
             std::process::exit(3);
         }
     });
+}
+
+/// Every file and its target looked up by the whole path, as until 0.8.18.
+static AS_BEFORE: AtomicBool = AtomicBool::new(false);
+
+pub fn as_before() -> bool {
+    AS_BEFORE.load(Ordering::Relaxed)
 }
 
 type Times = BTreeMap<(usize, String), Vec<f64>>;
@@ -67,6 +69,27 @@ struct Small {
 }
 
 impl Small {
+    fn new(count: usize) -> Small {
+        Small {
+            room: Room::new("small"),
+            count,
+            times: Times::new(),
+            next: 0,
+        }
+    }
+
+    fn tell(&self, rounds: usize) {
+        let count = self.count;
+        println!("== {count} files, the middle of {rounds} rounds (all), and for one file");
+        for ((_, way), all) in &self.times {
+            let mut all = all.clone();
+            all.sort_by(f64::total_cmp);
+            let middle = all[all.len() / 2];
+            let each = middle / count as f64;
+            println!("== {way:<44} {middle:>9.0} ms  {each:.3} ms  {all:.0?}");
+        }
+    }
+
     fn note(&mut self, way: &str, time: Duration) {
         println!("    {way}: {time:?}");
         let row = self.times.len();
@@ -113,252 +136,50 @@ impl Small {
         done
     }
 
-    /// The engine of Windows without anything of ours.
-    fn windows(
-        &mut self,
-        way: &str,
-        flags: FILEOPERATION_FLAGS,
-        items: &[PathBuf],
-        each: impl Fn(&IFileOperation, &IShellItem) -> Result<()>,
-    ) {
-        now(&format!("{way}: Windows alone"));
-        let start = Instant::now();
-        let _com = Com::start();
-        unsafe {
-            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap();
-            op.SetOperationFlags(flags).unwrap();
-            for path in items {
-                each(&op, &shell::item(path).unwrap()).unwrap();
-            }
-            op.PerformOperations().unwrap();
-            assert!(!op.GetAnyOperationsAborted().unwrap().as_bool());
-        }
-        self.note(&format!("{way}: Windows alone"), start.elapsed());
-    }
-
-    /// As we do it, but Windows gets all files in one list instead of one by one.
-    fn at_once(
-        &mut self,
-        way: &str,
-        flags: FILEOPERATION_FLAGS,
-        paths: &[PathBuf],
-        all: impl Fn(&IFileOperation, &IShellItemArray) -> Result<()>,
-    ) {
-        now(&format!("{way}: all at once"));
-        *SPENT.lock().unwrap() = Default::default();
-        let start = Instant::now();
-        let _com = Com::start();
-        let given: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
-        let report = perform(&quiet(), flags, &given, |op| {
-            let ids = dropping::ids_of(paths).unwrap();
-            all(op, &dropping::items_of(&ids).unwrap()).map_err(said)
-        });
-        let time = start.elapsed();
-        let report = report.unwrap();
-        // Undoing needs to know of each where it went.
-        let told = report.done().iter().filter(|d| d.1.is_some()).count();
-        println!("      Windows told of {told}, stopped {}", report.stopped);
-        let [telling, windows] = *SPENT.lock().unwrap();
-        self.note(&format!("{way}: all at once"), time);
-        self.note(&format!("{way}: all at once - telling Windows"), telling);
-        self.note(
-            &format!("{way}: all at once - until Windows is done"),
-            windows,
-        );
-    }
-
-    /// Something for each file, by so many threads.
-    fn quick(
-        &mut self,
-        way: &str,
-        threads: usize,
-        items: &[PathBuf],
-        each: impl Fn(usize, &Path) + Sync,
-    ) {
-        now(&format!("{way}: quick"));
-        let start = Instant::now();
-        let next = AtomicUsize::new(0);
-        let work = || {
-            while let Some((i, path)) = {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                items.get(i).map(|p| (i, p))
-            } {
-                each(i, path);
-            }
-        };
-        std::thread::scope(|scope| {
-            for _ in 1..threads {
-                scope.spawn(work);
-            }
-            work();
-        });
-        let s = if threads == 1 { "" } else { "s" };
-        self.note(
-            &format!("{way}: quick, {threads} thread{s}"),
-            start.elapsed(),
-        );
-    }
-
     fn left(&self, folder: &Path) -> usize {
         fs::read_dir(folder).unwrap().count()
     }
 }
 
-fn listed(folder: &Path) -> Vec<PathBuf> {
-    let all = fs::read_dir(folder).unwrap();
-    let mut all: Vec<_> = all.map(|e| e.unwrap().path()).collect();
-    all.sort();
+fn items(folder: &Path) -> Vec<Item> {
+    let all = fs::read_dir(folder).unwrap().map(|e| Item {
+        path: e.unwrap().path(),
+        folder: false,
+    });
+    let mut all: Vec<Item> = all.collect();
+    all.sort_by(|a, b| a.path.cmp(&b.path));
     all
 }
 
-fn items(paths: &[PathBuf]) -> Vec<Item> {
-    let item = |path: &PathBuf| Item {
-        path: path.clone(),
-        folder: false,
-    };
-    paths.iter().map(item).collect()
-}
-
-/// What a quick way has to look at for each file: what it is, whether the name is free, and who may do what with it.
-fn looked_at(from: &Path, to: &Path) {
-    assert!(from.symlink_metadata().unwrap().is_file());
-    assert!(!exists(to));
-    let (mut rights, mut length) = ([0u64; 128], 0);
-    let to = PSECURITY_DESCRIPTOR(rights.as_mut_ptr().cast());
-    let name = HSTRING::from(from);
-    let asked = DACL_SECURITY_INFORMATION.0;
-    let good = unsafe { GetFileSecurityW(&name, asked, Some(to), 1024, &mut length) };
-    assert!(good.as_bool());
-}
-
-fn copy_new(from: &Path, to: &Path) {
-    looked_at(from, to);
-    unsafe { CopyFileW(&HSTRING::from(from), &HSTRING::from(to), true) }.unwrap();
-}
-
-fn rename_new(from: &Path, to: &Path) {
-    looked_at(from, to);
-    let flags = MOVE_FILE_FLAGS::default();
-    unsafe { MoveFileExW(&HSTRING::from(from), &HSTRING::from(to), flags) }.unwrap();
-}
-
-fn name(path: &Path) -> &std::ffi::OsStr {
-    path.file_name().unwrap()
-}
-
-const BIN: FILEOPERATION_FLAGS = FILEOPERATION_FLAGS(
-    FOFX_RECYCLEONDELETE.0 | FOFX_ADDUNDORECORD.0 | FOF_NOCONFIRMATION.0 | FOF_WANTNUKEWARNING.0,
-);
-
-fn copying(s: &mut Small, from: &Path) {
-    let all = listed(from);
+/// Everything there and back. `from` is as it was afterwards.
+fn all_ways(s: &mut Small, from: &Path, how: &str) {
     let to = s.folder("copied");
-    s.windows("copy", FOF_NOCONFIRMMKDIR, &all, |op, item| unsafe {
-        op.CopyItem(item, &shell::item(&to)?, None, None)
-    });
+    let done = s.ours(&format!("copy{how}"), Task::Copy(items(from), to.clone()));
     assert_eq!(s.left(&to), s.count);
-    let to = s.folder("copied");
-    s.windows("copy, no window", FOF_NO_UI, &all, |op, item| unsafe {
-        op.CopyItem(item, &shell::item(&to)?, None, None)
-    });
-    let to = s.folder("copied");
-    s.at_once("copy", FOF_NOCONFIRMMKDIR, &all, |op, items| unsafe {
-        op.CopyItems(items, &shell::item(&to)?)
-    });
-    assert_eq!(s.left(&to), s.count);
-    for threads in [1, 2, 4, 8] {
-        let to = s.folder("copied");
-        s.quick("copy", threads, &all, |_, path| {
-            copy_new(path, &to.join(name(path)));
-        });
-        assert_eq!(s.left(&to), s.count);
-    }
-    let to = s.folder("copied");
-    let done = s.ours("copy", Task::Copy(items(&all), to.clone()));
-    assert_eq!(s.left(&to), s.count);
-    s.ours("undo of copy", Task::Back(done.undo.unwrap().0));
+    s.ours(
+        &format!("undo of copy{how}"),
+        Task::Back(done.undo.unwrap().0),
+    );
     assert_eq!(s.left(&to), 0);
+    moved_and_binned(s, from, how);
 }
 
-fn copying_a_folder(s: &mut Small, from: &Path) {
-    let one = [from.to_path_buf()];
-    let to = s.folder("copied");
-    s.windows(
-        "copy of a folder",
-        FOF_NOCONFIRMMKDIR,
-        &one,
-        |op, item| unsafe { op.CopyItem(item, &shell::item(&to)?, None, None) },
-    );
-    let to = s.folder("copied");
-    let all = listed(from);
-    s.quick("copy of a folder", 4, &all, |_, path| {
-        copy_new(path, &to.join(name(path)));
-    });
-    let to = s.folder("copied");
-    let item = Item {
-        path: from.to_path_buf(),
-        folder: true,
-    };
-    let done = s.ours("copy of a folder", Task::Copy(vec![item], to.clone()));
-    assert_eq!(s.left(&to.join(name(from))), s.count);
-    s.ours("undo of copy of a folder", Task::Back(done.undo.unwrap().0));
-}
-
-fn moving(s: &mut Small, from: &Path) {
+fn moved_and_binned(s: &mut Small, from: &Path, how: &str) {
     let to = s.folder("moved");
-    s.windows(
-        "move",
-        FOF_NOCONFIRMMKDIR,
-        &listed(from),
-        |op, item| unsafe { op.MoveItem(item, &shell::item(&to)?, None, None) },
+    let done = s.ours(&format!("move{how}"), Task::Move(items(from), to.clone()));
+    assert_eq!((s.left(from), s.left(&to)), (0, s.count));
+    s.ours(
+        &format!("undo of move{how}"),
+        Task::Back(done.undo.unwrap().0),
     );
-    assert_eq!((s.left(from), s.left(&to)), (0, s.count));
-    s.quick("move", 1, &listed(&to), |_, path| {
-        rename_new(path, &from.join(name(path)));
-    });
-    s.quick("move", 4, &listed(from), |_, path| {
-        rename_new(path, &to.join(name(path)));
-    });
-    let done = s.ours("move", Task::Move(items(&listed(&to)), from.to_path_buf()));
     assert_eq!((s.left(from), s.left(&to)), (s.count, 0));
-    let done = s.ours("undo of move", Task::Back(done.undo.unwrap().0));
-    assert_eq!((s.left(from), s.left(&to)), (0, s.count));
-    // All back to where they were.
-    s.ours("move again", Task::Back(done.undo.unwrap().0));
-    assert_eq!(s.left(from), s.count);
-    for (from, to) in [(from, to.as_path()), (to.as_path(), from)] {
-        s.at_once(
-            "move",
-            FOF_NOCONFIRMMKDIR,
-            &listed(from),
-            |op, items| unsafe { op.MoveItems(items, &shell::item(to)?) },
-        );
-        assert_eq!((s.left(from), s.left(to)), (0, s.count));
-    }
-}
-
-fn deleting(s: &mut Small, from: &Path) {
-    let done = s.ours("bin", Task::Recycle(items(&listed(from))));
+    let done = s.ours(&format!("bin{how}"), Task::Recycle(items(from)));
     assert_eq!(s.left(from), 0);
-    s.ours("undo of bin", Task::Back(done.undo.unwrap().0));
+    s.ours(
+        &format!("undo of bin{how}"),
+        Task::Back(done.undo.unwrap().0),
+    );
     assert_eq!(s.left(from), s.count);
-    let like_a_bin = s.folder("like a bin");
-    let note = [7u8; 200];
-    s.quick("bin", 1, &listed(from), |i, path| {
-        fs::write(like_a_bin.join(format!("$I{i:06}.txt")), note).unwrap();
-        rename_new(path, &like_a_bin.join(format!("$R{i:06}.txt")));
-    });
-    assert_eq!((s.left(from), s.left(&like_a_bin)), (0, 2 * s.count));
-    let gone = s.files("for Windows alone");
-    s.windows("bin", BIN, &listed(&gone), |op, item| unsafe {
-        op.DeleteItem(item, None)
-    });
-    assert_eq!(s.left(&gone), 0);
-    let gone = s.files("for Windows at once");
-    s.at_once("bin", BIN, &listed(&gone), |op, items| unsafe {
-        op.DeleteItems(items)
-    });
-    assert_eq!(s.left(&gone), 0);
 }
 
 #[test]
@@ -366,32 +187,27 @@ fn deleting(s: &mut Small, from: &Path) {
 fn small_files() {
     let wanted = std::env::var("FILE_EXPLORER_TEST_SMALL").is_ok_and(|v| v == "1");
     assert!(wanted, "only for the machines of GitHub");
-    let threads = std::thread::available_parallelism();
-    println!("processors: {threads:?}");
     watch();
-    for (count, rounds) in [(1000, 3), (5000, 2)] {
-        let mut s = Small {
-            room: Room::new("small"),
-            count,
-            times: Times::new(),
-            next: 0,
-        };
+    for (count, rounds) in [(1000, 3), (5000, 1)] {
+        let mut s = Small::new(count);
         for round in 0..rounds {
             println!("{count} files, round {}", round + 1);
             let from = s.files("small");
-            copying(&mut s, &from);
-            copying_a_folder(&mut s, &from);
-            moving(&mut s, &from);
-            deleting(&mut s, &from);
-            *NOW.lock().unwrap() = None;
+            // In turns, since whatever comes first finds the machine in another state.
+            for before in [round % 2 == 0, round % 2 == 1] {
+                AS_BEFORE.store(before, Ordering::Relaxed);
+                all_ways(&mut s, &from, if before { ", before" } else { ", now" });
+            }
         }
-        println!("== {count} files, the middle of {rounds} rounds (all), and for one file");
-        for ((_, way), all) in &s.times {
-            let mut all = all.clone();
-            all.sort_by(f64::total_cmp);
-            let middle = all[all.len() / 2];
-            let each = middle / count as f64;
-            println!("== {way:<44} {middle:>9.0} ms  {each:.3} ms  {all:.0?}");
-        }
+        AS_BEFORE.store(false, Ordering::Relaxed);
+        s.tell(rounds);
     }
+    // Windows asked something in two of four long runs. `watch` tells what, if it does again.
+    let mut s = Small::new(5000);
+    let from = s.files("small");
+    for again in 0..8 {
+        println!("looking for the question, {}", again + 1);
+        moved_and_binned(&mut s, &from, "");
+    }
+    *NOW.lock().unwrap() = None;
 }

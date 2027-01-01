@@ -11,7 +11,6 @@
 
 use std::cell::RefCell;
 use std::mem::ManuallyDrop;
-use std::os::windows::ffi::OsStrExt;
 use std::path::PathBuf;
 
 use windows::Win32::Foundation::*;
@@ -28,6 +27,7 @@ use windows::core::{HSTRING, PCWSTR, Ref, Result, implement};
 
 use super::dragging::{Answer, Carried};
 use super::icons::Picture;
+use super::shell::{Ids, Near};
 use super::system::terminated;
 use super::with_app;
 use file_explorer::held::{self, Does, Keys, Offer};
@@ -387,73 +387,12 @@ pub struct Load {
     picture: Option<Picture>,
 }
 
-/// An ID list of the shell, which has to be freed.
-struct Ids(*mut ITEMIDLIST);
-
-impl Drop for Ids {
-    fn drop(&mut self) {
-        unsafe { ILFree(Some(self.0)) };
-    }
-}
-
-impl Ids {
-    fn of(path: &std::path::Path) -> Option<Ids> {
-        let name = terminated(path.as_os_str());
-        let mut ids = std::ptr::null_mut();
-        let found = unsafe {
-            SHParseDisplayName(PCWSTR(name.as_ptr()), None::<&IBindCtx>, &mut ids, 0, None)
-        };
-        (found.is_ok() && !ids.is_null()).then_some(Ids(ids))
-    }
-
-    fn within(&self, folder: &IShellFolder, name: &std::ffi::OsStr) -> Option<Ids> {
-        let name = terminated(name);
-        let (mut child, mut nothing) = (std::ptr::null_mut(), 0);
-        unsafe {
-            let name = PCWSTR(name.as_ptr());
-            let none = None::<&IBindCtx>;
-            let found = folder.ParseDisplayName(
-                HWND::default(),
-                none,
-                name,
-                None,
-                &mut child,
-                &mut nothing,
-            );
-            found.ok()?;
-            let child = Ids(child);
-            let all = ILCombine(Some(self.0), Some(child.0));
-            (!all.is_null()).then_some(Ids(all))
-        }
-    }
-
-    fn bytes(&self) -> Vec<u8> {
-        unsafe {
-            let size = ILGetSize(Some(self.0)) as usize;
-            std::slice::from_raw_parts(self.0.cast::<u8>(), size).to_vec()
-        }
-    }
-}
-
 /// How the shell calls each of these. The error is the one that it does not find. Needs `Com`.
 pub fn ids_of(paths: &[PathBuf]) -> std::result::Result<Vec<Vec<u8>>, PathBuf> {
-    let mut last: Option<(PathBuf, Option<(Ids, IShellFolder)>)> = None;
+    let mut near: Option<Near> = None;
     let mut ids = Vec::with_capacity(paths.len());
     for path in paths {
-        let folder = path.parent().unwrap_or(path);
-        if last.as_ref().is_none_or(|l| l.0 != folder) {
-            let found = Ids::of(folder).and_then(|ids| {
-                let none = (None::<&IShellFolder>, None::<&IBindCtx>);
-                let folder = unsafe { SHBindToObject(none.0, ids.0, none.1) }.ok()?;
-                Some((ids, folder))
-            });
-            last = Some((folder.to_path_buf(), found));
-        }
-        let folder = last.as_ref().and_then(|l| l.1.as_ref());
-        let quick = folder
-            .zip(path.file_name())
-            .filter(|(_, name)| name.encode_wide().count() > 0)
-            .and_then(|((ids, folder), name)| ids.within(folder, name));
+        let quick = Near::of(&mut near, path).and_then(|near| near.ids(path));
         let found = quick.or_else(|| Ids::of(path)).ok_or(path)?;
         ids.push(found.bytes());
     }

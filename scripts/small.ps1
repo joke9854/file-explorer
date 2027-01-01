@@ -34,6 +34,51 @@ public static class Seen {
 '@
     [Seen]::All($Stuck)
     (Get-Process -Id $Stuck).Threads | Group-Object ThreadState, WaitReason | ForEach-Object { "== threads: $($_.Name) $($_.Count)" }
+    # What the window of Windows says, as a screen reader gets it.
+    try {
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $Stuck)
+        foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of)) {
+            $window.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current } |
+                Where-Object Name | ForEach-Object { "== it says: $($_.ControlType.ProgrammaticName) '$($_.Name)'" }
+        }
+    } catch { "== what it says could not be read: $_" }
+    # Which of the files left cannot be had alone, and who has them.
+    Add-Type @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class Holds {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct Info {
+        public int Process; public System.Runtime.InteropServices.ComTypes.FILETIME Since;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string App;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string Service;
+        public int Type; public uint Status; public uint Session; [MarshalAs(UnmanagedType.Bool)] public bool Restart;
+    }
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmStartSession(out uint s, int f, StringBuilder key);
+    [DllImport("rstrtmgr.dll")] static extern int RmEndSession(uint s);
+    [DllImport("rstrtmgr.dll", CharSet = CharSet.Unicode)] static extern int RmRegisterResources(uint s, uint n, string[] files, uint a, IntPtr b, uint c, IntPtr d);
+    [DllImport("rstrtmgr.dll")] static extern int RmGetList(uint s, out uint need, ref uint n, [In, Out] Info[] all, ref uint why);
+    public static string Who(string file) {
+        uint s; if (RmStartSession(out s, 0, new StringBuilder(64)) != 0) return "?";
+        try {
+            RmRegisterResources(s, 1, new[] { file }, 0, IntPtr.Zero, 0, IntPtr.Zero);
+            uint need, n = 20, why = 0; var all = new Info[20];
+            if (RmGetList(s, out need, ref n, all, ref why) != 0) return "?";
+            var text = ""; for (int i = 0; i < n; i++) text += all[i].App + " (" + all[i].Process + ") ";
+            return text == "" ? "nobody" : text;
+        } finally { RmEndSession(s); }
+    }
+}
+'@
+    $left = @(Get-ChildItem "$env:TEMP\file-explorer-test-$Stuck-small" -File -Recurse)
+    "== files left: $($left.Count)"
+    $left | Group-Object DirectoryName | ForEach-Object { "==   $($_.Count) in $(Split-Path $_.Name -Leaf), first $($_.Group[0].Name)" }
+    foreach ($file in $left) {
+        try { [IO.File]::Open($file.FullName, 'Open', 'Read', 'None').Dispose() }
+        catch { "== held: $($file.Name), by $([Holds]::Who($file.FullName)): $($_.Exception.InnerException.Message)" }
+    }
+    # Consoles lie over it.
+    (New-Object -ComObject WScript.Shell).AppActivate($Stuck) | Out-Null
+    Start-Sleep 2
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     New-Item out -ItemType Directory -Force | Out-Null
     $size = [Windows.Forms.Screen]::PrimaryScreen.Bounds.Size
