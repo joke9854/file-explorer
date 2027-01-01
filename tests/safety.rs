@@ -152,8 +152,8 @@ fn only_one_place_changes_files() {
         }
     }
     assert!(found_there > 0, "this test no longer finds anything");
-    // Everything there goes through `IFileOperation`, except emptying the Recycle Bin and a name that Windows only takes written out in full. That never replaces
-    // anything: the last number is 0.
+    // Everything there goes through `IFileOperation`, except emptying the Recycle Bin, a name that Windows only takes written out in full, and new files. None of
+    // them replaces anything: the last number of the second is 0, and the third only makes what is not there.
     let files = code(&src.join("win/files.rs"));
     let direct = files
         .iter()
@@ -162,11 +162,19 @@ fn only_one_place_changes_files() {
     assert_eq!(
         direct,
         [
+            "use std::os::windows::fs::{MetadataExt, OpenOptionsExt};",
             // Emptying the Recycle Bin, after a question.
             "let result = bin::on_drive(|root| unsafe { SHEmptyRecycleBinW(owner, root, quietly) });",
             "unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(|e| {",
+            // `write_new`: only a file that was not there, and it goes again, by its handle, if it could not be finished.
+            "let mut how = File::options();",
+            "how.access_mode(FILE_GENERIC_WRITE.0 | DELETE.0);",
+            "let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };",
+            "let _ = unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) };",
         ]
     );
+    let new = files.iter().filter(|l| l.contains(".create_new(true)"));
+    assert_eq!(new.count(), 1, "a new file may not replace one");
     assert_eq!(in_work, WORK, "what it does with files has changed");
     assert_eq!(
         installs, INSTALLS,
@@ -298,6 +306,15 @@ fn texts_for_the_person_are_in_one_place() {
         "Comet.lnk",
         "TaskDialogIndirect",
         "NtQueryInformationProcess",
+        // How programs register new files.
+        "ShellNew",
+        "FileName",
+        "Data",
+        "Command",
+        "Handler",
+        "MenuText",
+        "ItemName",
+        "NullFile",
     ];
     // The box with figures.
     const FIGURES: [&str; 8] = [

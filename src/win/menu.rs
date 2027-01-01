@@ -7,7 +7,7 @@
 
 pub mod maker;
 mod sharing;
-mod store_apps;
+pub mod store_apps;
 
 use std::io::BufReader;
 use std::os::windows::process::CommandExt;

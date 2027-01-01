@@ -6,9 +6,8 @@ use crate::messages::Pixels;
 
 /// No picture in a menu is larger.
 pub const LARGEST: u32 = 256;
-/// The menu with the programs for a file, which is not one of Windows, and that for new files.
+/// The menu with the programs for a file, which is not one of Windows.
 pub const OPEN_WITH: u32 = 0x4_0000;
-pub const NEW: u32 = 0x5_0000;
 /// So many are shown directly by themselves, until the person has chosen in the settings.
 const DIRECT: usize = 3;
 /// So many are remembered for the settings.

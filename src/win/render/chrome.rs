@@ -188,6 +188,7 @@ fn tool_glyph(tool: Tool) -> u16 {
 fn act_glyph(act: Act) -> Option<u16> {
     Some(match act {
         Act::NewFolder => glyph::NEW_FOLDER,
+        Act::NewFile(_) => glyph::FILE,
         Act::FoldAll(true) => glyph::RIGHT,
         Act::FoldAll(false) => glyph::DOWN,
         Act::LikeAll => glyph::UNDO,

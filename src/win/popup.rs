@@ -24,7 +24,7 @@ use file_explorer::history::Visit;
 use file_explorer::listing::{Location, last_part, wide};
 use file_explorer::menu::Own;
 use file_explorer::popup::{Act, Archive, Menu, Row, Sub};
-use file_explorer::programs::{self, Known, NEW, OPEN_WITH, Offer};
+use file_explorer::programs::{self, Known, OPEN_WITH, Offer};
 use file_explorer::words::{archives as texts, bin, common, controls, files, groups, keys, menus};
 
 /// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
@@ -36,7 +36,7 @@ const MOVED: Duration = Duration::from_millis(350);
 const PROGRAMS: [&str; 5] = ["exe", "bat", "cmd", "msc", "cpl"];
 
 impl App {
-    fn whole_window(&self) -> Rect {
+    pub fn whole_window(&self) -> Rect {
         let frame = self.frame();
         Rect {
             w: frame.width,
@@ -532,10 +532,10 @@ impl App {
             Sub::Group => return self.group_rows(),
             Sub::Columns => return self.column_rows(None),
             Sub::Pack | Sub::Unpack => return self.archive_rows(sub),
-            Sub::New | Sub::OpenWith | Sub::Programs | Sub::Theirs(_) => {}
+            Sub::New => return self.new_rows(Act::Own(Own::NewFolder)),
+            Sub::OpenWith | Sub::Programs | Sub::Theirs(_) => {}
         }
         let number = match sub {
-            Sub::New => Some(NEW),
             Sub::OpenWith => Some(OPEN_WITH),
             Sub::Theirs(number) => Some(number),
             _ => None,
@@ -545,14 +545,6 @@ impl App {
             self.menu_asks(number);
         }
         let mut rows = Vec::new();
-        if sub == Sub::New {
-            let text = common::NEW_FOLDER.now();
-            rows.push(Row::new(
-                Act::Own(Own::NewFolder),
-                text,
-                keys::NEW_FOLDER.now(),
-            ));
-        }
         let Some(asked) = &self.menus.asked else {
             return rows;
         };
@@ -672,6 +664,12 @@ impl App {
             Act::Own(own) => {
                 self.menus.asked = Some(asked);
                 self.menu_does(ticket, own, shift);
+            }
+            Act::NewFile(number) => {
+                self.works.pressed += 1;
+                if let Some(folder) = asked.inside {
+                    self.new_file(folder, number);
+                }
             }
             Act::OpenPlace => self.go_to(asked.place()),
             Act::OpenTab => {

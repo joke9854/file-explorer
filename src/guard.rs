@@ -144,9 +144,15 @@ pub fn stem(name: &[u16], folder: bool) -> usize {
 
 /// The first of "New folder", "New folder (2)" and so on that is free.
 pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> String {
-    let numbered = (2..10_000).map(|n| format!("{name} ({n})"));
-    let mut names = std::iter::once(name.to_owned()).chain(numbered);
-    names.find(|n| !taken(n)).unwrap_or_else(|| name.to_owned())
+    free_file(name, "", taken)
+}
+
+/// The same with an extension, which stays at the end.
+pub fn free_file(name: &str, end: &str, taken: impl Fn(&str) -> bool) -> String {
+    let first = format!("{name}{end}");
+    let numbered = (2..10_000).map(|n| format!("{name} ({n}){end}"));
+    let mut names = std::iter::once(first.clone()).chain(numbered);
+    names.find(|n| !taken(n)).unwrap_or(first)
 }
 
 // Places --------------------------------------------------------------------
@@ -376,6 +382,7 @@ mod tests {
         assert_eq!(stem(&w("v1.2"), true), 4);
         assert_eq!(free_name("New", |_| false), "New");
         assert_eq!(free_name("New", |n| n != "New (3)"), "New (3)");
+        assert_eq!(free_file("New", ".a.b", |n| n == "New.a.b"), "New (2).a.b");
     }
 
     #[test]

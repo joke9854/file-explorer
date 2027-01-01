@@ -34,7 +34,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
 - Few dependencies: ask before adding one.
 - **Only `src/win/files.rs` may create, change, move or delete files of the person**, and only by asking Windows to
-  (`IFileOperation`). Exceptions: emptying the Recycle Bin, and renaming something whose name ends with a dot or a space (`change_name`), because `IFileOperation` would take another file for it. It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
+  (`IFileOperation`). Exceptions: emptying the Recycle Bin, writing a new file under a name that is free (`write_new`), and renaming something whose name ends with a dot or a space (`change_name`), because `IFileOperation` would take another file for it. It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
   code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
 - **`src/win/archiver.rs` writes too, but only in a new hidden folder that it makes itself,** in a process of its own. `files.rs` moves what is finished to its place. `tests/safety.rs` lists every line there that changes files; whoever changes that list has to look whether it
   still stays in its folder. How a left-over folder is known to be ours is in "Rules for the archive part" in `PLAN.md`.

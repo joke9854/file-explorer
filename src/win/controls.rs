@@ -633,11 +633,7 @@ impl App {
     fn open_menu(&mut self, tool: Tool) {
         self.hide_tip();
         let rows = match tool {
-            Tool::New => vec![Row::new(
-                Act::NewFolder,
-                words::common::NEW_FOLDER.now(),
-                words::keys::NEW_FOLDER.now(),
-            )],
+            Tool::New => self.new_rows(Act::NewFolder),
             Tool::Sort => self.sort_rows(),
             Tool::Group => self.group_rows(),
             _ => self.more_rows(),
@@ -849,7 +845,8 @@ impl App {
         let number = self.controls.menu.as_ref().and_then(|m| m.number.as_ref());
         let typed = number.and_then(|n| n.typed());
         self.close_menu();
-        if act.is_fixed() {
+        // That one is in both menus: in the right-click menu it is for the folder that it was opened on.
+        if act.is_fixed() || (matches!(act, Act::NewFile(_)) && asked.is_some()) {
             if let Some(asked) = asked {
                 self.use_fixed(act, asked);
             }
@@ -863,6 +860,7 @@ impl App {
             _ => was.map(|was| match act {
                 Act::Favourite => was == now,
                 Act::NewFolder
+                | Act::NewFile(_)
                 | Act::SelectAll
                 | Act::LikeAll
                 | Act::Size(_)
@@ -886,6 +884,11 @@ impl App {
         };
         match act {
             Act::NewFolder => self.new_folder(),
+            Act::NewFile(number) => {
+                if let Some(folder) = self.this_folder() {
+                    self.new_file(folder, number);
+                }
+            }
             Act::SortBy(by) => sort(self, &|o| if o.by == by { o } else { o.click(by) }),
             Act::Descending(descending) => sort(self, &|o| Order { descending, ..o }),
             Act::Folders(dirs) => self.keep_dirs(p, dirs),

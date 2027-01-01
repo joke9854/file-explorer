@@ -483,7 +483,7 @@ impl App {
     }
 
     /// The folder that the active pane shows, or nothing and a message.
-    fn this_folder(&mut self) -> Option<PathBuf> {
+    pub fn this_folder(&mut self) -> Option<PathBuf> {
         let pane = self.tabs.now.pane();
         match pane.here() {
             Location::Bin => {
@@ -543,6 +543,13 @@ impl App {
     pub fn new_folder(&mut self) {
         if let Some(folder) = self.this_folder() {
             self.start(Task::NewFolder(folder));
+        }
+    }
+
+    /// Makes a file of one of the kinds in the menu.
+    pub fn new_file(&mut self, folder: PathBuf, number: u16) {
+        if let Some(kind) = self.kind(number) {
+            self.start(Task::NewFile(folder, kind));
         }
     }
 
@@ -680,9 +687,12 @@ impl App {
     }
 
     fn start_as(&mut self, task: Task, way: Way) -> u64 {
-        let in_turn = !matches!(task, Task::Rename(..) | Task::NewFolder(_));
+        let in_turn = !matches!(
+            task,
+            Task::Rename(..) | Task::NewFolder(_) | Task::NewFile(..)
+        );
         let waits = in_turn && self.works.turns.busy();
-        let name_it = way == Way::New && matches!(task, Task::NewFolder(_));
+        let name_it = way == Way::New && matches!(task, Task::NewFolder(_) | Task::NewFile(..));
         let id = self.enter(way, name_it);
         let start = self.worker(id, task, waits);
         self.add(id, in_turn, start);

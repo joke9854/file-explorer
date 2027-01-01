@@ -453,7 +453,8 @@ fn says(menu: HMENU, look: &Look) -> bool {
 
 // What is installed ---------------------------------------------------------
 
-fn names_in(root: HKEY, place: PCWSTR) -> Vec<String> {
+/// The names of the keys in another one.
+pub fn names_in(root: HKEY, place: PCWSTR) -> Vec<String> {
     let mut names = Vec::new();
     unsafe {
         let mut key = HKEY::default();

@@ -352,16 +352,7 @@ Press 0x0D
 Expect 'folder' 'the entry below the pictures, chosen with the keyboard'
 Send '%{LEFT}'
 Expect 'play' 'back once more'
-Right 'empty' 'for a new text'
-Choose 'New'
-Start-Sleep 1
-Choose 'Text Document'
-Until { Test-Path "$play\New Text Document.txt" } 'Windows makes a new text'
-Start-Sleep 1
-Shot 'menu-new-text'
-Remove-Item "$play\New Text Document.txt"
-Same $play $all 'all is as it was'
-Start-Sleep 1
+. "$PSScriptRoot/files-new.ps1"
 
 # An entry of Windows, with a window that has to stay.
 Right 'apple' 'for the properties'

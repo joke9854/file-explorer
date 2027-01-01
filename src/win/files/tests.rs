@@ -1790,3 +1790,70 @@ fn names_that_end_with_a_dot_or_a_space_can_be_changed() {
         "another"
     );
 }
+
+#[test]
+fn new_files_replace_nothing_and_can_be_undone() {
+    let room = Room::new("fresh");
+    room.write("like.docx", "a template");
+    let kind = |end: &str, fill| Kind {
+        end: end.into(),
+        title: String::new(),
+        name: "New one".into(),
+        fill,
+    };
+    let text = || Task::NewFile(room.path("in"), kind(".txt", Fill::Nothing));
+    room.write("in/New one.txt", "mine");
+    let first = run(text(), &quiet());
+    let second = run(text(), &quiet());
+    good(&first);
+    good(&second);
+    let read = |name: &str| fs::read_to_string(room.path(&format!("in/{name}"))).unwrap();
+    let names = ["New one (2).txt", "New one (3).txt", "New one.txt"];
+    assert_eq!(room.names("in"), names);
+    assert_eq!(
+        first.changes,
+        [(None, Some(room.path("in/New one (2).txt")))]
+    );
+    assert_eq!(
+        (read(names[0]), read(names[2])),
+        (String::new(), "mine".into())
+    );
+    // With something in it.
+    for (fill, inside) in [
+        (Fill::Bytes(b"{\\rtf1}".to_vec()), "{\\rtf1}"),
+        (Fill::Like(room.path("like.docx")), "a template"),
+    ] {
+        let done = run(Task::NewFile(room.path("out"), kind(".x", fill)), &quiet());
+        good(&done);
+        assert_eq!(
+            fs::read_to_string(room.path("out/New one.x")).unwrap(),
+            inside
+        );
+        fs::remove_file(room.path("out/New one.x")).unwrap();
+    }
+    // What cannot be finished leaves nothing behind.
+    let gone = Fill::Like(room.path("not there"));
+    let done = run(Task::NewFile(room.path("out"), kind(".x", gone)), &quiet());
+    assert!(done.message.is_some() && done.undo.is_none() && done.changes.is_empty());
+    assert!(room.names("out").is_empty());
+    // One that was changed since stays.
+    fs::write(room.path("in/New one (3).txt"), "written").unwrap();
+    assert!(undo(second).message.is_some());
+    assert_eq!(read(names[1]), "written");
+}
+
+/// Needs the Recycle Bin.
+#[test]
+fn undoing_a_new_file_takes_it_away() {
+    let room = Room::new("fresh-undo");
+    let done = run(
+        Task::NewFile(room.path("in"), file_explorer::templates::text()),
+        &quiet(),
+    );
+    good(&done);
+    let back = undo(done);
+    good(&back);
+    assert!(room.names("in").is_empty());
+    good(&undo(back));
+    assert_eq!(room.names("in"), ["New text document.txt"]);
+}

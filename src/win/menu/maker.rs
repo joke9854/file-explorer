@@ -42,7 +42,7 @@ use file_explorer::in_place;
 use file_explorer::listing::os_string;
 use file_explorer::menu::Own;
 use file_explorer::messages::{MenuAsk, MenuTell, Message, Pick, Pixels};
-use file_explorer::programs::{self, Known, LARGEST, NEW, OPEN_WITH, Offer, plain};
+use file_explorer::programs::{self, Known, LARGEST, OPEN_WITH, Offer, plain};
 
 /// The first word on the command line of this process.
 pub const MAKER: &str = "--menu-helper";
@@ -929,7 +929,6 @@ impl Menu {
     fn inner(&mut self, owner: HWND, of: u32) -> Vec<Offer> {
         let menu = match of {
             OPEN_WITH => return self.programs(),
-            NEW => self.new,
             _ => {
                 let at = of.checked_sub(MENUS);
                 at.and_then(|at| self.menus.get(at as usize).copied())

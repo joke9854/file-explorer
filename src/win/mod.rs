@@ -52,6 +52,7 @@ mod side;
 mod sizing;
 mod store;
 mod system;
+mod templates;
 mod thumbs;
 mod title;
 mod waiting;
@@ -183,6 +184,8 @@ enum News {
     /// How many folders are inside another one, for the question that waits for this.
     Inside(asking::Ticket, Option<file_explorer::below::Inside>),
     Loaded(Loaded),
+    /// What can be made new.
+    Kinds(Vec<file_explorer::templates::Kind>),
     /// The items of a pane, sorted differently, with the version they were made from.
     Sorted {
         generation: u64,
@@ -426,6 +429,7 @@ struct App {
     /// Files that are dragged out of the window or held over it.
     dragging: dragging::Dragging,
     menus: menu::Menus,
+    kinds: templates::Kinds,
     /// Changes to files that are under way, and what can be undone.
     works: works::Works,
     renaming: Option<renaming::Renaming>,
@@ -863,6 +867,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             framing: None,
             dragging: dragging::Dragging::default(),
             menus: menu::Menus::default(),
+            kinds: templates::Kinds::default(),
             works: works::Works::default(),
             renaming: None,
             cut: None,
@@ -2080,6 +2085,7 @@ impl App {
             News::Below(ticket, names) => self.below(ticket, names),
             News::Menu(id, tell) => self.menu_tells(id, tell),
             News::MenuEnded(id) => self.menu_ended(id),
+            News::Kinds(all) => self.kinds_came(all),
             News::Share(ready) => self.share_ready(ready),
         }
     }

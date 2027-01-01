@@ -515,6 +515,13 @@ pub mod files {
             "Eliminare definitivamente queste {} copie?\n\nNon possono andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Le copie non si potranno recuperare.";
         UNDO_FOLDER = "Delete the new folder “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place. The folder cannot be brought back.",
             "Eliminare definitivamente la nuova cartella “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è. La cartella non si potrà recuperare.";
+        /// The file is called like the second one, and the third is for what other programs have.
+        TEXT = "Text document", "Documento di testo";
+        NEW_TEXT = "New text document", "Nuovo documento di testo";
+        NEW_OF = "New {}", "Nuovo {}";
+        NOT_MADE = "“{}” could not be made. Windows says: {}", "Non è stato possibile creare “{}”. Windows dice: {}";
+        UNDO_FILE = "Delete the new file “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The file cannot be brought back.",
+            "Eliminare definitivamente il nuovo file “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Il file non si potrà recuperare.";
         UNDO_NO_BIN = "This place has no Recycle Bin, so nothing more was undone.", "Questa posizione non ha un Cestino, quindi non è stato annullato altro.";
         OTHER_NAME = "Something else had this name, so it is now called “{}”.", "Qualcos’altro aveva questo nome, quindi ora si chiama “{}”.";
     }

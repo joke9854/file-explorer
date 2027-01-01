@@ -1,6 +1,6 @@
 //! The only place in the program that changes files of the person. It never copies, moves or deletes
 //! anything itself: Windows does all of it (`IFileOperation`), asks its own questions and shows its
-//! own progress. This module decides what Windows is asked to do, checks what really happened, and
+//! own progress. Only a new file is written here, by `write_new`, which never touches one that is there. This module decides what Windows is asked to do, checks what really happened, and
 //! keeps what is needed to undo it.
 //!
 //! The rules it follows:
@@ -11,14 +11,16 @@
 //!   made here and are still as they were made.
 
 use std::collections::{HashMap, HashSet};
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::os::windows::fs::MetadataExt;
+use std::io::Write;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::{
-    CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HWND,
+    CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HANDLE, HWND,
 };
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
@@ -36,6 +38,7 @@ use file_explorer::format;
 use file_explorer::guard::{self, Kept, Protected};
 use file_explorer::listing::{last_part, os_string, wide};
 use file_explorer::outcome::{Tally, Verb};
+use file_explorer::templates::{Fill, Kind};
 use file_explorer::words::{self, Text};
 
 /// Something to act on, and what it was when the person saw it.
@@ -64,6 +67,8 @@ pub enum Task {
     Paste(PathBuf, clipboard::Seen),
     Rename(Item, Vec<u16>),
     NewFolder(PathBuf),
+    /// A file of this kind in this folder.
+    NewFile(PathBuf, Kind),
     /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
     Place(Vec<Placed>, PathBuf, Told),
     /// Takes files out of the Recycle Bin, to where they were or to this folder.
@@ -170,6 +175,7 @@ impl Step {
 pub enum New {
     Copies,
     Folder,
+    File,
     /// Brought back from the Recycle Bin, so they may be all there is of something.
     Returned,
 }
@@ -346,6 +352,7 @@ impl Ready {
             Task::Purge(all) => purge(&all, &self.ids, desk),
             Task::Rename(item, name) => rename(&item, &name, desk),
             Task::NewFolder(at) => new_folder(&at, desk),
+            Task::NewFile(at, kind) => new_file(&at, &kind),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
@@ -364,7 +371,9 @@ impl Ready {
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
             Task::Paste(to, _) => (pasted(), Some(to)),
             Task::Rename(item, _) => (std::slice::from_ref(item), None),
-            Task::NewFolder(to) | Task::Place(_, to, _) => (&[][..], Some(to)),
+            Task::NewFolder(to) | Task::NewFile(to, _) | Task::Place(_, to, _) => {
+                (&[][..], Some(to))
+            }
             Task::Restore(_, to) => (&[][..], to.as_ref()),
             // Undoing knows its files by their numbers, and some of them are in the bin.
             Task::Purge(_) | Task::EmptyBin | Task::Back(_) => return Ok(()),
@@ -2026,6 +2035,63 @@ fn new_folder(at: &Path, desk: &Desk) -> Outcome {
     Ok(done)
 }
 
+fn new_file(at: &Path, kind: &Kind) -> Outcome {
+    if !at.is_dir() || !guard::exact(&wide(at.as_os_str())) {
+        return Err(words::files::NO_FOLDER.now().into());
+    }
+    write_new(at, &kind.name, &kind.end, |file| match &kind.fill {
+        Fill::Nothing => Ok(()),
+        Fill::Bytes(bytes) => file.write_all(bytes),
+        Fill::Like(other) => std::io::copy(&mut File::open(other)?, file).map(|_| ()),
+    })
+}
+
+/// Writes a file that was not there before, with the next name that is free. Should another program take that name first, the one after it
+/// is tried, so nothing is ever replaced. What could not be written to its end goes away again: by its handle, so that it cannot be another one.
+fn write_new(
+    at: &Path,
+    name: &str,
+    end: &str,
+    mut fill: impl FnMut(&mut File) -> std::io::Result<()>,
+) -> Outcome {
+    for _ in 0..TRIES {
+        let name = guard::free_file(name, end, |n| exists(&at.join(n)));
+        let path = at.join(&name);
+        if !guard::exact(&wide(path.as_os_str())) {
+            let why = words::names::RESERVED.now();
+            return Err(words::files::NOT_MADE.fill(&[&name, &why]));
+        }
+        let why = |e: std::io::Error| {
+            let e = Error::from(e).message();
+            words::files::NOT_MADE.fill(&[&name, &e])
+        };
+        let mut how = File::options();
+        how.write(true).create_new(true).share_mode(0);
+        how.access_mode(FILE_GENERIC_WRITE.0 | DELETE.0);
+        let mut file = match how.open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(why(e)),
+        };
+        if let Err(e) = fill(&mut file) {
+            let gone = FILE_DISPOSITION_INFO { DeleteFile: 1 };
+            let (handle, size) = (HANDLE(file.as_raw_handle()), size_of_val(&gone) as u32);
+            let gone = std::ptr::from_ref(&gone).cast();
+            let _ = unsafe { SetFileInformationByHandle(handle, FileDispositionInfo, gone, size) };
+            return Err(why(e));
+        }
+        drop(file);
+        let mut done = Done::default();
+        done.undo_by(made([path.as_path()].into_iter(), New::File));
+        done.changes = vec![(None, Some(path))];
+        return Ok(done);
+    }
+    Err(words::files::NOT_DONE.now().into())
+}
+
+/// How often another name is tried, when others make files in the same folder at the same time.
+const TRIES: usize = 20;
+
 // Undo ----------------------------------------------------------------------
 
 /// Whether something can go back to where it was.
@@ -2198,6 +2264,7 @@ fn unmake(all: Vec<Made>, new: New, desk: &Desk) -> Outcome {
     let words = match new {
         New::Copies => Some((words::files::UNDO_COPY, words::files::UNDO_COPIES)),
         New::Folder => Some((words::files::UNDO_FOLDER, words::files::UNDO_FOLDER)),
+        New::File => Some((words::files::UNDO_FILE, words::files::UNDO_FILE)),
         // These may be originals.
         New::Returned => None,
     };

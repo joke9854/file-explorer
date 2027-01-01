@@ -15,6 +15,8 @@ use crate::sidebar::Part;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
     NewFolder,
+    /// A file of this kind, by its number in the list that the menu was made from.
+    NewFile(u16),
     /// Sorts by one of the columns, or in the other direction.
     SortBy(Column),
     Descending(bool),
@@ -86,7 +88,11 @@ impl Act {
     fn has_a_name(self) -> bool {
         matches!(
             self,
-            Act::Theirs(_) | Act::Sub(Sub::Theirs(_)) | Act::Archive(_) | Act::CloseTab(_)
+            Act::Theirs(_)
+                | Act::Sub(Sub::Theirs(_))
+                | Act::Archive(_)
+                | Act::CloseTab(_)
+                | Act::NewFile(_)
         )
     }
 
