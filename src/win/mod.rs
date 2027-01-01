@@ -433,6 +433,9 @@ struct App {
     copying: copying::Copying,
     /// The key that is being handled was held down, and this is not the first time it says so.
     repeated: bool,
+    /// The window lies behind another one and comes to the front when the button is let go: what is pressed may be
+    /// dragged to the one in front.
+    behind: bool,
     /// When the last picture of the open folder came, or it was opened.
     picture_came: Instant,
     controls: controls::Controls,
@@ -865,6 +868,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             cut: None,
             copying: copying::Copying::default(),
             repeated: false,
+            behind: false,
             picture_came: Instant::now(),
             controls: controls::Controls::new(),
             counts: Default::default(),
@@ -1099,12 +1103,39 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 with_app(App::paint);
                 return LRESULT(0);
             }
+            WM_MOUSEACTIVATE
+                if lp.0 as u32 == HTCLIENT | WM_LBUTTONDOWN << 16
+                    && GetForegroundWindow() != hwnd =>
+            {
+                if with_app(App::stays_behind) == Some(true) {
+                    return LRESULT(MA_NOACTIVATE as isize);
+                }
+            }
+            // Before the click does anything. Coming to the front sends messages, so the app must not be in use.
+            WM_LBUTTONUP => comes_forward(hwnd, |app| app.behind),
             _ => {}
         }
-        match with_app(|app| app.handle(msg, wp, lp)).flatten() {
+        let result = with_app(|app| app.handle(msg, wp, lp)).flatten();
+        if msg == WM_LBUTTONDOWN {
+            // A frame began instead, or nothing.
+            comes_forward(hwnd, |app| app.behind && app.dragging.press.is_none());
+        }
+        match result {
             Some(result) => result,
             None => DefWindowProcW(hwnd, msg, wp, lp),
         }
+    }
+}
+
+/// Brings the window to the front if a press left it behind another one and it need not stay there.
+fn comes_forward(window: HWND, when: impl FnOnce(&App) -> bool) {
+    let comes = with_app(|app| {
+        let comes = when(app);
+        app.behind &= !comes;
+        comes
+    });
+    if comes == Some(true) {
+        let _ = unsafe { SetForegroundWindow(window) };
     }
 }
 
@@ -1476,6 +1507,7 @@ impl App {
                 }
             }
             WM_CAPTURECHANGED => {
+                self.behind = false;
                 self.grab = None;
                 self.drag = None;
                 self.divider_drag = None;
@@ -2797,6 +2829,21 @@ impl App {
                 unsafe { SetTimer(Some(self.hwnd), TIMER_TIP, time, None) };
             }
         }
+    }
+
+    /// Another window is in front, and the left button goes down in ours. Over an item ours stays where it is, or it would
+    /// cover the place where the item is to go.
+    fn stays_behind(&mut self) -> bool {
+        let mut p = POINT::default();
+        let _ = unsafe { GetCursorPos(&mut p) };
+        let _ = unsafe { ScreenToClient(self.hwnd, &mut p) };
+        let (x, y) = self.to_view(p);
+        let item = matches!(
+            self.hit(x, y),
+            Some(Hit::Pane(_, On::Item(_) | On::Folder(_)))
+        );
+        self.behind = item && !touched();
+        self.behind
     }
 
     fn mouse_down(&mut self, p: POINT) {

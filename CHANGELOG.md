@@ -7,6 +7,7 @@ The code in brackets is the commit it was built from.
 
 - **A double click on the Recycle Bin on the desktop opens Comet.** This is a switch of its own in the settings, page "Windows". "Use as the main file explorer" turns it on too; if you had that on before, turn it on once more to add it. "Open" in the right-click menu of the icon still shows the window of Windows. Switched off, or when Comet is removed, all is as before.
 - **Folders that some programs still opened in Windows Explorer** can open in Comet: a new switch in the settings, page "Windows", "Also when a program asks Windows to “open” it". It is off at first, also with "Use as the main file explorer", because "Open" in the right-click menu of Windows Explorer then leads to Comet too.
+- **Dragging out of a window that lies behind another one.** Comet now stays behind while you hold the button on a file, so it no longer covers the place where the file is to go. Let go without dragging, it comes to the front.
 
 ## 0.8.17 (e2428ca): icons, and a name as in Windows
 

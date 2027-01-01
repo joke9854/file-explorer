@@ -346,6 +346,7 @@ impl App {
         self.preview.scroll.finish();
         self.set_hover(None);
         let may_move = out.may_move;
+        self.behind = false;
         self.dragging.out = Some(out);
         Some((load, may_move))
     }

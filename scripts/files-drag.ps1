@@ -287,6 +287,7 @@ $heard = Heard 'taken'
 "It got: $($heard -join ', ')"
 Check ($heard[-1] -eq "$play\apple.txt") 'another program gets the file'
 Check ((Look $play) -eq $all) 'and it stays here'
+. "$PSScriptRoot/files-behind.ps1"
 $giftsBefore = Look $gifts
 function Give($order, $to) {
     $pulse.at = [DateTime]::UtcNow; $pulse.step = "from another program: $order"
