@@ -489,7 +489,8 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.11: after the trial of 0.8.10** | Glint's movement and loading are what one gets at first, ours stay as options; the grey tile also with Glint's loading; what is highlighted is what can be dragged; narrower menus; see below. Asked for by the person on 30 December 2026 |
 | **0.8.12: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
-It becomes 1.0.0 when nothing is left to fix after that and the person agrees.
+Two more versions come before 1.0.0, agreed by the person on 1 January 2027: 0.8.18, seven small additions, and 0.8.19, small files faster; see "For 0.8.18" and "For 0.8.19" below.
+It becomes 1.0.0 when nothing is left to fix after those and the person agrees.
 
 **Any size, in 0.8.7.** Asked for by the person on 28 December 2026: more steps, best a range from which any number can be chosen, and the size "applied like the view": to one folder, to the folders inside too, or everywhere.
 How it looks and behaves is in `DESIGN.md` ("Size of folders and pictures"). For the building:
@@ -649,6 +650,27 @@ How it is being built, since 31 December 2026. `src/bin.rs` reads a note and kno
 4. Seen in the picture of the person: the tab of the Recycle Bin showed it empty while the sidebar showed it full. Both show the same.
 
 How it was built: `Size::Side` in `chrome.rs` is 20. The drawings fill 16 of these 20. A plain folder fills more of its box, so `SIDE_FOLDER` is 18, of which 16.5 can be seen; folders among the favourites were 20 and have the same 18 now. `usual` and `bin_icon` in `sidebar.rs` say what the sidebar, the tabs and the titles of panes show; a usual folder is known by its path. `try-bin.ps1` takes pictures in all three styles, dark and light, at 100 and 125 %.
+
+**For 0.8.18: seven small additions.** From a comparison with Glint 1.2.0, agreed by the person on 1 January 2027. Begun when 0.8.17 is done. None may make the start, the memory or drawing measurably worse; compared with 0.8.17.
+
+1. **A folder is read ahead.** The folder the mouse rests on for 60 ms, at once with the first click on it, and the one the arrow keys stop on. Opening it uses that listing if it is under 2 seconds old and the folder's own date is the same; otherwise it is read as now. At most 8 folders and 10,000 items are kept, and nothing is kept once the window is in the background. Only folders on drives of this PC: never the network, a folder that is only online, or the bin. Only names are read, never what is in the files. (Glint: `nav/prefetch.rs`.)
+2. **More under "New".** "New folder" stays first, then "Text document", then what the programs on the PC have registered for new files, in the "New" button and in the right-click menu on an empty place. Only empty files, templates and fixed contents; entries that start a program are left out. The list is read when the menu is first opened, never at the start. The name is open for typing at once, as with a new folder. (Glint: `newmenu.rs`.)
+3. **Put in a new folder,** F7 and in the right-click menu. A new folder beside the selected items, with all of them in it, named after what their names have in common, else "New folder", and the name open for typing. One Ctrl+Z undoes all of it. Not on the results of a search, on Home or in the bin.
+4. **Paste a picture or a text as a file.** Only when there are no files on the clipboard. A picture becomes a PNG, a text a UTF-8 `.txt`, with the date and time in the name, which is open for typing. Never replaces anything. Ctrl+V in a text field stays as it is. "Paste" is grey only if there is nothing of the three.
+5. **Suggestions for the path.** While a path is typed, the folders that begin so, in a list below it; arrows choose, Tab takes one over, Enter goes there, Esc closes the list first. Read beside the window, so that a slow drive never holds up typing. Nothing of a network PC is asked for before its share is typed out.
+6. **Scrolling with the middle button.** Pressed on an empty place or a file and moved, the view scrolls towards the mouse, faster the farther away. Let go without moving, it stays on until the next click, Esc or the wheel. On a folder a click still opens it in a new tab, and on a tab it still closes it. (Glint: `autoscroll.rs`.)
+7. **Unblock.** In the right-click menu, only for files with the mark of the internet, with their number if there are several. It takes off only that mark (`Zone.Identifier`), and Ctrl+Z puts it back. Whether a file has the mark is looked up while the menu opens, without making the menu wait. The preview of a file that Windows does not show because of it is not changed.
+
+What writes here (new files, pasted files, the mark) goes into `src/win/files.rs` and the list of `tests/safety.rs`, like everything else. All words in English and Italian.
+
+**For 0.8.19: small files faster.** Agreed by the person on 1 January 2027. Windows' engine takes small files one after the other. Glint does the simple cases itself and reports about ten times the speed; that is their figure, not measured here. **For the first time Comet would change files without that engine, so the order is fixed:**
+
+1. **Measure first.** 1,000 and 5,000 small files, copied, moved and deleted: how much of the time is Windows' engine, how much is ours (our undo, our checks), and what a quick way would take. What is ours is made faster in any case. Each quick way is only kept if it is at least three times as fast; the numbers go to the hub before the rest is built.
+2. **Three ways, each on its own:** copying between SSDs of this PC with several files at a time; moving within a drive by a rename; the Recycle Bin by a rename. The last one writes the bin's own notes and is the riskiest, so it comes last and may be left out. (Glint: `copy_small.rs`, `move_by_rename.rs`, `recycle/by_rename.rs`.)
+3. **Only what Windows would do without a question and with the same result.** Everything else goes to Windows as before: a name that is there already, links, files that are only online, encrypted or system files, places that need an administrator, drives other than NTFS or ReFS, USB and network, paths of 260 characters and more, more than 5,000 items or 256 MB, and whatever is not done after 5 seconds.
+4. **Nothing is ever replaced, and nothing is deleted except a copy just made that did not become whole.** The original stays until Windows or the rename has it in its new place. Ctrl+Z, Ctrl+Y and restoring from the bin, in Comet and in Windows Explorer, work as with Windows' engine. So do dates, attributes, further streams and permissions.
+5. **A switch** on the page "Files" of the settings, on at first, with which everything goes through Windows again.
+6. **All file tests run both ways,** with new ones for a drive that fills up, a file in use, a program that changes files meanwhile, and Comet being ended halfway. The sentence "All of it is done by Windows itself" in the README and the rules in `CLAUDE.md` are changed in the same commit.
 
 **After the trial of 0.8.12, in 0.8.13.** Tried on 31 December 2026. It works: installing, the boxes at 125 %, moving the entries to the installed copy, deleting in Program Files with the question of Windows, the rows that end with the columns. Scrolling is fine now. 0.8.12 does not become the main version, because removing failed.
 
@@ -1463,6 +1485,7 @@ Chosen by the person. "Open" and "Save as" come first, the order of the others i
 | **BitLocker** | Asked for by the person on 31 December 2026, after 1.0. A lock on locked drives in the sidebar and on Home. A click opens the window of Windows for the password or the recovery key, and then the drive. In the right-click menu of a drive "Unlock" and Windows' own settings. Comet never sees a password, and does not encrypt, decrypt or change one. To be tried first: starting the entry `unlock-bde` of Windows from here, for which we found no documentation, and how a locked drive can be told without waiting for it | |
 | **Your own commands** | Agreed by the person on 30 December 2026, in place of a store for plugins. A page in the settings: a name, a program with what it is given, and for which kinds of files or folders. It then stands in the right-click menu. The program is started directly, without a command prompt in between, so that a name of a file is never read as a command. Not run by itself, only at a click | Glint's commands in "Right-click menu" of its settings |
 | **Photo timeline** | Much later. The pictures of a folder uncropped, by date, with a bar to jump to a month or year | Cajonera's Photos view |
+| **Named, but not decided** | From the comparison with Glint 1.2.0 on 1 January 2027, to be asked about after 1.0: search by kind, size and date, and inside files; a large preview with Space; in the right-click menu where a file came from, who signed it and which program has it open; comparing the two panes; phones and cameras as places | Glint |
 
 ## Not in version 1
 
