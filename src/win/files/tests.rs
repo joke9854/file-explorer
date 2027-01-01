@@ -412,11 +412,30 @@ fn restoring_replaces_nothing() {
     let first = deleted(&run(Task::Recycle(vec![room.item("in/a.txt")]), &quiet()));
     room.write("in/a.txt", "now");
     let before = room.all("in");
-    // Windows asks, and closing that means no.
-    let (done, seen) = run_closing(Task::Restore(first.clone(), None), &quiet());
-    assert!(!seen.is_empty() && done.changes.is_empty() && done.undo.is_none());
+    let asked = Arc::default();
+    let done = run(
+        Task::Restore(first.clone(), None),
+        &answering(false, &asked),
+    );
+    assert!(done.declined && done.changes.is_empty() && done.undo.is_none());
+    assert!(asked.lock().unwrap()[0].contains("another “a.txt”"));
     assert_eq!(room.all("in"), before);
     assert!(first[0].item.path.exists());
+    // With a yes it comes beside the other one, and undoing takes only this one away.
+    let yes = answering(true, &asked);
+    let (done, seen) = run_closing(Task::Restore(first, None), &yes);
+    good(&done);
+    assert!(seen.is_empty());
+    assert_eq!(room.names("in"), ["a (2).txt", "a.txt"]);
+    assert_eq!(fs::read_to_string(room.path("in/a.txt")).unwrap(), "now");
+    let back = undo(done);
+    good(&back);
+    assert_eq!(room.all("in"), before);
+    good(&undo(back));
+    fs::remove_file(room.path("in/a.txt")).unwrap();
+    fs::rename(room.path("in/a (2).txt"), room.path("in/a.txt")).unwrap();
+    let first = deleted(&run(Task::Recycle(vec![room.item("in/a.txt")]), &quiet()));
+    room.write("in/a.txt", "now");
     // Two that had the same name: the one deleted last gets it.
     std::thread::sleep(Duration::from_millis(50));
     let second = deleted(&run(Task::Recycle(vec![room.item("in/a.txt")]), &quiet()));

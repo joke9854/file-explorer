@@ -602,8 +602,10 @@ impl App {
 
     /// Something has come for the open menu.
     pub fn renew_menu(&mut self) {
-        // The menus of buttons, and the one for the size, wait for nothing.
-        if self.menus.asked.as_ref().is_none_or(|a| a.shown) {
+        // The menus of buttons, and the one for the size, wait for nothing. Nor do those of the sidebar, a tab or the path, which have no
+        // number: they would become a menu for files.
+        let waits = |a: &super::menu::Asked| !a.shown && a.ticket != 0;
+        if !self.menus.asked.as_ref().is_some_and(waits) {
             return;
         }
         let window = self.whole_window();

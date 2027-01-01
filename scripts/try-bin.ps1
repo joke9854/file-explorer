@@ -18,7 +18,7 @@ function New-Bin($name, $count, $photo) {
         elseif ($n -eq 0) { [IO.File]::Copy($photo, $file) }
         else { [IO.File]::WriteAllText($file, "This is what $was says.") }
         $out = [IO.BinaryWriter]::new([IO.File]::Create("$there\`$I$rest"))
-        $out.Write([long]2); $out.Write([long](1000 * ($n + 1))); $out.Write([DateTime]::new(2026, 12, 24, 12, 0, 0, 'Utc').AddHours(-$n).ToFileTimeUtc())
+        $out.Write([long]2); $out.Write([long](1000 * ($n + 1))); $out.Write([DateTimeOffset]::new(2026, 12, 24, 12, 0, 0, [TimeSpan]::Zero).AddHours(-$n).ToFileTime())
         $out.Write([int]($was.Length + 1)); $out.Write([Text.Encoding]::Unicode.GetBytes("$was`0"))
         $out.Dispose()
     }

@@ -484,6 +484,10 @@ pub mod files {
             "Windows non dice dove si trovava “{}”, quindi qui non si può ripristinare. Non è stato fatto niente.";
         NO_WAY_BACK = "The folder {} is not there and cannot be made again. Nothing was restored.",
             "La cartella {} non c’è e non si può ricreare. Non è stato ripristinato niente.";
+        TAKEN_ONE = "There is another “{}” in its place now.\n\nRestore this one beside it, with a number in its name? Nothing is replaced.",
+            "Al suo posto ora c’è un altro “{}”.\n\nRipristinarlo accanto, con un numero nel nome? Non viene sostituito niente.";
+        TAKEN_MANY = "In the place of {} of these items there are others with the same name now.\n\nRestore them beside those, with a number in their names? Nothing is replaced.",
+            "Al posto di {} di questi elementi ora ce ne sono altri con lo stesso nome.\n\nRipristinarli accanto, con un numero nel nome? Non viene sostituito niente.";
         RESTORED_ONE = "1 item restored.", "1 elemento ripristinato.";
         RESTORED = "{} items restored.", "{} elementi ripristinati.";
         PURGE_ONE = "Delete “{}” permanently?\n\n{} will be gone for good and cannot be brought back.",

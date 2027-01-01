@@ -6,8 +6,9 @@ The code in brackets is the commit it was built from.
 ## 0.8.16: the Recycle Bin in Comet
 
 - **A click on "Recycle Bin" opens it in Comet,** in a tab or beside a folder, no longer in the window of Windows. It shows the deleted files of all drives together, under the names they had, with where they were and when they were deleted, the latest first. Pictures, the preview, searching by name, order and groups work as in a folder. The window of Windows is still there: right click on it in the sidebar, "Open in Windows Explorer".
-- **Restore** puts files back where they were: with the button at the top left, or with a right click. If the folder is gone, it is made again. If something else has the name now, Windows asks. Ctrl+Z takes them back into the Recycle Bin. You can also drag them to another folder in Comet, or cut and paste them.
+- **Restore** puts files back where they were: with the button at the top left, or with a right click. If the folder is gone, it is made again. If something else has the name now, Comet asks whether to put the file beside it with a number; nothing is ever replaced. Ctrl+Z takes them back into the Recycle Bin. You can also drag them to another folder in Comet, or cut and paste them.
 - **Del there deletes permanently.** Comet says how many files and how much, and asks first; Enter means Cancel until you choose OK. This cannot be undone.
+- **A menu that changed by itself:** a right click in the sidebar, on a tab or on the path in the first moments after starting could turn into a menu for files. It stays what it is now.
 - Files in the Recycle Bin cannot be opened, renamed or copied: Comet says that they have to be restored first. Nor can they be dragged to other programs.
 
 ## 0.8.15 (97f3a81): columns of your choice

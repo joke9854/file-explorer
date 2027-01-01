@@ -95,6 +95,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
   `question::ask`, which waits; the window's thread must never wait for an answer. Cancel is chosen at first, so tests say yes with `{LEFT}{ENTER}`.
 - Emptying the Recycle Bin is tested only with that of the small drive of the tests: `FILE_EXPLORER_TEST_BIN=V:\` lets the program neither look at nor empty another one.
 - **Paths in a Recycle Bin (`$R…`) are for reading only.** `leaves_bin_alone` in `files.rs` is the one place that refuses them, as what is changed and as where to; only restoring, deleting for good, emptying and undoing may. Notes (`$I…`) are never written or deleted by us, also when Windows leaves one behind.
+- What renews an open menu when something has come (`renew_menu`) is only for menus with a number (`ticket`). Those of the sidebar, tabs and the path have none and would become a menu for files.
 - On the page of the Recycle Bin `path(i)` is the real `$R…` path and `name(i)` the name it had. Whatever shows a name or finds out a type must use the second, and whatever reads the file the first.
 - On build 26100 the questions and the progress of Windows stay light, whatever a program asks for; only menus come dark. `[look dark]` takes pictures of all of them. Newer builds may differ.
 - `SHCreateItemFromParsingName` refuses paths with forward slashes.

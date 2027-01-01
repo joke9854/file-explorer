@@ -1344,8 +1344,8 @@ fn make_again(folder: &Path, desk: &Desk) -> std::result::Result<(), String> {
     }
 }
 
-/// Moves deleted files to where they were, or to a folder that the person chose, under the names they had. When one of them is taken, Windows
-/// asks, and nothing is replaced without a yes.
+/// Moves deleted files to where they were, or to a folder that the person chose, under the names they had. Nothing is ever replaced: when a name
+/// is taken, it asks whether the file may come back beside the other one, with a number. Windows would ask as well, but with the made-up name.
 fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) -> Outcome {
     let notes = look_in_bin(all, ids)?;
     // The last one deleted gets the name, if several had the same. The others get a number.
@@ -1353,7 +1353,7 @@ fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) 
     order.sort_by_key(|&i| std::cmp::Reverse(notes[i].as_ref().map(|n| n.deleted)));
     let mut names = HashSet::new();
     let mut drives: HashMap<PathBuf, Option<u64>> = HashMap::new();
-    let (mut firsts, mut twins) = (Vec::new(), Vec::new());
+    let (mut pairs, mut there_already) = (Vec::new(), Vec::new());
     for i in order {
         let Some(note) = &notes[i] else {
             return Err(words::files::NO_NOTE.with(&all[i].name));
@@ -1378,52 +1378,66 @@ fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) 
         {
             return Err(words::files::LINK_INSIDE.with(&all[i].name));
         }
-        let pair = (all[i].item.path.clone(), goal);
-        match names.insert(folded(&pair.1)) {
-            true => firsts.push(pair),
-            false => twins.push(pair),
+        if exists(&goal) {
+            there_already.push(name_of(&goal));
         }
+        let taken = |n: &str| {
+            let goal = goal.with_file_name(n);
+            exists(&goal) || names.contains(&folded(&goal))
+        };
+        // Names that no text can have stay as they are. Windows gives them a number if it has to.
+        let goal = match goal.file_name().and_then(|n| n.to_str()) {
+            Some(name) => goal.with_file_name(names::free(name, all[i].item.folder, taken)),
+            None => goal,
+        };
+        names.insert(folded(&goal));
+        pairs.push((all[i].item.path.clone(), goal));
     }
     if let Some(to) = to.filter(|to| !to.is_dir()) {
         return Err(words::files::NO_WAY_BACK.with(to.display()));
     }
+    if !there_already.is_empty() {
+        let text = match &there_already[..] {
+            [one] => words::files::TAKEN_ONE.with(one),
+            _ => words::files::TAKEN_MANY.with(format::grouped(there_already.len())),
+        };
+        if !(desk.ask)(words::bin::RESTORE.now(), &text) {
+            return Ok(Done::declined(None));
+        }
+        // The question may have been there for an hour.
+        look_in_bin(all, ids)?;
+    }
     // A folder comes before what was deleted out of it earlier.
     let mut groups: Vec<Vec<(PathBuf, PathBuf)>> = Vec::new();
-    for pair in firsts {
+    for pair in pairs {
         let above = pair.1.ancestors().skip(1);
         let level = above.filter(|f| names.contains(&folded(f))).count();
         groups.resize_with(groups.len().max(level + 1), Vec::new);
         groups[level].push(pair);
     }
-    let levels = groups.len();
-    groups.push(twins);
-    let mut taken = HashSet::new();
     let (mut results, mut last) = (Vec::new(), None);
     let mut trouble = None;
-    let beside = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS;
-    for (n, group) in groups.into_iter().enumerate() {
+    for group in groups {
         if group.is_empty() || last.as_ref().is_some_and(|r: &Report| r.stopped) {
             continue;
         }
-        let mut folders = HashSet::new();
+        let (mut folders, mut taken) = (HashSet::new(), HashSet::new());
         let mut made_all = Ok(());
         for (_, goal) in &group {
             let folder = goal.parent().unwrap_or(goal);
             if made_all.is_ok() && folders.insert(folded(folder)) && !folder.is_dir() {
                 made_all = make_again(folder, desk);
             }
-            // Whatever had one of these names before is not ours to undo.
-            if n < levels && exists(goal) {
+            // In this very moment, or by what came back with its folder. Whatever had the name before is not ours to undo.
+            if exists(goal) {
                 taken.insert(folded(goal));
             }
         }
-        let flags = match n < levels {
-            true => Default::default(),
-            false => beside,
-        };
+        // So that Windows never replaces anything nor asks.
+        let flags = FOF_RENAMEONCOLLISION | FOFX_PRESERVEFILEEXTENSIONS | FOF_NOCONFIRMMKDIR;
         let given: Vec<&Path> = group.iter().map(|p| p.0.as_path()).collect();
         let performed = made_all.and_then(|()| {
-            perform(desk, FOF_NOCONFIRMMKDIR | flags, &given, |op| {
+            perform(desk, flags, &given, |op| {
                 let mut bound: HashMap<&Path, IShellItem> = HashMap::new();
                 for (from, goal) in &group {
                     let folder = goal.parent().unwrap_or(goal);
@@ -1475,12 +1489,8 @@ fn restore(all: &[Deleted], ids: &[Option<Id>], to: Option<&Path>, desk: &Desk) 
     let paths: Vec<_> = results.iter().map(|r| wide(r.1.as_os_str())).collect();
     let alone = guard::outermost(&paths);
     if !results.is_empty() {
-        done.undo_by(
-            match results.iter().any(|r| taken.contains(&folded(&r.1))) {
-                true => Step::Never(words::files::NEVER_REPLACED.now()),
-                false => made(alone.iter().map(|&i| results[i].1.as_path()), New::Returned),
-            },
-        );
+        let back = alone.iter().map(|&i| results[i].1.as_path());
+        done.undo_by(made(back, New::Returned));
     }
     done.changes = results
         .into_iter()

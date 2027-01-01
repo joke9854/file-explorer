@@ -335,7 +335,7 @@ Check ((Look $play) -eq $all) 'and nothing of ours'
 Click 90 379
 Expect 'Recycle Bin' 'the page of the Recycle Bin'
 Start-Sleep 2
-$at.Deleted = 330, 172
+$at.Deleted = 305, 172
 Lift 'Deleted'
 [Native.Mouse]::SetCursorPos(770, 530) | Out-Null
 Start-Sleep -Milliseconds 100
@@ -343,7 +343,7 @@ Partner
 Shot 'drag-out-of-the-bin'
 LetGo
 Start-Sleep 1
-Check (-not (Test-Path "$partner\taken.txt")) 'another program gets nothing out of the Recycle Bin'
+Check (-not (Test-Path "$partner\taken.txt") -and (Title) -eq 'Recycle Bin') 'another program gets nothing out of the Recycle Bin'
 [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
 Send '%{LEFT}'
 Expect 'play' 'back from it'

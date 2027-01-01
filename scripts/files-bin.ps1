@@ -185,7 +185,16 @@ Asked 'a name that is taken is asked about'
 Shot 'bin-page-taken'
 Send '{ESC}'
 Until { @(Dialogs).Count -eq 0 } 'Esc closes the question'
-Still 'and replaces nothing'
+Still 'and restores nothing'
+Click 80 102
+Asked 'it asks again'
+Send '{LEFT}'
+Send '{ENTER}'
+Until { (Get-Content "$waste\blue (2).txt" -ErrorAction Ignore) -eq 'text of blue' -and (Get-Content "$waste\blue.txt") -eq 'another blue' } 'with a yes it is beside the other one'
+Start-Sleep 1
+Send '^z'
+Until { (Look $waste) -eq $now -and (Deleted) -eq $count } 'undone, only the other one is left'
+Start-Sleep 1
 # For good, and only after a yes.
 foreach ($no in '{ENTER}', '{ESC}') {
     Pick-Deleted 'blue'
@@ -232,7 +241,7 @@ Stop-App 'after opening again'
 Start-Sized ''
 Expect 'sub' 'the page and a folder beside each other'
 Start-Sleep 1
-$at.Deleted = 330, 204
+$at.Deleted = 305, 204
 Lift 'Deleted'
 Over 800 560 400
 Shot 'bin-page-drag'
