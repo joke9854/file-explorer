@@ -66,7 +66,8 @@ try {
                 $env:FILE_EXPLORER_LOOK = $look
                 "file-explorer settings 1`nwindow 4 4 1000 700 $(96 * $scale / 100) normal`nstart tabs`nplaces $style`nshown 0`ntab 0.5 1`n$(& $line 'Downloads')$(& $line 'Pictures')tab 0.5 0`npane list deleted down - - - - :bin`ntab 0.5 0`n$(& $line 'Music')tab 0.5 0`n$(& $line '')" | Set-Content $settings -NoNewline
                 Start-App ''
-                Expect 'Downloads' 'two panes in usual folders'
+                # The second pane is the active one.
+                Expect 'Pictures' 'two panes in usual folders'
                 Start-Sleep 1
                 Shot "places-$style-$look-$scale"
                 Stop-App "the icons of places, $style $look $scale"
