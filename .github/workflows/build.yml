@@ -61,11 +61,6 @@ jobs:
           $said = cargo test --locked what_windows_says -- --ignored --nocapture
           $said
           if ($LASTEXITCODE) { exit 1 }
-          . ./scripts/decoders.ps1
-          Lose-Decoders
-          cargo test --locked what_windows_says -- --ignored --nocapture
-          cargo test --locked mark
-          if ($LASTEXITCODE) { exit 1 }
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |

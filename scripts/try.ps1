@@ -1942,6 +1942,30 @@ $env:FILE_EXPLORER_TEST_CARD = $null
 foreach ($line in 'photo.jpg: picture of 4000 x 3000', 'upright.jpg: picture of 3000 x 4000', 'document.pdf: document of 41 pages', 'text.txt: text of', 'password.pdf: icon') {
     Check ("$report" -match $line) "the pane shows $line"
 }
+# Videos with sound of Dolby and DTS. The Windows of these machines cannot decode it, like newer versions of Windows 11. It has something for it, but that
+# only hands the sound on to a receiver.
+$odd = New-Folder 'videos'
+Copy-Item scripts/videos/* $odd
+function Of($file) { if ("$report" -match "(?s)preview: $([regex]::Escape($file)): (?:(?!preview: \S).)*") { $Matches[0] } else { "nothing about $file" } }
+Bench 'bench-videos' $odd "--preview --settings `"$root/pane.txt`"" | Tee-Object -Variable report
+Check ((Of 'aac.mp4') -match 'plays after' -and (Of 'aac.mp4') -notmatch 'without its sound') 'the usual sound is not said to be missing'
+foreach ($one in @('ac3.mp4', 'Dolby Digital'), @('ac3.mkv', 'Dolby Digital'), @('eac3.mp4', 'Dolby Digital Plus'), @('dts.mkv', 'DTS')) {
+    Check ((Of $one[0]) -match "[1-9]\d* frames, [^\n]*without its sound \($([regex]::Escape($one[1]))\)") "$($one[0]) plays and says that its sound is missing: $(Of $one[0])"
+}
+Check ((Of 'hevc.mp4') -match 'does not play: icon \(.*HEVC') 'a video that cannot be played says what is missing'
+Start-App "`"$odd`""
+[Native.Mouse]::MoveWindow($app.MainWindowHandle, 4, 4, 1000, 700, $true) | Out-Null
+Send '%p'
+foreach ($name in 'ac3.mp4', 'hevc') {
+    Pick $name
+    Start-Sleep 1
+    Send ' '
+    Start-Sleep 2
+    Shot "pane-lacks-$($name -replace '\..*')"
+    Send ' '
+}
+Send '%p'
+Stop-App 'after videos without sound'
 if ($wrong) { throw "Wrong in the preview pane: $($wrong -join '; ')" }
 if ($wrongStay) { throw "Wrong with what stays or is read in advance: $($wrongStay -join '; ')" }
 if ($wrongMore) { throw "Wrong with groups, Italian, or pictures in folders and in the preview: $($wrongMore -join '; ')" }

@@ -93,6 +93,43 @@ Remove-Item "$play\zz trip ?.txt"
 Same $play $all 'all is as it was after that'
 Start-Sleep 1
 
+# Files from the internet. The menu offers to take their mark off, and says how many of the selected ones have it.
+$mark = "[ZoneTransfer]`r`nZoneId=3`r`nHostUrl=https://example.com/a.zip`r`n"
+foreach ($n in 1..3) { "zone $n" | Set-Content "$play\zz zone $n.txt" }
+foreach ($n in 1, 2) { [IO.File]::WriteAllText("$play\zz zone ${n}.txt:Zone.Identifier", $mark) }
+function Marks { ((1..3 | ForEach-Object { try { [IO.File]::ReadAllText("$play\zz zone ${_}.txt:Zone.Identifier") -eq $mark } catch { 'none' } }) -join ' ') }
+function Zones { Get-ChildItem "$play\zz zone ?.txt" | ForEach-Object { "$($_.Name) $($_.Length) $($_.LastWriteTimeUtc.Ticks) $($_.Attributes)" } }
+$with = (Zones) -join "`n"
+Check ((Marks) -eq 'True True none') "two of three files have the mark: $(Marks)"
+Start-Sleep 2
+foreach ($case in @(2, 'none True none', 'Unblock'), @(3, 'none none none', 'Unblock 2 files')) {
+    Send 'zz zone 1'
+    Start-Sleep 2
+    # The second time all three.
+    if ($case[0] -eq 3) { Send '+{RIGHT}'; Send '+{RIGHT}' }
+    Press 0x5D
+    Start-Sleep 1
+    Shot "menu-unblock-$($case[0])"
+    Choose $case[2]
+    Until { (Marks) -eq $case[1] } "'$($case[2])' takes the mark off: $(Marks)"
+    Shot "unblocked-$($case[0])"
+    Check (((Zones) -join "`n") -eq $with) 'and changes nothing else, not even the date'
+    Start-Sleep 1
+    Send '^z'
+    Until { (Marks) -eq 'True True none' } "Ctrl+Z puts it back: $(Marks)"
+    Check (((Zones) -join "`n") -eq $with) 'and changes nothing else either'
+    Start-Sleep 1
+}
+Send 'zz zone 3'
+Start-Sleep 2
+Press 0x5D
+Start-Sleep 2
+Check (-not (Names | Where-Object { $_ -like 'Unblock*' })) 'nothing to unblock is offered for a file without the mark'
+Press 0x1B
+Remove-Item "$play\zz zone ?.txt"
+Same $play $all 'all is as it was after unblocking'
+Start-Sleep 1
+
 # What is on the clipboard and is no file becomes one. The name is open, and nothing is replaced.
 Add-Type -AssemblyName System.Drawing
 $words = "Grüße, 漢字 🙂`r`nsecond line"

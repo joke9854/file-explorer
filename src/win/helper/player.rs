@@ -271,6 +271,23 @@ fn byte_stream(stream: &IStream) -> Result<IMFByteStream> {
 
 /// Whether Windows has something that decodes this kind of sound or video.
 fn has_decoder(sound: bool, kind: GUID) -> bool {
+    if !sound {
+        return transforms(MFMediaType_Video, MFT_CATEGORY_VIDEO_DECODER, kind, None);
+    }
+    // Windows calls it a decoder too when something only hands Dolby or DTS on, for a receiver that decodes it.
+    [MFAudioFormat_PCM, MFAudioFormat_Float].iter().any(|to| {
+        transforms(
+            MFMediaType_Audio,
+            MFT_CATEGORY_AUDIO_DECODER,
+            kind,
+            Some(*to),
+        )
+    })
+}
+
+/// Whether something of this category takes this kind, and makes that of it. When in doubt there is one: nothing may be said to
+/// be missing that is there.
+fn transforms(major: GUID, category: GUID, from: GUID, to: Option<GUID>) -> bool {
     type Find = unsafe extern "system" fn(
         GUID,
         u32,
@@ -282,29 +299,17 @@ fn has_decoder(sound: bool, kind: GUID) -> bool {
     let Some(find) = super::function(w!("mfplat.dll"), s!("MFTEnumEx")) else {
         return true;
     };
-    let (major, category) = match sound {
-        true => (MFMediaType_Audio, MFT_CATEGORY_AUDIO_DECODER),
-        false => (MFMediaType_Video, MFT_CATEGORY_VIDEO_DECODER),
-    };
-    let input = MFT_REGISTER_TYPE_INFO {
+    let info = |kind| MFT_REGISTER_TYPE_INFO {
         guidMajorType: major,
         guidSubtype: kind,
     };
+    let (from, to) = (info(from), to.map(info));
+    let to = to.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     let (mut all, mut count) = (std::ptr::null_mut(), 0);
     unsafe {
         let find: Find = std::mem::transmute(find);
         let flags = MFT_ENUM_FLAG_ALL.0 as u32;
-        // When in doubt, there is one: nothing may be said to be missing that is there.
-        if find(
-            category,
-            flags,
-            &input,
-            std::ptr::null(),
-            &mut all,
-            &mut count,
-        )
-        .is_err()
-        {
+        if find(category, flags, &from, to, &mut all, &mut count).is_err() {
             return true;
         }
         if !all.is_null() {

@@ -319,7 +319,14 @@ impl Preview {
             Contents::Document(doc) => format!("document of {} pages", doc.pages.len()),
             Contents::Player(p) => {
                 let what = if p.video { "video" } else { "sound" };
-                format!("{what} of {:.1} s, {} x {}", p.seconds, p.size.0, p.size.1)
+                let mute = match p.mute {
+                    Some(codec) => {
+                        format!(", without its sound ({})", codec.map_or("?", Codec::name))
+                    }
+                    None => String::new(),
+                };
+                let (w, h) = p.size;
+                format!("{what} of {:.1} s, {w} x {h}{mute}", p.seconds)
             }
         }
     }
