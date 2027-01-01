@@ -1,6 +1,7 @@
 # How long copying, moving and deleting many small files takes, and which part of it is ours. Only for GitHub's machines: it turns
 # the virus scanner of Windows on, and leaves files in the Recycle Bin.
-param([int]$Stuck)
+# Also, with [look small question], what Windows asks now and then while deleting.
+param([int]$Stuck, [switch]$Question)
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Only for the machines of GitHub.' }
 if ($Stuck) {
@@ -85,6 +86,11 @@ public static class Holds {
     $picture = [Drawing.Bitmap]::new($size.Width, $size.Height)
     [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $size)
     $picture.Save("$PWD/out/stuck-$Stuck.png")
+    $named = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty, 'Try Again')
+    foreach ($window in [Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $of)) {
+        $button = $window.FindFirst('Descendants', $named)
+        if ($button) { $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); '== pressed Try Again' }
+    }
     return
 }
 $env:FILE_EXPLORER_TEST_SMALL = 1
@@ -96,6 +102,10 @@ function Measure-Small($name) {
     cargo test --release --locked --bin comet small_files -- --ignored --nocapture 2>&1
     # What is known by then is still worth something, and so is the other half.
     if ($LASTEXITCODE) { $script:failed = $true; "== Measuring stopped: $name" }
+}
+if ($Question) {
+    cargo test --release --locked --bin comet question_while_deleting -- --ignored --nocapture 2>&1
+    exit $LASTEXITCODE
 }
 "drives: $((Get-PhysicalDisk | ForEach-Object { "$($_.FriendlyName) $($_.MediaType) $($_.BusType)" }) -join ', '); temporary files in $env:TEMP"
 Measure-Small 'as-it-is'

@@ -32,16 +32,26 @@ fn watch() {
     std::thread::spawn(|| {
         loop {
             std::thread::sleep(Duration::from_secs(5));
-            let now = NOW.lock().unwrap().clone();
-            let Some((way, since)) = now else { continue };
-            if since.elapsed() < Duration::from_secs(150) {
+            let current = NOW.lock().unwrap().clone();
+            let Some((way, since)) = current else {
+                continue;
+            };
+            if since.elapsed() < Duration::from_secs(120) {
                 continue;
             }
             println!("== STUCK: {way}, parts so far {:?}", SPENT.lock().unwrap());
-            let _ = Command::new("pwsh")
+            let said = Command::new("pwsh")
                 .args(["-NoProfile", "-File", "scripts/small.ps1", "-Stuck"])
                 .arg(std::process::id().to_string())
-                .status();
+                .output();
+            for text in said.iter().flat_map(|s| [&s.stdout, &s.stderr]) {
+                println!("{}", String::from_utf8_lossy(text));
+            }
+            let answered = "pressed Try Again";
+            if said.is_ok_and(|s| String::from_utf8_lossy(&s.stdout).contains(answered)) {
+                now(&format!("{way}, after trying again"));
+                continue;
+            }
             std::process::exit(3);
         }
     });
@@ -202,12 +212,57 @@ fn small_files() {
         AS_BEFORE.store(false, Ordering::Relaxed);
         s.tell(rounds);
     }
-    // Windows asked something in two of four long runs. `watch` tells what, if it does again.
+    *NOW.lock().unwrap() = None;
+}
+
+/// How many notes and how many files there are in the person's part of the bin of this drive.
+fn in_the_bin(s: &Small) -> (usize, usize) {
+    let part = bin_part(s);
+    let names = fs::read_dir(part).into_iter().flatten().flatten();
+    let names: Vec<String> = names
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    let of = |with: &str| names.iter().filter(|n| n.starts_with(with)).count();
+    (of("$I"), of("$R"))
+}
+
+fn bin_part(s: &Small) -> PathBuf {
+    let file = s.room.write("in/where.txt", "x");
+    let done = run(Task::Recycle(vec![file]), &quiet());
+    in_bin(&done).1.parent().unwrap().to_path_buf()
+}
+
+/// "1 Interrupted Action", error 0x80070050, came now and then while deleting. Here Windows deletes without anything of ours.
+#[test]
+#[ignore = "takes minutes and leaves files in the Recycle Bin"]
+fn question_while_deleting() {
+    let wanted = std::env::var("FILE_EXPLORER_TEST_SMALL").is_ok_and(|v| v == "1");
+    assert!(wanted, "only for the machines of GitHub");
+    watch();
     let mut s = Small::new(5000);
     let from = s.files("small");
-    for again in 0..8 {
-        println!("looking for the question, {}", again + 1);
+    for _ in 0..2 {
+        println!("== notes and files in the bin: {:?}", in_the_bin(&s));
         moved_and_binned(&mut s, &from, "");
+        println!("== after deleting and undoing: {:?}", in_the_bin(&s));
+    }
+    for again in 1..=16 {
+        *NOW.lock().unwrap() = None;
+        let gone = s.files("for Windows alone");
+        let what = format!("bin: without ours, {again}");
+        println!("== {what}, in the bin: {:?}", in_the_bin(&s));
+        now(&what);
+        let _com = Com::start();
+        unsafe {
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL).unwrap();
+            let flags = FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_NOCONFIRMATION;
+            op.SetOperationFlags(flags).unwrap();
+            for item in items(&gone) {
+                op.DeleteItem(&bind(&item.path).unwrap(), None).unwrap();
+            }
+            let done = op.PerformOperations();
+            println!("==   {done:?}, left {}", s.left(&gone));
+        }
     }
     *NOW.lock().unwrap() = None;
 }
