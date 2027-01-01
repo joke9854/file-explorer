@@ -127,6 +127,15 @@ pub fn exact(path: &[u16]) -> bool {
     names.all(|n| !ends_badly(n) && !reserved(n) && !n.contains(&(b'/' as u16)))
 }
 
+/// Whether only the last name of this path is not exact, because it ends with a dot or a space. Written out in full,
+/// Windows does take such a path for renaming.
+pub fn ends_inexactly(path: &[u16]) -> bool {
+    let cut = path.iter().rposition(|&c| c == BACKSLASH).unwrap_or(0);
+    let (folder, name) = (&path[..cut], &path[(cut + 1).min(path.len())..]);
+    let usable = ends_badly(name) && !reserved(name) && !name.contains(&(b'/' as u16));
+    usable && name.iter().any(|&c| c != b'.' as u16) && exact(folder)
+}
+
 /// How many characters of a name are before its extension. Names of folders have none.
 pub fn stem(name: &[u16], folder: bool) -> usize {
     let dot = name.iter().rposition(|&c| c == b'.' as u16);
@@ -346,6 +355,21 @@ mod tests {
         assert!(exact(&w(r"C:\a\b.txt")) && exact(&w(r"\\nas\share\x")));
         for bad in [r"C:\a.\b", r"C:\a \b", r"C:\a\b.", r"C:\a\nul", r"C:\a/b"] {
             assert!(!exact(&w(bad)), "{bad}");
+        }
+        for name in [r"C:\a\b.", r"C:\b. ", r"\\nas\share\b ", r"C:\a\b.txt ."] {
+            assert!(ends_inexactly(&w(name)), "{name}");
+        }
+        for not in [
+            r"C:\a.\b",
+            r"C:\a.\b.",
+            r"C:\a\nul ",
+            r"C:\a\b",
+            r"C:\a\..",
+            r"C:\",
+            "b.",
+            "",
+        ] {
+            assert!(!ends_inexactly(&w(not)) || not == "b.", "{not}");
         }
         assert_eq!(stem(&w("a.tar.gz"), false), 5);
         assert_eq!(stem(&w(".git"), false), 4);

@@ -263,7 +263,11 @@ impl App {
         let items = self.chosen();
         let inexact = |i: &&Item| !guard::exact(&wide(i.path.as_os_str()));
         if let Some(item) = items.iter().find(inexact) {
-            return self.cannot_drag(words::dragging::NOT_EXACT, &item.path);
+            let why = match guard::ends_inexactly(&wide(item.path.as_os_str())) {
+                true => words::dragging::ENDS_INEXACTLY,
+                false => words::dragging::NOT_EXACT,
+            };
+            return self.cannot_drag(why, &item.path);
         }
         let Some(first) = items.first().cloned() else {
             return;

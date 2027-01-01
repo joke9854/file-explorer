@@ -17,7 +17,9 @@ use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use windows::Win32::Foundation::{CloseHandle, E_ABORT, HWND};
+use windows::Win32::Foundation::{
+    CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, HWND,
+};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::*;
@@ -115,6 +117,7 @@ impl Task {
             Task::Restore(all, _) | Task::Purge(all) => {
                 all.iter().map(|d| one(&d.item.path)).collect()
             }
+            Task::Back(Step::Name(one)) => vec![wide(one.now.as_os_str())],
             Task::Back(Step::Move(all)) => all.iter().map(|m| one(&m.now)).collect(),
             Task::Back(Step::Recycle(all, _)) => all.iter().map(|m| one(&m.path)).collect(),
             _ => Vec::new(),
@@ -126,6 +129,8 @@ impl Task {
 #[derive(Clone, Debug)]
 pub enum Step {
     Move(Vec<Moved>),
+    /// A name that Windows only takes written out in full, either the old one or the new one.
+    Name(Moved),
     /// Copies and new folders go to the Recycle Bin.
     Recycle(Vec<Made>, New),
     Restore(Vec<Binned>),
@@ -141,6 +146,7 @@ impl Step {
             n => more.with(file_explorer::format::grouped(n)),
         };
         match self {
+            Step::Name(one) => Some(words::files::RENAMED.with(name_of(&one.now))),
             Step::Move(all) => match &all[..] {
                 [one] if one.now.parent() == one.was.parent() => {
                     Some(words::files::RENAMED.with(name_of(&one.now)))
@@ -197,7 +203,7 @@ impl Step {
             Step::Move(all) => all.len(),
             Step::Recycle(all, _) => all.len(),
             Step::Restore(all) => all.len(),
-            Step::Never(_) => 1,
+            Step::Never(_) | Step::Name(_) => 1,
         }
     }
 }
@@ -494,12 +500,20 @@ fn real(path: &Path) -> Vec<u16> {
 fn look(item: &Item) -> std::result::Result<Metadata, String> {
     let named = item.path.is_absolute() && item.path.file_name().is_some();
     if !named || !guard::exact(&wide(item.path.as_os_str())) {
-        return Err(about(words::files::NOT_EXACT, &item.path));
+        return Err(about(not_exact(&item.path), &item.path));
     }
     match item.path.symlink_metadata() {
         Ok(m) if is_folder(&m) == item.folder => Ok(m),
         Ok(_) => Err(about(words::files::CHANGED, &item.path)),
         Err(_) => Err(about(words::files::GONE, &item.path)),
+    }
+}
+
+/// What to say about a name that is refused. Renaming helps when it only ends with a dot or a space.
+fn not_exact(path: &Path) -> Text {
+    match guard::ends_inexactly(&wide(path.as_os_str())) {
+        true => words::files::ENDS_INEXACTLY,
+        false => words::files::NOT_EXACT,
     }
 }
 
@@ -1885,6 +1899,9 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     if let Some(problem) = guard::problem(name) {
         return Err(problem.into());
     }
+    if guard::ends_inexactly(&wide(item.path.as_os_str())) {
+        return rename_in_full(item, name, desk);
+    }
     look(item)?;
     let only = std::slice::from_ref(item);
     let programs = check_protected(only)?;
@@ -1917,6 +1934,73 @@ fn rename(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
     done.undo_by(moved_back(&[(item.path.clone(), now.clone())]));
     done.changes = vec![(Some(item.path.clone()), Some(now))];
     Ok(done)
+}
+
+/// The path written out in full. Then Windows leaves dots and spaces at the end of a name alone.
+fn in_full(path: &Path) -> PathBuf {
+    os_string(&search::without_limit(&wide(path.as_os_str()))).into()
+}
+
+/// The other way round.
+fn as_known(path: &Path) -> PathBuf {
+    os_string(&search::with_limit(&wide(path.as_os_str()))).into()
+}
+
+/// Gives one item another name in its folder, both written out in full, and never replaces anything. `IFileOperation` would
+/// drop the dot or space at the end of the name and act on another file, so this is the one thing that is done without it.
+fn change_name(from: &Path, to: &Path) -> std::result::Result<(), String> {
+    if from.parent() != to.parent() {
+        return Err(words::files::NOT_DONE.now().into());
+    }
+    let [from, to] = [from, to].map(|p| HSTRING::from(p.as_os_str()));
+    // Without the flag for replacing, Windows refuses when something has that name.
+    unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(|e| {
+        let taken = [ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS].map(|e| e.to_hresult());
+        match taken.contains(&e.code()) {
+            true => words::names::TAKEN.now().into(),
+            false => said(e),
+        }
+    })
+}
+
+/// Renames something whose name ends with a dot or a space.
+fn rename_in_full(item: &Item, name: &[u16], desk: &Desk) -> Outcome {
+    let to = item.path.with_file_name(os_string(name));
+    let (from, goal) = (in_full(&item.path), in_full(&to));
+    let same = || {
+        let m = from.symlink_metadata();
+        let m = m.map_err(|_| about(words::files::GONE, &item.path))?;
+        match is_folder(&m) == item.folder {
+            true => Ok(id_of(&from)),
+            false => Err(about(words::files::CHANGED, &item.path)),
+        }
+    };
+    let id = same()?;
+    let programs = check_protected(std::slice::from_ref(item))?;
+    if exists(&goal) {
+        return Err(words::names::TAKEN.now().into());
+    }
+    if let Some(text) = programs.text(words::files::PROGRAMS_RENAME.now()) {
+        if !(desk.ask)(words::NAME, &text) {
+            return Ok(Done::declined(None));
+        }
+        if same()? != id {
+            return Err(about(words::files::CHANGED, &item.path));
+        }
+    }
+    change_name(&from, &goal)?;
+    let mut done = Done::default();
+    done.undo_by(name_back(from, goal));
+    done.changes = vec![(Some(item.path.clone()), Some(to))];
+    Ok(done)
+}
+
+/// How to undo that. Both paths are written out in full.
+fn name_back(was: PathBuf, now: PathBuf) -> Step {
+    match id_of(&now) {
+        Some(id) => Step::Name(Moved { now, was, id }),
+        None => Step::Never(words::files::NEVER_UNKNOWN.now()),
+    }
 }
 
 fn new_folder(at: &Path, desk: &Desk) -> Outcome {
@@ -1977,6 +2061,35 @@ fn unchanged<'a>(all: impl Iterator<Item = &'a Made>) -> std::result::Result<(),
 fn back(step: Step, desk: &Desk) -> Outcome {
     match step {
         Step::Never(why) => Err(why.into()),
+        Step::Name(one) => {
+            let changed = || match id_of(&one.now) == Some(one.id) {
+                true => Ok(()),
+                false => Err(about(words::files::UNDO_CHANGED, &one.now)),
+            };
+            changed()?;
+            if let Err(why) = free(&one.was, one.id) {
+                return Ok(Done::kept(why, Step::Name(one)));
+            }
+            let [now, was] = [&one.now, &one.was].map(|p| as_known(p));
+            let items = [Item {
+                folder: one.now.symlink_metadata().is_ok_and(|m| is_folder(&m)),
+                path: now.clone(),
+            }];
+            let programs = look_for_protected(&items, false)?;
+            if let Some(text) = programs.text(words::files::PROGRAMS_RENAME.now()) {
+                if !(desk.ask)(words::NAME, &text) {
+                    return Ok(Done::declined(Some(Step::Name(one))));
+                }
+                changed()?;
+            }
+            if let Err(why) = change_name(&one.now, &one.was) {
+                return Ok(Done::kept(why, Step::Name(one)));
+            }
+            let mut done = Done::default();
+            done.undo_by(name_back(one.now, one.was));
+            done.changes = vec![(Some(now), Some(was))];
+            Ok(done)
+        }
         Step::Move(moves) => {
             for m in &moves {
                 if id_of(&m.now) != Some(m.id) {

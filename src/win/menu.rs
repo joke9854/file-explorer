@@ -372,7 +372,11 @@ impl App {
         if let Some(path) = paths.iter().find(|p| !guard::exact(p)) {
             let name = path.rsplit(|&c| c == b'\\' as u16).next();
             let name = String::from_utf16_lossy(name.unwrap_or_default());
-            return self.notify(words::works::MENU_NOT_EXACT.with(name));
+            let why = match guard::ends_inexactly(path) {
+                true => words::works::MENU_ENDS_INEXACTLY,
+                false => words::works::MENU_NOT_EXACT,
+            };
+            return self.notify(why.with(name));
         }
         self.tickets += 1;
         self.menus.asked = Some(Asked {

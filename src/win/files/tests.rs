@@ -1715,3 +1715,78 @@ fn many_items() {
     println!("::notice title=1000 small files, in ms::Recycle Bin, back, copy: {took:?}");
     println!("    {:?}", closer.seen());
 }
+
+#[test]
+fn names_that_end_with_a_dot_or_a_space_can_be_changed() {
+    let room = Room::new("dots");
+    // Beside each is the one that Windows would take for it.
+    room.write("in/report", "another");
+    fs::create_dir(room.path("in/folder")).unwrap();
+    let odd = |name: &str| in_full(&room.path("in").join(name));
+    fs::write(odd("report."), "mine").unwrap();
+    fs::write(odd("song "), "mine").unwrap();
+    fs::create_dir(odd("folder. ")).unwrap();
+    let item = |name: &str, folder| Item {
+        path: room.path("in").join(name),
+        folder,
+    };
+    let text = |name: &str| name.encode_utf16().collect::<Vec<u16>>();
+    // Everything else is refused, and says what helps.
+    let now = || {
+        let all = fs::read_dir(in_full(&room.path("in"))).unwrap();
+        let all = all.map(|e| e.unwrap().path());
+        let mut all: Vec<_> = all.map(|p| (name_of(&p), fs::read(&p).ok())).collect();
+        all.sort();
+        all
+    };
+    let all = now();
+    for task in [
+        Task::Recycle(vec![item("report.", false)]),
+        Task::Destroy(vec![item("report.", false)]),
+        Task::Copy(vec![item("song ", false)], room.path("out")),
+        Task::Move(vec![item("folder. ", true)], room.path("out")),
+    ] {
+        let done = run(task, &quiet());
+        assert!(done.message.unwrap().contains("F2") && done.changes.is_empty());
+    }
+    // A name that is taken stays with whom it belongs to.
+    for taken in ["report", "REPORT"] {
+        let done = run(Task::Rename(item("report.", false), text(taken)), &quiet());
+        assert_eq!(done.message.as_deref(), Some(words::names::TAKEN.now()));
+    }
+    // What is not there any more, or is something else by now.
+    for (name, folder) in [("gone.", false), ("report.", true)] {
+        let done = run(Task::Rename(item(name, folder), text("x")), &quiet());
+        assert!(done.message.is_some() && done.changes.is_empty());
+    }
+    assert_eq!(now(), all);
+    for (name, folder, new) in [
+        ("report.", false, "new.txt"),
+        ("song ", false, "song"),
+        ("folder. ", true, "other"),
+    ] {
+        let done = run(Task::Rename(item(name, folder), text(new)), &quiet());
+        good(&done);
+        let to = Some(room.path("in").join(new));
+        assert_eq!(done.changes, [(Some(item(name, folder).path), to)]);
+        assert!(!odd(name).exists() && room.path("in").join(new).exists());
+        let back = undo(done);
+        assert!(odd(name).exists() && !odd(new).exists());
+        assert_eq!(now(), all);
+        // Once more, and then something else has the old name.
+        let again = undo(back);
+        assert!(!odd(name).exists() && odd(new).exists());
+        fs::write(odd(name), "third").unwrap();
+        let (step, _) = again.undo.unwrap();
+        let refused = run(Task::Back(step), &quiet());
+        assert!(refused.message.is_some() && refused.left.is_some());
+        assert_eq!(fs::read_to_string(odd(name)).unwrap(), "third");
+        fs::remove_file(odd(name)).unwrap();
+        good(&run(Task::Back(refused.left.unwrap()), &quiet()));
+        assert_eq!(now(), all);
+    }
+    assert_eq!(
+        fs::read_to_string(room.path("in/report")).unwrap(),
+        "another"
+    );
+}

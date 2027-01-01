@@ -429,6 +429,8 @@ pub mod files {
         CHANGED = "“{}” has changed meanwhile. Nothing was done.", "“{}” nel frattempo è cambiato. Non è stato fatto niente.";
         NOT_EXACT = "“{}” has a name that Windows cannot handle exactly. To be safe, nothing was done.",
             "“{}” ha un nome che Windows non può gestire esattamente. Per sicurezza non è stato fatto niente.";
+        ENDS_INEXACTLY = "The name “{}” ends with a dot or a space, and Windows would take another file for it. Nothing was done. Rename it first, with F2.",
+            "Il nome “{}” finisce con un punto o uno spazio, e Windows lo scambierebbe per un altro file. Non è stato fatto niente. Prima rinominalo, con F2.";
         NOT_FOUND = "Windows finds something else at “{}”. To be safe, nothing was done.",
             "Windows trova qualcos’altro al posto di “{}”. Per sicurezza non è stato fatto niente.";
         DRIVE_STAYS = "“{}” is a whole drive, so it stays as it is.", "“{}” è un’unità intera, quindi resta com’è.";
@@ -581,6 +583,8 @@ pub mod works {
         CLOSES_LATER = "Files are still being changed. The window closes when that is finished.",
             "Alcuni file sono ancora in fase di modifica. La finestra si chiuderà alla fine.";
         SHUTDOWN = "Files are still being copied, moved or deleted.", "Alcuni file sono ancora in fase di copia, spostamento o eliminazione.";
+        MENU_ENDS_INEXACTLY = "The name “{}” ends with a dot or a space, so there is no menu for it. Rename it first, with F2.",
+            "Il nome “{}” finisce con un punto o uno spazio, quindi non ha un menu. Prima rinominalo, con F2.";
         MENU_NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so there is no menu for it.",
             "“{}” ha un nome che Windows non può gestire esattamente, quindi non ha un menu.";
         COPY_BUSY = "Another program is using the clipboard, so nothing was copied. Please try again.",
@@ -758,6 +762,8 @@ pub mod dragging {
         BIN_MANY = "Delete {} items, to the %1", "Elimina {} elementi, nel %1";
         SURPRISED = "Something else had just come under the mouse, so nothing was done with the files.",
             "Sotto il mouse era appena arrivato qualcos’altro, quindi con i file non è stato fatto niente.";
+        ENDS_INEXACTLY = "The name “{}” ends with a dot or a space, so it cannot be dragged. Rename it first, with F2.",
+            "Il nome “{}” finisce con un punto o uno spazio, quindi non si può trascinare. Prima rinominalo, con F2.";
         NOT_EXACT = "“{}” has a name that Windows cannot handle exactly, so it cannot be dragged.",
             "“{}” ha un nome che Windows non può gestire esattamente, quindi non si può trascinare.";
         NOT_FOUND = "Windows does not find “{}”, so it cannot be dragged.", "Windows non trova “{}”, quindi non si può trascinare.";

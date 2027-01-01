@@ -152,6 +152,21 @@ fn only_one_place_changes_files() {
         }
     }
     assert!(found_there > 0, "this test no longer finds anything");
+    // Everything there goes through `IFileOperation`, except emptying the Recycle Bin and a name that Windows only takes written out in full. That never replaces
+    // anything: the last number is 0.
+    let files = code(&src.join("win/files.rs"));
+    let direct = files
+        .iter()
+        .filter(|l| CHANGES.iter().any(|c| l.contains(c)));
+    let direct: Vec<_> = direct.filter(|l| !l.contains("IFileOperation")).collect();
+    assert_eq!(
+        direct,
+        [
+            // Emptying the Recycle Bin, after a question.
+            "let result = bin::on_drive(|root| unsafe { SHEmptyRecycleBinW(owner, root, quietly) });",
+            "unsafe { MoveFileExW(&from, &to, MOVE_FILE_FLAGS(0)) }.map_err(|e| {",
+        ]
+    );
     assert_eq!(in_work, WORK, "what it does with files has changed");
     assert_eq!(
         installs, INSTALLS,

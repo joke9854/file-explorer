@@ -194,6 +194,29 @@ Send '^z'
 Until { (Get-ChildItem $play -Name) -ccontains 'damson.txt' } 'and small ones again'
 Start-Sleep 1
 
+# A name that ends with a dot, with another file beside it that Windows takes for it. Only written out in full it can be made and found.
+function In-Full { @([IO.Directory]::GetFiles("\\?\$play", 'zebra*') | Split-Path -Leaf | Sort-Object) -join ',' }
+[IO.File]::WriteAllText("$play\zebra", 'another')
+[IO.File]::WriteAllText("\\?\$play\zebra.", 'mine')
+Start-Sleep 1
+Send 'zebra.'
+Send '{DEL}'
+Start-Sleep 1
+Shot 'files-dot'
+Check ((In-Full) -eq 'zebra,zebra.') "it is not deleted, and neither is the other one: $(In-Full)"
+Send '{F2}'
+Send '^a'
+Send 'zebra2'
+Send '{ENTER}'
+Until { (In-Full) -eq 'zebra,zebra2' } 'but it can be renamed'
+Check ((Get-Content "$play\zebra2") -eq 'mine' -and (Get-Content "$play\zebra") -eq 'another') 'and is the right one'
+Send '^z'
+Until { (In-Full) -eq 'zebra,zebra.' } 'undone as well'
+foreach ($n in 'zebra', 'zebra.') { [IO.File]::Delete("\\?\$play\$n") }
+Same $play $all 'nothing else has changed'
+Start-Sleep 1
+Send '{ESC}'
+
 # Where something is typed, the keys for files only work on the text.
 Send 'elder'
 Send '^f'
