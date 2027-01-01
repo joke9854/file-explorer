@@ -22,6 +22,7 @@ function Open-Page($row) {
     foreach ($i in 1..$row) { Send '{TAB}' }
 }
 function Close-Page { Send '{ESC}'; Until 'the settings are closed' { (Settings) -eq 0 } }
+function Bin-Command($where) { (Get-ItemProperty -LiteralPath "HKCU:\$where\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell\comet\command" -ErrorAction Ignore).'(default)' }
 function Command($where) { (Get-ItemProperty -LiteralPath "HKCU:\$where\Classes\Directory\shell\comet\command" -ErrorAction Ignore).'(default)' }
 
 $env:FILE_EXPLORER_TEST_REGISTRY = $key
@@ -46,14 +47,19 @@ Until 'after a yes everything is written' { (Command $key) -eq "`"$full`" --fold
 Until 'and the program waits beside the clock' { (Waiting) -ne 0 }
 Start-Sleep 1
 Shot 'in-place-on'
-foreach ($i in 1..5) { Send '{TAB}' }
+foreach ($i in 1..6) { Send '{TAB}' }
 Shot 'in-place-on-below'
 # Turning off what waits beside the clock turns off starting with Windows as well.
 Send ' '
 Until 'it no longer waits' { (Waiting) -eq 0 }
 Check (-not (Get-ItemProperty "HKCU:\$key\Microsoft\Windows\CurrentVersion\Run" -ErrorAction Ignore).Comet) 'nor does it start with Windows'
 # The row about catching Win+E cannot be reached any more, because nothing waits.
-foreach ($i in 1..3) { Send '+{TAB}' }
+foreach ($i in 1..2) { Send '+{TAB}' }
+Check ((Bin-Command $key) -eq "`"$full`" --bin") "the Recycle Bin is named too: $(Bin-Command $key)"
+Send ' '
+Until 'the Recycle Bin can be switched off by itself' { -not (Bin-Command $key) -and (Command $key) }
+Shot 'in-place-but-bin'
+foreach ($i in 1..2) { Send '+{TAB}' }
 Send ' '
 Until 'without the entry in the menu everything is gone' { (Registry $key).Count -eq 0 }
 Shot 'in-place-off'
@@ -154,7 +160,7 @@ public static class InPlace {
     [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 }
 '@
-    $places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Comet'
+    $places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Comet'
     # As if another program had been there before.
     New-Item 'HKCU:\Software\Classes\Drive\shell\other\command' -Force | Out-Null
     Set-Item -LiteralPath 'HKCU:\Software\Classes\Drive\shell' 'none'
@@ -266,10 +272,16 @@ public static class InPlace {
     Comes 'Win+E' 'Home' { [InPlace]::WinE() }
     Until 'it is noted that Win+E works' { (Get-ItemProperty 'HKCU:\Software\Comet').WinE -eq [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuild }
     Stop-App 'opened by Win+E'
-    # What stays with Windows Explorer.
+    # The icon on the desktop does the first of these. Nothing in the bin is touched.
+    foreach ($as in '::{645FF040-5081-101B-9F08-00AA002F954E}', 'shell:RecycleBinFolder') {
+        Comes "the Recycle Bin as $as" 'Recycle Bin' { Start-Process $as }
+        Shot 'in-place-bin'
+        Stop-App 'opened for the Recycle Bin'
+    }
+    # What stays with Windows Explorer, and how our own page leaves the bin to it.
     $explorer = New-Object -ComObject Shell.Application
     $many = (Windows-Now).Count
-    Start-Process 'shell:RecycleBinFolder'
+    Start-Process explorer.exe 'shell:RecycleBinFolder'
     Start-Process explorer.exe "`"$shown`""
     Start-Process $full '--folder ::{645FF040-5081-101B-9F08-00AA002F954E}'
     Start-Sleep 5
@@ -287,7 +299,7 @@ public static class InPlace {
     $noted = 'HKCU:\Software\Comet'
     function Catch-Switch($on) {
         $script:app = $main
-        Open-Page 5
+        Open-Page 6
         Start-Sleep 1
         Send ' '
         Until "catching is switched $(if ($on) { 'on' } else { 'off' })" { [bool](Get-ItemProperty $noted).Catch -eq $on }
@@ -376,7 +388,7 @@ public static class InPlace {
     Start-Sleep 1
     "    $($box.Text.Length) of 15 letters came while it did not answer"
     $script:app = $main
-    Open-Page 5
+    Open-Page 6
     Start-Sleep 3
     Shot 'in-place-catch-again'
     Close-Page
@@ -414,6 +426,10 @@ public static class InPlace {
     Start-Process $shown
     Start-Sleep 3
     Check (@($explorer.Windows() | ForEach-Object { $_.LocationName }) -contains 'shown here' -and (Windows-Now).Count -eq 0) 'folders open in Windows Explorer again'
+    @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
+    Start-Process 'shell:RecycleBinFolder'
+    Start-Sleep 3
+    Check (@($explorer.Windows()).Count -gt 0 -and (Windows-Now).Count -eq 0) 'and the Recycle Bin'
     @($explorer.Windows() | ForEach-Object { $_ }) | ForEach-Object { try { $_.Quit() } catch { } }
     [InPlace]::WinE()
     Start-Sleep 3

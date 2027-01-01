@@ -318,7 +318,12 @@ impl App {
             head: head.now().into(),
             ..row
         };
-        let mut main = row(Switch::Main, MAIN, Some(MAIN_WHY));
+        let why = if state.on.lacks_bin() {
+            MAIN_BUT_BIN
+        } else {
+            MAIN_WHY
+        };
+        let mut main = row(Switch::Main, MAIN, Some(why));
         let mut rows = Vec::new();
         if let Some(path) = &state.path {
             if self.is_this_program(path) {
@@ -344,6 +349,7 @@ impl App {
         rows.extend([
             headed(OPENING, row(Switch::Menu, ENTRY, Some(ENTRY_WHY))),
             row(Switch::Folders, FOLDERS_HERE, Some(FOLDERS_HERE_WHY)),
+            row(Switch::Bin, BIN_HERE, Some(BIN_HERE_WHY)),
             row(
                 Switch::WinE,
                 WIN_E,
@@ -502,6 +508,7 @@ mod tests {
             Switch::Main,
             Switch::Menu,
             Switch::Folders,
+            Switch::Bin,
             Switch::WinE,
             Switch::Keep,
             Switch::Start,

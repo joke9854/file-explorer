@@ -17,7 +17,7 @@ $home1 = "$local\Programs\Comet"
 $installed = "$home1\comet.exe"
 $menu = [Environment]::GetFolderPath('Programs')
 $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Comet'
-$places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\Uninstall', 'Software\Comet'
+$places = 'Software\Classes\Directory', 'Software\Classes\Drive', 'Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}', 'Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}', 'Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\Uninstall', 'Software\Comet'
 function Registry { @($places | ForEach-Object { reg query "HKCU\$_" /s 2>$null } | Where-Object { $_ }) -join "`n" }
 function Command { (Get-ItemProperty -LiteralPath 'HKCU:\Software\Classes\Directory\shell\comet\command' -ErrorAction Ignore).'(default)' }
 function Waits { (Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object CommandLine -Match '--wait').ExecutablePath }
@@ -67,6 +67,7 @@ function Explorer-Is-Back {
     Explorer-Opens 'Win+E' { [Native.Box]::WinE() }
     Explorer-Opens 'a folder' { Start-Process "$root\play" }
     Explorer-Opens 'a drive' { Start-Process 'C:\' }
+    Explorer-Opens 'the Recycle Bin' { Start-Process 'shell:RecycleBinFolder' }
 }
 # Switches everything on the page "Windows" on, from one copy of the program.
 function Switch-On($copy) {
@@ -82,7 +83,7 @@ function Switch-On($copy) {
     Send ' '
     Send '{LEFT}'
     Send '{ENTER}'
-    Until { (Command) -like "*$copy*" -and (Waits) -eq $copy } "$copy is named, and waits"
+    Until { (Command) -like "*$copy*" -and (Waits) -eq $copy -and (Registry) -like "*$copy`" --bin*" } "$copy is named, and waits"
     Send '{ESC}'
     Stop-App 'the one that was switched on'
     $script:exe = $usualExe

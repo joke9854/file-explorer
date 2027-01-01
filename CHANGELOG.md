@@ -3,7 +3,11 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.17: icons, and a name as in Windows
+## 0.8.18: repairs and small additions
+
+- **A double click on the Recycle Bin on the desktop opens Comet.** This is a switch of its own in the settings, page "Windows". "Use as the main file explorer" turns it on too; if you had that on before, turn it on once more to add it. "Open" in the right-click menu of the icon still shows the window of Windows. Switched off, or when Comet is removed, all is as before.
+
+## 0.8.17 (e2428ca): icons, and a name as in Windows
 
 - **The icons in the sidebar are a little bigger,** and a plain folder now looks as large as the others.
 - **A tab, and the title of a pane, show the icon of the place** in Desktop, Downloads, Documents, Pictures, Music and Videos, the same as in the sidebar. Folders inside them keep the icon of a folder.

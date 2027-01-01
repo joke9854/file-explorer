@@ -35,9 +35,12 @@ const NOT_THESE: (&str, &str) = (
     "DisabledHotkeys",
 );
 const KINDS: [&str; 2] = [r"Software\Classes\Directory", r"Software\Classes\Drive"];
+/// The icon of the Recycle Bin on the desktop. "Open" of Windows stays beside our entry and leads to its own window.
+const THE_BIN: &str = r"Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}";
 
 /// How the program is told why it was started.
 pub const FOR_FOLDER: &str = "--folder";
+pub const FOR_BIN: &str = "--bin";
 pub const FOR_WIN_E: &str = "--win-e";
 pub const TO_WAIT: &str = "--wait";
 
@@ -119,6 +122,8 @@ pub enum Switch {
     Main,
     Menu,
     Folders,
+    /// The icon of the Recycle Bin on the desktop.
+    Bin,
     WinE,
     /// Win+E is caught, for versions of Windows that do not follow the entry.
     Catch,
@@ -130,6 +135,7 @@ pub enum Switch {
 pub struct Switches {
     pub menu: bool,
     pub folders: bool,
+    pub bin: bool,
     pub win_e: bool,
     pub catch: bool,
     pub keep: bool,
@@ -140,14 +146,24 @@ impl Switches {
     pub fn is_on(self, switch: Switch) -> bool {
         match switch {
             // Without `catch`, which only somebody needs whose Windows does not follow the entry.
-            Switch::Main => self.menu && self.folders && self.win_e && self.keep && self.start,
+            Switch::Main => self.bin && self.all_but_bin(),
             Switch::Menu => self.menu,
             Switch::Folders => self.folders,
+            Switch::Bin => self.bin,
             Switch::WinE => self.win_e,
             Switch::Catch => self.catch,
             Switch::Keep => self.keep,
             Switch::Start => self.start,
         }
+    }
+
+    /// Only the one for the Recycle Bin is missing, as for everybody who had all of them on before there was one.
+    pub fn lacks_bin(self) -> bool {
+        !self.bin && self.all_but_bin()
+    }
+
+    fn all_but_bin(self) -> bool {
+        self.menu && self.folders && self.win_e && self.keep && self.start
     }
 
     /// Turns one on or off, and whatever needs it or is needed by it.
@@ -157,6 +173,7 @@ impl Switches {
                 return Switches {
                     menu: on,
                     folders: on,
+                    bin: on,
                     win_e: on,
                     catch: self.catch && on,
                     keep: on,
@@ -172,6 +189,7 @@ impl Switches {
                 self.folders = on;
                 self.menu |= on;
             }
+            Switch::Bin => self.bin = on,
             Switch::WinE => {
                 self.win_e = on;
                 self.menu |= on;
@@ -201,6 +219,7 @@ impl Switches {
         let mut all = [
             Switch::Menu,
             Switch::Folders,
+            Switch::Bin,
             Switch::WinE,
             Switch::Catch,
             Switch::Keep,
@@ -212,7 +231,7 @@ impl Switches {
 
     /// Whether Windows then has to know where the program is.
     pub fn names_program(self) -> bool {
-        self.menu || self.folders || self.win_e || self.start
+        self.menu || self.folders || self.bin || self.win_e || self.start
     }
 }
 
@@ -268,6 +287,14 @@ fn entries(program: &Program, on: Switches) -> Vec<Entry> {
             add(format!(r"{kind}\shell"), "", VERB);
         }
     }
+    if on.bin {
+        let entry = format!(r"{THE_BIN}\shell\{VERB}");
+        let command = format!("\"{path}\" {FOR_BIN}");
+        add(format!(r"{entry}\command"), "", &command);
+        add(entry.clone(), "", &program.title);
+        add(entry, "Icon", &format!("\"{path}\",0"));
+        add(format!(r"{THE_BIN}\shell"), "", VERB);
+    }
     if on.win_e {
         add(WIN_E.into(), "", &format!("\"{path}\" {FOR_WIN_E}"));
         add(WIN_E.into(), DELEGATE, "");
@@ -301,19 +328,22 @@ pub fn state(registry: &dyn Registry) -> State {
         && KINDS
             .iter()
             .all(|k| text(&format!(r"{k}\shell"), "").as_deref() == Some(VERB));
+    let bin = command(&format!(r"{THE_BIN}\shell\{VERB}\command"), "", FOR_BIN)
+        .filter(|_| text(&format!(r"{THE_BIN}\shell"), "").as_deref() == Some(VERB));
     let number = |name| registry.value(NOTES, name)?.as_number();
     let [first, _] = menus;
     State {
         on: Switches {
             menu,
             folders,
+            bin: bin.is_some(),
             win_e: win_e.is_some(),
             catch: number(CATCH) == Some(1) && win_e.is_some() && number(KEEP) == Some(1),
             keep: number(KEEP) == Some(1),
             start: start.is_some() && !refused,
         },
         start_refused: start.is_some() && refused,
-        path: first.or(win_e).or(start),
+        path: first.or(bin).or(win_e).or(start),
         seen: number(SEEN),
         keys_off: win_e_is_off(registry),
         catch_fails: false,
@@ -741,6 +771,7 @@ pub mod tests {
                 Switch::Main,
                 Switch::Menu,
                 Switch::Folders,
+                Switch::Bin,
                 Switch::WinE,
                 Switch::Keep,
                 Switch::Start,
@@ -767,17 +798,71 @@ pub mod tests {
         for (one, how) in [
             (Switch::Folders, true),
             (Switch::Start, true),
+            (Switch::Bin, true),
             (Switch::WinE, true),
             (Switch::Folders, false),
             (Switch::Folders, true),
             (Switch::Keep, false),
             (Switch::Menu, false),
+            (Switch::Bin, false),
         ] {
             on = on.turn(one, how);
             assert!(apply(&mut r, &program(HERE), on));
             assert_eq!(state(&r).on, on);
         }
         assert_eq!(r, start);
+    }
+
+    #[test]
+    fn the_bin_is_new_for_whom_had_everything_before() {
+        let before = all().turn(Switch::Bin, false);
+        assert!(before.lacks_bin() && !before.is_on(Switch::Main));
+        assert!(!all().lacks_bin() && !Switches::default().lacks_bin());
+        assert_eq!(before.turn(Switch::Main, true), all());
+        // Written by a version that did not know it, and then added.
+        let start = Fake::used();
+        let mut r = start.clone();
+        assert!(apply(&mut r, &program(HERE), before));
+        assert!(!r.exists(THE_BIN));
+        assert!(correct(&mut r, &program(HERE), &|_| true));
+        assert!(!r.exists(THE_BIN));
+        assert!(apply(&mut r, &program(HERE), all()));
+        assert_eq!(state(&r).on, all());
+        let shell = format!(r"{THE_BIN}\shell");
+        assert_eq!(r.text(&shell).as_deref(), Some(VERB));
+        // "Open" of Windows is not touched, and so still leads to its own window.
+        assert!(!r.exists(&format!(r"{shell}\open")));
+        assert!(apply(&mut r, &program(HERE), Switches::default()));
+        assert_eq!(r, start);
+    }
+
+    #[test]
+    fn the_bin_is_given_back_to_whom_had_it() {
+        let shell = format!(r"{THE_BIN}\shell");
+        let gone = r"C:\Other\other.exe";
+        let mut start = Fake::new();
+        start.set(&shell, "", &Value::text("other"));
+        start.set(&format!(r"{shell}\other\command"), "", &Value::text(gone));
+        let mut on = start.clone();
+        let only = Switches::default().turn(Switch::Bin, true);
+        assert!(apply(&mut on, &program(HERE), only));
+        assert_eq!(state(&on).on, only);
+        assert_eq!(state(&on).path.as_deref(), Some(HERE));
+        for left in 0..60 {
+            let mut r = on.clone();
+            r.left = Some(left);
+            apply(&mut r, &program(HERE), Switches::default());
+            // At any moment the usual entry is one that is there.
+            let usual = r.text(&shell).expect("there is a usual entry");
+            assert!(r.text(&format!(r"{shell}\{usual}\command")).is_some());
+            r.left = None;
+            assert!(apply(&mut r, &program(HERE), Switches::default()));
+            assert_eq!(r, start, "after {left} changes");
+        }
+        // With the other program gone, Windows opens its own window.
+        on.gone = vec![gone.into()];
+        assert!(apply(&mut on, &program(HERE), Switches::default()));
+        assert_eq!(on.text(&shell), None);
     }
 
     #[test]

@@ -88,7 +88,7 @@ use file_explorer::grid::Rect;
 use file_explorer::guard;
 use file_explorer::history::Visit;
 use file_explorer::in_place::{
-    FOR_FOLDER, FOR_WIN_E, State, Switches, TO_WAIT, folder_named, is_path,
+    FOR_BIN, FOR_FOLDER, FOR_WIN_E, State, Switches, TO_WAIT, folder_named, is_path,
 };
 use file_explorer::installing::REMOVE;
 use file_explorer::listing::{self, Column, Listing, Location, Order};
@@ -561,6 +561,8 @@ enum Reason {
     Person,
     /// Windows, to open a folder.
     Folder,
+    /// Windows, for the icon on the desktop.
+    Bin,
     WinE,
 }
 
@@ -665,6 +667,8 @@ pub fn run() {
             options.settings = args.next().map(PathBuf::from);
         } else if a == FOR_WIN_E {
             options.reason = Reason::WinE;
+        } else if a == FOR_BIN {
+            options.reason = Reason::Bin;
         } else if a == FOR_FOLDER {
             options.reason = Reason::Folder;
             let named = args.next().unwrap_or_default();
@@ -703,7 +707,10 @@ pub fn run() {
     if let (true, Some(report), Some(folder)) = (options.weigh, &options.bench, &start) {
         return weights::bench(report, folder);
     }
-    let start = start.map(Location::Folder);
+    let start = match options.reason {
+        Reason::Bin => Some(Location::Bin),
+        _ => start.map(Location::Folder),
+    };
     if let Err(e) = start_window(start, options) {
         let text = HSTRING::from(words::pane::NO_WINDOW.with(e));
         unsafe { MessageBoxW(None, &text, &HSTRING::from(words::NAME), MB_ICONERROR) };
@@ -730,8 +737,8 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
     let (store, session) = path.map(|path| Store::open(path, before)).unzip();
     let mut session = session.unwrap_or_default();
     let mut store: Option<Store> = store;
-    if for_folder.is_some() {
-        // Only this folder: what is open elsewhere, or was, is not repeated for every double click.
+    if for_folder.is_some() || options.reason == Reason::Bin {
+        // Only this place: what is open elsewhere, or was, is not repeated for every double click.
         session.tabs.clear();
         if let Some(store) = &mut store {
             store.keep_tabs = true;

@@ -835,6 +835,8 @@ pub mod settings {
             "Usa questo programma dove Windows aprirebbe il proprio Esplora file. Esplora file resta sul PC, e disattivando qualcosa qui torna come prima.";
         MAIN = "Use as the main file explorer", "Usa come gestore di file principale";
         MAIN_WHY = "Turns on everything on this page except catching Win+E. Switched off, it turns everything off.", "Attiva tutto in questa pagina, tranne l’intercettazione di Win+E. Se la disattivi, disattiva tutto.";
+        MAIN_BUT_BIN = "Everything is on except the switch for the Recycle Bin on the desktop, which is new in 0.8.18. Turn this on to add it.",
+            "È tutto attivo tranne l’opzione per il Cestino del desktop, nuova nella 0.8.18. Attiva questa per aggiungerla.";
         STARTED_FROM = "Windows starts the program from {}. If you move it, open it once from the new place.",
             "Windows avvia il programma da {}. Se lo sposti, aprilo una volta dalla nuova posizione.";
         OTHER_COPY = "Windows starts another copy of this program", "Windows avvia un’altra copia di questo programma";
@@ -847,6 +849,9 @@ pub mod settings {
         FOLDERS_HERE = "Open folders with this program", "Apri le cartelle con questo programma";
         FOLDERS_HERE_WHY = "When you double-click a folder on the desktop, or another program opens one. Some programs start Windows Explorer directly, and that stays so.",
             "Quando fai doppio clic su una cartella del desktop o un altro programma ne apre una. Alcuni programmi avviano direttamente Esplora file, e per loro non cambia.";
+        BIN_HERE = "Open the Recycle Bin on the desktop with this program", "Apri il Cestino del desktop con questo programma";
+        BIN_HERE_WHY = "When you double-click its icon. “Open” in its right-click menu still shows the window of Windows.",
+            "Quando fai doppio clic sulla sua icona. “Apri” nel menu del tasto destro mostra ancora la finestra di Windows.";
         WIN_E = "Win+E opens this program", "Win+E apre questo programma";
         WIN_E_WHY = "So does starting Windows Explorer without a folder. Some new versions of Windows open their own Explorer all the same; then the next switch helps.",
             "Lo stesso vale quando si avvia Esplora file senza una cartella. Alcune versioni nuove di Windows aprono comunque il proprio Esplora file: allora serve l’opzione qui sotto.";
