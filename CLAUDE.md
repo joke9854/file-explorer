@@ -106,6 +106,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - `IFileOperation` often says that all went well after Cancel, and tells of a folder it stopped in the middle of as done. Look at what is where afterwards.
 - The window in which Windows shows copying and asks about it stays for a moment after the answer. Another key in it then crashes the
   whole program, so `progress.rs` hides it as soon as the operation is over.
+- Some tests in `src/` are only built for Windows, so `cargo test` here says nothing about them. `cargo test --lib --target x86_64-pc-windows-gnu --no-run` and running the result in Wine does.
 - The shell writes paths of more than 260 characters with short names (`AFOLDE~1`). `path_of` in `files.rs` gives the real ones.
 - Moving a folder to another drive, Windows puts empty folders in the place of the links in it. That is refused.
 - Names of functions in PowerShell do not care about capitals: a function `DiskPart` that calls `diskpart` calls itself.

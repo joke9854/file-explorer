@@ -905,7 +905,9 @@ fn what_is_not_as_expected_stays() {
         folder: false,
     };
     let before = room.all("in");
-    for bad in [gone, wrong, dotted] {
+    for bad in [gone, wrong, dotted.clone()] {
+        // Another name is the one thing that such a file can get; see below.
+        let tasks = if bad == dotted { 4 } else { 5 };
         for (i, task) in [
             Task::Recycle(vec![a.clone(), bad.clone()]),
             Task::Destroy(vec![a.clone(), bad.clone()]),
@@ -914,6 +916,7 @@ fn what_is_not_as_expected_stays() {
             Task::Rename(bad.clone(), "new".encode_utf16().collect()),
         ]
         .into_iter()
+        .take(tasks)
         .enumerate()
         {
             let done = run(task, &quiet());
@@ -925,7 +928,21 @@ fn what_is_not_as_expected_stays() {
             assert!(room.names("out").is_empty());
         }
     }
-    fs::remove_file(format!(r"\\?\{}.", a.path.display())).unwrap();
+    let read = |path: &str| fs::read_to_string(path).unwrap();
+    let whole = format!(r"\\?\{}.", a.path.display());
+    let taken = Task::Rename(dotted.clone(), "a.txt".encode_utf16().collect());
+    assert!(run(taken, &quiet()).message.is_some());
+    let named = run(
+        Task::Rename(dotted, "new".encode_utf16().collect()),
+        &quiet(),
+    );
+    good(&named);
+    assert_eq!(room.names("in"), ["a.txt", "new"]);
+    assert_eq!(read(room.path("in/new").to_str().unwrap()), "two");
+    assert_eq!(read(a.path.to_str().unwrap()), "one");
+    good(&undo(named));
+    assert_eq!((room.all("in"), read(&whole)), (before, "two".into()));
+    fs::remove_file(&whole).unwrap();
     let nowhere = run(Task::Copy(vec![a], room.path("nowhere")), &quiet());
     assert!(nowhere.message.is_some() && !room.path("nowhere").exists());
 }

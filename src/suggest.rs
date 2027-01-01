@@ -218,7 +218,14 @@ fn place_of(
             _ => None,
         };
     };
-    let Some(Location::Folder(folder)) = path::typed(&expand(&text[..=last]), here) else {
+    let text = expand(&text[..=last]);
+    // Half of a place in the network would be taken for a folder of this drive.
+    let quotes = |c: &&u16| [u16::from(b'"'), u16::from(b' ')].contains(c);
+    let bare: Vec<u16> = text.iter().skip_while(quotes).copied().collect();
+    if !may_read(Path::new(&os_string(&bare))) {
+        return None;
+    }
+    let Some(Location::Folder(folder)) = path::typed(&text, here) else {
         return None;
     };
     (folder.is_absolute() && may_read(&folder)).then_some((folder, last + 1))
@@ -431,6 +438,8 @@ mod tests {
             (r"%TEMP%\x", &here, Some((r"D:\Temp\", 7))),
             (r"\Win", &here, Some((r"C:\", 1))),
             (r"\\nas\fi", &here, None),
+            (r#""\\nas\fi"#, &here, None),
+            ("//nas/fi", &here, None),
             (r"\\nas\films\n", &here, Some((r"\\nas\films\", 12))),
             (r"a\b", &Location::Home, None),
             (r"c:", &here, None),
