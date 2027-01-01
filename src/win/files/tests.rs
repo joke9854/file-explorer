@@ -1733,7 +1733,21 @@ fn many_items() {
     assert_eq!(room.names("in").len(), 1000);
     drop(done);
     time(Task::Copy(items.clone(), room.path("out")));
-    println!("::notice title=1000 small files, in ms::Recycle Bin, back, copy: {took:?}");
+    fs::create_dir(room.path("moved")).unwrap();
+    let done = time(Task::Move(items.clone(), room.path("moved")));
+    assert_eq!(
+        (room.names("in").len(), room.names("moved").len()),
+        (0, 1000)
+    );
+    let done = time(Task::Back(done.undo.unwrap().0));
+    assert_eq!(
+        (room.names("in").len(), room.names("moved").len()),
+        (1000, 0)
+    );
+    drop(done);
+    println!(
+        "::notice title=1000 small files, in ms::Recycle Bin, back, copy, move, back: {took:?}"
+    );
     println!("    {:?}", closer.seen());
 }
 
