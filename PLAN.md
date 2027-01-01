@@ -489,7 +489,7 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.11: after the trial of 0.8.10** | Glint's movement and loading are what one gets at first, ours stay as options; the grey tile also with Glint's loading; what is highlighted is what can be dragged; narrower menus; see below. Asked for by the person on 30 December 2026 |
 | **0.8.12: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
-Two more versions come before 1.0.0, agreed by the person on 1 January 2027: 0.8.18, seven small additions, and 0.8.19, small files faster; see "For 0.8.18" and "For 0.8.19" below.
+Two more versions come before 1.0.0, agreed by the person on 1 January 2027: 0.8.18, six repairs and seven small additions, and 0.8.19, small files faster; see "For 0.8.18" and "For 0.8.19" below.
 It becomes 1.0.0 when nothing is left to fix after those and the person agrees.
 
 **Any size, in 0.8.7.** Asked for by the person on 28 December 2026: more steps, best a range from which any number can be chosen, and the size "applied like the view": to one folder, to the folders inside too, or everywhere.
@@ -660,6 +660,21 @@ How it was built: `Size::Side` in `chrome.rs` is 20. The drawings fill 16 of the
 5. **Suggestions for the path.** While a path is typed, the folders that begin so, in a list below it; arrows choose, Tab takes one over, Enter goes there, Esc closes the list first. Read beside the window, so that a slow drive never holds up typing. Nothing of a network PC is asked for before its share is typed out.
 6. **Scrolling with the middle button.** Pressed on an empty place or a file and moved, the view scrolls towards the mouse, faster the farther away. Let go without moving, it stays on until the next click, Esc or the wheel. On a folder a click still opens it in a new tab, and on a tab it still closes it. (Glint: `autoscroll.rs`.)
 7. **Unblock.** In the right-click menu, only for files with the mark of the internet, with their number if there are several. It takes off only that mark (`Zone.Identifier`), and Ctrl+Z puts it back. Whether a file has the mark is looked up while the menu opens, without making the menu wait. The preview of a file that Windows does not show because of it is not changed.
+
+**Also in 0.8.18: six repairs, done before the seven additions.** Agreed by the person on 1 January 2027, after the issues of Glint were compared with our code. B to F were found by reading, not seen on a PC, so each is first shown with a check that fails.
+
+A. **The Recycle Bin on the desktop opens in Comet.** Found by the person: a double click on its icon opens Windows Explorer. Our entries are only for folders and drives (`KINDS` in `in_place.rs`). Glint leaves the bin to Windows Explorer as well, so there is nothing to look up.
+   - *First find out on real Windows 11* whether an entry for this person only, below `Software\Classes\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\shell`, is used for the icon, and by which verb. If it is not, nothing else is tried (no catching of clicks on the desktop); tell the hub.
+   - *A row of its own* on the page Windows, which "Use as the main file explorer" turns on too. Whoever had that on before the update has to be told that this row is new. What was there before is noted and put back, as with the others, also when Comet is removed. "Empty Recycle Bin" and the other entries in the menu of the icon, and the icon itself, full or empty, must stay as they are.
+   - *Programs that do harm use this same place to be started,* so a virus scanner may object. Look whether Defender does on GitHub's machine, with the switch on. If so, it stays off and the hub asks the person.
+   - *No going round in circles:* "Open in Windows Explorer" on our page, and everything else that leaves the bin to Windows, must get the real window while the entry is there.
+B. **Folders that other programs open with the verb "open",** as WinRAR seems to after extracting, still go to Windows Explorer. A switch of its own below "Open folders with this program", off at first, and not turned on by the main one. The same rule against circles. (Glint: commit 81c97592, its issue 182.)
+C. **Dragging out of a window that lies behind another one.** The press on a file brings ours to the front, over the place where the file was to go. Now a window that is behind stays there while the button is held on an item, comes to the front when it is let go, and does not come at all once it is a drag. A press anywhere else brings it to the front at once, as now. (Glint: 2e37fbcb, issue 156.)
+D. **Names that end in a dot or a space.** Everything is refused for them (`guard::exact`). Renaming is allowed, done with the exact name (`\\?\`), for this one item only, never replacing anything, and with Ctrl+Z. Copying, moving and deleting stay refused, and the message says that renaming helps. (Glint: 7b4d9a12, issue 63.)
+E. **Large photos without a thumbnail.** Where a camera saved a smaller picture in the JPEG (Multi-Picture Format), the thumbnail is made from that, and from the first scans if it is progressive. Never where the picture was cut or changed since, or has colours out of the ordinary. Only if it is measurably faster on our own photos. (Glint: 69122ca7, eed37a4c, issue 163.)
+F. **Videos whose sound Windows cannot play,** such as Dolby (AC-3) on new versions of Windows 11, and DTS. The preview says so in words: the picture plays without sound, or the video cannot be played, and why. No decoder of ours and no FFmpeg. (Glint: f51a79ad, issue 165.)
+
+Named for after 1.0, as options: a double click on an empty place goes up, a slow second click renames, a start folder of one's own, hiding the extensions.
 
 What writes here (new files, pasted files, the mark) goes into `src/win/files.rs` and the list of `tests/safety.rs`, like everything else. All words in English and Italian.
 
