@@ -720,6 +720,22 @@ What writes here (new files, pasted files, the mark) goes into `src/win/files.rs
 5. **A switch** on the page "Files" of the settings, on at first, with which everything goes through Windows again.
 6. **All file tests run both ways,** with new ones for a drive that fills up, a file in use, a program that changes files meanwhile, and Comet being ended halfway. The sentence "All of it is done by Windows itself" in the README and the rules in `CLAUDE.md` are changed in the same commit.
 
+Measured on 1 January 2027 (`[look small]`, commits 0dcc276 and 0ceb36c, a GitHub machine with 4 processors; files of 1 to 32 KB, one by one in a usual folder; nothing of the quick ways is in the program). Seconds, middle of 3 rounds with 1,000 files and the slower of 2 with 5,000. "One list" is still Windows' engine, but gets all files at once.
+
+| | 1,000: now | one list | quick, 1 at a time | 5,000: now | one list | quick, 1 at a time |
+|---|---|---|---|---|---|---|
+| Copy | 3.6 | 2.0 | 0.4 | 15.8 | 10.0 | 2.8 |
+| Move on the same drive | 2.8 | 1.9 | 0.4 | 15.1 | 8.3 | 2.4 |
+| Recycle Bin | 4.2 | 2.8 | 0.7, imitated | 30.5 | 24.5 | 3.3, imitated |
+| Ctrl+Z of a move | 4.2 | not tried | | 20.5 | not tried | |
+| Ctrl+Z of the bin | 4.9 | not tried | | 27.8 | not tried | |
+
+- **What is ours** is mostly looking up each file by its whole path before Windows is told of it: 1.2 ms of about 3.5 ms for each file, and when undoing a move or the bin 2.3 ms, because the target folder is looked up again for each. Looked up within their folder (`ids_of`) it takes 0.03 ms. Our checks and notes for undo take about 0.1 ms. The rest of "checks" in the log, about 0.45 s whatever the number, is `Progress::start` waiting for the window of the operation before, because the test begins the next one at once.
+- **Several at a time brings nothing certain:** copying 1,000 files took between 0.3 and 1.2 s with 1, 2, 4 and 8 threads, in no clear order. Moving with 4 threads is ten times *slower* than with one.
+- **With the virus scanner looking at every file** (1,000 files): copying 3.5, one list 2.3, quick 0.6; the bin 6.1, one list 6.7, quick 0.6 (imitated). In the bin one list is then not faster.
+- **Not measured:** a real PC, files that are not in memory yet, two different drives, and a real quick way for the bin (only a note and a rename into a usual folder were timed).
+- Once in each of the two runs, with 5,000 files, something stood still. In the second run it was a question of Windows while deleting, "1 Interrupted Action"; what it asked is not in the picture. Most likely another program held one of the files at that moment. Not proven.
+
 **After the trial of 0.8.12, in 0.8.13.** Tried on 31 December 2026. It works: installing, the boxes at 125 %, moving the entries to the installed copy, deleting in Program Files with the question of Windows, the rows that end with the columns. Scrolling is fine now. 0.8.12 does not become the main version, because removing failed.
 
 1. **Removing did not work.** "Comet non è stato rimosso del tutto: Comet è ancora in esecuzione". Most likely, not proven: the process for the menus of other programs. It has the same path, so `running` counts it, and it goes on without a window on purpose: at least 10 seconds after its last use, and as long as an entry works or a thread of another program's entry is held (`goes_on` in `menu/maker.rs`). This PC has 44 such programs, GitHub's machines have hardly any. **Still only likely:** later the same day removing worked there without any change, which fits a process that had ended in the meantime but proves nothing. To do: tell the processes apart. Windows, the archiver and anything that changes files are waited for. The one beside the clock and the ones for previews and photos can be ended. The one for menus may be in the middle of something an entry began, so ask, and only then end it. The message says what is still running. The same holds for installing over an older version. Test it with a menu process that does not end.
