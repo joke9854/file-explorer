@@ -233,6 +233,7 @@ In the program they come from the font Segoe Fluent Icons, which is part of Wind
 - **Icons of places** in the sidebar, on Home and in tabs: "Icons of places" on the page Look has "One colour" (as before), "Lines in colour" (Lucide's, with a fill of 20 %; darker on
   light) and "Full colour" (the one to begin with). Home, Documents, Pictures and Videos in full colour are Microsoft's Fluent colour icons; Desktop, Downloads, Music and the drives are
   drawn for this program in the same manner. All are in `design/prototype/icons.js`. Selecting a place never changes the colours of its icon.
+  In the sidebar they are 20 large, in tabs and titles of panes 16. A tab in one of the usual folders has the icon of that place, and the Recycle Bin is full or empty everywhere alike.
 - **Sidebar** (added by the person to the model on 27 December 2026): its edge can be dragged, from 150 to 480 and at most 40 % of the window; a double click gives the usual width back; with the
   keyboard the arrow keys move it by 16, Home and End go to the ends. Its sections (places, favourites, tags, This PC) and what is in each can be put in another order by dragging; a line
   shows where it will go, Esc leaves everything as it was. The same is in the right-click menu ("Move up", "Move down", "Move section up", "Move section down", "Reset sidebar width", "Reset
