@@ -328,6 +328,12 @@ impl App {
         if self.side_menu_key() {
             return;
         }
+        let (at, inside) = self.place_for_keys();
+        self.ask_menu(inside, at, true);
+    }
+
+    /// Where a menu opens with the keys, on the screen, and whether it is for the folder because nothing is selected.
+    fn place_for_keys(&self) -> (POINT, bool) {
         let p = self.tabs.now.active;
         let area = self.area(p).items;
         let view = &self.tabs.now.panes[p].view;
@@ -343,7 +349,89 @@ impl App {
             y: ((area.y + y) * scale) as i32,
         };
         let _ = unsafe { ClientToScreen(self.hwnd, &mut at) };
-        self.ask_menu(place.is_none(), at, true);
+        (at, place.is_none())
+    }
+
+    /// Alt+Enter: "Properties" of what is selected, of the folder when nothing is, or of the place in the sidebar that the keys are
+    /// at. Without our menu, but in the same way as from there.
+    pub fn show_properties(&mut self) {
+        if self.renaming.is_some() || self.typing.is_some() || self.edit.is_some() {
+            return;
+        }
+        let (at, mut inside) = self.place_for_keys();
+        let beside = match self.controls.focus {
+            Some(Hit::Side(spot)) => Some(self.item_of(spot)),
+            _ => None,
+        };
+        // The keys can rest on something that is not chosen.
+        inside |= self.chosen().is_empty();
+        let pane = self.tabs.now.pane();
+        let (items, folder) = match beside {
+            Some(None) => return self.notify(words::menus::NOT_THERE.now()),
+            Some(Some(item)) => {
+                inside = false;
+                (vec![item], None)
+            }
+            None if pane.loading => return,
+            None if *pane.here() == Location::Bin => {
+                return self.notify(words::menus::NOT_THERE.now());
+            }
+            None if inside => match pane.here() {
+                Location::Folder(folder) if !pane.shows_results() => {
+                    (Vec::new(), Some(folder.clone()))
+                }
+                _ => return self.notify(words::works::NOT_HERE.now()),
+            },
+            None => (self.chosen(), None),
+        };
+        self.close_menu();
+        self.menus.asked = None;
+        let paths = items.iter().map(|i| &i.path).chain(&folder);
+        let paths: Vec<Vec<u16>> = paths.map(|p| wide(p.as_os_str())).collect();
+        if paths.is_empty() {
+            return self.notify(words::menus::NOT_THERE.now());
+        }
+        if self.not_exact(&paths) {
+            return;
+        }
+        self.tickets += 1;
+        let mut asked = Asked {
+            ticket: self.tickets,
+            inside: folder.filter(|_| inside),
+            at,
+            ..Asked::about(None, None)
+        };
+        asked.items = items;
+        self.menus.asked = Some(asked);
+        self.make_menu_anew();
+        if let Some(asked) = self.menus.asked.take() {
+            self.menu_runs(Act::Known(Known::Properties), asked, false);
+        }
+    }
+
+    /// Windows would make the menu for another file. Says so and returns true.
+    fn not_exact(&mut self, paths: &[Vec<u16>]) -> bool {
+        let Some(path) = paths.iter().find(|p| !guard::exact(p)) else {
+            return false;
+        };
+        let name = path.rsplit(|&c| c == b'\\' as u16).next();
+        let name = String::from_utf16_lossy(name.unwrap_or_default());
+        let why = match guard::ends_inexactly(path) {
+            true => words::works::MENU_ENDS_INEXACTLY,
+            false => words::works::MENU_NOT_EXACT,
+        };
+        self.notify(why.with(name));
+        true
+    }
+
+    fn make_menu_anew(&mut self) {
+        // One that is stuck in another program does not get better by waiting.
+        let late = Duration::from_millis(PATIENCE.into());
+        let is_stuck = |l: &mut Link| l.makes.is_some_and(|since| since.elapsed() > late);
+        if let Some(stuck) = self.menus.link.take_if(is_stuck) {
+            stuck.give_up();
+        }
+        self.make_menu();
     }
 
     fn ask_menu(&mut self, inside: bool, at: POINT, by_key: bool) {
@@ -382,15 +470,8 @@ impl App {
         if paths.is_empty() {
             return;
         }
-        // Windows would make the menu for another file.
-        if let Some(path) = paths.iter().find(|p| !guard::exact(p)) {
-            let name = path.rsplit(|&c| c == b'\\' as u16).next();
-            let name = String::from_utf16_lossy(name.unwrap_or_default());
-            let why = match guard::ends_inexactly(path) {
-                true => words::works::MENU_ENDS_INEXACTLY,
-                false => words::works::MENU_NOT_EXACT,
-            };
-            return self.notify(why.with(name));
+        if self.not_exact(&paths) {
+            return;
         }
         self.tickets += 1;
         self.menus.asked = Some(Asked {
@@ -413,13 +494,7 @@ impl App {
             }
         }
         self.look_for_marks();
-        // One that is stuck in another program does not get better by waiting.
-        let late = Duration::from_millis(PATIENCE.into());
-        let is_stuck = |l: &mut Link| l.makes.is_some_and(|since| since.elapsed() > late);
-        if let Some(stuck) = self.menus.link.take_if(is_stuck) {
-            stuck.give_up();
-        }
-        self.make_menu();
+        self.make_menu_anew();
         self.open_right_click(at, by_key);
     }
 

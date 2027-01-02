@@ -176,6 +176,21 @@ impl Renderer {
                 },
                 t.line,
             );
+            if let Control::Ordered { .. } = row.control {
+                let (x, y) = (all.x + 5.0, all.y + all.h / 2.0);
+                let dragged = w.drag.is_some_and(|d| d.row == i);
+                let hot = dragged || scene.hover == Some(Hit::Grip(i));
+                let rgb = if hot { t.text } else { t.faint };
+                for (n, m) in (0..6).map(|n| ((n % 2) as f32, (n / 2) as f32 - 1.0)) {
+                    let dot = Rect {
+                        x: x + n * 4.0,
+                        y: y + m * 4.0 - 1.0,
+                        w: 2.0,
+                        h: 2.0,
+                    };
+                    self.fill(dot, rgb);
+                }
+            }
             for (line, r) in &p.title {
                 self.text(line, &self.fonts.bar, w.seen(*r), t.text);
             }
@@ -213,6 +228,9 @@ impl Renderer {
                     h: r.h + 6.0,
                 });
             }
+        }
+        if let Some(line) = w.drop_line() {
+            self.round(line, 1.0, t.accent);
         }
         if let Some(thumb) = w.thumb() {
             self.scroll_thumb(thumb, 0.0);
@@ -328,7 +346,9 @@ impl Renderer {
                     self.glyph(*code, Size::Small, middle(parts[n]), rgb);
                 }
                 let hot = hot.filter(|&n| n == 2);
-                self.control(&Control::Switch(*on), parts[2], &[], hot, pressed);
+                if let Some(on) = on {
+                    self.control(&Control::Switch(*on), parts[2], &[], hot, pressed);
+                }
             }
             Control::Switch(on) => {
                 let round = r.h / 2.0;

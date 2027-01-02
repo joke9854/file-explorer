@@ -3,7 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.20: what keeps a file or folder busy
+## 0.8.21: your own right-click menu, and Alt+Enter
+
+- **Choose the rows of the right-click menu.** In the settings, page "Right-click menu", there is now a list for files, one for folders and one for the empty place in a folder. Each row has a switch, and another place by dragging it, with its arrows or with Alt+Shift+Up and Down. A button brings a list back to how it was. Nothing changes until you change something.
+- What is switched off still works with its key. "Menu of Windows" is always there, so that nothing gets out of reach. What other programs add stays together and can be moved as one; which of them are shown is chosen on the same page under "Programs", and those can be dragged now too.
+- **Alt+Enter opens "Properties"** of what is selected, of the folder itself when nothing is, and of a place in the sidebar when the keyboard is there.
+
+## 0.8.20 (2e37c5e): what keeps a file or folder busy
 
 - **Comet no longer keeps the folder busy from which it was started.** After "Open Comet" in the window that installs it, the unpacked folder could not be deleted until all of Comet was closed, not even the part beside the clock. The same went for a stick or any other folder it was started from.
 - **"Who is using it?" in the right-click menu** of files and folders. It names the programs that have the item, or something in the folder, in use, and what that is. "Go to its window" shows the program, and "Close" asks it to close, as the cross of its window does, so it can still ask about work that is not saved. Comet never ends a program by force. In very large folders it stops after a few seconds and says so, and it says when Windows does not tell.

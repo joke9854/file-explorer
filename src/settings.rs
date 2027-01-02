@@ -24,6 +24,15 @@ const HEAD_ABOVE: f32 = 18.0;
 const HEAD_BELOW: f32 = 6.0;
 const ROW_PAD: f32 = 11.0;
 const LEAST_ROW: f32 = 54.0;
+/// The same in a list that can be put in order, which is longer.
+const LISTED: (f32, f32) = (5.0, 38.0);
+/// Before the words in such a list, for the dots that say that it can be dragged.
+pub const GRIP: f32 = 20.0;
+/// The mouse has to go so far before something is dragged.
+const DRAG_FROM: f32 = 4.0;
+/// So close to the ends of the page it moves while something is dragged, and so far each time.
+const DRAG_EDGE: f32 = 28.0;
+const DRAG_STEP: f32 = 9.0;
 /// Between the words of a row and its control: beside each other, and below each other.
 const BESIDE: f32 = 20.0;
 const BELOW: f32 = 8.0;
@@ -115,6 +124,10 @@ pub enum What {
     /// How many programs are shown directly in the right-click menu, and one of them by its place in the list.
     Directly,
     Program(usize),
+    /// Which list of the right-click menus is on the page, one of its rows by its place, and how it was to begin with.
+    MenuOf,
+    MenuRow(usize),
+    MenuUsual,
     /// Being used in place of Windows Explorer, and that by this copy of the program and not by another.
     InPlace(Switch),
     ThisCopy,
@@ -169,8 +182,9 @@ pub enum Control {
     /// A switch that is off and cannot be used now. The row says why.
     NoSwitch,
     /// Something in a list that can be turned on. Its choices are moving it up, moving it down, and the switch.
+    /// Nothing instead of whether it is on: it always is.
     Ordered {
-        on: bool,
+        on: Option<bool>,
         up: bool,
         down: bool,
     },
@@ -226,6 +240,8 @@ pub enum Hit {
     Page(Page),
     /// The control of a row, and which of its choices.
     Row(usize, usize),
+    /// A row that can be dragged, beside its control.
+    Grip(usize),
     /// One of the choices of the picker that is open.
     Entry(usize),
 }
@@ -270,6 +286,17 @@ pub enum Ask {
     Close,
     /// A choice in a row, or 0 for a switch or a button. For a size it is the size.
     Take(What, usize),
+    /// A row of a list goes to another place in it.
+    Move(What, usize),
+}
+
+/// A row that is being dragged to another place in its list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Drag {
+    pub row: usize,
+    from: f32,
+    /// Where the mouse is, once it has gone far enough.
+    at: Option<f32>,
 }
 
 #[derive(Default)]
@@ -280,6 +307,9 @@ pub struct Window {
     /// A size that is being typed.
     pub typed: Option<(What, Number)>,
     pub scroll: f32,
+    pub drag: Option<Drag>,
+    /// Which of the lists is on the page about the right-click menu.
+    pub list: usize,
     pub size: (f32, f32),
     pub rows: Vec<Row>,
     /// Said above the rows.
@@ -418,7 +448,7 @@ impl Window {
             let was = self.rows.get(i).map(|r| r.what);
             let same = |r: &Row| Some(r.what) == was;
             // In a list that was ordered anew, the place counts: see `moved`.
-            let program = matches!(was, Some(What::Program(_)));
+            let program = matches!(was, Some(What::Program(_) | What::MenuRow(_)));
             if !program && !rows.get(i).is_some_and(same) {
                 self.focus = rows.iter().position(same).map_or(Focus::Pages, Focus::Row);
             }
@@ -458,7 +488,14 @@ impl Window {
                 ch = shown.last().map_or(0.0, |r| r.y + r.h);
             }
             let wide = row.control.wide();
-            let room = if wide { w } else { w - cw - BESIDE };
+            let listed = matches!(row.control, Control::Ordered { .. });
+            let (pad, least) = if listed { LISTED } else { (ROW_PAD, LEAST_ROW) };
+            let start = if listed { x + GRIP } else { x };
+            let room = if wide {
+                w
+            } else {
+                w - cw - BESIDE - (start - x)
+            };
             let title_height = (bar_text() + 5.0).round();
             let title = lines(&row.title, room, m.bar);
             let below_title = title.len() as f32 * title_height;
@@ -469,7 +506,7 @@ impl Window {
             } else {
                 words.max(ch)
             };
-            let h = (inner + 2.0 * ROW_PAD).max(LEAST_ROW).ceil();
+            let h = (inner + 2.0 * pad).max(least).ceil();
             let top = if wide {
                 y + ROW_PAD
             } else {
@@ -527,14 +564,14 @@ impl Window {
                     .map(|(i, l)| {
                         (
                             l,
-                            rect(x, top + i as f32 * title_height, room, title_height),
+                            rect(start, top + i as f32 * title_height, room, title_height),
                         )
                     })
                     .collect(),
                 text: (text.into_iter().enumerate())
                     .map(|(i, l)| {
                         let below = top + below_title + i as f32 * line_height();
-                        (l, rect(x, below, room, line_height()))
+                        (l, rect(start, below, room, line_height()))
                     })
                     .collect(),
                 control,
@@ -634,9 +671,99 @@ impl Window {
             return None;
         }
         self.placed.iter().enumerate().find_map(|(i, p)| {
-            let part = p.parts.iter().position(|&r| self.seen(r).contains(x, y))?;
-            self.rows[i].control.usable().then_some(Hit::Row(i, part))
+            let control = &self.rows[i].control;
+            if let Some(part) = p.parts.iter().position(|&r| self.seen(r).contains(x, y)) {
+                return control.usable().then_some(Hit::Row(i, part));
+            }
+            let listed = matches!(control, Control::Ordered { .. });
+            (listed && self.seen(p.all).contains(x, y)).then_some(Hit::Grip(i))
         })
+    }
+
+    // Dragging --------------------------------------------------------------
+
+    /// The rows of the list that one is in.
+    fn list_of(&self, row: usize) -> std::ops::Range<usize> {
+        let listed = |r: &Row| matches!(r.control, Control::Ordered { .. });
+        let before = self.rows[..row].iter().rev().take_while(|r| listed(r));
+        let after = self.rows[row..].iter().take_while(|r| listed(r));
+        row - before.count()..row + after.count()
+    }
+
+    pub fn drag_starts(&mut self, row: usize, y: f32) {
+        self.focus = Focus::Row(row);
+        self.drag = Some(Drag {
+            row,
+            from: y,
+            at: None,
+        });
+    }
+
+    /// The mouse is somewhere else. Returns whether something is being dragged.
+    pub fn drag_goes(&mut self, y: f32) -> bool {
+        let Some(drag) = &mut self.drag else {
+            return false;
+        };
+        if drag.at.is_some() || (y - drag.from).abs() >= DRAG_FROM {
+            drag.at = Some(y);
+        }
+        drag.at.is_some()
+    }
+
+    /// Moves the page on when the mouse rests near one of its ends. Returns whether it did.
+    pub fn drag_scrolls(&mut self) -> bool {
+        let Some(y) = self.drag.and_then(|d| d.at) else {
+            return false;
+        };
+        let (v, was) = (self.view(), self.scroll);
+        if y < v.y + DRAG_EDGE {
+            self.scroll_by(-DRAG_STEP);
+        } else if y > v.y + v.h - DRAG_EDGE {
+            self.scroll_by(DRAG_STEP);
+        }
+        self.scroll != was
+    }
+
+    /// Before which row of the page it would go, and where the line is that says so.
+    fn gap(&self) -> Option<(usize, f32)> {
+        let drag = self.drag?;
+        let (y, list) = (drag.at? - TITLE + self.scroll, self.list_of(drag.row));
+        let below = |i: &usize| {
+            self.placed
+                .get(*i)
+                .is_some_and(|p| y >= p.all.y + p.all.h / 2.0)
+        };
+        let gap = list.start + list.clone().take_while(below).count();
+        let line = match self.placed.get(gap).filter(|_| gap < list.end) {
+            Some(p) => p.all.y,
+            None => {
+                let last = self.placed.get(gap.checked_sub(1)?)?.all;
+                last.y + last.h
+            }
+        };
+        Some((gap, line))
+    }
+
+    /// The line that shows where it would go. None where it would stay.
+    pub fn drop_line(&self) -> Option<Rect> {
+        let (gap, y) = self.gap()?;
+        let row = self.drag?.row;
+        let all = self.placed.get(row)?.all;
+        let stays = gap == row || gap == row + 1;
+        (!stays).then(|| self.seen(rect(all.x, y - 1.0, all.w, 2.0)))
+    }
+
+    /// The button went up, or `drop` is false and everything stays as it was.
+    pub fn drag_ends(&mut self, drop: bool) -> Ask {
+        let gap = self.gap();
+        let (Some(drag), Some((gap, _)), true) = (self.drag.take(), gap, drop) else {
+            return Ask::Nothing;
+        };
+        let to = if gap > drag.row { gap - 1 } else { gap };
+        match to == drag.row {
+            true => Ask::Nothing,
+            false => Ask::Move(self.rows[drag.row].what, to - self.list_of(drag.row).start),
+        }
     }
 
     pub fn go(&mut self, page: Page) {
@@ -644,7 +771,7 @@ impl Window {
             self.page = page;
             self.scroll = 0.0;
         }
-        (self.open, self.typed) = (None, None);
+        (self.open, self.typed, self.drag) = (None, None, None);
         self.focus = Focus::Pages;
     }
 
@@ -719,6 +846,7 @@ impl Window {
             }
             Control::Ordered { up: false, .. } if part == 0 => Ask::Nothing,
             Control::Ordered { down: false, .. } if part == 1 => Ask::Nothing,
+            Control::Ordered { on: None, .. } if part == 2 => Ask::Nothing,
             _ => Ask::Take(r.what, part),
         }
     }
@@ -872,11 +1000,23 @@ impl Window {
         }
     }
 
-    /// A row changed its place with the one beside it, and the keys stay with it. The first row is not of the list.
-    pub fn moved(&mut self, from: usize, to: usize) {
-        if self.focus == Focus::Row(from + 1) {
-            self.focus = Focus::Row(to + 1);
+    /// A row went to the place of another one of its list, and the keys stay with it.
+    pub fn moved(&mut self, from: What, to: What) {
+        let at = |what| self.rows.iter().position(|r| r.what == what);
+        if let (Some(from), Some(to)) = (at(from), at(to))
+            && self.focus == Focus::Row(from)
+        {
+            self.focus = Focus::Row(to);
         }
+    }
+
+    /// Whether the keys are at a row that can be moved.
+    pub fn can_move(&self) -> bool {
+        let Focus::Row(i) = self.focus else {
+            return false;
+        };
+        let row = self.rows.get(i).map(|r| &r.control);
+        matches!(row, Some(Control::Ordered { .. }))
     }
 
     /// Keeps that row in sight when it is no longer where it was, as with larger text.
@@ -893,7 +1033,11 @@ mod tests {
 
     #[test]
     fn a_list_is_ordered_with_the_mouse_and_the_keys() {
-        let ordered = |up, down| Control::Ordered { on: true, up, down };
+        let ordered = |up, down| Control::Ordered {
+            on: Some(true),
+            up,
+            down,
+        };
         let mut w = window((740.0, 520.0), 7.0);
         w.rows = vec![
             row(What::Directly, Control::Switch(true)),
@@ -918,9 +1062,62 @@ mod tests {
         }
         assert_eq!(w.key(Key::Up), Ask::Nothing);
         assert_eq!(w.key(Key::Down), Ask::Take(What::Program(0), 1));
-        w.moved(0, 1);
+        w.moved(What::Program(0), What::Program(1));
         assert_eq!(w.key(Key::Up), Ask::Take(What::Program(1), 0));
         assert_eq!(w.key(Key::Press), Ask::Take(What::Program(1), 2));
+    }
+
+    #[test]
+    fn a_row_is_dragged_within_its_list() {
+        let ordered = |on| Control::Ordered {
+            on,
+            up: true,
+            down: true,
+        };
+        let mut w = window((740.0, 400.0), 7.0);
+        w.rows = vec![row(What::MenuOf, Control::Switch(true))];
+        w.rows
+            .extend((0..20).map(|i| row(What::MenuRow(i), ordered((i != 3).then_some(true)))));
+        w.rows.push(row(What::MenuUsual, Control::Switch(true)));
+        arrange(&mut w, 7.0);
+        let middle = |w: &Window, i: usize| {
+            let r = w.seen(w.placed[i].all);
+            (r.x + 5.0, r.y + r.h / 2.0)
+        };
+        let (x, y) = middle(&w, 2);
+        assert_eq!(w.hit(x, y), Some(Hit::Grip(2)));
+        assert_eq!(w.hit(x, middle(&w, 0).1), None);
+        // Only once the mouse has moved a little.
+        w.drag_starts(2, y);
+        assert!(!w.drag_goes(y + 2.0) && w.drop_line().is_none());
+        assert_eq!(w.drag_ends(true), Ask::Nothing);
+        // Down by two, and up to the top, and no further than the list goes.
+        for (to, asks) in [
+            (middle(&w, 4).1 + 2.0, Ask::Move(What::MenuRow(1), 3)),
+            (middle(&w, 0).1, Ask::Move(What::MenuRow(1), 0)),
+            (-500.0, Ask::Move(What::MenuRow(1), 0)),
+            (9999.0, Ask::Move(What::MenuRow(1), 19)),
+            (y + 8.0, Ask::Nothing),
+        ] {
+            w.drag_starts(2, y);
+            assert!(w.drag_goes(to));
+            assert_eq!(w.drop_line().is_some(), asks != Ask::Nothing);
+            assert_eq!(w.drag_ends(true), asks);
+            w.drag_starts(2, y);
+            w.drag_goes(to);
+            assert_eq!((w.drag_ends(false), w.drag), (Ask::Nothing, None));
+        }
+        // Near the end the page goes on.
+        w.drag_starts(2, y);
+        w.drag_goes(395.0);
+        assert!(w.drag_scrolls() && w.scroll > 0.0);
+        w.drag_ends(false);
+        assert!(!w.drag_scrolls());
+        // One that is always there has no switch.
+        assert_eq!(w.click(Some(Hit::Row(4, 2))), Ask::Nothing);
+        assert!(w.can_move());
+        w.moved(What::MenuRow(3), What::MenuRow(4));
+        assert_eq!(w.focus, Focus::Row(5));
     }
 
     #[test]

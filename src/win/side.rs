@@ -342,6 +342,21 @@ impl App {
         self.open_menu_at(x, y, rows, by_key);
     }
 
+    /// The file, folder or drive that something in the sidebar leads to, if it is one.
+    pub fn item_of(&self, spot: Spot) -> Option<Item> {
+        if let Spot::Favourite(i) = spot {
+            let f = self.sidebar.favourites.get(i)?;
+            return Some(Item {
+                path: listing::os_string(&f.path).into(),
+                folder: f.folder,
+            });
+        }
+        match self.place_of(Hit::Side(spot))? {
+            Location::Folder(path) => Some(Item { path, folder: true }),
+            _ => None,
+        }
+    }
+
     /// The rows for the place that something in the sidebar leads to.
     fn spot_rows(&mut self, spot: Spot) -> Vec<Row> {
         if spot == Spot::Bin {

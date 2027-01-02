@@ -1,6 +1,6 @@
-# Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, archives, who keeps a folder busy, or installing. All of it but the last
+# Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, archives, who keeps a folder busy, the rows of our menu, or installing. All of it but the last
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window', 'drag', 'menu', 'archives', 'busy', 'system', 'dark')] $part)
+param([ValidateSet('module', 'window', 'drag', 'menu', 'archives', 'busy', 'rows', 'system', 'dark')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/comet.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"

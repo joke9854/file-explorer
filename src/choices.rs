@@ -1,6 +1,7 @@
 //! What the person chose in the settings, and the folders that have an order or a view of their own.
 
 use crate::programs::{self, Program};
+use crate::rows::Menus;
 use crate::words::Language;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -140,6 +141,8 @@ pub struct Choices {
     pub programs: Vec<Program>,
     /// The person has chosen among them, so nothing is chosen by itself any more.
     pub programs_chosen: bool,
+    /// The rows of our own right-click menus.
+    pub menus: Menus,
     /// Folders are counted when someone looks at them.
     pub weigh: bool,
     /// A bar below each of the largest things in a folder.
@@ -170,6 +173,7 @@ impl Default for Choices {
             places: Icons::default(),
             programs: Vec::new(),
             programs_chosen: false,
+            menus: Menus::default(),
             weigh: true,
             bars: false,
             hidden_line: true,
@@ -348,6 +352,7 @@ impl Choices {
         // Always, since without it the widths of a pane are taken over.
         let _ = writeln!(out, "standard {}", write_columns(&self.columns));
         programs::write(&self.programs, out);
+        self.menus.write(out);
     }
 
     /// Takes one line of the settings file. Whatever cannot be understood leaves things as they are.
@@ -392,6 +397,7 @@ impl Choices {
             // Before 0.8.5 pictures only looked out of folders under the mouse. Whoever had turned that off gets none now.
             "peek" if rest == "no" => self.folders = Looks::Shut,
             "program" => programs::read(&mut self.programs, rest),
+            "menu" => self.menus.read(rest),
             "standard" => self.columns = read_columns(rest),
             "programs" => self.programs_chosen = rest == "chosen",
             "movement" => self.movement = meant(&MOVEMENTS, rest).unwrap_or(self.movement),

@@ -33,7 +33,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | F7 | Put what is selected in a new folder beside it |
 | Ctrl+Shift+N | New folder |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste; also from and to File Explorer and other programs. A copied picture or text becomes a file |
-| Right mouse button, Shift+F10 or the menu key | A menu for files, an empty place, tabs, the path and the sidebar; its last entry opens that of Windows |
+| Right mouse button, Shift+F10 or the menu key | A menu for files, an empty place, tabs, the path and the sidebar; its last entry opens that of Windows. Its rows and their order are chosen in the settings |
 | Ctrl+Shift+C | Copy the path of what is selected |
 | Ctrl+Z, Ctrl+Y | Undo what this window did, do it again |
 | Ctrl+F, or the field at the right of the path | Search: typing shows only what matches in this folder |
@@ -46,6 +46,7 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | The number beside that slider | Type a size, 48 to 512 in the grid and 16 to 96 in the list, for this folder, the folders inside too, or all folders |
 | The button beside the one for sorting | Show files in groups by name, date, type or size, or by what is in photos, videos and music; a click on a heading, or Enter on it, folds the group |
 | Right mouse button, "Compress to" or "Extract" | ZIP, TAR, and 7z if 7-Zip is installed; Esc cancels it, Ctrl+Z takes it back |
+| Alt+Enter | Properties of what is selected, or of the folder when nothing is |
 | Ctrl+D, a click on the star of an item, or the menu with three dots | Add to the favourites on the Home page, or take off |
 | Alt+1, 2, 3, 4, or the button with two arrows, or a click on a column title | Sort by name, date, type or size; again to reverse |
 | Drag the line between two column titles, or double-click it | Change the width of a column, or fit it to its contents |

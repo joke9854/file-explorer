@@ -150,6 +150,7 @@ pub mod keys {
         MOVE_UP = "Alt+Shift+Up", "Alt+Maiusc+Su";
         MOVE_DOWN = "Alt+Shift+Down", "Alt+Maiusc+Giù";
         ENTER = "Enter", "Invio";
+        PROPERTIES = "Alt+Enter", "Alt+Invio";
         COPY_PATH = "Ctrl+Shift+C", "Ctrl+Maiusc+C";
         MIDDLE = "Middle click or Ctrl + double click", "Clic centrale o Ctrl + doppio clic";
     }
@@ -985,6 +986,24 @@ pub mod settings {
         MENU = "Right-click menu", "Menu del tasto destro";
         MENU_INTRO = "Programs that are switched on appear directly in the menu, in this order. The others are under “More programs”. Asking all programs takes a few seconds when this page is opened for the first time.",
             "I programmi attivati compaiono direttamente nel menu, in quest’ordine. Gli altri sono in “Altri programmi”. La prima volta che apri questa pagina, chiederli tutti richiede qualche secondo.";
+        MENU_OF = "Show the rows for", "Mostra le righe per";
+        MENU_FILES = "Files", "File";
+        MENU_FOLDERS = "Folders", "Cartelle";
+        MENU_PLACE = "Empty place", "Spazio vuoto";
+        MENU_PROGRAMS = "Programs", "Programmi";
+        MENU_ROWS_INTRO = "Rows that are switched on appear in the menu, in this order. Drag a row to move it, or use the arrows. What is switched off still works with its key.",
+            "Le righe attivate compaiono nel menu, in quest’ordine. Trascina una riga per spostarla o usa le frecce. Ciò che è disattivato funziona ancora con il suo tasto.";
+        MENU_USUAL = "Usual rows and order", "Righe e ordine abituali";
+        MENU_USUAL_WHY = "Brings back this list as it was to begin with. The other lists stay as they are.", "Riporta questo elenco com’era all’inizio. Gli altri elenchi restano come sono.";
+        MENU_USUAL_DO = "Bring back", "Ripristina";
+        MENU_ONLY_PROGRAMS = "Only for programs", "Solo per i programmi";
+        MENU_ONLY_DRIVES = "Only for drives that can be taken out", "Solo per le unità rimovibili";
+        MENU_ONLY_RESULTS = "Only in search results and when the folders inside are shown too", "Solo nei risultati di una ricerca e quando si vedono anche le cartelle interne";
+        MENU_ONLY_BIN = "Only in the Recycle Bin", "Solo nel Cestino";
+        MENU_ONLY_BLOCKED = "Only for files that came from the internet", "Solo per i file arrivati da Internet";
+        MENU_ONLY_HIDDEN = "Only for hidden items", "Solo per gli elementi nascosti";
+        MENU_WHICH_PROGRAMS = "Which ones is chosen under “Programs” above.", "Quali, si sceglie sopra in “Programmi”.";
+        MENU_ALWAYS = "Always there, so that nothing gets out of reach", "C’è sempre, così tutto resta raggiungibile";
         DIRECTLY = "Programs shown directly", "Programmi mostrati direttamente";
         DIRECTLY_WHY = "A higher number switches on the next ones in the list, a lower one switches off the last.", "Un numero più alto attiva i successivi nell’elenco, uno più basso disattiva gli ultimi.";
         MOUSE = "Mouse and preview", "Mouse e anteprima";

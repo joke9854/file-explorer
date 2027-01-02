@@ -46,6 +46,7 @@ pub mod popup;
 pub mod preview;
 pub mod programs;
 pub mod query;
+pub mod rows;
 pub mod saved;
 pub mod session;
 pub mod settings;

@@ -27,8 +27,9 @@ use file_explorer::listing::{Location, last_part, wide};
 use file_explorer::menu::Own;
 use file_explorer::popup::{Act, Archive, Menu, Row, Sub};
 use file_explorer::programs::{self, Known, OPEN_WITH, Offer};
+use file_explorer::rows::{Entry, Which};
 use file_explorer::words::{
-    archives as texts, bin, busy, common, controls, files, groups, keys, menus,
+    self, archives as texts, bin, busy, common, controls, files, groups, keys, menus,
 };
 
 /// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
@@ -381,66 +382,74 @@ impl App {
         ];
         rows = rows.into_iter().map(Row::as_picture).collect();
         rows.push(Row::Line);
-        rows.push(own(Own::Open, common::OPEN.now(), keys::ENTER.now()));
-        if folder {
-            rows.push(Row::new(Act::OpenTab, menus::OPEN_TAB.now(), ""));
-            rows.push(Row::new(Act::OpenOther, menus::OPEN_OTHER.now(), ""));
-        }
-        if file {
-            rows.push(Row::new(
-                Act::Sub(Sub::OpenWith),
-                menus::OPEN_WITH.now(),
-                "",
-            ));
-            let end = items[0].path.extension().unwrap_or_default();
-            let end = end.to_string_lossy().to_lowercase();
-            if asked.known.contains(&Known::Admin)
-                || !asked.made && PROGRAMS.contains(&end.as_str())
-            {
-                rows.push(Row::new(Act::Known(Known::Admin), menus::ADMIN.now(), ""));
-            }
-        }
-        if asked.known.contains(&Known::Eject) {
-            rows.push(Row::new(Act::Known(Known::Eject), menus::EJECT.now(), ""));
-        }
-        if one && below && items[0].path.parent().is_some() {
-            rows.push(Row::new(Act::ShowIn, menus::SHOW_IN.now(), ""));
-        }
-        rows.push(Row::Line);
-        if folder {
-            let paste = own(Own::Paste, common::PASTE.now(), "");
-            rows.push(paste.only_if(self.controls.can_paste));
-        }
-        rows.push(Row::new(
-            Act::CopyPath,
-            menus::COPY_PATH.now(),
-            keys::COPY_PATH.now(),
-        ));
-        if one {
-            let path = wide(items[0].path.as_os_str());
-            let there = favourites::contains(&self.sidebar.favourites, &path);
-            let text = if there {
-                controls::UNPIN
-            } else {
-                controls::PIN
-            };
-            rows.push(Row::new(Act::Pin, text.now(), "Ctrl+D"));
-        }
-        rows.push(Row::Line);
+        let end = items[0].path.extension().unwrap_or_default();
+        let end = end.to_string_lossy().to_lowercase();
+        let admin =
+            asked.known.contains(&Known::Admin) || !asked.made && PROGRAMS.contains(&end.as_str());
         // Drives have no folder that they are in.
-        if in_folder && items.iter().all(|i| i.path.parent().is_some()) {
-            let (sub, text) = match archives::are_archives(items) {
-                true => (Sub::Unpack, texts::EXTRACT),
-                false => (Sub::Pack, texts::COMPRESS_TO),
+        let on_drive = items.iter().all(|i| i.path.parent().is_some());
+        let sub = |sub, text: words::Text| Row::new(Act::Sub(sub), text.now(), "");
+        let plain = |act, text: words::Text| Row::new(act, text.now(), "");
+        let which = match items.iter().all(|i| i.folder) {
+            true => Which::Folders,
+            false => Which::Files,
+        };
+        rows.extend(self.arranged(which, |entry| {
+            let row = match entry {
+                Entry::Open => own(Own::Open, common::OPEN.now(), keys::ENTER.now()),
+                Entry::OpenTab if folder => plain(Act::OpenTab, menus::OPEN_TAB),
+                Entry::OpenOther if folder => plain(Act::OpenOther, menus::OPEN_OTHER),
+                Entry::OpenWith if file => sub(Sub::OpenWith, menus::OPEN_WITH),
+                Entry::Admin if file && admin => plain(Act::Known(Known::Admin), menus::ADMIN),
+                Entry::Eject if asked.known.contains(&Known::Eject) => {
+                    plain(Act::Known(Known::Eject), menus::EJECT)
+                }
+                Entry::ShowIn if one && below && on_drive => plain(Act::ShowIn, menus::SHOW_IN),
+                Entry::Paste if folder => {
+                    own(Own::Paste, common::PASTE.now(), "").only_if(self.controls.can_paste)
+                }
+                Entry::CopyPath => {
+                    let text = menus::COPY_PATH.now();
+                    Row::new(Act::CopyPath, text, keys::COPY_PATH.now())
+                }
+                Entry::Pin if one => {
+                    let path = wide(items[0].path.as_os_str());
+                    let text = match favourites::contains(&self.sidebar.favourites, &path) {
+                        true => controls::UNPIN,
+                        false => controls::PIN,
+                    };
+                    Row::new(Act::Pin, text.now(), "Ctrl+D")
+                }
+                Entry::Enclose if in_folder && on_drive && !asked.below => {
+                    Row::new(Act::Enclose, menus::ENCLOSE.now(), "F7")
+                }
+                Entry::Archive if in_folder && on_drive => match archives::are_archives(items) {
+                    true => sub(Sub::Unpack, texts::EXTRACT),
+                    false => sub(Sub::Pack, texts::COMPRESS_TO),
+                },
+                _ => return self.last_rows(asked, entry),
             };
-            if !asked.below {
-                rows.push(Row::new(Act::Enclose, menus::ENCLOSE.now(), "F7"));
-            }
-            rows.push(Row::new(Act::Sub(sub), text.now(), ""));
-            rows.push(Row::Line);
-        }
-        self.program_rows(asked, &mut rows);
+            vec![row]
+        }));
         rows
+    }
+
+    /// Puts the rows in the order that the person has chosen, with lines between the groups. `rows` gives those of an entry, or
+    /// none when it is not for this.
+    fn arranged(&self, which: Which, rows: impl Fn(Entry) -> Vec<Row>) -> Vec<Row> {
+        let (mut out, mut last) = (Vec::new(), None);
+        for (entry, group) in self.choices.menus.of(which).grouped() {
+            let some = rows(entry);
+            if some.is_empty() {
+                continue;
+            }
+            if last.is_some_and(|l| l != group) {
+                out.push(Row::Line);
+            }
+            last = Some(group);
+            out.extend(some);
+        }
+        out
     }
 
     /// Ways to compress, or where to extract to.
@@ -476,95 +485,97 @@ impl App {
         rows
     }
 
-    /// The end of both menus: what other programs have, and the two of Windows.
-    fn program_rows(&self, asked: &Asked, rows: &mut Vec<Row>) {
-        let (direct, _) = programs::sorted(&self.choices.programs, &asked.offers, &asked.file());
-        if !direct.is_empty() {
-            rows.push(Row::Title(menus::FROM_OTHERS.now().into()));
-            rows.extend(direct.iter().map(|&i| offer_row(&asked.offers[i])));
-        }
-        rows.push(Row::new(
-            Act::Sub(Sub::Programs),
-            menus::MORE_PROGRAMS.now(),
-            "",
-        ));
-        rows.push(Row::Line);
-        if !asked.marked.is_empty() {
-            let text = match (asked.items.len(), asked.marked.len()) {
-                (1, _) => menus::UNBLOCK.now().into(),
-                (_, 1) => menus::UNBLOCK_ONE.now().into(),
-                (_, n) => menus::UNBLOCK_MORE.with(format::grouped(n)),
-            };
-            rows.push(Row::new(Act::Unblock, text, ""));
-        }
+    /// Of what is in the menus for files and for the empty place: what other programs have, and what is at the end.
+    fn last_rows(&self, asked: &Asked, entry: Entry) -> Vec<Row> {
         let all = asked.items.len();
-        for (some, hide, [alone, one, more]) in [
-            (
-                &asked.can_hide,
-                true,
-                [menus::HIDE, menus::HIDE_ONE, menus::HIDE_MORE],
-            ),
-            (
-                &asked.can_show,
-                false,
-                [menus::SHOW_AGAIN, menus::SHOW_ONE, menus::SHOW_MORE],
-            ),
-        ] {
+        let hides = |some: &[Item], hide, [alone, one, more]: [words::Text; 3]| {
             let text = match some.len() {
-                0 => continue,
+                0 => return Vec::new(),
                 n if n == all => alone.now().into(),
                 1 => one.now().into(),
                 n => more.with(format::grouped(n)),
             };
-            rows.push(Row::new(Act::Hide(hide), text, ""));
+            vec![Row::new(Act::Hide(hide), text, "")]
+        };
+        match entry {
+            Entry::Programs => {
+                let programs = &self.choices.programs;
+                let (direct, _) = programs::sorted(programs, &asked.offers, &asked.file());
+                let mut rows = Vec::new();
+                if !direct.is_empty() {
+                    rows.push(Row::Title(menus::FROM_OTHERS.now().into()));
+                    rows.extend(direct.iter().map(|&i| offer_row(&asked.offers[i])));
+                }
+                let more = Act::Sub(Sub::Programs);
+                rows.push(Row::new(more, menus::MORE_PROGRAMS.now(), ""));
+                rows
+            }
+            Entry::Unblock if !asked.marked.is_empty() => {
+                let text = match (all, asked.marked.len()) {
+                    (1, _) => menus::UNBLOCK.now().into(),
+                    (_, 1) => menus::UNBLOCK_ONE.now().into(),
+                    (_, n) => menus::UNBLOCK_MORE.with(format::grouped(n)),
+                };
+                vec![Row::new(Act::Unblock, text, "")]
+            }
+            Entry::Hide => {
+                let texts = [menus::HIDE, menus::HIDE_ONE, menus::HIDE_MORE];
+                hides(&asked.can_hide, true, texts)
+            }
+            Entry::ShowAgain => {
+                let texts = [menus::SHOW_AGAIN, menus::SHOW_ONE, menus::SHOW_MORE];
+                hides(&asked.can_show, false, texts)
+            }
+            // Drives have no folder that they are in.
+            Entry::WhoUses if all > 0 && asked.items.iter().all(|i| i.path.parent().is_some()) => {
+                let who = if all == 1 { busy::WHO } else { busy::WHO_MANY };
+                vec![Row::new(Act::WhoUses, who.now(), "")]
+            }
+            Entry::Properties => {
+                let can = !asked.made || asked.known.contains(&Known::Properties);
+                let (act, key) = (Act::Known(Known::Properties), keys::PROPERTIES.now());
+                vec![Row::new(act, menus::PROPERTIES.now(), key).only_if(can)]
+            }
+            Entry::Whole => vec![Row::new(Act::Whole, menus::WHOLE.now(), "")],
+            _ => Vec::new(),
         }
-        // Drives have no folder that they are in.
-        if all > 0 && asked.items.iter().all(|i| i.path.parent().is_some()) {
-            let who = if all == 1 { busy::WHO } else { busy::WHO_MANY };
-            rows.push(Row::new(Act::WhoUses, who.now(), ""));
-        }
-        let can = !asked.made || asked.known.contains(&Known::Properties);
-        let properties = Row::new(Act::Known(Known::Properties), menus::PROPERTIES.now(), "");
-        rows.push(properties.only_if(can));
-        rows.push(Row::new(Act::Whole, menus::WHOLE.now(), ""));
     }
 
     /// For the empty place in a folder, and in results.
     fn place_rows(&self) -> Vec<Row> {
         let pane = self.tabs.now.pane();
         let list = pane.view.grid.list;
-        let mut rows = Vec::new();
-        if self.menus.asked.is_some() {
-            rows.push(Row::new(Act::Sub(Sub::New), controls::NEW.now(), ""));
-            let paste = Row::new(Act::Own(Own::Paste), common::PASTE.now(), "Ctrl+V");
-            rows.push(paste.only_if(self.controls.can_paste));
-            let undo = Row::new(Act::Own(Own::Undo), common::UNDO.now(), "Ctrl+Z");
-            rows.push(undo.only_if(self.works.can_undo()));
-            rows.push(Row::Line);
-        }
-        let sort = Row::new(Act::Sub(Sub::Sort), menus::ORDER_BY.now(), "");
-        let group = Row::new(Act::Sub(Sub::Group), groups::GROUP_BY.now(), "");
         let some = !pane.view.items.is_empty();
-        rows.extend([
-            sort,
-            group,
-            Row::new(Act::View(false), common::GRID.now(), "").checked(!list),
-            Row::new(Act::View(true), common::LIST.now(), "").checked(list),
-            Row::new(Act::LikeAll, controls::LIKE_ALL.now(), "").only_if(self.has_own()),
-            Row::Line,
-            Row::new(Act::SelectAll, controls::SELECT_ALL.now(), "Ctrl+A").only_if(some),
-            Row::new(Act::Refresh, common::REFRESH.now(), "F5"),
-        ]);
-        if *pane.here() == Location::Bin {
-            let some = self.sidebar.bin.is_none_or(|b| b.items > 0);
-            rows.push(Row::Line);
-            rows.push(Row::new(Act::EmptyBin, controls::EMPTY_BIN.now(), "").only_if(some));
-        }
-        if let Some(asked) = &self.menus.asked {
-            rows.push(Row::Line);
-            self.program_rows(asked, &mut rows);
-        }
-        rows
+        let asked = self.menus.asked.as_ref();
+        let plain = |act, text: words::Text| Row::new(act, text.now(), "");
+        self.arranged(Which::Place, |entry| {
+            let row = match entry {
+                Entry::New if asked.is_some() => plain(Act::Sub(Sub::New), controls::NEW),
+                Entry::Paste if asked.is_some() => {
+                    let paste = Row::new(Act::Own(Own::Paste), common::PASTE.now(), "Ctrl+V");
+                    paste.only_if(self.controls.can_paste)
+                }
+                Entry::Undo if asked.is_some() => {
+                    let undo = Row::new(Act::Own(Own::Undo), common::UNDO.now(), "Ctrl+Z");
+                    undo.only_if(self.works.can_undo())
+                }
+                Entry::Sort => plain(Act::Sub(Sub::Sort), menus::ORDER_BY),
+                Entry::Group => plain(Act::Sub(Sub::Group), groups::GROUP_BY),
+                Entry::Grid => plain(Act::View(false), common::GRID).checked(!list),
+                Entry::List => plain(Act::View(true), common::LIST).checked(list),
+                Entry::LikeAll => plain(Act::LikeAll, controls::LIKE_ALL).only_if(self.has_own()),
+                Entry::SelectAll => {
+                    Row::new(Act::SelectAll, controls::SELECT_ALL.now(), "Ctrl+A").only_if(some)
+                }
+                Entry::Refresh => Row::new(Act::Refresh, common::REFRESH.now(), "F5"),
+                Entry::EmptyBin if *pane.here() == Location::Bin => {
+                    let some = self.sidebar.bin.is_none_or(|b| b.items > 0);
+                    plain(Act::EmptyBin, controls::EMPTY_BIN).only_if(some)
+                }
+                _ => return asked.map_or(Vec::new(), |a| self.last_rows(a, entry)),
+            };
+            vec![row]
+        })
     }
 
     fn rows_of(&mut self, sub: Sub) -> Vec<Row> {

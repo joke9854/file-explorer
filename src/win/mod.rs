@@ -1598,6 +1598,8 @@ impl App {
                     if held(VK_SHIFT) && self.side_shift_focus(wp.0 as u16 == VK_UP.0) => {}
                 VK_UP => self.up(),
                 VK_HOME => self.go_to(Some(Location::Home)),
+                VK_RETURN if lp.0 >> 30 & 1 == 0 => self.show_properties(),
+                VK_RETURN => {}
                 VK_D => self.edit_path(),
                 VK_P => self.toggle_preview(),
                 VK_PRIOR | VK_NEXT => {
@@ -1616,7 +1618,8 @@ impl App {
                 _ => return None,
             },
             // Windows would beep, since no menu has these letters.
-            WM_SYSCHAR if matches!(wp.0 as u8, b'1'..=b'4' | b'd' | b'D' | b'p' | b'P') => {}
+            WM_SYSCHAR if matches!(wp.0 as u8, b'\r' | b'1'..=b'4' | b'd' | b'D' | b'p' | b'P') => {
+            }
             WM_CHAR => self.type_char(wp.0 as u16),
             _ => return None,
         }

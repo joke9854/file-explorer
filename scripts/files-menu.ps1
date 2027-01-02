@@ -230,8 +230,8 @@ Start-Sleep 3
 @(Get-Content $settings) -match '^program '
 Same $play $all 'asking for them changes nothing'
 Shot 'menu-settings'
-# From the names of the pages to the first row, which says how many are shown directly.
-Send '{TAB}'
+# From the names of the pages past the choice of the list to the row that says how many are shown directly.
+Send '{TAB}'; Send '{TAB}'
 Send '{HOME}'
 Shot 'menu-settings-none'
 Send '{ESC}'

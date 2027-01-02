@@ -22,6 +22,7 @@ use file_explorer::choices::{
 use file_explorer::folders::Looks;
 use file_explorer::listing::{Column, Dirs};
 use file_explorer::programs;
+use file_explorer::rows::{self, Entry, Rows, Which};
 use file_explorer::session;
 use file_explorer::settings::{
     Ask, Control, Focus, Hit, Key, Page, Row, SIZE, Samples, What, Window as Places,
@@ -30,8 +31,10 @@ use file_explorer::theme;
 use file_explorer::wheel::NOTCH;
 use file_explorer::words::groups::{GROUP_BY, NONE, WHY};
 use file_explorer::words::settings::*;
-use file_explorer::words::{self, Language, Text, columns, common};
+use file_explorer::words::{self, Language, Text, archives, columns, common, menus};
 
+/// Moves the page while something is dragged near its end.
+const TIMER_DRAG: usize = 1;
 /// How far a click of the wheel moves a page here.
 const WHEEL: f32 = 60.0;
 
@@ -185,6 +188,7 @@ impl App {
         match &mut self.settings {
             Some(s) => {
                 s.places.go(Page::Menu);
+                s.places.list = PROGRAMS_LIST;
                 s.redraw();
             }
             None => self.first_page = Some(Page::Menu),
@@ -207,6 +211,9 @@ impl App {
         let renderer = main.beside(hwnd, size_of_client(hwnd), dpi, theme)?;
         let mut places = Places::default();
         places.go(self.first_page.take().unwrap_or_default());
+        if places.page == Page::Menu {
+            places.list = PROGRAMS_LIST;
+        }
         self.settings = Some(Settings {
             hwnd,
             renderer,
@@ -259,13 +266,17 @@ impl App {
     }
 
     fn arrange_settings(&mut self) {
-        let Some(page) = self.settings.as_ref().map(|s| s.places.page) else {
+        let Some((page, list)) = self
+            .settings
+            .as_ref()
+            .map(|s| (s.places.page, s.places.list))
+        else {
             return;
         };
-        if page == Page::Menu {
+        if page == Page::Menu && list == PROGRAMS_LIST {
             self.learn_programs();
         }
-        let (rows, intro) = (self.rows(page), intro(page));
+        let (rows, intro) = (self.rows(page), intro(page, list));
         let Some(s) = &mut self.settings else { return };
         let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
         let (w, h) = size_of_client(s.hwnd);
@@ -312,7 +323,8 @@ impl App {
             _ => None,
         };
         let s = self.settings.as_mut()?;
-        let x = point(lp).x as f32 * 96.0 / unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
+        let scale = 96.0 / unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
+        let (x, y) = (point(lp).x as f32 * scale, point(lp).y as f32 * scale);
         let ask = match msg {
             WM_ACTIVATE => {
                 s.focused = wp.0 & 0xFFFF != 0;
@@ -349,6 +361,10 @@ impl App {
                     s.hover = hit;
                     s.redraw();
                 }
+                if s.places.drag_goes(y) {
+                    unsafe { SetTimer(Some(s.hwnd), TIMER_DRAG, 20, None) };
+                    s.redraw();
+                }
                 match s.sliding {
                     Some(row) => s.places.slide(row, x),
                     None => Ask::Nothing,
@@ -374,8 +390,27 @@ impl App {
                         s.sliding = Some(row);
                         s.places.slide(row, x)
                     }
+                    Some(Hit::Grip(row)) => {
+                        s.places.drag_starts(row, y);
+                        ask
+                    }
                     _ => ask,
                 }
+            }
+            WM_TIMER if wp.0 == TIMER_DRAG => {
+                if s.places.drag.is_none() {
+                    let _ = unsafe { KillTimer(Some(s.hwnd), TIMER_DRAG) };
+                } else if s.places.drag_scrolls() {
+                    s.redraw();
+                }
+                Ask::Nothing
+            }
+            WM_LBUTTONUP if s.places.drag.is_some() => {
+                let ask = s.places.drag_ends(true);
+                let _ = unsafe { ReleaseCapture() };
+                s.pressed = None;
+                s.redraw();
+                ask
             }
             WM_LBUTTONUP => {
                 let _ = unsafe { ReleaseCapture() };
@@ -390,6 +425,8 @@ impl App {
             }
             WM_CAPTURECHANGED => {
                 (s.pressed, s.sliding) = (None, None);
+                s.places.drag_ends(false);
+                s.redraw();
                 Ask::Nothing
             }
             WM_MOUSEWHEEL => {
@@ -397,6 +434,24 @@ impl App {
                 s.places.scroll_by(-clicks * WHEEL);
                 s.hover = None;
                 s.redraw();
+                Ask::Nothing
+            }
+            // As in the sidebar.
+            WM_SYSKEYDOWN if held(VK_SHIFT) && s.places.can_move() => {
+                let key = match VIRTUAL_KEY(wp.0 as u16) {
+                    VK_UP => Key::Up,
+                    VK_DOWN => Key::Down,
+                    _ => return None,
+                };
+                s.keys = true;
+                s.redraw();
+                s.places.key(key)
+            }
+            WM_KEYDOWN if s.places.drag.is_some() => {
+                if VIRTUAL_KEY(wp.0 as u16) == VK_ESCAPE {
+                    s.places.drag_ends(false);
+                    s.redraw();
+                }
                 Ask::Nothing
             }
             WM_KEYDOWN => {
@@ -429,8 +484,41 @@ impl App {
             Ask::Nothing => {}
             Ask::Close => return Some(true),
             Ask::Take(what, n) => self.take(what, n),
+            Ask::Move(what, to) => self.take_to(what, to),
         }
         Some(false)
+    }
+
+    /// The one of our menus whose rows are on the page.
+    fn menu_on_page(&self) -> Option<Which> {
+        let list = self.settings.as_ref()?.places.list;
+        rows::ALL.get(list).copied()
+    }
+
+    /// Puts a row of a list in another place, and the keys stay with it.
+    fn take_to(&mut self, what: What, to: usize) {
+        let now = match what {
+            What::MenuRow(i) => {
+                let Some(which) = self.menu_on_page() else {
+                    return;
+                };
+                self.choose(|c| c.menus.of_mut(which).take_to(i, to));
+                What::MenuRow(to)
+            }
+            What::Program(i) if i.max(to) < self.choices.programs.len() => {
+                self.choose(|c| {
+                    c.programs_chosen = true;
+                    let program = c.programs.remove(i);
+                    c.programs.insert(to, program);
+                });
+                What::Program(to)
+            }
+            _ => return,
+        };
+        if let Some(s) = &mut self.settings {
+            s.places.moved(what, now);
+            s.redraw();
+        }
     }
 
     /// The rows of a page, with what is chosen now.
@@ -652,18 +740,31 @@ impl App {
             ],
             Page::Windows => self.in_place_rows(),
             Page::Menu => {
+                let list = self.settings.as_ref().map_or(0, |s| s.places.list);
+                let which = row(What::MenuOf, MENU_OF, None, wide(&MENU_LISTS, list));
+                if let Some(&which_one) = rows::ALL.get(list) {
+                    let mut out = vec![which];
+                    out.extend(menu_rows(c.menus.of(which_one), which_one));
+                    out.push(row(
+                        What::MenuUsual,
+                        MENU_USUAL,
+                        Some(MENU_USUAL_WHY),
+                        Control::Button {
+                            word: MENU_USUAL_DO.now().into(),
+                            usable: !c.menus.of(which_one).is_usual(),
+                        },
+                    ));
+                    return out;
+                }
                 let direct = c.programs.iter().filter(|p| p.direct).count();
                 let most = c.programs.len().min(MOST_DIRECT);
-                let mut rows = vec![row(
-                    What::Directly,
-                    DIRECTLY,
-                    Some(DIRECTLY_WHY),
-                    Control::Parts {
-                        words: (0..=most).map(|n| n.to_string()).collect(),
-                        on: direct.min(most),
-                        wide: false,
-                    },
-                )];
+                let directly = Control::Parts {
+                    words: (0..=most).map(|n| n.to_string()).collect(),
+                    on: direct.min(most),
+                    wide: false,
+                };
+                let directly = row(What::Directly, DIRECTLY, Some(DIRECTLY_WHY), directly);
+                let mut rows = vec![which, directly];
                 let last = c.programs.len().saturating_sub(1);
                 rows.extend(c.programs.iter().enumerate().map(|(i, p)| Row {
                     what: What::Program(i),
@@ -671,7 +772,7 @@ impl App {
                     title: p.title.clone(),
                     text: String::new(),
                     control: Control::Ordered {
-                        on: p.direct,
+                        on: Some(p.direct),
                         up: i > 0,
                         down: i < last,
                     },
@@ -765,7 +866,26 @@ impl App {
                 });
                 // The keys stay with what they moved.
                 if let (Some(to), Some(s)) = (to, &mut self.settings) {
-                    s.places.moved(i, to);
+                    s.places.moved(What::Program(i), What::Program(to));
+                }
+            }
+            What::MenuOf => {
+                if let Some(s) = &mut self.settings {
+                    (s.places.list, s.places.scroll) = (n, 0.0);
+                }
+            }
+            What::MenuRow(i) => match n {
+                0 if i > 0 => return self.take_to(what, i - 1),
+                1 => return self.take_to(what, i + 1),
+                _ => {
+                    if let Some(which) = self.menu_on_page() {
+                        self.choose(|c| c.menus.of_mut(which).switch(i));
+                    }
+                }
+            },
+            What::MenuUsual => {
+                if let Some(which) = self.menu_on_page() {
+                    self.choose(|c| *c.menus.of_mut(which) = Rows::usual(which));
                 }
             }
             What::InPlace(switch) => return self.switch_in_place(switch),
@@ -795,11 +915,75 @@ fn place<T: PartialEq>(all: &[T], one: T) -> usize {
     all.iter().position(|a| *a == one).unwrap_or(0)
 }
 
-fn intro(page: Page) -> &'static str {
+/// The list on the page about the right-click menu that is about programs. Those before it are `rows::ALL`.
+const PROGRAMS_LIST: usize = rows::ALL.len();
+const MENU_LISTS: [Text; PROGRAMS_LIST + 1] = [MENU_FILES, MENU_FOLDERS, MENU_PLACE, MENU_PROGRAMS];
+
+/// The rows of one of our menus, as they are in the settings.
+fn menu_rows(rows: &Rows, which: Which) -> impl Iterator<Item = Row> {
+    let last = rows.all().len() - 1;
+    rows.all().iter().enumerate().map(move |(i, &(entry, on))| {
+        let (title, why) = entry_words(entry, which);
+        Row {
+            what: What::MenuRow(i),
+            head: String::new(),
+            title,
+            text: why.map_or(String::new(), |t| t.now().into()),
+            control: Control::Ordered {
+                on: (entry != Entry::Whole).then_some(on),
+                up: i > 0,
+                down: i < last,
+            },
+        }
+    })
+}
+
+/// What a row of a menu is called, and when it is there if that is not always.
+fn entry_words(entry: Entry, which: Which) -> (String, Option<Text>) {
+    let (title, why) = match entry {
+        Entry::Archive if which == Which::Files => {
+            let both = [archives::COMPRESS_TO, archives::EXTRACT].map(Text::now);
+            return (both.join(" / "), None);
+        }
+        Entry::Archive => (archives::COMPRESS_TO, None),
+        Entry::Open => (common::OPEN, None),
+        Entry::OpenTab => (menus::OPEN_TAB, None),
+        Entry::OpenOther => (menus::OPEN_OTHER, None),
+        Entry::OpenWith => (menus::OPEN_WITH, None),
+        Entry::Admin => (menus::ADMIN, Some(MENU_ONLY_PROGRAMS)),
+        Entry::Eject => (menus::EJECT, Some(MENU_ONLY_DRIVES)),
+        Entry::ShowIn => (menus::SHOW_IN, Some(MENU_ONLY_RESULTS)),
+        Entry::Paste => (common::PASTE, None),
+        Entry::CopyPath => (menus::COPY_PATH, None),
+        Entry::Pin => (words::controls::PIN, None),
+        Entry::Enclose => (menus::ENCLOSE, None),
+        Entry::New => (words::controls::NEW, None),
+        Entry::Undo => (common::UNDO, None),
+        Entry::Sort => (menus::ORDER_BY, None),
+        Entry::Group => (GROUP_BY, None),
+        Entry::Grid => (common::GRID, None),
+        Entry::List => (common::LIST, None),
+        Entry::LikeAll => (words::controls::LIKE_ALL, None),
+        Entry::SelectAll => (words::controls::SELECT_ALL, None),
+        Entry::Refresh => (common::REFRESH, None),
+        Entry::EmptyBin => (words::controls::EMPTY_BIN, Some(MENU_ONLY_BIN)),
+        Entry::Programs => (menus::FROM_OTHERS, Some(MENU_WHICH_PROGRAMS)),
+        Entry::Unblock => (menus::UNBLOCK, Some(MENU_ONLY_BLOCKED)),
+        Entry::Hide => (menus::HIDE, None),
+        Entry::ShowAgain => (menus::SHOW_AGAIN, Some(MENU_ONLY_HIDDEN)),
+        Entry::WhoUses => (words::busy::WHO, None),
+        Entry::Properties => (menus::PROPERTIES, None),
+        Entry::Whole => (menus::WHOLE, Some(MENU_ALWAYS)),
+    };
+    (title.now().into(), why)
+}
+
+fn intro(page: Page, list: usize) -> &'static str {
     match page {
         Page::Order => ORDER_INTRO.now(),
         Page::Windows => WINDOWS_INTRO.now(),
-        Page::Menu => MENU_INTRO.now(),
+        Page::Menu if list == PROGRAMS_LIST => MENU_INTRO.now(),
+        Page::Menu => MENU_ROWS_INTRO.now(),
         _ => "",
     }
 }

@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look small], [look small question], [look busy], [look drag] or [look videos drag].
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look small], [look small question], [look busy], [look rows], [look drag] or [look videos drag].
   # Nothing is built or tested then. [packing] measures compressing, beside the usual tests.
   look:
     if: contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[packing]')
@@ -78,6 +78,12 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/files.ps1 menu
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look rows') }}
+        shell: pwsh
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE) { exit 1 }
+          ./scripts/files.ps1 rows
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |
@@ -99,7 +105,7 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/files.ps1 system
-      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, '[look small') || contains(github.event.head_commit.message, '[look busy') || contains(github.event.head_commit.message, 'drag]')) }}
+      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, '[look small') || contains(github.event.head_commit.message, '[look busy') || contains(github.event.head_commit.message, '[look rows') || contains(github.event.head_commit.message, 'drag]')) }}
         uses: actions/upload-artifact@v7
         with:
           name: shown
@@ -184,6 +190,10 @@ jobs:
         timeout-minutes: 8
         shell: pwsh
         run: ./scripts/files.ps1 busy
+      - if: ${{ !cancelled() && matrix.part == 'drag' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/files.ps1 rows
       - uses: actions/upload-artifact@v7
         if: always()
         with:
