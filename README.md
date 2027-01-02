@@ -69,6 +69,8 @@ Windows may warn that the publisher is unknown, because the program is not signe
 | Ctrl+, (comma), or the last entry of the menu "…" | Settings: arrows choose a page, Tab goes to the next row, Esc closes them |
 | F5 | Refresh; rarely needed, since changes show up by themselves |
 | Ctrl+H | Show or hide hidden files |
+| Right mouse button, "Hide" or "Show again" | Hide files and folders, or no longer; Ctrl+Z takes it back |
+| Right mouse button, "Who is using it?" | The programs that keep a file or folder busy, with a way to their window and a button that asks them to close |
 | Ctrl+I or F12 | Show or hide speed, memory use and version |
 
 The buttons for new folder, cut, copy, paste, rename, delete and undo do the same as the keys. Colours follow Windows: dark or light, its accent, and its contrast themes. So does the language, English or Italian. The settings have other choices.

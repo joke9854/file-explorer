@@ -34,7 +34,7 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Logic that does not need Windows goes in `src/` with tests. Everything that does goes in `src/win/`.
 - Few dependencies: ask before adding one.
 - **Only `src/win/files.rs` may create, change, move or delete files of the person**, and only by asking Windows to
-  (`IFileOperation`). Exceptions: emptying the Recycle Bin, writing a new file under a name that is free (`write_new`), the mark of the internet on a file (`take_mark`, `put_mark`), and renaming something whose name ends with a dot or a space (`change_name`), because `IFileOperation` would take another file for it. It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
+  (`IFileOperation`). Exceptions: emptying the Recycle Bin, writing a new file under a name that is free (`write_new`), the mark of the internet on a file (`take_mark`, `put_mark`), whether something is hidden (`mark_hidden`), and renaming something whose name ends with a dot or a space (`change_name`), because `IFileOperation` would take another file for it. It is called only from `src/win/works.rs`, for something the person just did. `tests/safety.rs` fails if other
   code calls anything that can change files. The only exception is `store.rs`: the app's own settings file and its notes about crashes, which never lie among user files.
 - **`src/win/archiver.rs` writes too, but only in a new hidden folder that it makes itself,** in a process of its own. `files.rs` moves what is finished to its place. `tests/safety.rs` lists every line there that changes files; whoever changes that list has to look whether it
   still stays in its folder. How a left-over folder is known to be ours is in "Rules for the archive part" in `PLAN.md`.
@@ -124,6 +124,8 @@ Both only change when the person agrees. `PRODUCT.md` says who it is for.
 - Wine lets a program open a read-only file for writing as if it were not. Real Windows refuses, so a test that makes a file read-only to have something fail later fails earlier there.
 - An entry for Win+E or folders that names a program that is gone makes Windows open nothing at all, not its own Explorer. Comparing the registry does not show that: press Win+E and open a folder after everything that gives entries back.
 - Not every process of ours has a window: `part` in `installer.rs` tells what each is there for. Whoever adds another kind adds it there.
+- A process holds its working folder open and hands it on to all it starts. `run` in `mod.rs` leaves it first of all (`leave_folder`), after paths of the command line were made whole. Nothing may use a path that is not whole after that.
+- Only `FileProcessIdsUsingFileInformation` names who holds a folder; the Restart Manager refuses folders. It answers for exactly that item and nothing in it, so `busy.rs` walks. Wine does not know it: the list there always says that Windows does not tell.
 - Another program, a browser, is called Comet too, with the same `comet.exe` and `Comet.lnk`. `is_comet` in `installer.rs` tells them apart.
 - Whatever is drawn over the title bar needs its place in `title_hit` as well. Otherwise Windows takes a click there for one on the title: a tall menu closed without doing anything.
 - Every process of ours with a window must call `follow_scaling` first of all. Without it Windows stretches its windows and takes real places for unscaled ones, which only shows on a screen with scaling.

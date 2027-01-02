@@ -155,7 +155,7 @@ fn only_one_place_changes_files() {
     assert!(found_there > 0, "this test no longer finds anything");
     // Everything there goes through `IFileOperation`, except emptying the Recycle Bin, a name that Windows only takes written out in full, and new files. None of
     // them replaces anything: the last number of the second is 0, and the third only makes what is not there. The mark of the internet is
-    // the only thing in a file that is there already which is written or taken away.
+    // the only thing in a file that is there already which is written or taken away, and whether it is hidden the only mark of it that changes.
     let files = code(&src.join("win/files.rs"));
     let direct = files
         .iter()
@@ -180,6 +180,8 @@ fn only_one_place_changes_files() {
             // `put_mark`: the file itself is only read, and a mark only made where there is none.
             "let mut how = File::options();",
             "let mut part = match open_mark(&m.path, FILE_GENERIC_WRITE.0 | DELETE.0, true) {",
+            // `mark_hidden`: nothing but the marks of a file or folder, whose dates and contents stay.
+            "SetFileInformationByHandle(handle, FileBasicInfo, (&raw const new).cast(), size)",
         ]
     );
     let count = |what: &str| files.iter().filter(|l| l.contains(what)).count();
@@ -319,6 +321,7 @@ fn texts_for_the_person_are_in_one_place() {
         "Comet.lnk",
         "TaskDialogIndirect",
         "NtQueryInformationProcess",
+        "NtQueryInformationFile",
         // How programs register new files.
         "ShellNew",
         "FileName",

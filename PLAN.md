@@ -724,6 +724,15 @@ What writes here (new files, pasted files, the mark) goes into `src/win/files.rs
    - Not for items with the System mark, drives, the usual folders, the Windows and the program folders and the Recycle Bin page. What Windows refuses is said with its reason. OneDrive and network folders as far as they allow it.
    - In `src/win/files.rs`, with its line in `tests/safety.rs`.
 
+How 0.8.20 is built:
+
+- **The cause was the one thought of.** Tried on GitHub's Windows before the repair (`[look busy]`, commit af2d749): with the window or the process beside the clock started in a folder, that folder could not be renamed, and `comet.exe` was named as the one that holds it. Now the first thing every process does is to go to the folder of Windows.
+- **What can name who holds a folder:** `FileProcessIdsUsingFileInformation` (`NtQueryInformationFile`, 47), documented by Microsoft for programs of Windows itself. It names those that work in a folder, watch it, hold a file alone or run from it, also with the usual rights and about programs of an administrator. About 1.6 ms for each item, and only for exactly that item. The Restart Manager refuses folders, so nothing of Glint was taken over.
+- So the list (`src/win/busy.rs`) asks for everything in a folder, from the outside inwards, with four threads, for at most 4 seconds and with at most 50,000 items waiting, and says so if that was not all. After something failed, 0.8 seconds are enough, and only who really is in the way counts: who keeps the item from being deleted.
+- "Close" is only offered when it is clear which window it is about: one window, or the one with the name of the file in its title. Parts of a larger program and programs in a terminal lead to the window of the one that started them, without "Close". Services and Windows Explorer are only named. After "Close" it looks again by itself.
+- **In `Program Files` nothing can be hidden,** also not with a question as for deleting: there is no good reason for it, and the rule above leaves it out.
+- In the results of a search, a hidden item goes from the list, and comes back only with a new search, the same as after deleting and Ctrl+Z.
+
 **For 0.8.19: small files faster.** Agreed by the person on 1 January 2027. Windows' engine takes small files one after the other. Glint does the simple cases itself and reports about ten times the speed; that is their figure, not measured here. **For the first time Comet would change files without that engine, so the order is fixed:**
 
 **Decided by the person on 1 January 2027, after the measurements below:** 0.8.19 only makes faster what is ours, for copying, moving, the Recycle Bin and undoing. (They were told that Windows gets the whole list at once. Built was something simpler: files are looked up faster, and Windows still gets them one by one, since the list itself brought nothing.) Windows still does all of it, so no switch and no change of the safety rules. Copying and moving without Windows' engine (points 2 to 6) comes after 1.0, one file at a time. **The quick way for the Recycle Bin is left out.**

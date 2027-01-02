@@ -1,6 +1,7 @@
 //! Drawing, straight to the graphics card with Direct2D.
 
 mod art;
+mod busy;
 mod chrome;
 mod forms;
 mod preview;
@@ -62,6 +63,7 @@ use file_explorer::tabs::{Part, Strip, TAB, TITLE};
 use file_explorer::theme::{self, Theme};
 use file_explorer::view::View;
 
+pub use busy::BusyScene;
 pub use chrome::{
     CardScene, EDIT_PAD, PART_GAP, PART_LEFT, PART_PAD, StatusScene, TabIcon, TipScene, glyph,
 };
@@ -102,6 +104,8 @@ pub enum Hit {
     Answer(bool),
     /// The same for the options for compressing and extracting.
     Form(file_explorer::form::Part),
+    /// The same for the list of programs that have something in use.
+    Busy(file_explorer::holders::Part),
     Question,
     /// A part of the path.
     Part(usize),
@@ -273,6 +277,7 @@ pub struct Scene<'a> {
     pub appeared: [Seen; 4],
     pub question: Option<QuestionScene<'a>>,
     pub form: Option<FormScene<'a>>,
+    pub busy: Option<BusyScene<'a>>,
     /// While files are held over the window.
     pub held: Option<HeldScene<'a>>,
     /// Where scrolling with the middle button began.
@@ -789,7 +794,20 @@ fn picture_in(grid: &Grid, r: Rect) -> Rect {
     rect(r.x + (r.w - size) / 2.0, r.y + grid::icon_top(), size, size)
 }
 
+impl Scene<'_> {
+    /// Whether something lies over the whole window, so that keys and clicks are only for it.
+    fn asks(&self) -> bool {
+        self.question.is_some() || self.form.is_some() || self.busy.is_some()
+    }
+}
+
 impl Renderer {
+    /// Whatever lies over the whole window.
+    fn over(&mut self, scene: &Scene) -> Result<()> {
+        self.busy(scene);
+        self.question(scene).and(self.form(scene))
+    }
+
     pub fn new(hwnd: HWND, size: (u32, u32), dpi: f32, theme: Theme) -> Result<Self> {
         unsafe {
             let dxgi: IDXGIDevice1 = device()?.cast()?;
@@ -1777,7 +1795,7 @@ impl Renderer {
             (Fresh::Menu, Some(menu)) => (menu.place.x, menu.place.y),
             _ => (scene.frame.width / 2.0, scene.frame.height / 2.0),
         };
-        let asks = scene.question.is_some() || scene.form.is_some();
+        let asks = scene.asks();
         if glints && what == Fresh::Question && asks {
             self.veiled(scene, seen.solid);
             self.unveiled = true;
@@ -1823,7 +1841,7 @@ impl Renderer {
         let there = |what: Fresh| match what {
             Fresh::Menu => scene.menu.is_some(),
             Fresh::Notice => scene.notice.is_some(),
-            Fresh::Question => scene.question.is_some() || scene.form.is_some(),
+            Fresh::Question => scene.asks(),
             Fresh::Card => scene.card.is_some(),
         };
         self.gone.retain(|g| part(g) < 1.0 && !there(g.what));
@@ -2262,7 +2280,7 @@ impl Renderer {
                 Ok(())
             }
             Fresh::Notice => r.notice(scene),
-            Fresh::Question => r.question(scene).and(r.form(scene)),
+            Fresh::Question => r.over(scene),
             Fresh::Card => r.card(scene),
         });
         unsafe { self.context.EndDraw(None, None)? };
@@ -2479,9 +2497,7 @@ impl Renderer {
             let tip = self.appearing(scene, Fresh::Card, |r| r.card(scene));
             let tip = tip.and(self.tip(scene));
             let said = said.and(self.held(scene));
-            let said = said.and(self.appearing(scene, Fresh::Question, |r| {
-                r.question(scene).and(r.form(scene))
-            }));
+            let said = said.and(self.appearing(scene, Fresh::Question, |r| r.over(scene)));
             if let Some(stats) = scene.stats {
                 self.figures(stats, &scene.frame)?;
             }

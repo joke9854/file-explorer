@@ -7,6 +7,7 @@ mod arriving;
 mod asking;
 mod autoscroll;
 mod bin;
+mod busy;
 mod choose;
 mod choosing;
 mod clipboard;
@@ -64,6 +65,7 @@ mod weights;
 mod works;
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -194,6 +196,8 @@ enum News {
     Kinds(Vec<file_explorer::templates::Kind>),
     /// Those files of a menu that carry the mark of the internet.
     Marked(u64, Vec<files::Item>),
+    /// Which programs have something in use.
+    Users(u64, busy::Found),
     /// The items of a pane, sorted differently, with the version they were made from.
     Sorted {
         generation: u64,
@@ -399,6 +403,8 @@ struct App {
     asking: asking::Asking,
     archives: archives::Archives,
     form: Option<forms::Open>,
+    /// The list of programs that have something in use.
+    busy: busy::Busy,
     moving: moving::Moving,
     filling: filling::Filling,
     arriving: arriving::Arriving,
@@ -636,63 +642,58 @@ fn follow_scaling() {
 }
 
 pub fn run() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == helper::HELPER)
-    {
+    // With the whole path that each argument would be, since those on the command line count from the folder that is left now.
+    let args = std::env::args_os().skip(1);
+    let args: Vec<(OsString, PathBuf)> = args
+        .map(|a| {
+            let whole = std::path::absolute(&a).unwrap_or_else(|_| PathBuf::from(&a));
+            (a, whole)
+        })
+        .collect();
+    system::leave_folder();
+    let first = args.first().map(|a| a.0.clone()).unwrap_or_default();
+    if first == helper::HELPER {
         return helper::run();
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == menu::maker::MAKER)
-    {
+    if first == menu::maker::MAKER {
         return menu::maker::run();
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == photos::HELPER)
-    {
+    if first == photos::HELPER {
         return photos::run();
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == archiver::ARCHIVER)
-    {
+    if first == archiver::ARCHIVER {
         return archiver::run();
     }
     // By its name, so nothing has to be typed or known.
     if installer::is_setup() {
         return installer::install();
     }
-    if std::env::args_os().nth(1).is_some_and(|a| a == REMOVE) {
+    if first == REMOVE {
         return installer::remove_it();
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == installer::LAST_STEP)
-    {
+    if first == installer::LAST_STEP {
         return installer::last_step();
     }
-    if std::env::args_os().nth(1).is_some_and(|a| a == TO_WAIT) {
-        let mut rest = std::env::args_os().skip(2);
-        let named = rest.next().is_some_and(|a| a == "--settings");
-        return waiting::run(rest.next().filter(|_| named).map(PathBuf::from));
+    if first == TO_WAIT {
+        let named = args.get(1).is_some_and(|a| a.0 == "--settings");
+        let settings = args.get(2).filter(|_| named);
+        return waiting::run(settings.map(|a| a.1.clone()));
     }
     let mut start = None;
     let mut options = Options::default();
-    let mut args = std::env::args_os().skip(1);
-    while let Some(a) = args.next() {
+    let mut args = args.into_iter();
+    while let Some((a, whole)) = args.next() {
         if a == "--bench" {
-            options.bench = args.next().map(PathBuf::from);
+            options.bench = args.next().map(|a| a.1);
         } else if a == "--settings" {
-            options.settings = args.next().map(PathBuf::from);
+            options.settings = args.next().map(|a| a.1);
         } else if a == FOR_WIN_E {
             options.reason = Reason::WinE;
         } else if a == FOR_BIN {
             options.reason = Reason::Bin;
         } else if a == FOR_FOLDER {
             options.reason = Reason::Folder;
-            let named = args.next().unwrap_or_default();
+            let named = args.next().unwrap_or_default().0;
             let text = named.to_str().map(folder_named);
             if let Some(other) = text.as_ref().filter(|t| !is_path(t)) {
                 return shell::leave_to_explorer(other);
@@ -705,7 +706,7 @@ pub fn run() {
         } else if a == "--photos" {
             options.photos = true;
         } else if a == "--find" {
-            options.find = args.next().map(|a| a.to_string_lossy().into_owned());
+            options.find = args.next().map(|a| a.0.to_string_lossy().into_owned());
         } else if a == "--preview" {
             options.preview = true;
         } else if a == "--glide" {
@@ -721,10 +722,9 @@ pub fn run() {
         } else if a == "--moves" {
             options.moves = true;
         } else {
-            start = Some(PathBuf::from(a));
+            start = Some(whole);
         }
     }
-    let start = start.and_then(|p| std::path::absolute(p).ok());
     if let (true, Some(report), Some(folder)) = (options.weigh, &options.bench, &start) {
         return weights::bench(report, folder);
     }
@@ -841,6 +841,7 @@ fn start_window(start: Option<Location>, options: Options) -> Result<()> {
             asking: Default::default(),
             archives: Default::default(),
             form: None,
+            busy: Default::default(),
             moving: Default::default(),
             filling: Default::default(),
             arriving: Default::default(),
@@ -1197,6 +1198,9 @@ impl App {
         if let Some(done) = self.form_input(msg, wp) {
             return Some(done);
         }
+        if let Some(done) = self.busy_input(msg, wp) {
+            return Some(done);
+        }
         if let Some(done) = self.question_input(msg, wp) {
             return Some(done);
         }
@@ -1403,6 +1407,7 @@ impl App {
             WM_TIMER if wp.0 == ahead::TIMER_OLD => self.ahead_is_old(),
             WM_TIMER if wp.0 == moving::TIMER_SEEN => self.moves_seen(),
             WM_TIMER if wp.0 == asking::TIMER_COUNT => self.count_late(),
+            WM_TIMER if wp.0 == busy::TIMER_LOOK_AGAIN => self.look_who(),
             WM_TIMER if wp.0 == weights::TIMER_RING => self.ring_turns(),
             WM_TIMER if wp.0 == weights::TIMER_AGAIN => self.weigh_again(),
             WM_TIMER if wp.0 == TIMER_NOTICE => self.notice_ends(),
@@ -1431,7 +1436,13 @@ impl App {
                 if self.pressed.is_some_and(|h| self.click_for(h).is_some())
                     || matches!(
                         self.pressed,
-                        Some(Hit::Entry(..) | Hit::NoticeButton(_) | Hit::Answer(_) | Hit::Form(_))
+                        Some(
+                            Hit::Entry(..)
+                                | Hit::NoticeButton(_)
+                                | Hit::Answer(_)
+                                | Hit::Form(_)
+                                | Hit::Busy(_)
+                        )
                     )
                 {
                     self.pressed = None;
@@ -1460,6 +1471,7 @@ impl App {
                             | Hit::NoticeButton(_)
                             | Hit::Answer(_)
                             | Hit::Form(_)
+                            | Hit::Busy(_)
                             | Hit::Pane(_, On::StateButton)
                     )
                 ) && self.hit(x, y) != self.last_down;
@@ -1490,7 +1502,8 @@ impl App {
                         | Hit::Suggested(_)
                         | Hit::NoticeButton(_)
                         | Hit::Answer(_)
-                        | Hit::Question,
+                        | Hit::Question
+                        | Hit::Busy(_),
                     ) => self.pressed = None,
                     Some(Hit::Pane(
                         _,
@@ -2120,6 +2133,7 @@ impl App {
             News::MenuEnded(id) => self.menu_ended(id),
             News::Kinds(all) => self.kinds_came(all),
             News::Marked(ticket, all) => self.marks_came(ticket, all),
+            News::Users(ticket, found) => self.users_came(ticket, found),
             News::Share(ready) => self.share_ready(ready),
         }
     }
@@ -2913,6 +2927,7 @@ impl App {
                     | Hit::NoticeButton(_)
                     | Hit::Question
                     | Hit::Answer(_)
+                    | Hit::Busy(_)
             )
         ) {
             self.pressed = hit.filter(|h| !matches!(h, Hit::Entry(..)) || self.entry_holds());
@@ -3944,6 +3959,7 @@ impl App {
         self.sync_preview();
         self.sync_weights();
         self.arrange_form();
+        self.arrange_busy();
         // The page may have moved, or the items on it, while the mouse stayed.
         if self.grab.is_none()
             && self.drag.is_none()
@@ -4120,6 +4136,11 @@ impl App {
             held: self.dragging.scene(),
             began: self.autoscroll.filter(|a| a.shows()).map(|a| a.from),
             question: self.asking.scene(),
+            busy: self.busy.open.as_ref().map(|open| render::BusyScene {
+                list: &open.list,
+                icons: self.busy_icons(),
+                keys: self.controls.keys,
+            }),
             form: self.form.as_ref().map(|open| render::FormScene {
                 form: &open.form,
                 keys: self.controls.keys,

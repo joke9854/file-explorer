@@ -24,7 +24,9 @@ use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerforma
 use windows::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX, PROCESS_MEMORY_COUNTERS_EX2,
 };
-use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
+use windows::Win32::System::SystemInformation::{
+    GetSystemTimePreciseAsFileTime, GetSystemWindowsDirectoryW,
+};
 use windows::Win32::System::Threading::{
     GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources, GetProcessTimes,
     PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
@@ -35,6 +37,16 @@ use windows::core::PCWSTR;
 
 pub fn terminated(s: &OsStr) -> Vec<u16> {
     s.encode_wide().chain([0]).collect()
+}
+
+/// A process keeps the folder that it was started in busy for as long as it runs, and hands it on to those it starts. Nobody could delete,
+/// move or rename that folder then, nor take its stick out. So this goes to one that always stays.
+pub fn leave_folder() {
+    let mut folder = [0; 300];
+    let len = unsafe { GetSystemWindowsDirectoryW(Some(&mut folder)) } as usize;
+    if let Some(folder) = folder.get(..len).filter(|f| !f.is_empty()) {
+        let _ = std::env::set_current_dir(String::from_utf16_lossy(folder));
+    }
 }
 
 /// Windows 11 may run a process without a window on its slow processors to save power. Not this one, for which someone waits.

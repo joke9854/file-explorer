@@ -2298,3 +2298,124 @@ fn a_file_that_may_not_be_changed_keeps_its_mark() {
     let done = run(Task::Unblock(none), &quiet());
     assert!(done.message.is_some() && done.undo.is_none());
 }
+
+fn marks_of(item: &Item) -> u32 {
+    item.path.symlink_metadata().unwrap().file_attributes()
+}
+
+fn set_marks(item: &Item, marks: FILE_FLAGS_AND_ATTRIBUTES) {
+    unsafe { SetFileAttributesW(&HSTRING::from(item.path.as_os_str()), marks) }.unwrap();
+}
+
+#[test]
+fn hiding_changes_one_mark_and_goes_back() {
+    let room = Room::new("hide");
+    let inside = room.write("in/folder/inside.txt", "inside");
+    let items = vec![
+        room.write("in/a.txt", "a"),
+        room.write("in/plain.txt", "no marks at all"),
+        room.write("in/locked.txt", "read-only"),
+        room.item("in/folder"),
+    ];
+    set_marks(&items[1], FILE_ATTRIBUTE_NORMAL);
+    set_marks(&items[2], FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_ARCHIVE);
+    let old = std::time::SystemTime::now() - Duration::from_secs(86_400);
+    let file = File::options().write(true).open(&items[0].path).unwrap();
+    file.set_modified(old).unwrap();
+    drop(file);
+    let look = || {
+        let all = items.iter().chain([&inside]);
+        let one = |i: &Item| {
+            let m = i.path.symlink_metadata().unwrap();
+            (
+                m.file_attributes(),
+                m.modified().unwrap(),
+                m.created().unwrap(),
+            )
+        };
+        all.map(one).collect::<Vec<_>>()
+    };
+    let (before, files) = (look(), room.all("in"));
+    let hidden = |of: &[(u32, std::time::SystemTime, std::time::SystemTime)]| {
+        let mut all = of.to_vec();
+        for one in &mut all[..4] {
+            one.0 = (one.0 & !FILE_ATTRIBUTE_NORMAL.0) | FILE_ATTRIBUTE_HIDDEN.0;
+        }
+        all
+    };
+    let done = run(Task::Hide(items.clone(), true), &quiet());
+    good(&done);
+    assert_eq!(done.undo.as_ref().unwrap().1, 4);
+    assert!(
+        done.undo
+            .as_ref()
+            .unwrap()
+            .0
+            .tells(4)
+            .unwrap()
+            .contains("hidden")
+    );
+    assert_eq!((look(), room.all("in")), (hidden(&before), files.clone()));
+    let back = undo(done);
+    good(&back);
+    assert_eq!((look(), room.all("in")), (before.clone(), files.clone()));
+    let again = undo(back);
+    good(&again);
+    assert_eq!(look(), hidden(&before));
+    // What was so already is not part of it, so undoing leaves it hidden.
+    let nothing = run(Task::Hide(items.clone(), true), &quiet());
+    assert!(nothing.undo.is_none() && nothing.message.is_none());
+    good(&run(Task::Hide(items.clone(), false), &quiet()));
+    assert_eq!(look(), before);
+    set_marks(&items[2], FILE_ATTRIBUTE_NORMAL);
+}
+
+#[test]
+fn undoing_hides_no_other_file_of_that_name() {
+    let room = Room::new("hide-other");
+    let items = vec![room.write("in/a.txt", "a"), room.write("in/b.txt", "b")];
+    let done = run(Task::Hide(items.clone(), true), &quiet());
+    good(&done);
+    fs::rename(&items[0].path, room.path("in/else.txt")).unwrap();
+    room.write("in/a.txt", "another one");
+    set_marks(&items[0], FILE_ATTRIBUTE_HIDDEN);
+    let back = undo(done);
+    assert!(back.message.as_ref().unwrap().contains("a.txt"));
+    // Trying again could not help.
+    assert!(back.left.is_none());
+    assert_ne!(marks_of(&items[0]) & FILE_ATTRIBUTE_HIDDEN.0, 0);
+    assert_eq!(marks_of(&items[1]) & FILE_ATTRIBUTE_HIDDEN.0, 0);
+}
+
+#[test]
+fn what_belongs_to_windows_is_not_hidden() {
+    let room = Room::new("hide-not");
+    let items = vec![room.write("in/a.txt", "a"), room.write("in/b.txt", "b")];
+    set_marks(&items[1], FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_HIDDEN);
+    for hide in [true, false] {
+        let done = run(Task::Hide(items.clone(), hide), &quiet());
+        assert!(done.message.unwrap().contains("b.txt") && done.undo.is_none());
+    }
+    assert_eq!(marks_of(&items[0]) & FILE_ATTRIBUTE_HIDDEN.0, 0);
+    let known = |id| shell::known_folder(id, KF_FLAG_DONT_VERIFY);
+    let windows = known(&FOLDERID_Windows).unwrap();
+    let all = [
+        Some(windows.join("System32")),
+        Some(windows),
+        Some(r"C:\".into()),
+        known(&FOLDERID_Documents),
+        known(&FOLDERID_Profile),
+        known(&FOLDERID_ProgramFiles),
+        known(&FOLDERID_ProgramFiles).map(|p| p.join("Common Files")),
+    ];
+    for path in all.into_iter().flatten().filter(|p| p.is_dir()) {
+        let item = Item { path, folder: true };
+        let before = marks_of(&item);
+        // Also as a part of a selection.
+        let both = vec![items[0].clone(), item.clone()];
+        let done = run(Task::Hide(both, true), &quiet());
+        assert!(done.message.is_some() && done.undo.is_none(), "{item:?}");
+        assert_eq!(marks_of(&item), before);
+        assert_eq!(marks_of(&items[0]) & FILE_ATTRIBUTE_HIDDEN.0, 0);
+    }
+}

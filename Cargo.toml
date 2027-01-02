@@ -1,6 +1,6 @@
 [package]
 name = "comet"
-version = "0.8.19"
+version = "0.8.20"
 edition = "2024"
 publish = false
 
@@ -48,6 +48,7 @@ windows = { version = "0.101", features = [
     "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Environment",
     "Win32_System_IO",
     "Win32_System_Ioctl",
@@ -58,6 +59,7 @@ windows = { version = "0.101", features = [
     "Win32_System_Performance",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Shutdown",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",

@@ -27,7 +27,9 @@ use file_explorer::listing::{Location, last_part, wide};
 use file_explorer::menu::Own;
 use file_explorer::popup::{Act, Archive, Menu, Row, Sub};
 use file_explorer::programs::{self, Known, OPEN_WITH, Offer};
-use file_explorer::words::{archives as texts, bin, common, controls, files, groups, keys, menus};
+use file_explorer::words::{
+    archives as texts, bin, busy, common, controls, files, groups, keys, menus,
+};
 
 /// Opens and closes menus beside others when the mouse has rested for a moment, so that it can also go there slantwise.
 pub const TIMER_BESIDE: usize = 30;
@@ -495,6 +497,32 @@ impl App {
             };
             rows.push(Row::new(Act::Unblock, text, ""));
         }
+        let all = asked.items.len();
+        for (some, hide, [alone, one, more]) in [
+            (
+                &asked.can_hide,
+                true,
+                [menus::HIDE, menus::HIDE_ONE, menus::HIDE_MORE],
+            ),
+            (
+                &asked.can_show,
+                false,
+                [menus::SHOW_AGAIN, menus::SHOW_ONE, menus::SHOW_MORE],
+            ),
+        ] {
+            let text = match some.len() {
+                0 => continue,
+                n if n == all => alone.now().into(),
+                1 => one.now().into(),
+                n => more.with(format::grouped(n)),
+            };
+            rows.push(Row::new(Act::Hide(hide), text, ""));
+        }
+        // Drives have no folder that they are in.
+        if all > 0 && asked.items.iter().all(|i| i.path.parent().is_some()) {
+            let who = if all == 1 { busy::WHO } else { busy::WHO_MANY };
+            rows.push(Row::new(Act::WhoUses, who.now(), ""));
+        }
         let can = !asked.made || asked.known.contains(&Known::Properties);
         let properties = Row::new(Act::Known(Known::Properties), menus::PROPERTIES.now(), "");
         rows.push(properties.only_if(can));
@@ -724,6 +752,11 @@ impl App {
             Act::Unblock => {
                 self.start(Task::Unblock(asked.marked));
             }
+            Act::Hide(hide) => {
+                let items = if hide { asked.can_hide } else { asked.can_show };
+                self.start(Task::Hide(items, hide));
+            }
+            Act::WhoUses => self.who_uses(super::busy::paths(&asked.items)),
             Act::Pin => {
                 if let Some(item) = asked.items.first() {
                     self.toggle_favourite(wide(item.path.as_os_str()), item.folder);

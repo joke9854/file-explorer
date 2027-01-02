@@ -649,6 +649,20 @@ impl Pane {
         }
     }
 
+    /// Notes that these items are hidden now, or no longer. Folders are read again anyway, but what a search found is not.
+    pub fn mark_hidden(&mut self, hidden: bool, is: impl Fn(&[u16]) -> bool) {
+        if let Some(s) = &mut self.search
+            && let Some(whole) = &mut s.whole
+        {
+            whole.mark_hidden(hidden, &is);
+        }
+        let mut items = self.view.full().clone();
+        if items.mark_hidden(hidden, &is) {
+            self.replace(|view| view.update(items));
+            self.version = number();
+        }
+    }
+
     /// What an item is and where. Nothing while the items are still those of another folder.
     pub fn item(&self, i: usize) -> Option<(Kind, PathBuf)> {
         if self.loading || i >= self.view.items.len() {

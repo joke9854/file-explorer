@@ -405,7 +405,10 @@ impl App {
 
     /// What of the menu or the message in the corner is at a place. They lie above everything else.
     pub fn hit_above(&self, x: f32, y: f32) -> Option<Hit> {
-        if let Some(hit) = self.hit_question(x, y).or_else(|| self.hit_form(x, y)) {
+        if let Some(hit) = (self.hit_question(x, y))
+            .or_else(|| self.hit_form(x, y))
+            .or_else(|| self.hit_busy(x, y))
+        {
             return Some(hit);
         }
         if let Some(menu) = &self.controls.menu
@@ -582,6 +585,7 @@ impl App {
             Hit::Title(Part::Cross(i)) => self.close_tab(i),
             Hit::Answer(yes) => self.answer(yes),
             Hit::Form(part) => self.form_click(part),
+            Hit::Busy(part) => self.busy_click(part),
             Hit::NoticeButton(id) => self.undo_only(id),
             Hit::Part(_) | Hit::Side(_) => self.go_to(self.place_of(hit)),
             _ => {}

@@ -536,6 +536,17 @@ pub mod files {
         NOT_UNBLOCKED = "“{}” could not be unblocked. Windows says: {}", "Non è stato possibile sbloccare “{}”. Windows dice: {}";
         NOT_UNBLOCKED_ALL = "{} of {} files could not be unblocked. Windows says: {}", "Non è stato possibile sbloccare {} file su {}. Windows dice: {}";
         NOT_MARKED = "“{}” could not be blocked again. Windows says: {}", "Non è stato possibile bloccare di nuovo “{}”. Windows dice: {}";
+        WITH_PROGRAMS = "“{}” lies in a folder of programs, so whether it is hidden is not changed here: {}",
+            "“{}” si trova in una cartella di programmi, quindi qui non si cambia se è nascosto: {}";
+        HIDDEN_ONE = "1 item is hidden now. Ctrl+H shows hidden items or puts them out of sight.", "Ora 1 elemento è nascosto. Ctrl+H mostra o toglie dalla vista gli elementi nascosti.";
+        HIDDEN = "{} items are hidden now. Ctrl+H shows hidden items or puts them out of sight.", "Ora {} elementi sono nascosti. Ctrl+H mostra o toglie dalla vista gli elementi nascosti.";
+        SHOWN_ONE = "1 item is no longer hidden.", "1 elemento non è più nascosto.";
+        SHOWN = "{} items are no longer hidden.", "{} elementi non sono più nascosti.";
+        OF_WINDOWS = "“{}” belongs to Windows, so whether it is hidden is not changed here.", "“{}” appartiene a Windows, quindi qui non si cambia se è nascosto.";
+        NOT_HIDDEN = "“{}” could not be hidden. Windows says: {}", "Non è stato possibile nascondere “{}”. Windows dice: {}";
+        NOT_HIDDEN_ALL = "{} of {} items could not be hidden. Windows says: {}", "Non è stato possibile nascondere {} elementi su {}. Windows dice: {}";
+        NOT_SHOWN = "“{}” is still hidden. Windows says: {}", "“{}” è ancora nascosto. Windows dice: {}";
+        NOT_SHOWN_ALL = "{} of {} items are still hidden. Windows says: {}", "{} elementi su {} sono ancora nascosti. Windows dice: {}";
         UNDO_FILE = "Delete the new file “{}” permanently?\n\nIt cannot go to the Recycle Bin: there is none for this place, or it is too small. The file cannot be brought back.",
             "Eliminare definitivamente il nuovo file “{}”?\n\nNon può andare nel Cestino: per questa posizione non c’è, o è troppo piccolo. Il file non si potrà recuperare.";
         UNDO_NO_BIN = "This place has no Recycle Bin, so nothing more was undone.", "Questa posizione non ha un Cestino, quindi non è stato annullato altro.";
@@ -544,6 +555,42 @@ pub mod files {
 }
 
 /// Steps with files: waiting, undoing, and what does not work.
+/// Which programs have files or folders in use.
+pub mod busy {
+    use super::Text;
+    words! {
+        /// The row of the menu, and the button of a message.
+        WHO = "Who is using it?", "Chi lo sta usando?";
+        WHO_MANY = "Who is using them?", "Chi li sta usando?";
+        TITLE = "Who is using “{}”?", "Chi sta usando “{}”?";
+        TITLE_MANY = "Who is using these {} items?", "Chi sta usando questi {} elementi?";
+        LOOKING = "Looking…", "Ricerca in corso…";
+        NOBODY = "No program is using it.", "Nessun programma lo sta usando.";
+        NOBODY_MANY = "No program is using them.", "Nessun programma li sta usando.";
+        NOBODY_SEEN = "No program was found.", "Non è stato trovato nessun programma.";
+        /// What of the files a program has in use.
+        USES = "Uses “{}”", "Usa “{}”";
+        USES_TWO = "Uses “{}” and 1 more", "Usa “{}” e 1 altro";
+        USES_MORE = "Uses “{}” and {} more", "Usa “{}” e altri {}";
+        RUNS = "Runs from “{}”", "È avviato da “{}”";
+        OF_WINDOWS = "Part of Windows", "Fa parte di Windows";
+        NO_WINDOW = "Has no window", "Non ha finestre";
+        GO = "Go to its window", "Vai alla finestra";
+        END = "Close", "Chiudi";
+        ASKED = "It was asked to close. It may still ask you something.", "È stata chiesta la chiusura. Potrebbe ancora chiederti qualcosa.";
+        REFUSED = "Windows does not let Comet close it.", "Windows non permette a Comet di chiuderlo.";
+        GONE = "Its window is no longer there.", "La sua finestra non c’è più.";
+        AGAIN = "Look again", "Cerca di nuovo";
+        /// Below the list.
+        NOT_ALL = "There is a lot in it. Only the first {} items were looked at.", "Contiene molti elementi. Sono stati controllati solo i primi {}.";
+        NOT_TOLD = "Windows does not say who is using some of it ({}).", "Per alcuni elementi Windows non dice chi li usa ({}).";
+        NOT_TOLD_HERE = "Windows does not say who is using something here.", "Per questa posizione Windows non dice chi sta usando gli elementi.";
+        UNKNOWN = "A program (number {})", "Un programma (numero {})";
+        /// Added to a message after something failed.
+        IN_USE = "{} is using “{}”.", "{} sta usando “{}”.";
+    }
+}
+
 /// The right-click menus.
 pub mod menus {
     use super::Text;
@@ -568,6 +615,12 @@ pub mod menus {
         UNBLOCK_ONE = "Unblock 1 file", "Sblocca 1 file";
         UNBLOCK_MORE = "Unblock {} files", "Sblocca {} file";
         ENCLOSE = "Put in a new folder", "Metti in una nuova cartella";
+        HIDE = "Hide", "Nascondi";
+        HIDE_ONE = "Hide 1 item", "Nascondi 1 elemento";
+        HIDE_MORE = "Hide {} items", "Nascondi {} elementi";
+        SHOW_AGAIN = "Show again", "Non nascondere più";
+        SHOW_ONE = "Show 1 item again", "Non nascondere più 1 elemento";
+        SHOW_MORE = "Show {} items again", "Non nascondere più {} elementi";
         WHOLE = "Menu of Windows", "Menu di Windows";
         ASKING = "Asking the programs…", "Richiesta ai programmi…";
         NONE = "Nothing for this", "Niente per questo";

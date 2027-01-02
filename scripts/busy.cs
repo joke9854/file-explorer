@@ -1,4 +1,4 @@
-// What Windows tells about who holds a file or a folder. Only to learn it: see busy.ps1.
+// What Windows tells about who holds a file or a folder. For files-busy.ps1. What is not used there is how it was found out in the first place.
 using System; using System.Collections.Generic; using System.ComponentModel; using System.Diagnostics; using System.Runtime.InteropServices; using System.Text;
 using Microsoft.Win32.SafeHandles;
 public static class Busy {

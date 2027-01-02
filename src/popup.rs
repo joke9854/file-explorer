@@ -64,6 +64,10 @@ pub enum Act {
     Enclose,
     /// Takes the mark of the internet off those files of the menu that have it.
     Unblock,
+    /// Hides those files of the menu that are not, or shows those again that are.
+    Hide(bool),
+    /// Which programs have the files of the menu in use.
+    WhoUses,
     Pin,
     /// An entry of Windows that has a row of its own here.
     Known(Known),
@@ -120,6 +124,8 @@ impl Act {
                 | Act::CopyPath
                 | Act::Enclose
                 | Act::Unblock
+                | Act::Hide(_)
+                | Act::WhoUses
                 | Act::Pin
                 | Act::Known(_)
                 | Act::Archive(_)

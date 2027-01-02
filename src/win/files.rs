@@ -16,7 +16,7 @@ use std::fs::{File, Metadata};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-use std::os::windows::io::AsRawHandle;
+use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -76,6 +76,8 @@ pub enum Task {
     Enclose(Vec<Item>, String),
     /// Takes the mark of the internet off these files, and nothing else.
     Unblock(Vec<Item>),
+    /// Gives these the Hidden mark, or takes it off them. Nothing else about them changes, and nothing in a folder.
+    Hide(Vec<Item>, bool),
     /// Moves what came out of an archive, or a new archive, from our own working folder to its place.
     Place(Vec<Placed>, PathBuf, Told),
     /// Takes files out of the Recycle Bin, to where they were or to this folder.
@@ -159,6 +161,8 @@ pub enum Step {
     Mark(Vec<Marked>),
     /// Off again.
     Unmark(Vec<(PathBuf, Id)>),
+    /// The Hidden mark of these, as it is to be.
+    Hide(Vec<(PathBuf, Id)>, bool),
     /// It cannot be undone, for this reason.
     Never(&'static str),
 }
@@ -221,6 +225,9 @@ impl Step {
                 Some(count(words::files::RESTORED_ONE, words::files::RESTORED))
             }
             Step::Mark(_) => Some(count(words::files::UNBLOCKED_ONE, words::files::UNBLOCKED)),
+            // This is how it was before.
+            Step::Hide(_, false) => Some(count(words::files::HIDDEN_ONE, words::files::HIDDEN)),
+            Step::Hide(_, true) => Some(count(words::files::SHOWN_ONE, words::files::SHOWN)),
             Step::Recycle(..) | Step::Gather(..) | Step::Unmark(_) | Step::Never(_) => None,
         }
     }
@@ -269,6 +276,7 @@ impl Step {
             Step::Gather(all, _) => all.len(),
             Step::Mark(all) => all.len(),
             Step::Unmark(all) => all.len(),
+            Step::Hide(all, _) => all.len(),
             Step::Never(_) | Step::Name(_) => 1,
         }
     }
@@ -290,6 +298,10 @@ pub struct Done {
     pub declined: bool,
     /// It made one new file, whose name shall be typed next.
     pub name_it: bool,
+    /// Items that are as they were because another program has something of them in use.
+    pub busy: Vec<PathBuf>,
+    /// What it changed is hidden now, or no longer. Their paths are the same as before.
+    pub hidden: Option<bool>,
 }
 
 impl Done {
@@ -406,6 +418,19 @@ pub fn ready(task: Task, waits: bool) -> Ready {
 }
 
 impl Ready {
+    /// The paths of everything that is to be changed or read.
+    pub fn about(&self) -> Vec<PathBuf> {
+        let of = |items: &[Item]| items.iter().map(|i| i.path.clone()).collect();
+        match &self.task {
+            Task::Copy(items, _) => of(items),
+            Task::Paste(..) => self.pasted.as_ref().map_or(Vec::new(), |p| of(&p.0)),
+            task => {
+                let paths = task.sources().into_iter();
+                paths.map(|p| os_string(&p).into()).collect()
+            }
+        }
+    }
+
     pub fn run(self, desk: &Desk) -> Done {
         let _com = Com::start();
         let checked = if self.waits {
@@ -436,6 +461,7 @@ impl Ready {
             Task::NewFile(at, kind) => new_file(&at, &kind),
             Task::Enclose(items, name) => enclose(&items, &name, desk),
             Task::Unblock(items) => unblock(&items),
+            Task::Hide(items, hidden) => hide(&items, hidden),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
@@ -454,7 +480,7 @@ impl Ready {
                 (&items[..], None)
             }
             Task::Copy(items, to) | Task::Move(items, to) => (&items[..], Some(to)),
-            Task::Unblock(items) => (&items[..], None),
+            Task::Unblock(items) | Task::Hide(items, _) => (&items[..], None),
             Task::Paste(to, _) => (pasted(), Some(to)),
             Task::Rename(item, _) => (std::slice::from_ref(item), None),
             Task::NewFolder(to) | Task::NewFile(to, _) | Task::Place(_, to, _) => {
@@ -2479,6 +2505,101 @@ fn mark_again(all: Vec<Marked>) -> Done {
     done
 }
 
+// The Hidden mark -----------------------------------------------------------
+
+fn hide(items: &[Item], hidden: bool) -> Outcome {
+    look_at_all(items)?;
+    // What lies in a folder of programs belongs to them as well.
+    if let Some((name, folder)) = check_protected(items)?.0.into_iter().next() {
+        return Err(words::files::WITH_PROGRAMS.fill(&[&name, &folder]));
+    }
+    let mut all = Vec::new();
+    for item in items {
+        if look(item)?.file_attributes() & FILE_ATTRIBUTE_SYSTEM.0 != 0 {
+            return Err(about(words::files::OF_WINDOWS, &item.path));
+        }
+        let id = id_of(&item.path).ok_or_else(|| about(words::files::CHANGED, &item.path))?;
+        all.push((item.path.clone(), id));
+    }
+    Ok(set_hidden(all, hidden))
+}
+
+/// Each is on its own, so one that Windows refuses does not keep the others from it.
+fn set_hidden(all: Vec<(PathBuf, Id)>, hidden: bool) -> Done {
+    let of = all.len();
+    let (mut done, mut set, mut failed) = (Done::default(), Vec::new(), Vec::new());
+    done.hidden = Some(hidden);
+    for (path, id) in all {
+        match mark_hidden(&path, id, hidden) {
+            Ok(true) => {
+                done.changes.push((Some(path.clone()), Some(path.clone())));
+                set.push((path, id));
+            }
+            // It was so already, and undoing leaves it alone.
+            Ok(false) => {}
+            Err(why) => failed.push((path, id, why)),
+        }
+    }
+    if let Some((path, _, why)) = failed.first() {
+        let (one, more) = match hidden {
+            true => (words::files::NOT_HIDDEN, words::files::NOT_HIDDEN_ALL),
+            false => (words::files::NOT_SHOWN, words::files::NOT_SHOWN_ALL),
+        };
+        done.message = Some(match failed.len() {
+            1 => one.fill(&[&name_of(path), why]),
+            n => more.fill(&[&format::grouped(n), &format::grouped(of), why]),
+        });
+        // The others may still go back when whatever keeps them from it is over.
+        let same = failed.into_iter().filter(|f| id_of(&f.0) == Some(f.1));
+        let same: Vec<_> = same.map(|(path, id, _)| (path, id)).collect();
+        done.left = (!same.is_empty()).then_some(Step::Hide(same, hidden));
+    }
+    done.undo_by(Step::Hide(set, !hidden));
+    done
+}
+
+/// Sets the mark of the very item with this number, not of what a link leads to, and keeps all others and its dates.
+/// Tells whether it was different before.
+fn mark_hidden(path: &Path, id: Id, hidden: bool) -> std::result::Result<bool, String> {
+    let name = plain(&as_known(path));
+    let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
+    let access = (FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES).0;
+    let why = |e: Error| e.message();
+    unsafe {
+        let at = PCWSTR(name.as_ptr());
+        let file = CreateFileW(at, access, share, None, OPEN_EXISTING, flags, None).map_err(why)?;
+        let file = std::os::windows::io::OwnedHandle::from_raw_handle(file.0);
+        let handle = HANDLE(file.as_raw_handle());
+        if id_of_open(handle) != Some(id) {
+            return Err(about(words::files::CHANGED, path));
+        }
+        let mut info = FILE_BASIC_INFO::default();
+        let size = size_of_val(&info) as u32;
+        GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut info).cast(), size)
+            .map_err(why)?;
+        if info.FileAttributes & FILE_ATTRIBUTE_SYSTEM.0 != 0 {
+            return Err(about(words::files::OF_WINDOWS, path));
+        }
+        let mark = FILE_ATTRIBUTE_HIDDEN.0;
+        if (info.FileAttributes & mark != 0) == hidden {
+            return Ok(false);
+        }
+        let others = info.FileAttributes & !(mark | FILE_ATTRIBUTE_NORMAL.0);
+        // Zeros mean that the dates stay, and for the marks that all of them do. So having none has a mark of its own.
+        let new = FILE_BASIC_INFO {
+            FileAttributes: match others | if hidden { mark } else { 0 } {
+                0 => FILE_ATTRIBUTE_NORMAL.0,
+                marks => marks,
+            },
+            ..Default::default()
+        };
+        SetFileInformationByHandle(handle, FileBasicInfo, (&raw const new).cast(), size)
+            .map_err(why)?;
+    }
+    Ok(true)
+}
+
 // Undo ----------------------------------------------------------------------
 
 /// Whether something can go back to where it was.
@@ -2632,6 +2753,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         }
         Step::Mark(all) => Ok(mark_again(all)),
         Step::Unmark(all) => unmark(&all),
+        Step::Hide(all, hidden) => Ok(set_hidden(all, hidden)),
     }
 }
 

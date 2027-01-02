@@ -66,9 +66,11 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look busy') }}
         shell: pwsh
         run: |
+          cargo test --locked -- --test-threads=1 --nocapture win::busy hid
+          if ($LASTEXITCODE) { exit 1 }
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
-          ./scripts/busy.ps1
+          ./scripts/files.ps1 busy
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |
@@ -90,7 +92,7 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/files.ps1 system
-      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, '[look small') || contains(github.event.head_commit.message, 'drag]')) }}
+      - if: ${{ !cancelled() && (contains(github.event.head_commit.message, '[look shown') || contains(github.event.head_commit.message, '[look explorer') || contains(github.event.head_commit.message, '[look keys') || contains(github.event.head_commit.message, '[look dark') || contains(github.event.head_commit.message, '[look system') || contains(github.event.head_commit.message, '[look bin') || contains(github.event.head_commit.message, '[look small') || contains(github.event.head_commit.message, '[look busy') || contains(github.event.head_commit.message, 'drag]')) }}
         uses: actions/upload-artifact@v7
         with:
           name: shown
@@ -170,6 +172,11 @@ jobs:
         timeout-minutes: 12
         shell: pwsh
         run: ./scripts/files.ps1 ${{ matrix.part }}
+      # Short enough to go along with another one.
+      - if: ${{ !cancelled() && matrix.part == 'archives' }}
+        timeout-minutes: 8
+        shell: pwsh
+        run: ./scripts/files.ps1 busy
       - uses: actions/upload-artifact@v7
         if: always()
         with:

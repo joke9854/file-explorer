@@ -98,7 +98,8 @@ function Start-Menu {
     $p
 }
 
-$setup = "$root\comet-setup.exe"
+$setup = "$root\unpacked\comet-setup.exe"
+New-Item -ItemType Directory (Split-Path $setup) | Out-Null
 Copy-Item $exe $setup
 $old = "$root\from a zip\comet.exe"
 New-Item -ItemType Directory (Split-Path $old), "$root\play" | Out-Null
@@ -115,13 +116,13 @@ Switch-On $old
 $registryOld = Registry
 
 '--- installing'
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says $home1 'it asks and names the folder'
 Press 2
 Start-Sleep 1
 Check ((Registry) -eq $registryOld -and (Files) -eq $filesBefore) 'Cancel changes nothing'
 Check ((Waits) -eq $old) 'and the old copy still waits'
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says $home1 'it asks again'
 $clock = [Diagnostics.Stopwatch]::StartNew()
 Press 100
@@ -148,7 +149,7 @@ Set-ItemProperty $entry DisplayVersion '0.8.1'
 $registryNow = Registry
 $held = [IO.File]::Open($installed, 'Open', 'Read', 'Read')
 $before = Files
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says '0.8.1' 'it says which version it replaces'
 Press 100
 Box-Says 'not installed' 'it says that it did not work'
@@ -164,7 +165,7 @@ Installed-Window 'and it still works'
 Start-Process $installed
 Installed-Window 'a second window opens' 2
 Get-CimInstance Win32_Process -Filter "Name='comet.exe'" | Where-Object ExecutablePath -eq $installed | ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" }
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says 'will be closed' 'it says that open windows close'
 Press 100
 Box-Says "Comet $version is installed" 'it is installed'
@@ -173,8 +174,11 @@ Check ((Hash $installed) -eq (Hash $setup) -and -not (Test-Path "$home1\comet-ne
 Until { (Waits) -eq $installed } 'the new one waits'
 Press 100
 Installed-Window 'and opens from the box'
+# Until 0.8.19 the window that was opened from there kept the unpacked folder busy, and so did what waits.
+$unpacked = Split-Path $setup
+Until { try { Rename-Item $unpacked 'unpacked 2'; Rename-Item "$root\unpacked 2" 'unpacked'; $true } catch { $false } } 'the folder that it was unpacked to can go'
 Set-ItemProperty $entry DisplayVersion '99.0.0'
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says '99.0.0' 'going back to an older one is asked in other words'
 Press 2
 Set-ItemProperty $entry DisplayVersion $version
@@ -276,7 +280,7 @@ Press 2
 Explorer-Is-Back
 
 '--- removing with the settings'
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says $home1 'installing once more'
 Press 100
 Box-Says "Comet $version is installed" 'it is installed'
@@ -311,7 +315,7 @@ foreach ($kind in 'Directory', 'Drive') {
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\Comet.lnk")
 $link.TargetPath = $old
 $link.Save()
-Start-Process $setup
+Start-Process $setup -WorkingDirectory (Split-Path $setup)
 Box-Says $home1 'installing'
 Press 100
 Box-Says "Comet $version is installed" 'it is installed'

@@ -3,6 +3,13 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
+## 0.8.20: what keeps a file or folder busy
+
+- **Comet no longer keeps the folder busy from which it was started.** After "Open Comet" in the window that installs it, the unpacked folder could not be deleted until all of Comet was closed, not even the part beside the clock. The same went for a stick or any other folder it was started from.
+- **"Who is using it?" in the right-click menu** of files and folders. It names the programs that have the item, or something in the folder, in use, and what that is. "Go to its window" shows the program, and "Close" asks it to close, as the cross of its window does, so it can still ask about work that is not saved. Comet never ends a program by force. In very large folders it stops after a few seconds and says so, and it says when Windows does not tell.
+- **When something could not be deleted, moved or renamed because it is in use,** the message of Comet names the program and has a button that opens the same list.
+- **"Hide" and "Show again" in the right-click menu** of files and folders, one or several. Hidden items leave the list unless hidden files are shown (Ctrl+H). A message says so, with "Undo", and Ctrl+Z works both ways. What is in a hidden folder is not changed.
+
 ## 0.8.19 (6591df7): many files faster
 
 - **Copying, moving and deleting many files at once takes less time, and so does undoing it.** Comet looked up every file and its target by the whole path before Windows could begin. Now it does so within the folder. Windows does the work itself as before.

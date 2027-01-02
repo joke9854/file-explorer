@@ -13,7 +13,7 @@ use windows::core::HSTRING;
 use super::archives::CANCEL;
 use super::controls::Fresh;
 use super::files::{self, Deleted, Desk, Done, Item, New, Step, Task};
-use super::{App, News, TIMER_NOTICE, clipboard, progress, question, shell, weights};
+use super::{App, News, TIMER_NOTICE, busy, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
 use file_explorer::enclose;
 use file_explorer::frame::Columns;
@@ -155,6 +155,8 @@ pub struct Works {
     notice: Option<String>,
     /// The number of the operation that the message is about, if it can be undone.
     about: Option<u64>,
+    /// What could not be changed because another program has it in use, if the message is about that.
+    busy: Vec<PathBuf>,
     /// The step that the mouse is making while it is pressed.
     pub pulled: u64,
 }
@@ -280,6 +282,9 @@ impl App {
                 .text()
                 .map(|_| (words::common::CANCEL.now(), CANCEL));
         }
+        if self.works.notice.is_some() && !self.works.busy.is_empty() {
+            return Some((words::busy::WHO.now(), busy::WHO));
+        }
         let about = self.works.about.filter(|_| self.works.notice.is_some())?;
         // What is gone for good has no button that promises otherwise. The key still says why.
         if let Some(What::Files(Step::Never(_))) = self.works.undo.last().map(|b| &b.step) {
@@ -301,6 +306,10 @@ impl App {
             if id == CANCEL {
                 return self.cancel_archive(false);
             }
+            if id == busy::WHO {
+                let items = std::mem::take(&mut self.works.busy);
+                return self.who_uses(items);
+            }
             self.notice_ends();
             self.undo(false);
         } else {
@@ -319,6 +328,7 @@ impl App {
         }
         self.works.notice = Some(text.into());
         self.works.about = None;
+        self.works.busy.clear();
         unsafe { SetTimer(Some(self.hwnd), TIMER_NOTICE, NOTICE, None) };
         self.redraw();
     }
@@ -413,6 +423,7 @@ impl App {
         }
         self.works.notice = None;
         self.works.about = None;
+        self.works.busy.clear();
         self.redraw();
     }
 
@@ -452,6 +463,24 @@ impl App {
                 folder: !kind.is_file(),
             })
             .collect()
+    }
+
+    /// What of the selection in a folder can be hidden, and what is hidden and can be shown again. What belongs to Windows stays as it is.
+    pub fn chosen_by_mark(&self) -> (Vec<Item>, Vec<Item>) {
+        let pane = self.tabs.now.pane();
+        if !matches!(pane.here(), Location::Folder(_)) {
+            return Default::default();
+        }
+        let marks = pane.view.all_selected();
+        let items = marks.iter().filter_map(|i| {
+            let facts = pane.view.items.facts(i);
+            let (kind, path) = pane.item(i)?;
+            let folder = !kind.is_file();
+            (!facts.system).then_some((Item { path, folder }, facts.hidden))
+        });
+        let (hidden, others): (Vec<_>, Vec<_>) = items.partition(|i| i.1);
+        let items = |all: Vec<(Item, bool)>| all.into_iter().map(|i| i.0).collect();
+        (items(others), items(hidden))
     }
 
     /// What is selected in the Recycle Bin, if the active pane shows that.
@@ -709,7 +738,11 @@ impl App {
     fn start_as(&mut self, task: Task, way: Way) -> u64 {
         let in_turn = !matches!(
             task,
-            Task::Rename(..) | Task::NewFolder(_) | Task::NewFile(..) | Task::Unblock(_)
+            Task::Rename(..)
+                | Task::NewFolder(_)
+                | Task::NewFile(..)
+                | Task::Unblock(_)
+                | Task::Hide(..)
         );
         let waits = in_turn && self.works.turns.busy();
         let name_it = way == Way::New
@@ -763,7 +796,19 @@ impl App {
                 owner: HWND(window as *mut _),
                 ask: Box::new(move |title, text| question::ask(&asker, title, text)),
             };
-            let done = ready.run(&desk);
+            let about = ready.about();
+            let mut done = ready.run(&desk);
+            if let Some(message) = done.message.as_mut().filter(|_| !done.declined) {
+                let left: Vec<_> = (about.into_iter())
+                    .filter(|p| p.symlink_metadata().is_ok())
+                    .collect();
+                if let Some((program, path)) = busy::in_the_way(&left) {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    let who = words::busy::IN_USE.fill(&[&program, &name]);
+                    *message = format!("{message} {who}");
+                    done.busy = left;
+                }
+            }
             post.send(News::Done(id, done));
         });
         Start::Worker { go, sources }
@@ -895,8 +940,9 @@ impl App {
         if let Some(message) = message.filter(|_| !shown) {
             self.notify(message);
             self.works.about = (running.way == Way::New).then_some(id);
+            self.works.busy = done.busy;
         }
-        self.follow(&done.changes);
+        self.follow(&done.changes, done.hidden);
         self.archive_placed(id, &done.changes);
         let mut names = Vec::new();
         if let Some(pane) = self.asked_by(running.pane).map(|p| &self.tabs.now.panes[p])
@@ -1026,7 +1072,7 @@ impl App {
     }
 
     /// Lets everything that knows the old paths know the new ones.
-    fn follow(&mut self, changes: &[(Option<PathBuf>, Option<PathBuf>)]) {
+    fn follow(&mut self, changes: &[(Option<PathBuf>, Option<PathBuf>)], hidden: Option<bool>) {
         let wide_path = |p: &PathBuf| wide(p.as_os_str());
         let known = changes.iter().filter_map(|(from, to)| {
             let from = wide_path(from.as_ref()?);
@@ -1096,7 +1142,15 @@ impl App {
             if !near {
                 continue;
             }
+            if let Some(hidden) = hidden {
+                let is = |path: &[u16]| known.contains_key(&guard::folded(&[start, path].concat()));
+                pane.mark_hidden(hidden, is);
+            }
             pane.remake(|path| {
+                // Hidden means gone from the list, while such files are not shown.
+                if hidden == Some(true) && !self.show_hidden {
+                    return new(&[start, path].concat()).map(|_| None);
+                }
                 Some(match new(&[start, path].concat())? {
                     // Out of this folder means gone from the list.
                     Some(now) => now.strip_prefix(start).map(<[u16]>::to_vec),

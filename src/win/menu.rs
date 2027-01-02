@@ -85,6 +85,9 @@ pub struct Asked {
     pub known: Vec<Known>,
     /// Those of the files that carry the mark of the internet, once that is known.
     pub marked: Vec<Item>,
+    /// Those that can be hidden, and those that are hidden and can be shown again.
+    pub can_hide: Vec<Item>,
+    pub can_show: Vec<Item>,
     /// Gone as soon as the menu is.
     pub open: Arc<()>,
     pub offers: Vec<Offer>,
@@ -115,6 +118,8 @@ impl Asked {
             failed: false,
             known: Vec::new(),
             marked: Vec::new(),
+            can_hide: Vec::new(),
+            can_show: Vec::new(),
             open: Arc::new(()),
             offers: Vec::new(),
             inner: Vec::new(),
@@ -371,6 +376,7 @@ impl App {
             (self.chosen(), None)
         };
         let deleted = self.chosen_deleted();
+        let hides = self.chosen_by_mark();
         let paths = items.iter().map(|i| &i.path).chain(&folder);
         let paths: Vec<Vec<u16>> = paths.map(|p| wide(p.as_os_str())).collect();
         if paths.is_empty() {
@@ -399,6 +405,7 @@ impl App {
         });
         if let Some(asked) = &mut self.menus.asked {
             (asked.items, asked.deleted) = (items, deleted);
+            (asked.can_hide, asked.can_show) = hides;
             // No other program has anything to do with those.
             if !asked.deleted.is_empty() {
                 asked.made = true;

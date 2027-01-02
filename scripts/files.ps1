@@ -1,12 +1,12 @@
-# Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, archives, or installing. All of it but the last
+# Tests everything that changes files: the module that does it, the window, dragging, the right-click menu, archives, who keeps a folder busy, or installing. All of it but the last
 # happens in new folders for temporary files, and on a small extra drive that is only a file itself.
-param([ValidateSet('module', 'window', 'drag', 'menu', 'archives', 'system', 'dark')] $part)
+param([ValidateSet('module', 'window', 'drag', 'menu', 'archives', 'busy', 'system', 'dark')] $part)
 $ErrorActionPreference = 'Stop'
 $exe = 'target/debug/comet.exe'
 $root = Join-Path ([IO.Path]::GetTempPath()) "file-explorer-files-$PID"
 New-Item -ItemType Directory $root, out -Force | Out-Null
 # What was said so far is there even if this never ends.
-Start-Transcript out/said.txt | Out-Null
+Start-Transcript "out/said-$part.txt" | Out-Null
 $root = (Get-Item $root).FullName
 $disk = "$root\small.vhd"
 $letter = 'V'

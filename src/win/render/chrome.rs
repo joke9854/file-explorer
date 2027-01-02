@@ -35,6 +35,8 @@ pub mod glyph {
     pub const STAR: u16 = 0xE734;
     pub const SELECT_ALL: u16 = 0xE8B3;
     pub const HIDDEN: u16 = 0xED1A;
+    pub const SEEN: u16 = 0xE890;
+    pub const PEOPLE: u16 = 0xE716;
     pub const LENS: u16 = 0xE721;
     pub const CLOSE: u16 = 0xE8BB;
     pub const MINIMIZE: u16 = 0xE921;
@@ -231,6 +233,9 @@ fn act_glyph(act: Act) -> Option<u16> {
         Act::CopyPath => glyph::LINK,
         Act::Enclose => glyph::NEW_FOLDER,
         Act::Unblock => glyph::UNLOCK,
+        Act::Hide(true) => glyph::HIDDEN,
+        Act::Hide(false) => glyph::SEEN,
+        Act::WhoUses => glyph::PEOPLE,
         Act::Pin => glyph::STAR,
         Act::View(false) => glyph::GRID,
         Act::View(true) => glyph::LIST,

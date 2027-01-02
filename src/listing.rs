@@ -204,6 +204,8 @@ pub struct Facts {
     pub own_icon: bool,
     /// It is only shown because someone asked for hidden files.
     pub hidden: bool,
+    /// It carries the mark of files that belong to Windows.
+    pub system: bool,
     /// In Windows' unit: 100 nanoseconds since 1601. Zero if unknown.
     pub modified: u64,
     /// The same for when it was made.
@@ -217,6 +219,7 @@ impl Facts {
             kind,
             own_icon: false,
             hidden: false,
+            system: false,
             modified: 0,
             created: 0,
             size: 0,
@@ -239,6 +242,7 @@ struct Entry {
 /// What `marks` of an entry says. Together they leave it at 32 bytes.
 const OWN_ICON: u8 = 1;
 const HIDDEN: u8 = 2;
+const OF_SYSTEM: u8 = 4;
 
 /// Cheap to copy: copies share their content, so a worker can sort one while another is shown.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -313,7 +317,9 @@ impl Listing {
             name_start: names.len() as u32,
             name_len: name.len() as u16,
             kind: facts.kind,
-            marks: (facts.own_icon as u8 * OWN_ICON) | (facts.hidden as u8 * HIDDEN),
+            marks: (facts.own_icon as u8 * OWN_ICON)
+                | (facts.hidden as u8 * HIDDEN)
+                | (facts.system as u8 * OF_SYSTEM),
         });
         names.extend_from_slice(name);
     }
@@ -515,6 +521,22 @@ impl Listing {
         Some(out)
     }
 
+    /// Sets or takes away the mark of hidden ones, and tells whether anything was different.
+    pub fn mark_hidden(&mut self, hidden: bool, is: &dyn Fn(&[u16]) -> bool) -> bool {
+        let other = |i: &usize| (self.entries[*i].marks & HIDDEN != 0) != hidden;
+        let changed: Vec<usize> = (0..self.len())
+            .filter(|i| other(i) && is(&self.path(*i)))
+            .collect();
+        if changed.is_empty() {
+            return false;
+        }
+        let entries = Arc::make_mut(&mut self.entries);
+        for i in changed {
+            entries[i].marks ^= HIDDEN;
+        }
+        true
+    }
+
     fn origin(&self, e: &Entry) -> &[u16] {
         self.path_in(&self.origins, e)
     }
@@ -564,6 +586,7 @@ impl Listing {
         Facts {
             kind: e.kind,
             own_icon: e.marks & OWN_ICON != 0,
+            system: e.marks & OF_SYSTEM != 0,
             hidden: e.marks & HIDDEN != 0,
             modified: e.modified,
             created: e.created,
@@ -904,10 +927,11 @@ pub fn only_online(attributes: u32) -> bool {
     attributes & (0x1000 | 0x4_0000 | 0x40_0000) != 0
 }
 
+const SYSTEM: u32 = 0x4;
+
 /// Whether to ask Windows for the icon of this very item, which opens it.
 pub fn has_own_icon(attributes: u32, name: &[u16]) -> bool {
     const READ_ONLY: u32 = 0x1;
-    const SYSTEM: u32 = 0x4;
     const DIRECTORY: u32 = 0x10;
     if only_online(attributes) {
         false
@@ -928,6 +952,7 @@ pub fn facts_from(attributes: u32, times: (u64, u64), size: u64, name: &[u16]) -
         kind: if folder { Kind::Folder } else { Kind::File },
         own_icon: has_own_icon(attributes, name),
         hidden: hidden(attributes),
+        system: attributes & SYSTEM != 0,
         modified: times.0,
         created: times.1,
         size: if folder { 0 } else { size },
@@ -1363,6 +1388,20 @@ mod tests {
         by(&mut l, Column::Name, false);
         assert_eq!(names(&l), ["apple", "Zoo", "photo2.jpg", "photo10.jpg"]);
         assert_eq!(l.find(&w("photo2.jpg")), Some(2));
+    }
+
+    #[test]
+    fn hidden_ones_are_noted() {
+        let mut l = Listing::default();
+        for n in ["a", "b"] {
+            l.push(&w(n), Facts::new(Kind::Folder));
+        }
+        let before = l.clone();
+        let is_b = |n: &[u16]| n == w("b");
+        assert!(l.mark_hidden(true, &is_b) && !l.mark_hidden(true, &is_b));
+        assert!(!l.facts(0).hidden && l.facts(1).hidden && !before.facts(1).hidden);
+        assert!(l.mark_hidden(false, &|_| true));
+        assert_eq!(l, before);
     }
 
     #[test]
