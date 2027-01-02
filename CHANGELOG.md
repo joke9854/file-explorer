@@ -3,7 +3,7 @@
 Newest first. The number is 0.MILESTONE.FIX; 1.0.0 comes when milestone 8 is done.
 The code in brackets is the commit it was built from.
 
-## 0.8.21: your own right-click menu, and Alt+Enter
+## 0.8.21 (07634db): your own right-click menu, and Alt+Enter
 
 - **Choose the rows of the right-click menu.** In the settings, page "Right-click menu", there is now a list for files, one for folders and one for the empty place in a folder. Each row has a switch, and another place by dragging it, with its arrows or with Alt+Shift+Up and Down. A button brings a list back to how it was. Nothing changes until you change something.
 - What is switched off still works with its key. "Menu of Windows" is always there, so that nothing gets out of reach. What other programs add stays together and can be moved as one; which of them are shown is chosen on the same page under "Programs", and those can be dragged now too.
