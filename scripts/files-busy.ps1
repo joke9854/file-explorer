@@ -64,6 +64,8 @@ Is-Free 'meanwhile'
 Until { Test-Path "$play\folder.zip" } 'the archive is there' 60
 Start-Sleep 1
 Send '^z'
+# Comparing reads all files, and a file that is being read cannot be deleted.
+Until { -not (Test-Path "$play\folder.zip") } 'undoing takes the archive away'
 Same $play $all 'undone'
 Check (Test-Path "$root\settings\settings.txt") 'the settings are where they were meant to be'
 if (-not $wait.HasExited) { Stop-Process -Id $wait.Id -Force }

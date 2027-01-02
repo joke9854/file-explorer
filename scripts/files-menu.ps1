@@ -66,7 +66,11 @@ function At-Mouse($name, $dpi) {
         Shot "$name-$try"
         $e = (Menus)[0]
         Check $e.Ours 'it is ours'
-        Check ([Math]::Abs($e.L - $x) -le 8 -and [Math]::Abs($e.T - $y) -le 8) "its corner at $($e.L), $($e.T) is where the mouse is, at $x, $y"
+        # The window ends at 704. At 125% the menu has no room below the mouse since 0.8.20, so it has to end just above that edge.
+        $fits = $y + $e.B - $e.T -le 704
+        $high = if ($fits) { [Math]::Abs($e.T - $y) -le 8 } else { $e.B -ge 676 -and $e.B -le 704 -and $e.T -ge 4 }
+        Check ($fits -or $dpi -gt 96) 'at 100% there is room for it below the mouse'
+        Check ([Math]::Abs($e.L - $x) -le 8 -and $high) "its corner at $($e.L), $($e.T) is where the mouse is, at $x, $y, or it ends with the window, at $($e.B)"
         # Without what other programs put into it, which differs.
         $sizes[$name] = $e.R - $e.L
         Whole "$name, that of Windows, time $try"

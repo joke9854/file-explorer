@@ -71,6 +71,13 @@ jobs:
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           ./scripts/files.ps1 busy
+      # The tests of the right-click menu, tried again without the rest of a full run.
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look busy files') }}
+        shell: pwsh
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE) { exit 1 }
+          ./scripts/files.ps1 menu
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |
