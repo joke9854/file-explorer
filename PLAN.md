@@ -707,7 +707,7 @@ F. **Videos whose sound Windows cannot play,** such as Dolby (AC-3) on new versi
    - *How it is built:* `Tell::Mute` adds a row "Sound" to the details and crosses out the loudspeaker. Only the codecs in `CODECS` of `messages.rs` are ever said to be missing; of any other one nothing is claimed. For a video that does not play, the file is looked at once more (`streams_in`), and the
      text names HEVC, AV1, VP9 or MPEG-2 instead of "can't show this kind of file".
 
-Named for after 1.0, as options: a double click on an empty place goes up, a slow second click renames, a start folder of one's own, hiding the extensions.
+Named for after 1.0, as options: a double click on an empty place goes up, a slow second click renames, a start folder of one's own, hiding the extensions. Hidden extensions (agreed on 2 January 2027): the full name stays where it would mislead, such as `fattura.pdf.exe`, and for unknown types; renaming always shows all of it.
 
 What writes here (new files, pasted files, the mark) goes into `src/win/files.rs` and the list of `tests/safety.rs`, like everything else. All words in English and Italian.
 
@@ -1610,7 +1610,10 @@ Chosen by the person. "Open" and "Save as" come first, the order of the others i
 | **Edit a text in the preview** | Agreed by the person on 2 January 2027. An option, off at first. "Edit" in the preview, Ctrl+S saves, and it asks before unsaved text is lost, also when Comet closes or Windows shuts down. Encoding, line ends, rights and streams stay. Written to a new file first, which then takes the place of the old one; what another program wrote meanwhile is never replaced without asking | Glint 1.3.0: `text_edit.rs` |
 | **Copy the picture from the preview** | Agreed by the person on 2 January 2027. A button over a picture in the preview that copies the picture itself and not the file | Glint 1.3.0 |
 | **Icon and colour for one folder** | Agreed by the person on 2 January 2027. Chosen in Comet, kept in the folder's `desktop.ini` as Windows does, so that it shows there too; with Ctrl+Z. Goes together with colour tags | Glint 1.3.0: `of_folder/giving.rs` |
-| **Named, but not decided** | From the comparison with Glint 1.2.0 on 1 January 2027, to be asked about after 1.0: search by kind, size and date, and inside files; a large preview with Space; in the right-click menu where a file came from, who signed it and which program has it open; comparing the two panes; phones and cameras as places. From 1.3.0 on 2 January 2027: asking Everything for names and folder sizes, which helps most with whole drives. Advised against for now: only its version 1.5 can be asked, which was a beta then, and it has to run all the time. To be taken up if the person uses it | Glint |
+| **Moving GIFs in the preview** | Agreed by the person on 2 January 2027. Only in the preview, only while it is seen, and still when Windows or the settings want no movement. A limit for memory with large ones | Glint 1.0 |
+| **Five seconds back and on in a video or song** | Agreed by the person on 2 January 2027. Ctrl+Left and Ctrl+Right while the preview plays; the arrows alone go on choosing files | Glint 0.27 |
+| **Sidebar as a strip of icons** | Agreed by the person on 2 January 2027. With a key and a button, and back again; names as a tooltip. Remembered | Glint 1.3.2: Alt+S |
+| **Named, but not decided** | From the comparison with Glint 1.2.0 on 1 January 2027, to be asked about after 1.0: search by kind, size and date, and inside files; a large preview with Space; in the right-click menu where a file came from, who signed it and which program has it open; comparing the two panes; phones and cameras as places. From 1.3.0 on 2 January 2027: asking Everything for names and folder sizes, which helps most with whole drives. Advised against for now: only its version 1.5 can be asked, which was a beta then, and it has to run all the time. To be taken up if the person uses it. From Glint's wishes, same day: choosing one's own keys; deleting the originals after compressing, to the Recycle Bin and only once the archive was checked | Glint |
 
 ## Not in version 1
 
