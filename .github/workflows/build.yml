@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 jobs:
-  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look small], [look small question], [look drag] or [look videos drag].
+  # Only to learn what Windows does, before something is built on it: [look archives], [look menu], [look archives menu], [look windows], [look close], [look shown], [look explorer], [look keys], [look dark], [look system], [look photos], [look videos], [look small], [look small question], [look busy], [look drag] or [look videos drag].
   # Nothing is built or tested then. [packing] measures compressing, beside the usual tests.
   look:
     if: contains(github.event.head_commit.message, '[look ') || contains(github.event.head_commit.message, '[packing]')
@@ -62,6 +62,13 @@ jobs:
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look small') }}
         shell: pwsh
         run: ./scripts/small.ps1 ${{ contains(github.event.head_commit.message, 'question]') && '-Question' || '' }}
+      # Who holds a folder, and whether we do.
+      - if: ${{ !cancelled() && contains(github.event.head_commit.message, '[look busy') }}
+        shell: pwsh
+        run: |
+          cargo build --locked
+          if ($LASTEXITCODE) { exit 1 }
+          ./scripts/busy.ps1
       - if: ${{ !cancelled() && contains(github.event.head_commit.message, 'drag]') }}
         shell: pwsh
         run: |
