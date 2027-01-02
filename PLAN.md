@@ -489,7 +489,7 @@ model that the person approved. Where the two differ, the model counts.
 | **0.8.11: after the trial of 0.8.10** | Glint's movement and loading are what one gets at first, ours stay as options; the grey tile also with Glint's loading; what is highlighted is what can be dragged; narrower menus; see below. Asked for by the person on 30 December 2026 |
 | **0.8.12: installer** | Installing and removing like other programs. Removing also takes back everything 0.8.6 set |
 
-Two more versions come before 1.0.0, agreed by the person on 1 January 2027: 0.8.18, six repairs and seven small additions, and 0.8.19, small files faster; see "For 0.8.18" and "For 0.8.19" below.
+Two more versions come before 1.0.0, agreed by the person on 1 January 2027: 0.8.18, six repairs and seven small additions, and 0.8.19, small files faster; see "For 0.8.18" and "For 0.8.19" below. On 2 January 2027 0.8.20 came on top, see "For 0.8.20".
 It becomes 1.0.0 when nothing is left to fix after those and the person agrees.
 
 **Any size, in 0.8.7.** Asked for by the person on 28 December 2026: more steps, best a range from which any number can be chosen, and the size "applied like the view": to one folder, to the folders inside too, or everywhere.
@@ -710,6 +710,14 @@ F. **Videos whose sound Windows cannot play,** such as Dolby (AC-3) on new versi
 Named for after 1.0, as options: a double click on an empty place goes up, a slow second click renames, a start folder of one's own, hiding the extensions.
 
 What writes here (new files, pasted files, the mark) goes into `src/win/files.rs` and the list of `tests/safety.rs`, like everything else. All words in English and Italian.
+
+**For 0.8.20: what keeps a file or folder busy.** From the person's first try of 0.8.19 on 2 January 2027: deleting the unpacked folder "comet-0.8.19" brought "Cartella in uso" of Windows. They asked for a row in the right-click menu that shows what holds an item, for example when this message comes.
+1. **Repair: Comet keeps the folder it was started from busy.** Found by reading, not tried yet. A process holds its working folder open, and every process hands its own on. Windows Explorer starts `comet-setup.exe` in the unpacked folder; "Open Comet", the process beside the clock and all helpers and windows started from there keep that folder, so it cannot be deleted, moved or renamed, nor a stick be taken out, until all of Comet is closed. Every process of ours leaves it at the very start for a folder that nobody deletes (the one of Windows, for example), after paths from the command line were made whole against the old one. What we open for the person still gets the folder of the file, as now. Checks: started from a folder, with a window, the clock process and each helper running, the folder can be deleted; a relative path on the command line still opens.
+2. **"Who is using it?" in the right-click menu** ("Chi lo sta usando?"), for files and folders, one or several. It lists the programs with icon and name, which file or folder inside is held, and says so when nothing was found or when Windows does not tell about a program with more rights. Never on the window's thread; the menu itself asks nothing when it opens, so it stays as fast.
+   - Windows' Restart Manager, which Glint uses (MIT, credit), knows open files but not folders. Our own case above would have shown nothing. To try on real Windows first: whether `FileProcessIdsUsingFileInformation` names those that hold a folder, as a working folder too. If not, say what else there is and what it costs.
+   - Per program "Go to its window" and "Close", which only asks it to close as the cross of its window does, so it can still ask about unsaved work. Nothing is ended by force. Windows' own processes and services are only named. Comet naming itself would be a fault of ours.
+   - Large folders: with an end, and it says when not everything was looked at.
+3. **When an operation fails because something is in use,** our message after it names the program too, with a button to the same list. The window "Cartella in uso" itself is of Windows and stays as it is.
 
 **For 0.8.19: small files faster.** Agreed by the person on 1 January 2027. Windows' engine takes small files one after the other. Glint does the simple cases itself and reports about ten times the speed; that is their figure, not measured here. **For the first time Comet would change files without that engine, so the order is fixed:**
 
