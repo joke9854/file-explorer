@@ -719,7 +719,9 @@ What writes here (new files, pasted files, the mark) goes into `src/win/files.rs
    - Large folders: with an end, and it says when not everything was looked at.
 3. **When an operation fails because something is in use,** our message after it names the program too, with a button to the same list. The window "Cartella in uso" itself is of Windows and stays as it is.
 4. **"Hide" and "Show again" in the right-click menu** ("Nascondi", "Non nascondere più"), asked for by the person on 2 January 2027; until now it takes "Proprietà" and its tick "Nascosto".
-   - For files and folders, one or several. Only the Hidden mark of the items themselves changes, never what is inside a folder and no other mark. A mixed selection gets both rows, each for those it is about.
+   - For files and folders, one or several. Only the Hidden mark changes, no other one. A mixed selection gets both rows, each for those it is about.
+   - **With a folder among them it asks** (the person, 2 January 2027): "Only the folder" (the usual answer, "Solo la cartella"), "Everything inside too" ("Anche tutto il contenuto") or "Cancel". One question for all chosen folders. None for an empty folder, and when showing again none if nothing inside is hidden.
+   - **Everything inside:** on a worker, with progress and a way to stop. Links and junctions are marked themselves but not followed. Items with the System mark are left as they are. What could not be changed is counted and named, the rest goes on. Ctrl+Z changes back exactly those that were changed, so what was hidden before stays hidden; after stopping halfway too.
    - While hidden files are not shown, a hidden item leaves the list at once. A message says so, with "Annulla". Ctrl+Z works for both directions, by number like the other steps.
    - Not for items with the System mark, drives, the usual folders, the Windows and the program folders and the Recycle Bin page. What Windows refuses is said with its reason. OneDrive and network folders as far as they allow it.
    - In `src/win/files.rs`, with its line in `tests/safety.rs`.
