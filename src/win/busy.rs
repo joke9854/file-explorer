@@ -177,6 +177,20 @@ impl Running {
         process == own || child
     }
 
+    /// Who of these is worth a word. Other windows of this Comet watch what they show and make way when Windows asks them to, so
+    /// they only count when one is run from here, or keeps the item and nobody else has it.
+    fn others(&self, all: Vec<u32>, path: &Path) -> Vec<u32> {
+        let own = program_of(std::process::id());
+        let comet = |p: &u32| own.is_some() && program_of(*p) == own;
+        let all = all.into_iter().filter(|&p| !self.is_ours(p));
+        let (comets, others): (Vec<_>, Vec<_>) = all.partition(comet);
+        let runs = own.is_some_and(|own| same(&own, path));
+        match comets.is_empty() || !runs && (!others.is_empty() || !keeps(path)) {
+            true => others,
+            false => others.into_iter().chain(comets).collect(),
+        }
+    }
+
     /// Who started a process, unless that has ended and another one has its number now.
     fn above(&self, process: u32) -> Option<u32> {
         let above = self.0.get(&process)?.0;
@@ -268,7 +282,17 @@ fn same(a: &Path, b: &Path) -> bool {
 
 // Looking -------------------------------------------------------------------
 
-/// Goes through the items and what is in them, from the outside in, until `until` or as long as somebody wants to know.
+/// In which order what is in a folder gets its turn: folders, then what is most often in use, then the rest.
+fn turn(path: &Path, folder: bool) -> usize {
+    const LIKELY: [&str; 12] = [
+        "exe", "dll", "com", "scr", "ocx", "sys", "db", "sqlite", "sqlite3", "mdb", "accdb", "pst",
+    ];
+    let ending = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let likely = LIKELY.iter().any(|l| ending.eq_ignore_ascii_case(l));
+    if folder { 0 } else { 2 - usize::from(likely) }
+}
+
+/// Goes through the items and what is in them, the likely ones first, until `until` or as long as somebody wants to know.
 /// `each` gets what was asked about, with the processes, and says whether to go on.
 fn walk(
     items: &[PathBuf],
@@ -276,13 +300,18 @@ fn walk(
     wanted: &dyn Fn() -> bool,
     each: &mut dyn FnMut(&Path, Option<Vec<u32>>) -> bool,
 ) -> (usize, bool) {
-    let mut waiting: VecDeque<PathBuf> = items.iter().cloned().collect();
+    // By turn. What was asked about comes before everything else.
+    let mut waiting: [VecDeque<PathBuf>; 3] = Default::default();
+    waiting[0].extend(items.iter().cloned());
     let (mut looked, mut rest) = (0, false);
-    while !waiting.is_empty() {
+    while waiting.iter().any(|w| !w.is_empty()) {
         if Instant::now() > until || !wanted() {
             return (looked, true);
         }
-        let some: Vec<PathBuf> = waiting.drain(..waiting.len().min(64)).collect();
+        let mut some = Vec::new();
+        for turn in &mut waiting {
+            some.extend(turn.drain(..turn.len().min(64 - some.len())));
+        }
         let part = some.len().div_ceil(ASKERS);
         // Whether it is a folder to look into is found out beside it.
         let told = |path: &PathBuf| {
@@ -308,11 +337,13 @@ fn walk(
                 continue;
             }
             for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
-                if waiting.len() >= MOST {
-                    rest = true;
-                    break;
+                let path = entry.path();
+                let waiting =
+                    &mut waiting[turn(&path, entry.file_type().is_ok_and(|t| t.is_dir()))];
+                match waiting.len() < MOST {
+                    true => waiting.push_back(path),
+                    false => rest = true,
                 }
-                waiting.push_back(entry.path());
             }
         }
     }
@@ -332,7 +363,7 @@ fn look(items: &[PathBuf], until: Instant, wanted: &dyn Fn() -> bool) -> Found {
             None => untold += 1,
             Some(all) => {
                 let all: HashSet<u32> = all.into_iter().collect();
-                for process in all.into_iter().filter(|&p| !running.is_ours(p)) {
+                for process in running.others(all.into_iter().collect(), path) {
                     match uses.iter_mut().find(|u| u.0 == process) {
                         Some(known) => known.2 += 1,
                         None => uses.push((process, path.to_path_buf(), 0)),
@@ -435,14 +466,17 @@ pub fn in_the_way(items: &[PathBuf]) -> Option<(String, PathBuf)> {
     let until = Instant::now() + SHORT;
     walk(items, until, &|| true, &mut |path, told| {
         let all = told.unwrap_or_default();
-        let mut others = all.into_iter().filter(|&p| !running.is_ours(p)).peekable();
-        if others.peek().is_none() {
+        let others = running.others(all, path);
+        if others.is_empty() {
             return true;
         }
         // Some only look on and are in nobody's way, and a program can be opened but not deleted while it runs.
         let in_way = keeps(path);
         let in_way = |&p: &u32| in_way || program_of(p).is_some_and(|f| same(&f, path));
-        found = others.find(in_way).map(|p| (p, path.to_path_buf()));
+        found = others
+            .into_iter()
+            .find(in_way)
+            .map(|p| (p, path.to_path_buf()));
         found.is_none()
     });
     let (process, path) = found?;
@@ -867,6 +901,27 @@ mod tests {
         assert!(found.programs.is_empty(), "{found:?}");
         assert!(in_the_way(from_ref(&room.0)).is_none());
         drop(open);
+    }
+
+    #[test]
+    fn folders_and_programs_get_their_turn_first() {
+        let turn = |name: &str, folder| super::turn(Path::new(name), folder);
+        assert_eq!([turn("a.exe", true), turn("b", true)], [0, 0]);
+        assert_eq!([turn("a.EXE", false), turn("b.db", false)], [1, 1]);
+        assert_eq!([turn("a.txt", false), turn("dll", false)], [2, 2]);
+        let room = Room::new("turns");
+        for i in 0..200 {
+            fs::write(room.0.join(format!("{i}.txt")), "x").unwrap();
+        }
+        fs::write(room.folder("z").join("z.dll"), "x").unwrap();
+        let mut seen = Vec::new();
+        let until = Instant::now() + Duration::from_secs(20);
+        walk(from_ref(&room.0), until, &|| true, &mut |path, _| {
+            seen.push(path.to_path_buf());
+            true
+        });
+        let at = seen.iter().position(|p| p.ends_with("z.dll")).unwrap();
+        assert!(seen.len() == 203 && at < 70, "{at} of {}", seen.len());
     }
 
     #[test]

@@ -91,6 +91,17 @@ function Hold($said) {
 function Asked-Times($said) { @(Get-Content $said -ErrorAction Ignore).Count }
 Start-Sized "`"$play`""
 Expect 'play' 'start'
+# Another window that only shows the folder is in nobody's way. The list must name only the other program.
+$second = Start-Process $exe "--settings `"$root\settings\second.txt`" `"$play\folder`"" -PassThru
+foreach ($i in 1..50) { Start-Sleep -Milliseconds 100; $second.Refresh(); if ($second.MainWindowHandle -ne 0) { break } }
+Check ($second.MainWindowHandle -ne 0) 'a second window of ours shows the folder'
+Start-Sleep 2
+[Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
+Menu-Of 'folder'
+Choose 'Who is using it?'
+Start-Sleep 2
+Shot 'busy-list-nobody'
+Send '{ESC}'
 Hold "$root\said 1.txt"
 Menu-Of 'folder'
 $names = Names
@@ -99,6 +110,7 @@ Shot 'busy-menu-row'
 Choose 'Who is using it?'
 Start-Sleep 2
 Shot 'busy-list'
+if (-not $second.HasExited) { Stop-Process -Id $second.Id -Force }
 # "OK" is chosen at first. Before it are the two buttons of the only program.
 Send '+{TAB}'
 Send '{ENTER}'
