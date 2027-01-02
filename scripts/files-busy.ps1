@@ -100,7 +100,7 @@ Start-Sleep 2
 Menu-Of 'folder'
 Choose 'Who is using it?'
 Start-Sleep 2
-Shot 'busy-list-nobody'
+Shot 'busy-list-comet'
 Send '{ESC}'
 Hold "$root\said 1.txt"
 Menu-Of 'folder'

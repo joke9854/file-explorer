@@ -734,7 +734,7 @@ How 0.8.20 is built:
 - Other windows of this Comet watch what they show and make way when Windows asks. They are left out, unless one runs from there or keeps the item and nobody else has it.
 - "Close" is only offered when it is clear which window it is about: one window, or the one with the name of the file in its title. Parts of a larger program and programs in a terminal lead to the window of the one that started them, without "Close". Services and Windows Explorer are only named. After "Close" it looks again by itself.
 - **The question about what is inside** is our usual window with three buttons; "Only the folder" is the one for Enter. When showing again, it looks for hidden items inside for at most 2 seconds and asks anyway if that was not enough.
-  Folders with the System mark are left alone with everything in them. The message about how far it is comes after half a second, with "Stop"; Esc does the same.
+  Folders with the System mark are left alone with everything in them. The message about how far it is comes after half a second, with "Stop"; Esc does the same. Hiding 20,000 files took 4.6 s at most on a GitHub machine (`[look busy]`, commit 1513722).
 - **In `Program Files` nothing can be hidden,** also not with a question as for deleting: there is no good reason for it, and the rule above leaves it out.
 - In the results of a search, a hidden item goes from the list, and comes back only with a new search, the same as after deleting and Ctrl+Z.
 
