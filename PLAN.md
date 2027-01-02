@@ -728,6 +728,7 @@ How 0.8.21 is built:
 - **The page has four lists, chosen at its top:** files, folders, empty place, and programs, which is what the page was until now. "Choose what is shown…" in the menu opens the last one. The menus of tabs, the sidebar, the path and deleted items are not concerned.
 - **Dragging** begins after 4 units, a line shows where the row will go, the page moves on near its ends, and Esc or losing the mouse leaves all as it was.
 - **Alt+Enter** asks the same process as the menu does, for "Properties" alone, without opening anything of ours. Not for deleted items, on Home and while something is typed.
+- *About measuring:* the start with 50,000 files takes either about 105 or about 155 ms on GitHub's machines, in every version since 0.8.17, because it waits at most 60 ms for the folder and reading it just misses that or not. The middle of 8 turns then jumps by chance; look at the single ones ("all of …" in the log).
 - Nothing was taken over from Glint; the copy read here is older than its `menu_rows.rs`.
 - Tested by `scripts/files-rows.ps1`, which runs along with dragging, or alone with `[look rows]`.
 

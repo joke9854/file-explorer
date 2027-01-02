@@ -26,6 +26,7 @@ Build-Old $other 'old'
 if ($older) { Build-Old $older 'older' }
 $folder = Join-Path ([IO.Path]::GetTempPath()) 'compare'
 New-Item -ItemType Directory $folder, out -Force | Out-Null
+# The start with 50,000 files is either fast or slow (see "About measuring" in PLAN.md), so look at its single values.
 # Each program twice, which shows how far apart two results are by chance alone. All are fresh
 # copies, in case it matters to Windows how often a program ran before.
 $programs = [ordered]@{}
