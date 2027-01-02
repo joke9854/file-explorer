@@ -523,7 +523,11 @@ impl Listing {
 
     /// Sets or takes away the mark of hidden ones, and tells whether anything was different.
     pub fn mark_hidden(&mut self, hidden: bool, is: &dyn Fn(&[u16]) -> bool) -> bool {
-        let other = |i: &usize| (self.entries[*i].marks & HIDDEN != 0) != hidden;
+        // What belongs to Windows is never changed.
+        let other = |i: &usize| {
+            let marks = self.entries[*i].marks;
+            (marks & HIDDEN != 0) != hidden && marks & OF_SYSTEM == 0
+        };
         let changed: Vec<usize> = (0..self.len())
             .filter(|i| other(i) && is(&self.path(*i)))
             .collect();

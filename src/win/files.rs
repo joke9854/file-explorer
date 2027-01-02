@@ -1,7 +1,7 @@
 //! The only place in the program that changes files of the person. It never copies, moves or deletes
 //! anything itself: Windows does all of it (`IFileOperation`), asks its own questions and shows its
 //! own progress. Only two things are written here: a new file, by `write_new`, which never touches one that is there, and the mark of the
-//! internet, which `take_mark` takes off a file and `put_mark` gives back. This module decides what Windows is asked to do, checks what really happened, and
+//! internet, which `take_mark` takes off a file and `put_mark` gives back. And `mark_hidden` changes whether something is hidden. This module decides what Windows is asked to do, checks what really happened, and
 //! keeps what is needed to undo it.
 //!
 //! The rules it follows:
@@ -19,6 +19,7 @@ use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
     CloseHandle, E_ABORT, ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS, FILETIME, HANDLE, HWND,
@@ -301,7 +302,15 @@ pub struct Done {
     /// Items that are as they were because another program has something of them in use.
     pub busy: Vec<PathBuf>,
     /// What it changed is hidden now, or no longer. Their paths are the same as before.
-    pub hidden: Option<bool>,
+    pub hidden: Option<Hidden>,
+}
+
+/// What became of whether things are hidden.
+#[derive(Clone, Copy, Debug)]
+pub struct Hidden {
+    pub hidden: bool,
+    /// Also of what is in those folders.
+    pub inside: bool,
 }
 
 impl Done {
@@ -342,9 +351,15 @@ pub struct Desk {
     /// Asks the person something that only counts when they say yes.
     /// First the title, then the question.
     pub ask: Box<Asks>,
+    /// The same with two answers, of which the first is the usual one. Returns whether it was the other one, or nothing for "Cancel".
+    pub choose: Box<Chooses>,
+    /// Hears how many items are hidden already, or shown again, and says whether to go on.
+    pub going: Box<Going>,
 }
 
 type Asks = dyn Fn(&str, &str) -> bool;
+type Chooses = dyn Fn(&str, &str, [&'static str; 2]) -> Option<bool>;
+type Going = dyn Fn(bool, usize) -> bool;
 
 fn name_of(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());
@@ -461,7 +476,7 @@ impl Ready {
             Task::NewFile(at, kind) => new_file(&at, &kind),
             Task::Enclose(items, name) => enclose(&items, &name, desk),
             Task::Unblock(items) => unblock(&items),
-            Task::Hide(items, hidden) => hide(&items, hidden),
+            Task::Hide(items, hidden) => hide(&items, hidden, desk),
             Task::Place(all, to, told) => place(&all, &to, &told, desk),
             // Every step knows the numbers of its items and compares them itself.
             Task::Back(step) => back(step, desk),
@@ -2507,7 +2522,8 @@ fn mark_again(all: Vec<Marked>) -> Done {
 
 // The Hidden mark -----------------------------------------------------------
 
-fn hide(items: &[Item], hidden: bool) -> Outcome {
+/// With a folder among them that is not empty, it asks whether everything inside is meant as well.
+fn hide(items: &[Item], hidden: bool, desk: &Desk) -> Outcome {
     look_at_all(items)?;
     // What lies in a folder of programs belongs to them as well.
     if let Some((name, folder)) = check_protected(items)?.0.into_iter().next() {
@@ -2515,53 +2531,227 @@ fn hide(items: &[Item], hidden: bool) -> Outcome {
     }
     let mut all = Vec::new();
     for item in items {
-        if look(item)?.file_attributes() & FILE_ATTRIBUTE_SYSTEM.0 != 0 {
+        let marks = look(item)?;
+        if marks.file_attributes() & FILE_ATTRIBUTE_SYSTEM.0 != 0 {
             return Err(about(words::files::OF_WINDOWS, &item.path));
         }
         let id = id_of(&item.path).ok_or_else(|| about(words::files::CHANGED, &item.path))?;
-        all.push((item.path.clone(), id));
+        // A link is changed itself, and nothing where it leads.
+        all.push((in_full(&item.path), id, item.folder && !marks.is_symlink()));
     }
-    Ok(set_hidden(all, hidden))
-}
-
-/// Each is on its own, so one that Windows refuses does not keep the others from it.
-fn set_hidden(all: Vec<(PathBuf, Id)>, hidden: bool) -> Done {
-    let of = all.len();
-    let (mut done, mut set, mut failed) = (Done::default(), Vec::new(), Vec::new());
-    done.hidden = Some(hidden);
-    for (path, id) in all {
-        match mark_hidden(&path, id, hidden) {
-            Ok(true) => {
-                done.changes.push((Some(path.clone()), Some(path.clone())));
-                set.push((path, id));
+    let (mut inside, until) = (false, Instant::now() + LOOKS_INSIDE);
+    if let Some(folder) = all.iter().find(|a| a.2 && asks_about(&a.0, hidden, until)) {
+        let folder = name_of(&folder.0);
+        let (title, text) = match (hidden, items.len()) {
+            (true, 1) => (words::menus::HIDE, words::files::HIDE_INSIDE.with(folder)),
+            (false, 1) => {
+                let text = words::files::SHOW_INSIDE.with(folder);
+                (words::menus::SHOW_AGAIN, text)
             }
-            // It was so already, and undoing leaves it alone.
-            Ok(false) => {}
-            Err(why) => failed.push((path, id, why)),
+            (true, _) => {
+                let text = words::files::HIDE_INSIDE_MANY.now().into();
+                (words::menus::HIDE, text)
+            }
+            (false, _) => {
+                let text = words::files::SHOW_INSIDE_MANY.now().into();
+                (words::menus::SHOW_AGAIN, text)
+            }
+        };
+        let only = match items.len() {
+            1 => words::files::ONLY_FOLDER,
+            _ => words::files::ONLY_CHOSEN,
+        };
+        let answers = [only.now(), words::files::INSIDE_TOO.now()];
+        match (desk.choose)(title.now(), &text, answers) {
+            Some(answer) => inside = answer,
+            None => return Ok(Done::declined(None)),
         }
     }
-    if let Some((path, _, why)) = failed.first() {
-        let (one, more) = match hidden {
-            true => (words::files::NOT_HIDDEN, words::files::NOT_HIDDEN_ALL),
-            false => (words::files::NOT_SHOWN, words::files::NOT_SHOWN_ALL),
-        };
-        done.message = Some(match failed.len() {
-            1 => one.fill(&[&name_of(path), why]),
-            n => more.fill(&[&format::grouped(n), &format::grouped(of), why]),
-        });
-        // The others may still go back when whatever keeps them from it is over.
-        let same = failed.into_iter().filter(|f| id_of(&f.0) == Some(f.1));
-        let same: Vec<_> = same.map(|(path, id, _)| (path, id)).collect();
-        done.left = (!same.is_empty()).then_some(Step::Hide(same, hidden));
+    let mut marking = Marking::new(hidden, desk);
+    for (path, id, folder) in all {
+        // What is in a folder that stays as it is stays as well.
+        if marking.one(path.clone(), Some(id)) && folder && inside {
+            marking.inside(path);
+        }
     }
-    done.undo_by(Step::Hide(set, !hidden));
-    done
+    let mut done = marking.done();
+    // It could only go back to how it was, and trying again is for the person.
+    done.left = None;
+    Ok(done)
 }
 
-/// Sets the mark of the very item with this number, not of what a link leads to, and keeps all others and its dates.
-/// Tells whether it was different before.
-fn mark_hidden(path: &Path, id: Id, hidden: bool) -> std::result::Result<bool, String> {
-    let name = plain(&as_known(path));
+/// How long to look whether anything in a folder is hidden, before asking anyway.
+const LOOKS_INSIDE: Duration = Duration::from_secs(2);
+
+/// What a folder holds, without what belongs to Windows: the path, the marks, and whether it is a folder to go into.
+fn contents(folder: &Path) -> std::io::Result<impl Iterator<Item = (PathBuf, u32, bool)>> {
+    Ok(std::fs::read_dir(folder)?.flatten().filter_map(|entry| {
+        let marks = entry.metadata().ok()?;
+        let goes_in = marks.is_dir() && !marks.is_symlink();
+        let marks = marks.file_attributes();
+        (marks & FILE_ATTRIBUTE_SYSTEM.0 == 0).then(|| (entry.path(), marks, goes_in))
+    }))
+}
+
+/// Whether it makes a difference if everything in this folder is meant: it is not empty, or something in it is hidden.
+fn asks_about(folder: &Path, hidden: bool, until: Instant) -> bool {
+    let mut waiting = vec![folder.to_path_buf()];
+    while let Some(folder) = waiting.pop() {
+        for (path, marks, goes_in) in contents(&folder).into_iter().flatten() {
+            if hidden || marks & FILE_ATTRIBUTE_HIDDEN.0 != 0 || Instant::now() > until {
+                return true;
+            }
+            if goes_in {
+                waiting.push(path);
+            }
+        }
+    }
+    false
+}
+
+/// Hides many items or shows them again. Each is on its own, so one that Windows refuses does not keep the others from it.
+struct Marking<'a> {
+    hidden: bool,
+    desk: &'a Desk,
+    /// Those that are different now, with their whole paths.
+    set: Vec<(PathBuf, Id)>,
+    /// So many were to be changed.
+    of: usize,
+    failed: usize,
+    first: Option<(PathBuf, String)>,
+    /// Those with a number that are still to be done.
+    left: Vec<(PathBuf, Id)>,
+    stopped: bool,
+}
+
+impl Marking<'_> {
+    fn new(hidden: bool, desk: &Desk) -> Marking<'_> {
+        Marking {
+            hidden,
+            desk,
+            set: Vec::new(),
+            of: 0,
+            failed: 0,
+            first: None,
+            left: Vec::new(),
+            stopped: false,
+        }
+    }
+
+    /// Returns whether it is different now.
+    fn one(&mut self, path: PathBuf, id: Option<Id>) -> bool {
+        self.stopped |= !(self.desk.going)(self.hidden, self.set.len());
+        if self.stopped {
+            self.left.extend(id.map(|id| (path, id)));
+            return false;
+        }
+        self.of += 1;
+        match mark_hidden(&path, id, self.hidden) {
+            Ok(Some(id)) => {
+                self.set.push((path, id));
+                return true;
+            }
+            // It was so already, and undoing leaves it alone.
+            Ok(None) => {}
+            Err(why) => {
+                // The others may still go back when whatever keeps them from it is over.
+                if let Some(id) = id.filter(|id| id_of(&path) == Some(*id)) {
+                    self.left.push((path.clone(), id));
+                }
+                self.fails(path, why);
+            }
+        }
+        false
+    }
+
+    fn fails(&mut self, path: PathBuf, why: String) {
+        self.failed += 1;
+        self.first.get_or_insert((path, why));
+    }
+
+    /// Everything in a folder, but nothing where links lead.
+    fn inside(&mut self, folder: PathBuf) {
+        let mut waiting = vec![folder];
+        while let Some(folder) = waiting.pop() {
+            let all = match contents(&folder) {
+                Ok(all) => all,
+                Err(e) => {
+                    self.of += 1;
+                    let why = Error::from(e).message();
+                    self.fails(folder.clone(), why);
+                    continue;
+                }
+            };
+            for (path, marks, goes_in) in all {
+                if (marks & FILE_ATTRIBUTE_HIDDEN.0 != 0) != self.hidden {
+                    self.one(path.clone(), None);
+                }
+                if self.stopped {
+                    return;
+                }
+                if goes_in {
+                    waiting.push(path);
+                }
+            }
+        }
+    }
+
+    fn done(self) -> Done {
+        let (hidden, set) = (self.hidden, self.set);
+        let mut done = Done::default();
+        // Only the outermost ones, because the others lie in them.
+        let those: HashSet<&Path> = set.iter().map(|s| s.0.as_path()).collect();
+        let outer = (set.iter()).filter(|s| !s.0.ancestors().skip(1).any(|a| those.contains(a)));
+        done.changes = outer
+            .map(|(path, _)| as_known(path))
+            .map(|path| (Some(path.clone()), Some(path)))
+            .collect();
+        done.hidden = Some(Hidden {
+            hidden,
+            inside: done.changes.len() < set.len(),
+        });
+        let mut said = Vec::new();
+        if self.stopped {
+            said.push(match (set.len(), hidden) {
+                (0, _) => words::files::NOT_DONE.now().into(),
+                (n, true) => words::files::HIDING_STOPPED.with(format::grouped(n)),
+                (n, false) => words::files::SHOWING_STOPPED.with(format::grouped(n)),
+            });
+        }
+        if let Some((path, why)) = self.first {
+            let (one, more) = match hidden {
+                true => (words::files::NOT_HIDDEN, words::files::NOT_HIDDEN_ALL),
+                false => (words::files::NOT_SHOWN, words::files::NOT_SHOWN_ALL),
+            };
+            said.push(match self.failed {
+                1 => one.fill(&[&name_of(&path), &why]),
+                n => more.fill(&[&format::grouped(n), &format::grouped(self.of), &why]),
+            });
+        }
+        done.message = (!said.is_empty()).then(|| said.join(" "));
+        done.left = (!self.left.is_empty()).then_some(Step::Hide(self.left, hidden));
+        done.undo_by(Step::Hide(set, !hidden));
+        done
+    }
+}
+
+fn set_hidden(all: Vec<(PathBuf, Id)>, hidden: bool, desk: &Desk) -> Done {
+    let mut marking = Marking::new(hidden, desk);
+    for (path, id) in all {
+        marking.one(path, Some(id));
+    }
+    marking.done()
+}
+
+/// Sets the mark of the very item, not of what a link leads to, and keeps all others and its dates. With a number it has to have
+/// that one. Returns its number if it was different before.
+fn mark_hidden(
+    path: &Path,
+    id: Option<Id>,
+    hidden: bool,
+) -> std::result::Result<Option<Id>, String> {
+    // Written out in full, so that a dot or space at the end of the name does not lead to another file.
+    let name = HSTRING::from(in_full(path).as_os_str());
     let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     let flags = FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT;
     let access = (FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES).0;
@@ -2571,9 +2761,10 @@ fn mark_hidden(path: &Path, id: Id, hidden: bool) -> std::result::Result<bool, S
         let file = CreateFileW(at, access, share, None, OPEN_EXISTING, flags, None).map_err(why)?;
         let file = std::os::windows::io::OwnedHandle::from_raw_handle(file.0);
         let handle = HANDLE(file.as_raw_handle());
-        if id_of_open(handle) != Some(id) {
+        let is = id_of_open(handle).filter(|is| id.is_none_or(|id| id == *is));
+        let Some(is) = is else {
             return Err(about(words::files::CHANGED, path));
-        }
+        };
         let mut info = FILE_BASIC_INFO::default();
         let size = size_of_val(&info) as u32;
         GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut info).cast(), size)
@@ -2583,7 +2774,7 @@ fn mark_hidden(path: &Path, id: Id, hidden: bool) -> std::result::Result<bool, S
         }
         let mark = FILE_ATTRIBUTE_HIDDEN.0;
         if (info.FileAttributes & mark != 0) == hidden {
-            return Ok(false);
+            return Ok(None);
         }
         let others = info.FileAttributes & !(mark | FILE_ATTRIBUTE_NORMAL.0);
         // Zeros mean that the dates stay, and for the marks that all of them do. So having none has a mark of its own.
@@ -2596,8 +2787,8 @@ fn mark_hidden(path: &Path, id: Id, hidden: bool) -> std::result::Result<bool, S
         };
         SetFileInformationByHandle(handle, FileBasicInfo, (&raw const new).cast(), size)
             .map_err(why)?;
+        Ok(Some(is))
     }
-    Ok(true)
 }
 
 // Undo ----------------------------------------------------------------------
@@ -2753,7 +2944,7 @@ fn back(step: Step, desk: &Desk) -> Outcome {
         }
         Step::Mark(all) => Ok(mark_again(all)),
         Step::Unmark(all) => unmark(&all),
-        Step::Hide(all, hidden) => Ok(set_hidden(all, hidden)),
+        Step::Hide(all, hidden) => Ok(set_hidden(all, hidden, desk)),
     }
 }
 

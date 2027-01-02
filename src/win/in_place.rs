@@ -404,11 +404,11 @@ impl App {
         self.in_place.refused = None;
         let first = state.path.is_none() && wanted.names_program();
         match this_program().filter(|_| first) {
-            Some(program) => self.put_question(Question {
-                title: words::NAME.into(),
-                text: MAY_NAME.with(folder_of(&program.path)),
-                of: For::InPlace(wanted),
-            }),
+            Some(program) => self.put_question(Question::sure(
+                words::NAME,
+                &MAY_NAME.with(folder_of(&program.path)),
+                For::InPlace(wanted),
+            )),
             None if first => {}
             None => self.set_in_place(wanted),
         }

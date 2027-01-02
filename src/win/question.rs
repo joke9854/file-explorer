@@ -18,10 +18,11 @@ use windows::core::{Error, HSTRING, Result, w};
 
 use super::render::{AskScene, Renderer};
 use super::settings::size_of_client;
-use super::{App, News, Post, QUESTION, emblem, look, point, title, with_app};
+use super::{App, News, Post, QUESTION, emblem, held, look, point, title, with_app};
 use file_explorer::grid::Rect;
 use file_explorer::in_place::Switches;
 use file_explorer::session;
+use file_explorer::words::common;
 
 /// How often a worker looks whether there is an answer, in milliseconds.
 const LOOKS: u32 = 50;
@@ -29,7 +30,7 @@ const LOOKS: u32 = 50;
 /// Who waits for the answer.
 pub enum For {
     /// A worker, which goes on with it. If the window goes, that means no.
-    Worker(Sender<bool>),
+    Worker(Sender<usize>),
     /// The page about Windows, whose switches change something outside of the program.
     InPlace(Switches),
 }
@@ -37,7 +38,35 @@ pub enum For {
 pub struct Question {
     pub title: String,
     pub text: String,
+    /// What can be answered besides "Cancel", which comes last.
+    pub answers: Vec<&'static str>,
+    /// The number of the one that Enter is for to begin with.
+    pub usual: usize,
     pub of: For,
+}
+
+impl Question {
+    /// One that only a clear yes answers.
+    pub fn sure(title: &str, text: &str, of: For) -> Question {
+        Question {
+            title: title.into(),
+            text: text.into(),
+            answers: vec![common::OK.now()],
+            usual: 1,
+            of,
+        }
+    }
+
+    /// All buttons from the left.
+    pub fn buttons(&self) -> Vec<&'static str> {
+        let all = self.answers.iter().copied();
+        all.chain([common::CANCEL.now()]).collect()
+    }
+
+    /// The number of "Cancel".
+    fn no(&self) -> usize {
+        self.answers.len()
+    }
 }
 
 /// What is under the mouse.
@@ -45,28 +74,24 @@ pub struct Question {
 pub enum Hit {
     Title,
     Close,
-    Answer(bool),
+    Answer(usize),
 }
 
 /// Where everything is, which depends on how long the text is.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Places {
     pub size: (f32, f32),
     pub title: Rect,
     pub close: Rect,
-    pub no: Rect,
-    pub yes: Rect,
+    pub buttons: Vec<Rect>,
 }
 
 impl Places {
     fn hit(&self, x: f32, y: f32) -> Option<Hit> {
-        let all = [
-            (self.close, Hit::Close),
-            (self.title, Hit::Title),
-            (self.no, Hit::Answer(false)),
-            (self.yes, Hit::Answer(true)),
-        ];
-        all.iter().find(|p| p.0.contains(x, y)).map(|p| p.1)
+        let buttons = self.buttons.iter().enumerate();
+        let all = [(&self.close, Hit::Close), (&self.title, Hit::Title)].into_iter();
+        let mut all = all.chain(buttons.map(|(i, r)| (r, Hit::Answer(i))));
+        all.find(|p| p.0.contains(x, y)).map(|p| p.1)
     }
 }
 
@@ -77,7 +102,7 @@ struct Shown {
     renderer: Renderer,
     places: Places,
     /// Which button Enter is for.
-    yes: bool,
+    chosen: usize,
     hover: Option<Hit>,
     pressed: Option<Hit>,
     focused: bool,
@@ -100,16 +125,26 @@ impl Questions {
 
 /// Asks from a worker, and waits as long as it takes.
 pub fn ask(post: &Post, title: &str, text: &str) -> bool {
+    answer(post, |tell| Question::sure(title, text, For::Worker(tell))) == Some(0)
+}
+
+/// The same with two answers, of which the first is the usual one. Nothing means "Cancel". The other answer is `true`.
+pub fn choose(post: &Post, title: &str, text: &str, answers: [&'static str; 2]) -> Option<bool> {
+    let given = answer(post, |tell| Question {
+        answers: answers.to_vec(),
+        usual: 0,
+        ..Question::sure(title, text, For::Worker(tell))
+    });
+    given.filter(|n| *n < 2).map(|n| n == 1)
+}
+
+fn answer(post: &Post, question: impl FnOnce(Sender<usize>) -> Question) -> Option<usize> {
     let (tell, told) = channel();
-    post.send(News::Question(Question {
-        title: title.into(),
-        text: text.into(),
-        of: For::Worker(tell),
-    }));
+    post.send(News::Question(question(tell)));
     loop {
         match told.try_recv() {
-            Ok(yes) => return yes,
-            Err(TryRecvError::Disconnected) => return false,
+            Ok(answer) => return Some(answer),
+            Err(TryRecvError::Disconnected) => return None,
             Err(TryRecvError::Empty) => {}
         }
         // The shell has hidden windows on this thread, and whoever sends them something must not wait for the person.
@@ -143,6 +178,7 @@ pub fn open(main: HWND) {
         For::InPlace(_) => settings.unwrap_or(main),
         For::Worker(_) => main,
     };
+    let warns = question.usual == question.no();
     let made = create(owner, question);
     with_app(|app| app.questions.busy = false);
     match made {
@@ -150,7 +186,9 @@ pub fn open(main: HWND) {
             for other in [Some(main), settings].into_iter().flatten() {
                 let _ = EnableWindow(other, false);
             }
-            let _ = MessageBeep(MB_ICONWARNING);
+            if warns {
+                let _ = MessageBeep(MB_ICONWARNING);
+            }
             let _ = ShowWindow(window, SW_SHOW);
             let _ = SetForegroundWindow(window);
         },
@@ -164,8 +202,8 @@ fn again(main: HWND) {
     let _ = unsafe { PostMessageW(Some(main), QUESTION, WPARAM(0), LPARAM(0)) };
 }
 
-/// The person has answered.
-fn close(yes: bool) {
+/// The person has answered, or closed it, which means "Cancel".
+fn close(answer: Option<usize>) {
     let taken = with_app(|app| {
         let shown = app.questions.shown.take()?;
         app.questions.busy = true;
@@ -192,9 +230,10 @@ fn close(yes: bool) {
         app.questions.busy = false;
         match question.of {
             For::Worker(tell) => {
-                let _ = tell.send(yes);
+                // Without an answer it hears that the question is gone.
+                let _ = answer.map(|n| tell.send(n));
             }
-            For::InPlace(on) if yes => app.set_in_place(on),
+            For::InPlace(on) if answer == Some(0) => app.set_in_place(on),
             For::InPlace(_) => {}
         }
         app.redraw();
@@ -279,7 +318,7 @@ extern "system" fn question_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
                 return LRESULT(if title { HTCAPTION } else { HTCLIENT } as isize);
             }
             WM_CLOSE => {
-                close(false);
+                close(None);
                 return LRESULT(0);
             }
             WM_DPICHANGED => {
@@ -298,8 +337,8 @@ extern "system" fn question_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             _ => {}
         }
         match with_app(|app| app.question_message(msg, wp, lp)).flatten() {
-            Some(Some(yes)) => {
-                close(yes);
+            Some(Some(answer)) => {
+                close(Some(answer));
                 LRESULT(0)
             }
             Some(None) => LRESULT(0),
@@ -324,19 +363,20 @@ impl App {
             return Err(Error::empty());
         };
         let mut renderer = main.beside(hwnd, (1, 1), dpi, theme)?;
-        let places = renderer.arrange_question(&question.title, &question.text)?;
+        let places = renderer.arrange_question(&question)?;
+        let size = places.size;
         self.questions.shown = Some(Shown {
             hwnd,
+            chosen: question.usual,
             question,
             renderer,
             places,
-            yes: false,
             hover: None,
             pressed: None,
             focused: true,
             tracking: false,
         });
-        Ok(places.size)
+        Ok(size)
     }
 
     fn paint_question(&mut self) {
@@ -346,14 +386,11 @@ impl App {
         let dpi = unsafe { GetDpiForWindow(s.hwnd) }.max(96) as f32;
         let drawn = s.renderer.resize(size_of_client(s.hwnd), dpi);
         let drawn = drawn.and_then(|_| {
-            s.places = s
-                .renderer
-                .arrange_question(&s.question.title, &s.question.text)?;
+            s.places = s.renderer.arrange_question(&s.question)?;
             s.renderer.draw_question(&AskScene {
-                title: &s.question.title,
-                text: &s.question.text,
-                places: s.places,
-                yes: s.yes,
+                question: &s.question,
+                places: &s.places,
+                chosen: s.chosen,
                 hover: s.hover.filter(|&h| s.pressed.is_none_or(|p| p == h)),
                 focused: s.focused,
             })
@@ -371,7 +408,7 @@ impl App {
     }
 
     /// Gives the answer if there is one, and nothing if the message is not about anything here.
-    fn question_message(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Option<bool>> {
+    fn question_message(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<Option<usize>> {
         let hit = match msg {
             WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP => self.question_hit(point(lp)),
             _ => None,
@@ -412,7 +449,7 @@ impl App {
                 let _ = unsafe { ReleaseCapture() };
                 match (s.pressed.take(), hit) {
                     (Some(Hit::Answer(a)), Some(Hit::Answer(b))) if a == b => Some(a),
-                    (Some(Hit::Close), Some(Hit::Close)) => Some(false),
+                    (Some(Hit::Close), Some(Hit::Close)) => Some(s.question.no()),
                     _ => None,
                 }
             }
@@ -423,18 +460,20 @@ impl App {
             WM_KEYDOWN => {
                 let again = lp.0 >> 30 & 1 != 0;
                 match VIRTUAL_KEY(wp.0 as u16) {
-                    VK_ESCAPE => Some(false),
-                    VK_RETURN | VK_SPACE if !again => Some(s.yes),
+                    VK_ESCAPE => Some(s.question.no()),
+                    VK_RETURN | VK_SPACE if !again => Some(s.chosen),
                     VK_TAB => {
-                        s.yes = !s.yes;
+                        let all = s.question.no() + 1;
+                        let by = if held(VK_SHIFT) { all - 1 } else { 1 };
+                        s.chosen = (s.chosen + by) % all;
                         None
                     }
                     VK_LEFT | VK_UP => {
-                        s.yes = true;
+                        s.chosen = s.chosen.saturating_sub(1);
                         None
                     }
                     VK_RIGHT | VK_DOWN => {
-                        s.yes = false;
+                        s.chosen = (s.chosen + 1).min(s.question.no());
                         None
                     }
                     _ => return None,

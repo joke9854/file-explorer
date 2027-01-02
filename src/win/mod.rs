@@ -196,6 +196,8 @@ enum News {
     Kinds(Vec<file_explorer::templates::Kind>),
     /// Those files of a menu that carry the mark of the internet.
     Marked(u64, Vec<files::Item>),
+    /// How far hiding many items is.
+    Marking(works::Marking),
     /// Which programs have something in use.
     Users(u64, busy::Found),
     /// The items of a pane, sorted differently, with the version they were made from.
@@ -2133,6 +2135,7 @@ impl App {
             News::MenuEnded(id) => self.menu_ended(id),
             News::Kinds(all) => self.kinds_came(all),
             News::Marked(ticket, all) => self.marks_came(ticket, all),
+            News::Marking(marking) => self.marks(marking),
             News::Users(ticket, found) => self.users_came(ticket, found),
             News::Share(ready) => self.share_ready(ready),
         }
@@ -3585,6 +3588,7 @@ impl App {
                         self.redraw();
                     }
                     VK_ESCAPE if self.cancel_waiting() => {}
+                    VK_ESCAPE if self.marking_stops() => {}
                     VK_ESCAPE if self.archive_cancelled() => {}
                     VK_ESCAPE if self.tabs.now.pane().search.is_some() => {
                         self.end_search(self.tabs.now.active)
@@ -4131,8 +4135,7 @@ impl App {
             tip: self.controls.tip_scene(),
             card: self.controls.card_scene(),
             appeared: self.controls.appeared(self.moving.moves.tempo()),
-            notice: (self.works.notice().or(self.archives.text()))
-                .map(|n| (n, self.notice_button())),
+            notice: App::told(&self.works, &self.archives).map(|n| (n, self.notice_button())),
             held: self.dragging.scene(),
             began: self.autoscroll.filter(|a| a.shows()).map(|a| a.from),
             question: self.asking.scene(),

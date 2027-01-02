@@ -158,6 +158,8 @@ fn quiet() -> Desk {
     Desk {
         owner: HWND::default(),
         ask: Box::new(|_, q| panic!("asked: {q}")),
+        choose: Box::new(|_, q, _| panic!("asked: {q}")),
+        going: Box::new(|_, _| true),
     }
 }
 
@@ -169,6 +171,7 @@ fn answering(yes: bool, asked: &Arc<Mutex<Vec<String>>>) -> Desk {
             asked.lock().unwrap().push(q.into());
             yes
         }),
+        ..quiet()
     }
 }
 
@@ -480,6 +483,7 @@ fn deleting_for_good_out_of_the_bin_asks() {
             fs::write(&from, "new").unwrap();
             true
         }),
+        ..quiet()
     };
     let done = run(Task::Purge(all.clone()), &sly);
     assert!(done.message.unwrap().contains("changed") && there(2));
@@ -1209,6 +1213,7 @@ fn undoing_a_copy_without_a_bin_asks() {
                 }
                 true
             }),
+            ..quiet()
         };
         let (done, _) = run_closing(Task::Back(step), &desk);
         assert!(done.message.is_some() && done.changes.is_empty() && done.left.is_none());
@@ -1329,6 +1334,7 @@ fn what_went_to_the_bin_is_not_forgotten() {
                 }
                 true
             }),
+            ..quiet()
         };
         let (done, _) = run_closing(Task::Recycle(items), &desk);
         assert!(!room.path("in/a.txt").exists() && room.path("in/c.txt").exists());
@@ -2343,7 +2349,7 @@ fn hiding_changes_one_mark_and_goes_back() {
         }
         all
     };
-    let done = run(Task::Hide(items.clone(), true), &quiet());
+    let done = run(Task::Hide(items.clone(), true), &choosing(Some(false)).0);
     good(&done);
     assert_eq!(done.undo.as_ref().unwrap().1, 4);
     assert!(
@@ -2363,7 +2369,7 @@ fn hiding_changes_one_mark_and_goes_back() {
     good(&again);
     assert_eq!(look(), hidden(&before));
     // What was so already is not part of it, so undoing leaves it hidden.
-    let nothing = run(Task::Hide(items.clone(), true), &quiet());
+    let nothing = run(Task::Hide(items.clone(), true), &choosing(Some(false)).0);
     assert!(nothing.undo.is_none() && nothing.message.is_none());
     good(&run(Task::Hide(items.clone(), false), &quiet()));
     assert_eq!(look(), before);
@@ -2418,4 +2424,148 @@ fn what_belongs_to_windows_is_not_hidden() {
         assert_eq!(marks_of(&item), before);
         assert_eq!(marks_of(&items[0]) & FILE_ATTRIBUTE_HIDDEN.0, 0);
     }
+}
+
+/// Gives this answer about what is inside of folders, and tells how often it was asked.
+fn choosing(answer: Option<bool>) -> (Desk, Arc<Mutex<usize>>) {
+    let asked = Arc::new(Mutex::new(0));
+    let count = asked.clone();
+    let choose = Box::new(move |_: &str, _: &str, _: [&'static str; 2]| {
+        *count.lock().unwrap() += 1;
+        answer
+    });
+    let desk = Desk { choose, ..quiet() };
+    (desk, asked)
+}
+
+/// A folder with some that are hidden already, one of Windows, a link that leads out of it, and a name that only works in full.
+fn with_contents(room: &Room) -> (Item, impl Fn() -> Vec<(String, u32)>) {
+    for n in ["a.txt", "hidden.txt", "windows.ini", r"deep\down.txt"] {
+        room.write(&format!(r"in\folder\{n}"), "x");
+    }
+    room.write(r"out\other.txt", "x");
+    let odd = PathBuf::from(format!(r"\\?\{}.", room.path(r"in\folder\a.txt").display()));
+    fs::write(odd, "another one").unwrap();
+    set_marks(&room.item(r"in\folder\hidden.txt"), FILE_ATTRIBUTE_HIDDEN);
+    let system = FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_ARCHIVE;
+    set_marks(&room.item(r"in\folder\windows.ini"), system);
+    room.junction(r"in\folder\link", r"out");
+    let root = PathBuf::from(format!(r"\\?\{}", room.path("").display()));
+    let look = move || {
+        let (mut all, mut waiting) = (Vec::new(), vec![root.join("in"), root.join("out")]);
+        while let Some(at) = waiting.pop() {
+            for entry in fs::read_dir(at).unwrap() {
+                let entry = entry.unwrap();
+                let marks = entry.metadata().unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    waiting.push(entry.path());
+                }
+                let path = entry.path().strip_prefix(&root).unwrap().to_path_buf();
+                let marks = marks.file_attributes() & !FILE_ATTRIBUTE_NORMAL.0;
+                all.push((path.display().to_string(), marks));
+            }
+        }
+        all.sort();
+        all
+    };
+    (room.item(r"in\folder"), look)
+}
+
+#[test]
+fn everything_inside_is_hidden_too_if_the_person_says_so() {
+    let room = Room::new("hide-inside");
+    let (folder, look) = with_contents(&room);
+    let before = look();
+    println!("{before:?}");
+    let hide = |hide, answer| {
+        let (desk, asked) = choosing(answer);
+        let done = run(Task::Hide(vec![folder.clone()], hide), &desk);
+        (done, *asked.lock().unwrap())
+    };
+    let hidden = |path: &str| {
+        let all = look();
+        let found = all.iter().find(|a| a.0 == path).unwrap();
+        found.1 & FILE_ATTRIBUTE_HIDDEN.0 != 0
+    };
+    let (done, asked) = hide(true, None);
+    assert!(done.message.is_none() && done.undo.is_none() && asked == 1 && look() == before);
+    // Only the folder.
+    let (done, asked) = hide(true, Some(false));
+    good(&done);
+    assert!(hidden(r"in\folder") && !hidden(r"in\folder\a.txt") && asked == 1);
+    assert_eq!(done.undo.as_ref().unwrap().1, 1);
+    good(&undo(done));
+    assert_eq!(look(), before);
+    // Everything that is not of Windows, and the link but nothing behind it.
+    let (done, _) = hide(true, Some(true));
+    good(&done);
+    assert!(done.changes.len() == 1 && done.hidden.unwrap().inside);
+    let after = look();
+    for ((path, was), (_, is)) in before.iter().zip(&after) {
+        let stays = path.ends_with(".ini") || path.starts_with("out") || path == "in";
+        let mark = if stays { 0 } else { FILE_ATTRIBUTE_HIDDEN.0 };
+        assert_eq!(*is, was | mark, "{path}");
+    }
+    let back = undo(done);
+    good(&back);
+    assert!(back.changes.len() == 1 && back.hidden.unwrap().inside);
+    assert_eq!(look(), before, "what was hidden before stays hidden");
+    let again = undo(back);
+    good(&again);
+    assert_eq!(look(), after);
+    // Showing again asks, because something inside is hidden.
+    let (done, asked) = hide(false, Some(false));
+    good(&done);
+    assert!(asked == 1 && !hidden(r"in\folder") && hidden(r"in\folder\a.txt"));
+    good(&undo(done));
+    let (done, _) = hide(false, Some(true));
+    good(&done);
+    let none = look().iter().all(|a| a.1 & FILE_ATTRIBUTE_HIDDEN.0 == 0);
+    assert!(none, "{:?}", look());
+    // Nothing inside is hidden any more.
+    good(&hide(true, Some(false)).0);
+    assert_eq!(hide(false, Some(true)).1, 0);
+    // An empty folder is no question, and neither is a link to a full one.
+    fs::create_dir(room.path("in/empty")).unwrap();
+    for path in [r"in\empty", r"in\folder\link"] {
+        // Wine makes no links.
+        if std::env::var_os("GITHUB_ACTIONS").is_none() && !room.path(path).exists() {
+            continue;
+        }
+        let item = room.item(path);
+        let item = Item {
+            folder: true,
+            ..item
+        };
+        good(&run(Task::Hide(vec![item], true), &quiet()));
+        assert!(hidden(path));
+    }
+}
+
+#[test]
+fn hiding_can_be_stopped_halfway_and_goes_back() {
+    let room = Room::new("hide-stop");
+    let (folder, look) = with_contents(&room);
+    let before = look();
+    let stopping = |most: usize| {
+        let (desk, _) = choosing(Some(true));
+        let going = Box::new(move |_, count| count < most);
+        Desk { going, ..desk }
+    };
+    let done = run(Task::Hide(vec![folder.clone()], true), &stopping(3));
+    assert!(done.message.as_ref().unwrap().contains("Stopped") && done.left.is_none());
+    assert_eq!(done.undo.as_ref().unwrap().1, 3);
+    assert_ne!(look(), before);
+    let part = undo(done);
+    good(&part);
+    assert_eq!(look(), before);
+    // Undoing can be stopped as well, and the rest is still to be done.
+    let all = run(Task::Hide(vec![folder], true), &choosing(Some(true)).0);
+    good(&all);
+    let (step, count) = all.undo.unwrap();
+    let back = run(Task::Back(step), &stopping(2));
+    let left = back.left.unwrap();
+    assert_eq!((back.undo.unwrap().1, left.len()), (2, count - 2));
+    good(&run(Task::Back(left), &quiet()));
+    assert_eq!(look(), before);
 }

@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn a_program_in_a_folder_is_named_from_above_as_well() {
         let mut room = Room::new("folder");
-        let inside = room.folder("outer/inside");
+        let inside = room.folder(r"outer\inside");
         let beside = room.folder("beside");
         room.works_in(&cmd(), &inside);
         if !told(&inside) {

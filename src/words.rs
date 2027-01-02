@@ -542,6 +542,22 @@ pub mod files {
         HIDDEN = "{} items are hidden now. Ctrl+H shows hidden items or puts them out of sight.", "Ora {} elementi sono nascosti. Ctrl+H mostra o toglie dalla vista gli elementi nascosti.";
         SHOWN_ONE = "1 item is no longer hidden.", "1 elemento non è più nascosto.";
         SHOWN = "{} items are no longer hidden.", "{} elementi non sono più nascosti.";
+        /// Two answers, and the question before them.
+        ONLY_FOLDER = "Only the folder", "Solo la cartella";
+        ONLY_CHOSEN = "Only the selection", "Solo la selezione";
+        INSIDE_TOO = "Everything inside too", "Anche tutto il contenuto";
+        HIDE_INSIDE = "“{}” is not empty. Should only the folder be hidden, or everything inside too?", "“{}” non è vuota. Nascondere solo la cartella o anche tutto il contenuto?";
+        HIDE_INSIDE_MANY = "There are folders in the selection that are not empty. Should only what is selected be hidden, or everything inside the folders too?",
+            "Nella selezione ci sono cartelle non vuote. Nascondere solo gli elementi selezionati o anche tutto il contenuto delle cartelle?";
+        SHOW_INSIDE = "There are hidden items in “{}” too. Should only the folder be shown again, or everything inside too?", "Anche in “{}” ci sono elementi nascosti. Mostrare di nuovo solo la cartella o anche tutto il contenuto?";
+        SHOW_INSIDE_MANY = "There are hidden items in the selected folders too. Should only what is selected be shown again, or everything inside the folders too?",
+            "Anche nelle cartelle selezionate ci sono elementi nascosti. Mostrare di nuovo solo gli elementi selezionati o anche tutto il contenuto delle cartelle?";
+        /// What is done already stays, so this is not "Cancel".
+        STOP = "Stop", "Interrompi";
+        HIDES = "Hiding… {} items so far", "Nascondo… {} elementi finora";
+        SHOWS = "Showing again… {} items so far", "Mostro di nuovo… {} elementi finora";
+        HIDING_STOPPED = "Stopped. Items hidden so far: {}.", "Interrotto. Elementi nascosti finora: {}.";
+        SHOWING_STOPPED = "Stopped. Items shown again so far: {}.", "Interrotto. Elementi mostrati di nuovo finora: {}.";
         OF_WINDOWS = "“{}” belongs to Windows, so whether it is hidden is not changed here.", "“{}” appartiene a Windows, quindi qui non si cambia se è nascosto.";
         NOT_HIDDEN = "“{}” could not be hidden. Windows says: {}", "Non è stato possibile nascondere “{}”. Windows dice: {}";
         NOT_HIDDEN_ALL = "{} of {} items could not be hidden. Windows says: {}", "Non è stato possibile nascondere {} elementi su {}. Windows dice: {}";

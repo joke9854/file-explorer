@@ -10,12 +10,13 @@ use windows::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockR
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::HSTRING;
 
-use super::archives::CANCEL;
+use super::archives::{Archives, CANCEL};
 use super::controls::Fresh;
-use super::files::{self, Deleted, Desk, Done, Item, New, Step, Task};
-use super::{App, News, TIMER_NOTICE, busy, clipboard, progress, question, shell, weights};
+use super::files::{self, Deleted, Desk, Done, Hidden, Item, New, Step, Task};
+use super::{App, News, Post, TIMER_NOTICE, busy, clipboard, progress, question, shell, weights};
 use file_explorer::choices::Change;
 use file_explorer::enclose;
+use file_explorer::format::grouped;
 use file_explorer::frame::Columns;
 use file_explorer::grid::Sizes;
 use file_explorer::guard::{self, Steps};
@@ -25,6 +26,9 @@ use file_explorer::marks::Marks;
 use file_explorer::sidebar::Before;
 use file_explorer::turns::{Next, Turns};
 use file_explorer::words;
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 
 /// How long a message stays, in milliseconds.
@@ -157,8 +161,21 @@ pub struct Works {
     about: Option<u64>,
     /// What could not be changed because another program has it in use, if the message is about that.
     busy: Vec<PathBuf>,
+    /// Many items are being hidden or shown again.
+    marking: Option<Marking>,
     /// The step that the mouse is making while it is pressed.
     pub pulled: u64,
+}
+
+/// The button that stops hiding many items, as the number of an operation.
+const STOP: u64 = u64::MAX - 3;
+
+/// How far hiding many items is.
+pub struct Marking {
+    pub id: u64,
+    pub text: String,
+    /// Tells the worker to stop.
+    pub stop: Arc<AtomicBool>,
 }
 
 impl Back {
@@ -262,6 +279,30 @@ impl Works {
     }
 }
 
+/// For a worker: how it tells the window about hiding many items, and hears whether to go on. Nothing is said about what is over soon.
+fn tells_how_far(id: u64, post: Post) -> Box<dyn Fn(bool, usize) -> bool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let next = Cell::new(None);
+    Box::new(move |hidden, count| {
+        let now = Instant::now();
+        let due = next.get().unwrap_or(now + Duration::from_millis(500));
+        next.set(Some(due));
+        if now >= due {
+            next.set(Some(now + Duration::from_millis(150)));
+            let text = match hidden {
+                true => words::files::HIDES,
+                false => words::files::SHOWS,
+            };
+            post.send(News::Marking(Marking {
+                id,
+                text: text.with(grouped(count)),
+                stop: stop.clone(),
+            }));
+        }
+        !stop.load(Ordering::Relaxed)
+    })
+}
+
 impl App {
     /// What `undo` would undo now.
     pub fn next_undo(&self) -> Next {
@@ -273,9 +314,22 @@ impl App {
         }
     }
 
+    /// What the person is told at the moment, or how far hiding or an archive is, with the button in it.
+    pub fn told<'a>(works: &'a Works, archives: &'a Archives) -> Option<&'a str> {
+        let marking = works.marking.as_ref().map(|m| &m.text[..]);
+        (works.notice().or(marking)).or(archives.text())
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        App::told(&self.works, &self.archives)
+    }
+
     /// The button in the message on screen, and the number of the operation it undoes. It is only there while undoing
     /// would be for that one and no other.
     pub fn notice_button(&self) -> Option<(&'static str, u64)> {
+        if self.works.notice().is_none() && self.works.marking.is_some() {
+            return Some((words::files::STOP.now(), STOP));
+        }
         if self.works.notice().is_none() {
             return self
                 .archives
@@ -295,14 +349,33 @@ impl App {
             .then_some((words::common::UNDO.now(), about))
     }
 
-    /// What the person is told at the moment, or how far an archive is.
-    pub fn notice(&self) -> Option<&str> {
-        self.works.notice().or(self.archives.text())
+    /// A worker says how far it is with hiding.
+    pub fn marks(&mut self, marking: Marking) {
+        if self.works.running.iter().any(|r| r.id == marking.id) {
+            if self.notice().is_none() {
+                self.appears(Fresh::Notice);
+            }
+            self.works.marking = Some(marking);
+            self.redraw();
+        }
+    }
+
+    /// Stops hiding many items, if that is going on and said so. What is done already stays, and can be undone.
+    pub fn marking_stops(&mut self) -> bool {
+        let going_on = self.works.notice().is_none() && self.works.marking.is_some();
+        if let Some(m) = self.works.marking.as_ref().filter(|_| going_on) {
+            m.stop.store(true, Ordering::Relaxed);
+        }
+        going_on
     }
 
     /// Undoes this operation, or nothing.
     pub fn undo_only(&mut self, id: u64) {
         if self.notice_button().is_some_and(|b| b.1 == id) {
+            if id == STOP {
+                self.marking_stops();
+                return;
+            }
             if id == CANCEL {
                 return self.cancel_archive(false);
             }
@@ -791,10 +864,14 @@ impl App {
                 return;
             };
             let_go.into_iter().for_each(|wait| wait());
-            let asker = post.clone();
+            let (asker, chooser) = (post.clone(), post.clone());
             let desk = Desk {
                 owner: HWND(window as *mut _),
                 ask: Box::new(move |title, text| question::ask(&asker, title, text)),
+                choose: Box::new(move |title, text, answers| {
+                    question::choose(&chooser, title, text, answers)
+                }),
+                going: tells_how_far(id, post.clone()),
             };
             let about = ready.about();
             let mut done = ready.run(&desk);
@@ -881,6 +958,7 @@ impl App {
             return;
         };
         let running = works.running.remove(at);
+        works.marking.take_if(|m| m.id == id);
         let idle = works.running.is_empty();
         if running.way == Way::New && done.undo.is_some() {
             works.redo.clear();
@@ -1072,7 +1150,7 @@ impl App {
     }
 
     /// Lets everything that knows the old paths know the new ones.
-    fn follow(&mut self, changes: &[(Option<PathBuf>, Option<PathBuf>)], hidden: Option<bool>) {
+    fn follow(&mut self, changes: &[(Option<PathBuf>, Option<PathBuf>)], hidden: Option<Hidden>) {
         let wide_path = |p: &PathBuf| wide(p.as_os_str());
         let known = changes.iter().filter_map(|(from, to)| {
             let from = wide_path(from.as_ref()?);
@@ -1142,13 +1220,17 @@ impl App {
             if !near {
                 continue;
             }
-            if let Some(hidden) = hidden {
-                let is = |path: &[u16]| known.contains_key(&guard::folded(&[start, path].concat()));
+            if let Some(Hidden { hidden, inside }) = hidden {
+                let itself = |path: &[u16]| known.contains_key(&guard::folded(path));
+                let is = |path: &[u16]| {
+                    let path = [start, path].concat();
+                    itself(&path) || inside && new(&path).is_some()
+                };
                 pane.mark_hidden(hidden, is);
             }
             pane.remake(|path| {
                 // Hidden means gone from the list, while such files are not shown.
-                if hidden == Some(true) && !self.show_hidden {
+                if hidden.is_some_and(|h| h.hidden) && !self.show_hidden {
                     return new(&[start, path].concat()).map(|_| None);
                 }
                 Some(match new(&[start, path].concat())? {

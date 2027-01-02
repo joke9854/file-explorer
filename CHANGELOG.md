@@ -8,7 +8,7 @@ The code in brackets is the commit it was built from.
 - **Comet no longer keeps the folder busy from which it was started.** After "Open Comet" in the window that installs it, the unpacked folder could not be deleted until all of Comet was closed, not even the part beside the clock. The same went for a stick or any other folder it was started from.
 - **"Who is using it?" in the right-click menu** of files and folders. It names the programs that have the item, or something in the folder, in use, and what that is. "Go to its window" shows the program, and "Close" asks it to close, as the cross of its window does, so it can still ask about work that is not saved. Comet never ends a program by force. In very large folders it stops after a few seconds and says so, and it says when Windows does not tell.
 - **When something could not be deleted, moved or renamed because it is in use,** the message of Comet names the program and has a button that opens the same list.
-- **"Hide" and "Show again" in the right-click menu** of files and folders, one or several. Hidden items leave the list unless hidden files are shown (Ctrl+H). A message says so, with "Undo", and Ctrl+Z works both ways. What is in a hidden folder is not changed.
+- **"Hide" and "Show again" in the right-click menu** of files and folders, one or several. Hidden items leave the list unless hidden files are shown (Ctrl+H). A message says so, with "Undo", and Ctrl+Z works both ways. With a folder that is not empty, Comet asks whether only the folder is meant or everything inside too. That can be stopped with Esc, and Ctrl+Z changes back exactly what was changed.
 
 ## 0.8.19 (6591df7): many files faster
 

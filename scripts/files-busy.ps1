@@ -165,7 +165,16 @@ Check ([IO.File]::GetAttributes("$play\apple.txt") -eq $before) 'and its marks a
 Start-Sleep 1
 Menu-Of 'folder'
 Choose 'Hide'
-Until { Is-Hidden 'folder' } 'a folder is hidden'
+Asked 'a folder that is not empty: what about its contents?'
+Shot 'hide-question'
+Send '{ESC}'
+Start-Sleep 1
+Check (-not (Is-Hidden 'folder')) 'Esc hides nothing'
+Menu-Of 'folder'
+Choose 'Hide'
+Asked 'it asks again'
+Send '{ENTER}'
+Until { Is-Hidden 'folder' } 'Enter: only the folder is hidden'
 Check (-not (Is-Hidden 'folder\inside') -and -not (Is-Hidden 'folder\inside\large.bin')) 'and nothing in it'
 Start-Sleep 1
 # It is no longer in the list: typing its name selects nothing else, and Delete has nothing to do.
@@ -192,4 +201,37 @@ Start-Sleep 1
 Send '^z'
 Until { -not (Is-Hidden 'folder') } 'and the one before shows it'
 Same $play $now 'nothing else has changed'
+
+'--- everything inside'
+New-Item -ItemType Directory "$play\many" | Out-Null
+foreach ($i in 1..20000) { [IO.File]::Create("$play\many\$i.txt").Dispose() }
+Start-Sleep 2
+function So-Many { @([IO.Directory]::EnumerateFiles("$play\many") | Where-Object { ([IO.File]::GetAttributes($_) -band $marks::Hidden) -ne 0 }).Count }
+Menu-Of 'many'
+Choose 'Hide'
+Asked 'it asks about a large folder'
+$clock = [Diagnostics.Stopwatch]::StartNew()
+Send '{RIGHT}{ENTER}'
+Start-Sleep -Milliseconds 600
+Shot 'hide-many'
+Until { (So-Many) -eq 20000 } 'everything inside is hidden' 60
+"::notice title=Hiding 20,000 files::$([Math]::Round($clock.Elapsed.TotalSeconds, 1)) s at most, and the window took $([int]((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB)) MB afterwards"
+Start-Sleep 2
+Shot 'hide-many-done'
+Send '^z'
+Until { (So-Many) -eq 0 -and -not (Is-Hidden 'many') } 'Ctrl+Z shows all of it again' 60
+Start-Sleep 2
+Menu-Of 'many'
+Choose 'Hide'
+Asked 'once more, to stop it'
+Send '{RIGHT}{ENTER}'
+Start-Sleep -Milliseconds 700
+Send '{ESC}'
+Start-Sleep 3
+$so = So-Many
+Shot 'hide-stopped'
+"    $so of 20000 were hidden when it stopped"
+Check ($so -lt 20000) 'Esc stops it halfway'
+Send '^z'
+Until { (So-Many) -eq 0 -and -not (Is-Hidden 'many') } 'and Ctrl+Z takes back those that were done' 60
 Stop-App 'after hiding'
