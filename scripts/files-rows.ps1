@@ -2,9 +2,6 @@
 # Loaded by files.ps1, which makes and removes the folder.
 . "$PSScriptRoot/files-shared.ps1"
 . "$PSScriptRoot/files-look.ps1"
-Add-Type -Name Screen -Namespace Native -MemberDefinition '
-[DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr how);
-[DllImport("user32.dll")] public static extern bool SystemParametersInfoW(uint what, int on, IntPtr more, uint tell);'
 $play = "$root\play"
 $settings = "$root\settings\settings.txt"
 New-Item -ItemType Directory "$play\folder\inside", (Split-Path $settings) | Out-Null
