@@ -33,7 +33,7 @@ function Sheet-Of($name, $what) {
     Until { [Native.Mouse]::FindWindowW('#32770', "$name Properties") -ne 0 } $what
     $sheet = [Native.Mouse]::FindWindowW('#32770', "$name Properties")
     Start-Sleep -Milliseconds 700
-    Shot "alt-enter-$name"
+    Shot "alt-enter-$($name -replace '[^a-z]', '')"
     [Native.Mouse]::PostMessageW($sheet, 0x10, 0, 0) | Out-Null
     Until { [Native.Mouse]::FindWindowW('#32770', "$name Properties") -eq 0 } 'and closes again'
     [Native.Mouse]::SetForegroundWindow((Window)) | Out-Null
