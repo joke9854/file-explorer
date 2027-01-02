@@ -718,6 +718,11 @@ What writes here (new files, pasted files, the mark) goes into `src/win/files.rs
    - Per program "Go to its window" and "Close", which only asks it to close as the cross of its window does, so it can still ask about unsaved work. Nothing is ended by force. Windows' own processes and services are only named. Comet naming itself would be a fault of ours.
    - Large folders: with an end, and it says when not everything was looked at.
 3. **When an operation fails because something is in use,** our message after it names the program too, with a button to the same list. The window "Cartella in uso" itself is of Windows and stays as it is.
+4. **"Hide" and "Show again" in the right-click menu** ("Nascondi", "Non nascondere più"), asked for by the person on 2 January 2027; until now it takes "Proprietà" and its tick "Nascosto".
+   - For files and folders, one or several. Only the Hidden mark of the items themselves changes, never what is inside a folder and no other mark. A mixed selection gets both rows, each for those it is about.
+   - While hidden files are not shown, a hidden item leaves the list at once. A message says so, with "Annulla". Ctrl+Z works for both directions, by number like the other steps.
+   - Not for items with the System mark, drives, the usual folders, the Windows and the program folders and the Recycle Bin page. What Windows refuses is said with its reason. OneDrive and network folders as far as they allow it.
+   - In `src/win/files.rs`, with its line in `tests/safety.rs`.
 
 **For 0.8.19: small files faster.** Agreed by the person on 1 January 2027. Windows' engine takes small files one after the other. Glint does the simple cases itself and reports about ten times the speed; that is their figure, not measured here. **For the first time Comet would change files without that engine, so the order is fixed:**
 
